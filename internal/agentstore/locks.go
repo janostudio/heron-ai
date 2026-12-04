@@ -2,12 +2,16 @@ package agentstore
 
 import "sync"
 
-// AgentStateLocks serializes concurrent turns of one Agent. Since design doc
-// 26 the lock is keyed by agent (not by instance/key): multiple concurrent
-// instances of the same agent share one state workbench, so only one instance
-// may run a turn at a time. Locking never blocks: a busy agent fails fast.
+// AgentStateLocks is a non-blocking lock set keyed by "agentID/block" (see
+// Store.withBlockLock). It serializes whole load-merge-save cycles on one
+// state block: two instances editing different blocks do not contend, and two
+// writers on the same block do not interleave.
+//
+// It does not serialize turns. Multiple instances of the same agent share one
+// state directory, so their turns can run concurrently; they collide only on
+// the same block, and the loser gets a busy error instead of waiting.
 type AgentStateLocks struct {
-	locks sync.Map // agentID -> *sync.Mutex
+	locks sync.Map // key -> *sync.Mutex
 }
 
 // NewAgentStateLocks creates an empty lock set.

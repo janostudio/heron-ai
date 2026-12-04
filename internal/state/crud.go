@@ -47,7 +47,7 @@ func (s *Store) NextItemID() string {
 func (s *Store) withBlockLock(agentID, block string, fn func() error) error {
 	unlock, acquired := s.locks.TryLock(agentID + "/" + block)
 	if !acquired {
-		return fmt.Errorf("state: agent %q block %q is busy", agentID, block)
+		return fmt.Errorf("state: agent %q block %q is busy: another write is in flight, retry after it finishes", agentID, block)
 	}
 	defer unlock()
 	return fn()
@@ -86,16 +86,18 @@ func (s *Store) Add(ctx context.Context, agentID string, field StateField, text 
 		// meaning.
 		normalized = ""
 	}
-	if normalized == types.StateStatusInProgress {
-		if err := s.ensureSingleInProgress(ctx, agentID, field, ""); err != nil {
-			return err
-		}
-	}
-
 	return s.withBlockLock(agentID, string(field), func() error {
 		block, err := s.LoadBlock(ctx, agentID, string(field))
 		if err != nil {
 			return err
+		}
+		// The check reads the very block this write replaces, under the same
+		// lock. Outside it two writers could both pass the check, and the
+		// later one would only discover the contention as a busy error.
+		if normalized == types.StateStatusInProgress {
+			if err := singleInProgressIn(block, field, ""); err != nil {
+				return err
+			}
 		}
 		block.Items = append(block.Items, types.StateItem{
 			ID: newItemID(), Text: text, Status: normalized, AddedBy: actor,
@@ -104,15 +106,16 @@ func (s *Store) Add(ctx context.Context, agentID string, field StateField, text 
 	})
 }
 
-// ensureSingleInProgress rejects a second in_progress entry in the same block.
+// singleInProgressIn rejects a second in_progress entry in one loaded block.
 // Silently demoting the older one would lose the fact that two things were
-// started.
-func (s *Store) ensureSingleInProgress(ctx context.Context, agentID string, field StateField, exceptID string) error {
-	items, err := s.List(ctx, agentID, field)
-	if err != nil {
-		return err
+// started. It takes the block the caller is about to write, so the check and
+// the write it guards happen under one lock.
+func singleInProgressIn(block types.StateBlock, field StateField, exceptID string) error {
+	items, ok := listItems(&block)
+	if !ok {
+		return fmt.Errorf("state: field %q has no entry list", field)
 	}
-	for _, item := range items {
+	for _, item := range *items {
 		if item.ID == exceptID {
 			continue
 		}
@@ -204,11 +207,6 @@ func (s *Store) Update(ctx context.Context, agentID string, field StateField, id
 	if err != nil {
 		return err
 	}
-	if normalized == types.StateStatusInProgress {
-		if err := s.ensureSingleInProgress(ctx, agentID, field, id); err != nil {
-			return err
-		}
-	}
 	return s.withBlockLock(agentID, blockName, func() error {
 		block, err := s.LoadBlock(ctx, agentID, blockName)
 		if err != nil {
@@ -221,6 +219,13 @@ func (s *Store) Update(ctx context.Context, agentID string, field StateField, id
 		for i := range *items {
 			if (*items)[i].ID != id {
 				continue
+			}
+			// Same lock as the write below: a check outside it could pass and
+			// then only discover the contention as a busy error.
+			if normalized == types.StateStatusInProgress {
+				if err := singleInProgressIn(block, field, id); err != nil {
+					return err
+				}
 			}
 			if strings.TrimSpace(text) != "" {
 				(*items)[i].Text = text
