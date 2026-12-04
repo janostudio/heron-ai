@@ -186,11 +186,11 @@ Built-in tools:
 | `WebSearch` / `WebFetch` | Web data source | Configured on the engine, not the agent — see the `web` section below |
 | `CodeNav` | Symbol navigation over the workspace | |
 | `AskUserQuestion` | Ask the user and wait for an answer | |
-| `TodoWrite` / `TodoRead` | Per-agent todo list | One shared store: writing something you cannot read back is not useful |
+| `TodoWrite` / `TodoRead` | Per-agent todo list | Held in process memory: not persisted, and every session the process serves shares one list |
 | `Spawn` | Spawn a child agent | |
 | `Collect` | Collect spawned results | Auto-granted when `Spawn` or `Team` is declared |
 | `ListTeams` / `Team` / `TeamSession` | Discover and hand work to other Teams | |
-| `State` | Read/write session state snapshots | |
+| `State` | Read/write the agent's cross-session todo state (goal, next_steps, …) | Not injected: the prompt carries a pointer and the agent reads blocks on demand (see [State Tool](#state-tool)) |
 | `Define` | Create Agent/Team definitions from inside a conversation | See `builtin/skills/heron-ai-config/references/define.md` |
 | `REPL` | Run a script that orchestrates several tool calls | **Only when** `settings.json` sets `tools.repl.enabled`. The program has no permission settings of its own: every step runs under the runtime's `permissions` section ([settings.md](./settings.md#permissions)), so a step marked `allow` runs unattended and a step marked `ask` **pauses the program there** — the turn parks as `waiting_approval`, and approving it resumes the same program with the finished steps replayed (that needs `hitl.enabled`) |
 | `ScheduleWakeup` / `CancelWakeup` | Wake a session later | **Only under `--serve`**, the one mode whose process outlives its turns |

@@ -2,12 +2,15 @@ package state
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
 func TestAddListGetUpdateRemove(t *testing.T) {
@@ -97,4 +100,49 @@ func TestRecordIDsAddRemoveList(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "rec-2", items[0].ID)
+}
+
+// TestConcurrentAddKeepsOneInProgress guards the invariant that racing writers
+// never leave two entries in progress on one block.
+//
+// The window it describes is narrow and this test does not reproduce it
+// reliably: withBlockLock fails fast, so a loser usually reports a busy block
+// instead of reaching the write. The invariant is kept as a guard, not as
+// proof — the reason the check and the write share one lock is that a check
+// outside it can pass for two writers before either saves.
+func TestConcurrentAddKeepsOneInProgress(t *testing.T) {
+	const (
+		rounds  = 20
+		writers = 8
+	)
+	for round := 0; round < rounds; round++ {
+		store := NewStore(storage.NewFileStore(t.TempDir()), Limits{})
+		ctx := context.Background()
+		agentID := fmt.Sprintf("agent-%d", round)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < writers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				// Losers fail either on the in_progress rule or on a busy
+				// block. Both are correct, so the error is not the assertion.
+				_ = store.Add(ctx, agentID, FieldNextSteps, "task", types.StateStatusInProgress, agentID)
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		items, err := store.List(ctx, agentID, FieldNextSteps)
+		require.NoError(t, err)
+		inProgress := 0
+		for _, item := range items {
+			if item.Status == types.StateStatusInProgress {
+				inProgress++
+			}
+		}
+		require.LessOrEqual(t, inProgress, 1, "round %d left %d entries in progress", round, inProgress)
+	}
 }
