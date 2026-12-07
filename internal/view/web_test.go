@@ -246,6 +246,23 @@ func TestWebStaticServesEmbeddedPage(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), "--accent")
 }
 
+// 页签图标要能真的取到：地址 404 或类型不对时，浏览器只是悄悄退回默认图标，
+// 页面本身没有任何报错，所以这条链路只能靠测试盯住。
+func TestWebStaticServesFavicon(t *testing.T) {
+	handler := NewHandler()
+
+	recorder := httptest.NewRecorder()
+	handler.HandleWebStatic(recorder, httptest.NewRequest(http.MethodGet, "/static/favicon.png", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, "image/png", recorder.Header().Get("Content-Type"))
+	require.True(t, strings.HasPrefix(recorder.Body.String(), "\x89PNG"), "响应体不是 PNG")
+
+	// 图标只在页面引用它时才生效；两处任一失配都是同一个结果。
+	page := httptest.NewRecorder()
+	handler.HandleWebStatic(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Contains(t, page.Body.String(), `href="/static/favicon.png"`)
+}
+
 // The page is served from an embed FS, so a traversal can only ever miss. This
 // test pins that: the alternative (http.Dir) would read the real filesystem.
 func TestWebStaticRejectsTraversal(t *testing.T) {
