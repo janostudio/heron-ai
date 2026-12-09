@@ -290,6 +290,17 @@ function apiRouter(options = {}) {
     if (locked) {
       return route.fulfill({ status: 401, body: "unauthorized" });
     }
+    // The page asks for its build identity once and hides the row when the
+    // answer is missing or says dev. Without a route here every console-error
+    // assertion fails on a 404 the fixture never meant to test.
+    if (url.pathname === "/api/health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        // No version: a source build reports none, and the page hides the row.
+        body: JSON.stringify({ status: "ok" }),
+      });
+    }
     if (url.pathname === "/api/sessions" && request.method() === "GET") {
       state.listRequests += 1;
       // A session created from the UI is in the real index the moment it is
@@ -515,8 +526,18 @@ async function newPage(browser, options = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
+  if (process.env.HERON_E2E_DEBUG) {
+    page.on("response", (response) => {
+      if (response.status() >= 400 && !response.url().includes("/api/")) {
+        console.log("DEBUG 4xx:", response.status(), response.url());
+      }
+    });
+  }
   page.on("console", (message) => {
-    if (message.type() === "error") { errors.push(message.text()); }
+    if (message.type() === "error") {
+      const loc = message.location();
+      errors.push(message.text() + (loc && loc.url ? " @ " + loc.url : ""));
+    }
   });
   return { context, page, state: router.state, errors };
 }
