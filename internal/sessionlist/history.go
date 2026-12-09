@@ -1,6 +1,7 @@
 package sessionlist
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -54,8 +55,11 @@ func History(fs storage.FileStore, sessionDir string) ([]Turn, error) {
 	for _, event := range events {
 		switch event.Type {
 		case types.EventFlowTurnStarted:
-			input, _ := event.Payload["input"].(string)
-			turns = append(turns, Turn{Input: input})
+			var started struct {
+				Input string `json:"input"`
+			}
+			_ = json.Unmarshal(event.Payload, &started)
+			turns = append(turns, Turn{Input: started.Input})
 		case types.EventTeamTurnEnded:
 			data := teamTurnData(event.Payload)
 			// Every team turn belongs to the most recent user input; if none
@@ -162,11 +166,11 @@ type teamCallResult struct {
 	WorkspaceOps []types.WorkspaceOperation `json:"workspace_ops"`
 }
 
-func teamTurnData(payload map[string]any) teamTurnFields {
+func teamTurnData(payload json.RawMessage) teamTurnFields {
 	var wrapper struct {
 		TeamResult teamTurnFields `json:"team_result"`
 	}
-	_ = decode(payload, &wrapper)
+	_ = json.Unmarshal(payload, &wrapper)
 	return wrapper.TeamResult
 }
 
