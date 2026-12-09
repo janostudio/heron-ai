@@ -1018,13 +1018,13 @@
      * it stays closed across the switch. */
     if (previewState.open === true) {
       if (!previewState.root) { previewState.root = { name: "workspace", path: "." }; }
-      loadPreviewDir(previewState.root.path);
+      loadPreviewDir(previewState.root.path, { rememberPlace: false });
       return;
     }
     closePreview(true);
   }
 
-  function openPreviewBrowser(initialDir) {
+  function openPreviewBrowser(initialDir, options) {
     var panel = previewPanel();
     if (!panel) { return; }
     previewState.target = null;
@@ -1043,7 +1043,7 @@
       var root = roots[0] || { name: "workspace", path: "." };
       previewState.root = root;
       var dir = initialDir || (place && place.root === root.path && place.dir ? place.dir : root.path);
-      loadPreviewDir(dir);
+      loadPreviewDir(dir, options);
     }).catch(function (error) {
       clear(panel);
       panel.appendChild(previewHandle());
@@ -1053,7 +1053,7 @@
     });
   }
 
-  function loadPreviewDir(dir) {
+  function loadPreviewDir(dir, options) {
     var panel = previewPanel();
     clear(panel);
     panel.appendChild(previewHandle());
@@ -1062,7 +1062,14 @@
     var list = el("div", { class: "p-list" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
     body.appendChild(list);
     panel.appendChild(body);
-    syncPreviewURL("", dir);
+    /* Only a navigation the reader made belongs in the address. A panel that
+     * opened because another session had one must not leave a parameter behind,
+     * or a refresh opens a panel that was never asked for. */
+    if (!options || options.rememberPlace !== false) {
+      syncPreviewURL("", dir);
+    } else {
+      syncPreviewURL("", "");
+    }
     apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
@@ -1074,7 +1081,9 @@
       clear(list);
       renderDirRows(list, data);
       previewState.dir = data.path || dir;
-      rememberPreviewPlace({ dir: previewState.dir, file: "" });
+      if (!options || options.rememberPlace !== false) {
+        rememberPreviewPlace({ dir: previewState.dir, file: "" });
+      }
     }).catch(function (error) {
       var root = previewState.root ? previewState.root.path : ".";
       if (dir !== root) {
