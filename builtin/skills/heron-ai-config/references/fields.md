@@ -322,7 +322,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 必 | `name` | 引用键 |
 | 必 | `base_url` | 请求发往 `base_url + /chat/completions` |
-| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` |
+| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` / `openai_responses`；目录发现会按模型的 `api` family 自动填这一项与 `base_url` |
 | 选 | `api_key` | 支持 `${ENV_VAR}`；空则按协议回落 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
 | 选 | `discovery.enabled` | 默认 false |
 | 选 | `discovery.models_url` | 缺省 `base_url + "/models"`；**host 必须与 `base_url` 相同**，否则请求被拒（key 不能发往别的域名） |
@@ -338,6 +338,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 Provider 的 `source/fetched/kept` 与各过滤原因；`HERON_MODEL_DISCOVERY=off` 可全局关闭。
 
 ## settings.json（`.agents/settings.json`）
+
 可选，缺文件即全默认。**只有这些段有代码读取**：
 
 | 段 | 关键项 |
