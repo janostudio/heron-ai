@@ -238,13 +238,13 @@ body { overflow: hidden; }
   background: var(--bg); }
 .sidebar.hidden { display: none; }
 .shell.side-collapsed .sidebar { display: none; }
-.side-brand { flex: 0 0 auto; }
-/* Wordmark: two weights instead of one bold run. The name is "heron-ai", so the
-   suffix is a qualifier — setting it lighter lets the eye land on "heron" first,
-   and drops the impression that the hyphen is a decoration. Inline rather than
-   flex so the name still copies as one string. */
-.side-title { font-size: 15px; letter-spacing: -.01em; color: var(--text);
-  text-decoration: none; }
+/* The brand is a masthead, not a list row: centred across the rail, and set
+   large enough to name the place. Uppercase wants positive tracking — the
+   negative tracking that suits a lowercase run closes these counters up.
+   Lowercase in the DOM so the name still copies as it is spoken. */
+.side-brand { flex: 0 0 auto; display: flex; justify-content: center; }
+.side-title { font-size: 17px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--text); text-decoration: none; }
 .side-title:hover { text-decoration: none; }
 .side-title .wm { font-weight: 600; }
 .side-title .wm-tail { font-weight: 400; color: var(--text-2); }
