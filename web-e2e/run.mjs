@@ -313,6 +313,16 @@ function apiRouter(options = {}) {
     }
     // Configured graph plus execution state. Synthetic like every other fixture:
     // the names, ids and statuses are made up, not taken from a real session.
+    // The sidebar footer prints the build it was served from, so the page asks
+    // for it on every load. Answering it here keeps "no console error" honest
+    // instead of trading a missing route for a silent 404.
+    if (url.pathname === "/api/health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ready: true, version: "0.0.0-test", commit: "test", sessions_loaded: 8 }),
+      });
+    }
     if (url.pathname === "/api/topology") {
       // The graph has to describe the same Flow as the record being viewed, so
       // the multi-agent session gets its own fixture.
@@ -631,7 +641,11 @@ await run("sidebar: layout, collapse, config", async () => {
   checkEqual("品牌独占一行", await page.locator(".side-brand .side-title").count(), 1);
   checkEqual("新建在操作行", await page.locator(".side-actions .new-toggle").count(), 1);
   checkEqual("搜索在操作行", await page.locator(".side-actions .side-search").count(), 1);
-  checkEqual("底部有配置入口", await page.locator(".side-foot .side-foot-link").innerText(), "配置");
+  // The row carries the label and, beside it, the build it was served from, so
+  // the assertion is about the entry being there rather than about the row
+  // ending after one word.
+  const footText = await page.locator(".side-foot .side-foot-link").innerText();
+  check("底部有配置入口", footText.includes("配置"), footText);
 
   // Two lines and a tooltip, not five lines per row.
   const title = page.locator(".row .title").first();
