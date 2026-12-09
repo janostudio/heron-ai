@@ -76,7 +76,12 @@ type responsesInputItem struct {
 	Role    string             `json:"role,omitempty"`
 	Content []responsesContent `json:"content,omitempty"`
 	CallID  string             `json:"call_id,omitempty"`
-	Output  string             `json:"output,omitempty"`
+	// Name and Arguments belong to a function_call item. A function_call_output
+	// is only accepted when the matching function_call appears before it, so
+	// dropping this side of the pair makes every tool round fail validation.
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+	Output    string `json:"output,omitempty"`
 }
 
 type responsesContent struct {
@@ -246,6 +251,26 @@ func (p *ResponsesProvider) convertMessages(ctx context.Context, messages []type
 				Output: msg.Content,
 			})
 			continue
+		}
+
+		// An assistant turn that called a tool carries the calls, not the results:
+		// the API requires each function_call to be present before its output, and
+		// this transcript role is the only place the call arguments exist.
+		if msg.Role == "assistant" {
+			for _, call := range msg.ToolCalls {
+				arguments := "{}"
+				if len(call.Arguments) > 0 {
+					if encoded, marshalErr := json.Marshal(call.Arguments); marshalErr == nil {
+						arguments = string(encoded)
+					}
+				}
+				input = append(input, responsesInputItem{
+					Type:      "function_call",
+					CallID:    call.ID,
+					Name:      call.Name,
+					Arguments: arguments,
+				})
+			}
 		}
 
 		content, err := p.convertContent(ctx, msg)

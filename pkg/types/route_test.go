@@ -146,3 +146,107 @@ func TestFlowValidationChecksRouteTargets(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not a team binding")
 }
+
+// TestCallParsesClassify covers both accepted shapes: the flat one a reader
+// writes when the call is only a classification, and a nested block.
+func TestCallParsesClassify(t *testing.T) {
+	flatYAML := `
+id: judge
+type: classify
+state_from: Findings
+verdict_from: needs_code
+questions:
+  - id: needs_code
+    type: noul
+    instructions: 需要改代码吗？
+output:
+  record: Judgement
+`
+	var flat Call
+	require.NoError(t, yaml.Unmarshal([]byte(flatYAML), &flat))
+	require.Equal(t, CallClassify, flat.Type)
+	require.NotNil(t, flat.Classify)
+	require.Equal(t, "Findings", flat.Classify.StateFrom)
+	require.Equal(t, "needs_code", flat.Classify.VerdictFrom)
+	require.Len(t, flat.Classify.Questions, 1)
+	require.NoError(t, flat.Validate())
+
+	nestedYAML := `
+id: judge
+type: classify
+classify:
+  questions:
+    - id: owner
+      type: choice
+      instructions: 谁来处理
+      options: [backend, frontend]
+output:
+  record: Judgement
+`
+	var nested Call
+	require.NoError(t, yaml.Unmarshal([]byte(nestedYAML), &nested))
+	require.NotNil(t, nested.Classify)
+	require.Len(t, nested.Classify.Questions, 1)
+	require.Equal(t, []string{"backend", "frontend"}, nested.Classify.Questions[0].Options)
+	require.NoError(t, nested.Validate())
+}
+
+// TestClassifyCallValidationRejectsUnroutableConfigurations: each of these would
+// load and then fail to produce a verdict a Route can use.
+func TestClassifyCallValidationRejectsUnroutableConfigurations(t *testing.T) {
+	base := func(spec *ClassifySpec, record string) Call {
+		return Call{ID: "judge", Type: CallClassify, Classify: spec, Output: OutputSpec{Record: record}}
+	}
+	noul := ClassifyQuestion{ID: "q", Type: "noul", Instructions: "x"}
+
+	require.Error(t, base(&ClassifySpec{}, "Judgement").Validate(), "no questions")
+	require.Error(t, base(&ClassifySpec{Questions: []ClassifyQuestion{noul}}, "").Validate(),
+		"no output.record means a billed call nobody consumes")
+	require.Error(t, base(&ClassifySpec{Questions: []ClassifyQuestion{
+		noul, {ID: "second", Type: "noul", Instructions: "y"},
+	}}, "Judgement").Validate(), "several questions need verdict_from")
+	require.Error(t, base(&ClassifySpec{
+		Questions: []ClassifyQuestion{noul}, VerdictFrom: "other",
+	}, "Judgement").Validate(), "verdict_from must name a question")
+	require.Error(t, base(&ClassifySpec{Questions: []ClassifyQuestion{
+		{ID: "q", Type: "choice", Instructions: "x", Options: []string{"only-one"}},
+	}}, "Judgement").Validate(), "choice needs two options")
+
+	require.NoError(t, base(&ClassifySpec{Questions: []ClassifyQuestion{noul}}, "Judgement").Validate())
+}
+
+// TestClassifyFlatFormKeepsModel: the model has to survive parsing, or a call
+// that names a free model silently runs the first decision entry instead — which
+// is a different price and a different answer.
+func TestClassifyFlatFormKeepsModel(t *testing.T) {
+	var call Call
+	require.NoError(t, yaml.Unmarshal([]byte(`
+id: judge
+type: classify
+model: decision-free
+questions:
+  - id: q
+    type: noul
+    instructions: ok?
+output:
+  record: Judgement
+`), &call))
+	require.NotNil(t, call.Classify)
+	require.Equal(t, "decision-free", call.Classify.Model)
+
+	// The nested form keeps it too.
+	var nested Call
+	require.NoError(t, yaml.Unmarshal([]byte(`
+id: judge
+type: classify
+classify:
+  model: decision-free
+  questions:
+    - id: q
+      type: noul
+      instructions: ok?
+output:
+  record: Judgement
+`), &nested))
+	require.Equal(t, "decision-free", nested.Classify.Model)
+}

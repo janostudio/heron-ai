@@ -18,6 +18,10 @@ const (
 	CallAgent   CallType = "agent"
 	CallCommand CallType = "command"
 	CallWebhook CallType = "webhook"
+	// CallClassify asks a decision model a few typed questions about a state and
+	// writes the verdict into a record. It is not an agent call: nothing is
+	// generated, and the answer is a label the Flow can branch on.
+	CallClassify CallType = "classify"
 )
 
 // CommandSpec describes a command call.
@@ -117,21 +121,98 @@ type OutputBinding struct {
 	Scope  string `yaml:"scope,omitempty" json:"scope,omitempty"`
 }
 
+// ClassifySpec declares one decision-model call.
+//
+// The questions are configuration, not model output: what needs deciding is a
+// property of the process, and pinning it here is what makes the branch testable.
+// The material it decides about comes from StateFrom — the turn input or an
+// earlier record.
+type ClassifySpec struct {
+	// StateFrom names where the state comes from: "" or "user_message" for the
+	// turn input, otherwise the name of an earlier record.
+	StateFrom string `yaml:"state_from,omitempty" json:"state_from,omitempty"`
+	// Model names a capability model of type decision. Empty means the first the
+	// catalog offered.
+	Model string `yaml:"model,omitempty" json:"model,omitempty"`
+	// VerdictFrom names the question whose answer becomes the verdict. Empty
+	// means "the only question"; several questions with no verdict_from is a
+	// configuration error, because the Route needs one value.
+	VerdictFrom string `yaml:"verdict_from,omitempty" json:"verdict_from,omitempty"`
+	// NoulThreshold turns P(yes) into yes/no. Default 0.5.
+	NoulThreshold float64            `yaml:"noul_threshold,omitempty" json:"noul_threshold,omitempty"`
+	Questions     []ClassifyQuestion `yaml:"questions,omitempty" json:"questions,omitempty"`
+	// Timeout bounds the call, as a duration string ("30s").
+	Timeout string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+}
+
+// ClassifyQuestion is one typed question.
+type ClassifyQuestion struct {
+	ID           string `yaml:"id" json:"id"`
+	Type         string `yaml:"type,omitempty" json:"type,omitempty"`
+	Instructions string `yaml:"instructions" json:"instructions"`
+	// Options applies to type=choice.
+	Options []string `yaml:"options,omitempty" json:"options,omitempty"`
+	// Levels applies to type=score, lowest first.
+	Levels []string `yaml:"levels,omitempty" json:"levels,omitempty"`
+}
+
+// Validate rejects a classify call that cannot produce a routable verdict.
+func (c ClassifySpec) Validate(context string) error {
+	if len(c.Questions) == 0 {
+		return fmt.Errorf("%s: classify needs at least one question", context)
+	}
+	ids := make(map[string]bool, len(c.Questions))
+	for _, question := range c.Questions {
+		if strings.TrimSpace(question.ID) == "" {
+			return fmt.Errorf("%s: every classify question needs an id", context)
+		}
+		if ids[question.ID] {
+			return fmt.Errorf("%s: duplicate classify question id %q", context, question.ID)
+		}
+		ids[question.ID] = true
+		if strings.TrimSpace(question.Instructions) == "" {
+			return fmt.Errorf("%s: classify question %q needs instructions", context, question.ID)
+		}
+		switch strings.ToLower(strings.TrimSpace(question.Type)) {
+		case "", "noul":
+		case "choice":
+			if len(question.Options) < 2 {
+				return fmt.Errorf("%s: classify question %q needs at least two options", context, question.ID)
+			}
+		case "score":
+			if len(question.Levels) < 2 {
+				return fmt.Errorf("%s: classify question %q needs at least two levels", context, question.ID)
+			}
+		default:
+			return fmt.Errorf("%s: classify question %q has unknown type %q (noul, choice, score)",
+				context, question.ID, question.Type)
+		}
+	}
+	if len(c.Questions) > 1 && strings.TrimSpace(c.VerdictFrom) == "" {
+		return fmt.Errorf("%s: classify with several questions needs verdict_from (a Route matches one value)", context)
+	}
+	if from := strings.TrimSpace(c.VerdictFrom); from != "" && !ids[from] {
+		return fmt.Errorf("%s: verdict_from %q is not one of the questions", context, from)
+	}
+	return nil
+}
+
 // Call is one Team execution definition.
 //
 // AgentID points to an Agent Definition when Type is CallAgent. Command and
 // Webhook contain the corresponding deterministic execution specification.
 type Call struct {
-	ID             string       `yaml:"id" json:"id"`
-	Type           CallType     `yaml:"type" json:"type"`
-	AgentID        string       `yaml:"agent,omitempty" json:"agent,omitempty"`
-	Command        *CommandSpec `yaml:"command,omitempty" json:"command,omitempty"`
-	Webhook        *WebhookSpec `yaml:"webhook,omitempty" json:"webhook,omitempty"`
-	DependsOn      []string     `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
-	Inputs         InputSpec    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
-	Output         OutputSpec   `yaml:"output,omitempty" json:"output,omitempty"`
-	Responsibility string       `yaml:"responsibility,omitempty" json:"responsibility,omitempty"`
-	Timeout        string       `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	ID             string        `yaml:"id" json:"id"`
+	Type           CallType      `yaml:"type" json:"type"`
+	AgentID        string        `yaml:"agent,omitempty" json:"agent,omitempty"`
+	Command        *CommandSpec  `yaml:"command,omitempty" json:"command,omitempty"`
+	Webhook        *WebhookSpec  `yaml:"webhook,omitempty" json:"webhook,omitempty"`
+	Classify       *ClassifySpec `yaml:"classify,omitempty" json:"classify,omitempty"`
+	DependsOn      []string      `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	Inputs         InputSpec     `yaml:"inputs,omitempty" json:"inputs,omitempty"`
+	Output         OutputSpec    `yaml:"output,omitempty" json:"output,omitempty"`
+	Responsibility string        `yaml:"responsibility,omitempty" json:"responsibility,omitempty"`
+	Timeout        string        `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 }
 
 // UnmarshalYAML accepts the documented direct webhook form:
@@ -145,21 +226,27 @@ type Call struct {
 //	  url: https://example.test/hook
 func (c *Call) UnmarshalYAML(node *yaml.Node) error {
 	var raw struct {
-		ID             string            `yaml:"id"`
-		Type           CallType          `yaml:"type"`
-		AgentID        string            `yaml:"agent"`
-		Command        yaml.Node         `yaml:"command"`
-		Webhook        yaml.Node         `yaml:"webhook"`
-		URL            string            `yaml:"url"`
-		Method         string            `yaml:"method"`
-		Headers        map[string]string `yaml:"headers"`
-		IdempotencyKey string            `yaml:"idempotency_key"`
-		ReplayPolicy   string            `yaml:"replay_policy"`
-		DependsOn      []string          `yaml:"depends_on"`
-		Inputs         InputSpec         `yaml:"inputs"`
-		Output         OutputSpec        `yaml:"output"`
-		Responsibility string            `yaml:"responsibility"`
-		Timeout        string            `yaml:"timeout"`
+		ID             string             `yaml:"id"`
+		Type           CallType           `yaml:"type"`
+		AgentID        string             `yaml:"agent"`
+		Command        yaml.Node          `yaml:"command"`
+		Webhook        yaml.Node          `yaml:"webhook"`
+		Classify       yaml.Node          `yaml:"classify"`
+		StateFrom      string             `yaml:"state_from"`
+		VerdictFrom    string             `yaml:"verdict_from"`
+		NoulThreshold  float64            `yaml:"noul_threshold"`
+		Questions      []ClassifyQuestion `yaml:"questions"`
+		ClassifyModel  string             `yaml:"model"`
+		URL            string             `yaml:"url"`
+		Method         string             `yaml:"method"`
+		Headers        map[string]string  `yaml:"headers"`
+		IdempotencyKey string             `yaml:"idempotency_key"`
+		ReplayPolicy   string             `yaml:"replay_policy"`
+		DependsOn      []string           `yaml:"depends_on"`
+		Inputs         InputSpec          `yaml:"inputs"`
+		Output         OutputSpec         `yaml:"output"`
+		Responsibility string             `yaml:"responsibility"`
+		Timeout        string             `yaml:"timeout"`
 	}
 	if err := node.Decode(&raw); err != nil {
 		return err
@@ -197,12 +284,38 @@ func (c *Call) UnmarshalYAML(node *yaml.Node) error {
 		webhook = &spec
 	}
 
+	// classify accepts the flat form (`type: classify` with questions beside it)
+	// as well as a nested `classify:` block, because the flat one is what a
+	// reader writes when the call is only a classification.
+	var classify *ClassifySpec
+	if raw.Type == CallClassify {
+		spec := ClassifySpec{}
+		if raw.Classify.Kind != 0 {
+			if raw.Classify.Kind != yaml.MappingNode {
+				return fmt.Errorf("call %q: classify must be a mapping", raw.ID)
+			}
+			if err := raw.Classify.Decode(&spec); err != nil {
+				return fmt.Errorf("call %q: decode classify: %w", raw.ID, err)
+			}
+		} else {
+			spec = ClassifySpec{
+				StateFrom:     raw.StateFrom,
+				VerdictFrom:   raw.VerdictFrom,
+				NoulThreshold: raw.NoulThreshold,
+				Questions:     raw.Questions,
+				Model:         raw.ClassifyModel,
+			}
+		}
+		classify = &spec
+	}
+
 	*c = Call{
 		ID:             raw.ID,
 		Type:           raw.Type,
 		AgentID:        raw.AgentID,
 		Command:        command,
 		Webhook:        webhook,
+		Classify:       classify,
 		DependsOn:      raw.DependsOn,
 		Inputs:         raw.Inputs,
 		Output:         raw.Output,
@@ -259,6 +372,21 @@ func (c Call) Validate() error {
 		}
 		if strings.TrimSpace(c.AgentID) != "" || c.Command != nil {
 			return fmt.Errorf("webhook call %q: agent/command must be empty", c.ID)
+		}
+	case CallClassify:
+		if c.Classify == nil {
+			return fmt.Errorf("classify call %q: questions are required", c.ID)
+		}
+		if err := c.Classify.Validate(fmt.Sprintf("classify call %q", c.ID)); err != nil {
+			return err
+		}
+		// The verdict has to land somewhere the routing can read: a classify call
+		// without output.record is a billed request nobody consumes.
+		if strings.TrimSpace(c.Output.Record) == "" {
+			return fmt.Errorf("classify call %q: output.record is required", c.ID)
+		}
+		if strings.TrimSpace(c.AgentID) != "" || c.Command != nil || c.Webhook != nil {
+			return fmt.Errorf("classify call %q: agent/command/webhook must be empty", c.ID)
 		}
 	default:
 		return fmt.Errorf("call %q: unsupported type %q", c.ID, c.Type)

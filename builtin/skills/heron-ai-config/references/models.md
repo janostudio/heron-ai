@@ -1,0 +1,141 @@
+# 模型配置：手写、发现、覆盖
+
+模型有三处来源，分清楚再动手：
+
+| 来源 | 写在哪 | 谁用 |
+|---|---|---|
+| 手写 | `models.json` 的 `models[]` | 对话（agent 用的模型） |
+| 目录发现 | `providers[].discovery` 从 `/models` 拉 | 对话（同左，合并后一起进注册表） |
+| 能力池 | 目录里 `type != chat` 的条目，自动 | 工具（`Image` / `Judge`），**不进模型选择器** |
+
+## 最小配置
+
+```json
+{
+  "model": "model-a",
+  "models": [
+    { "name": "model-a", "base_url": "https://api.example.com/v1", "protocol": "openai_chat" }
+  ]
+}
+```
+
+`model` 是**默认模型**：没有在 AGENT.md 里声明 model 的 agent 用它。
+
+## 加一个网关：用目录发现
+
+手写 30 个模型不现实，让引擎去读网关的 `/models`：
+
+```json
+{
+  "providers": [{
+    "name": "gw",
+    "base_url": "https://api.example.com/v1",
+    "protocol": "openai_chat",
+    "discovery": {
+      "enabled": true,
+      "models_url": "https://api.example.com/v1/models",
+      "include": ["model-*", "gpt-*"],
+      "exclude": ["*-preview"],
+      "require_tool_call": true,
+      "max_models": 32
+    }
+  }],
+  "models": []
+}
+```
+
+`models` 可以为空——只要发现能拿到至少一个模型，启动就不失败。
+
+`models_url` 的 **host 必须与 `base_url` 相同**，否则请求被拒：key 不会发往别的域名。
+
+### 过滤链的顺序（决定了你看不到某个模型的原因）
+
+```
+type ≠ chat              → unsupported_type
+family 引擎不支持         → unsupported_api
+include / exclude        → include / exclude
+不支持工具调用            → tool_call
+上下文容量为 0            → no_context
+低于 min_input_tokens     → min_input_tokens
+超过 max_models           → max_models
+```
+
+`--check-config` 会打印 `models: source=network fetched=… kept=… unsupported_type -N …`。先看计数，再决定改哪个键：
+
+| 计数 | 含义 | 该怎么做 |
+|---|---|---|
+| `unsupported_type -N` | 那些根本不是对话模型（图片/向量/视频/决策） | 不用管，它们进了能力池 |
+| `unsupported_api -N` | 是对话模型，但协议引擎不会（如 Gemini generateContent） | 换个模型，或等支持 |
+| `include -N` | 你没选它 | 放宽 `include` |
+| `tool_call -N` | 网关说它不支持工具 | 确认后把 `require_tool_call` 设 false（多数 agent 离不开工具） |
+| `no_context -N` | 网关没给上下文容量 | 用 `discovery.defaults` 补，否则无法做上下文预算 |
+
+缓存写在 `.agents/data/models-cache.json`（不含凭据）。改 `include` 不需要删缓存——过滤在缓存之后做。**条目结构变了才需要**（版本号会自己作废旧缓存）。
+
+## 协议与端点：别按厂商填
+
+`protocol` 有三个取值，且**端点跟着它走**：
+
+| protocol | 请求路径 | 典型模型 |
+|---|---|---|
+| `openai_chat` | `{base_url}/chat/completions` | 大多数兼容网关 |
+| `anthropic_messages` | `{base_url}/messages` | Claude、Qwen 等 Messages API |
+| `openai_responses` | `{base_url}/responses` | OpenAI GPT 系列 |
+
+同一个主机常常三条路径并存（`/openai/v1`、`/anthropic/v1`）。所以：
+
+- **开了 discovery 就不要手写这两个字段**：目录里的 `api` family 会决定 protocol 与 base_url，手写反而容易写错一半。
+- 手写时按**模型**填，不按厂商填：把 Claude 模型指到 `/openai/v1` 会 404。
+
+## 换模型：三种场景
+
+### 1. 全局默认
+
+```json
+{ "model": "model-b" }
+```
+
+只影响**没有自己声明 model 的 agent**。所有 agent 都写了 model 时，改它没有效果——这一点先确认，否则会以为改坏了。
+
+改完要**重启**：路由在启动时按这份文件建一次。
+
+### 2. 某个 agent
+
+两种写法，选一种：
+
+```yaml
+# .agents/agents/reviewer/AGENT.md
+model:
+  model: model-b
+```
+
+```json
+// .agents/settings.json —— 同一个 agent 在别的环境换模型
+{ "agents": { "reviewer": { "model": { "model": "model-c" } } } }
+```
+
+区别：AGENT.md 跟着定义走（谁拿到这份定义都一样）；`settings.agents` 跟着**部署**走（同一份定义在 CI 和生产用不同模型）。后者优先。
+
+### 3. 一个环境一批 agent
+
+```json
+{ "agents": { "*": { "model": { "model": "model-a" } } } }
+```
+
+`"*"` 是全体基线，具名条目在其后覆盖。对象递归合并、数组整体替换、`null` 删除该键。**合并后才校验**，所以覆盖不会引入非法值。写成不存在的 agent 名会加载报错——拼错时立刻知道，而不是"配了没生效"。
+
+## 排查
+
+| 现象 | 先确认 | 再看 |
+|---|---|---|
+| 模型列表比网关少 | `--check-config` 的各档计数 | 是类型不支持、协议不支持，还是你没 include |
+| 某个模型完全没出现 | 它在不在目录响应的前 `max_models` 条里 | 调大上限，或用 `include` 收窄 |
+| 配置里写了模型，启动却报没有模型 | `providers[].discovery` 是否真的拿到东西 | `on_error: fail` 会把网络问题变成启动失败，排查期先用 `static_only` |
+| 首次调用 404 | 该模型的 protocol 与 base_url 是否匹配 | 手写的协议可能和网关实际路径不符 |
+| 换了模型没生效 | 那个 agent 是否自己声明了 model | 见上一节 |
+
+## 凭据
+
+- `api_key` 支持 `${ENV_VAR}` 展开；留空按协议回落到 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`。
+- 配置页只显示"已配置 / 未配置"，不回显 key。
+- 目录发现的 key 与对话共用同一个 provider 凭据；能力池里的非对话模型也用它。

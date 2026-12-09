@@ -70,6 +70,22 @@
     while (node.firstChild) { node.removeChild(node.firstChild); }
   }
 
+  /* One icon set for the page. The <symbol> definitions live in index.html and
+   * this is the only builder: every mark here is drawn from the same 16-unit
+   * grid with the same 1.6 stroke, and inherits the button's colour, so weight
+   * and baseline cannot drift the way they did when the marks were characters. */
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function icon(name, small) {
+    var node = document.createElementNS(SVG_NS, "svg");
+    node.setAttribute("class", small ? "i i-sm" : "i");
+    node.setAttribute("aria-hidden", "true");
+    node.setAttribute("focusable", "false");
+    var use = document.createElementNS(SVG_NS, "use");
+    use.setAttribute("href", "#i-" + name);
+    node.appendChild(use);
+    return node;
+  }
+
   function link(href, label) {
     return el("a", { href: href, "data-link": "1" }, label);
   }
@@ -357,6 +373,29 @@
    * A bare URL is the last alternative because models paste links with no
    * markdown around them at all, and a link the reader cannot click is a link
    * they have to retype. */
+  /* A path the model wrote is the ordinary way into the preview panel. Only a
+   * string that names a file qualifies — a slash plus an extension — because a
+   * code span that is a flag, a command or a function name must stay text. */
+  var PREVIEW_PATH = /^[\w@.][\w@./-]*\.[a-z0-9]{1,5}$/i;
+
+  function previewableCode(value) {
+    var path = String(value || "").trim();
+    if (path.indexOf("/") < 0 || /\s/.test(path) || !PREVIEW_PATH.test(path)) {
+      return el("code", null, value);
+    }
+    var node = el("code", { class: "path-link", role: "button", tabindex: "0",
+      title: "\u5728\u53f3\u4fa7\u6253\u5f00 " + path }, value);
+    node.addEventListener("click", function () {
+      openPreview({ kind: "file", path: path, name: previewBaseName(path) });
+    });
+    node.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") { return; }
+      event.preventDefault();
+      node.click();
+    });
+    return node;
+  }
+
   function inlineNodes(source) {
     var fragment = document.createDocumentFragment();
     var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
@@ -366,7 +405,7 @@
       if (match.index > last) { fragment.appendChild(text(source.slice(last, match.index))); }
       last = match.index + match[0].length;
       if (match[1]) {
-        fragment.appendChild(el("code", null, match[1].slice(1, -1)));
+        fragment.appendChild(previewableCode(match[1].slice(1, -1)));
       } else if (match[2] || match[3]) {
         fragment.appendChild(el("strong", null, inlineNodes(match[2] ? match[2].slice(2, -2) : match[3].slice(2, -2))));
       } else if (match[4]) {
@@ -544,6 +583,10 @@
     // visited session would pile up silently.
     stopSessionStream();
     renderSidebar(sessionID);
+    // A link that names a file opens that file. The panel is chrome, so it is
+    // opened after the page it sits beside, not by it.
+    restorePreviewPanel(previewURLParam(),
+      new URLSearchParams(location.search).get("files") || "");
     if (sessionID) {
       renderRecord(sessionID);
       return;
@@ -559,7 +602,9 @@
     clear(app);
     setRecordView(false);
     app.appendChild(el("div", { class: "error-box" }, message));
-    app.appendChild(el("p", null, link("/", "\u2190 \u8fd4\u56de\u4f1a\u8bdd\u5217\u8868")));
+    app.appendChild(el("p", null,
+      el("a", { href: "/", "data-link": "1", class: "back-link" },
+        icon("back", true), "\u8fd4\u56de\u4f1a\u8bdd\u5217\u8868")));
   }
 
   /* ---------- new session helpers ---------- */
@@ -593,7 +638,16 @@
    * dispatch can take minutes — leaves them with nothing to look at. */
   function renderNewSession() {
     var busy = false;
-    var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" }, "\uff0b \u65b0\u5efa");
+    /* The label is rebuilt rather than overwritten: textContent would drop the
+     * icon, and the button is the first thing on the page that must look like
+     * every other button. */
+    function paintToggle(label) {
+      clear(toggle);
+      toggle.appendChild(icon("plus", true));
+      toggle.appendChild(text(label));
+    }
+    var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" });
+    paintToggle("\u65b0\u5efa");
     var notice = el("div", { class: "new-notice hidden" });
     var box = el("div", { class: "new-session" }, toggle, notice);
 
@@ -605,7 +659,7 @@
     function reset() {
       busy = false;
       toggle.disabled = false;
-      toggle.textContent = "\uff0b \u65b0\u5efa";
+      paintToggle("\u65b0\u5efa");
     }
 
     function create() {
@@ -625,7 +679,7 @@
       say("");
       busy = true;
       toggle.disabled = true;
-      toggle.textContent = "\u521b\u5efa\u4e2d\u2026";
+      paintToggle("\u521b\u5efa\u4e2d\u2026");
       apiFetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -705,9 +759,930 @@
 
   /* The configuration entry sits at the bottom, away from the list it does not
    * act on: it opens the server's own settings, not a session. */
+  /* The build this page was served from, asked for once and kept. A source
+   * build reports dev/unknown, which would make a working page look like an
+   * unconfigured install, so only a named build earns the row. */
+  var serveVersion = "";
+  function loadServeVersion(slot) {
+    apiFetch("/api/health").then(function (response) {
+      return response.ok ? response.json() : null;
+    }).then(function (body) {
+      var version = String((body && body.version) || "").trim();
+      var lowered = version.toLowerCase();
+      if (!version || lowered === "dev" || lowered === "unknown") { return; }
+      serveVersion = "v" + version;
+      slot.textContent = serveVersion;
+      slot.classList.remove("hidden");
+    }).catch(function () {
+      // The footer is worth nothing when the answer does not arrive.
+    });
+  }
+
+  /* ---------- preview panel: the shell's third column ---------- */
+  /* Opened by a target rather than by a route, so switching views leaves it
+   * alone: only #app is repainted. This stage renders the chrome — header, drag
+   * handle, empty state — and no viewer. Content arrives with the read protocol
+   * (meta / slice / raw) in the next step. */
+  var PREVIEW_WIDTH_KEY = "heron.preview.width";
+  // open is the reader's intent, not the panel's visibility: it survives a
+  // session switch so a panel closed in A does not come back in B.
+  var previewState = { target: null, opener: null, open: null,
+    cleanup: null, codeText: "", imageSeq: null };
+
+  function previewPanel() { return document.getElementById("preview"); }
+
+  function previewWidth() {
+    try {
+      var saved = parseInt(window.localStorage.getItem(PREVIEW_WIDTH_KEY) || "", 10);
+      if (saved > 0) { return saved; }
+    } catch (error) { /* storage disabled */ }
+    return 392;
+  }
+
+  function setPreviewWidth(px) {
+    var clamped = Math.max(320, Math.min(px, Math.round(window.innerWidth * 0.7)));
+    document.documentElement.style.setProperty("--preview-w", clamped + "px");
+    try { window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(clamped)); } catch (error) { /* ignore */ }
+  }
+
+  function previewBaseName(path) {
+    var parts = String(path || "").split("/").filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(path || "");
+  }
+
+  function previewAction(name, label, onClick, extra) {
+    var button = el("button", { type: "button", class: "iconbtn" + (extra ? " " + extra : ""),
+      title: label, "aria-label": label }, icon(name, true));
+    if (onClick) { button.addEventListener("click", onClick); } else { button.disabled = true; }
+    return button;
+  }
+
+  /* Re-read what the panel is showing: the file's first window, or the
+   * directory list. The label says 重新读取 rather than 刷新 because nothing is
+   * cached — it repeats the request. */
+  function previewReload() {
+    if (previewState.target && previewState.target.path) {
+      openPreview(previewState.target, { focus: false });
+      return;
+    }
+    var root = previewState.root ? previewState.root.path : ".";
+    loadPreviewDir(previewState.dir || root);
+  }
+
+  /* The bytes come back through apiFetch because the token lives in a header: a
+   * plain navigation to the raw URL would arrive without it. Hence blob + a
+   * temporary anchor rather than setting location. */
+  function previewDownload(path) {
+    apiFetch("/api/preview/raw?path=" + encodeURIComponent(path)).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.blob();
+    }).then(function (blob) {
+      var url = URL.createObjectURL(blob);
+      var link = el("a", { href: url, download: previewBaseName(path) });
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }).catch(function (error) {
+      var body = document.querySelector("#preview .p-body");
+      if (body) {
+        body.appendChild(el("div", { class: "p-error" },
+          "\u4e0b\u8f7d\u5931\u8d25\uff1a" + (error.message || error)));
+      }
+    });
+  }
+
+  function previewHead(target) {
+    var path = target.path || "";
+    /* copyText() writes "已复制" into its button when given one, which would
+     * erase an icon-only control. The feedback here is the label in the title
+     * plus a colour flash, so the mark survives the copy. */
+    var copyButton = previewAction("copy", "\u590d\u5236\u8def\u5f84", path ? function () {
+      copyText(path);
+      copyButton.classList.add("is-copied");
+      copyButton.title = "\u5df2\u590d\u5236";
+      setTimeout(function () {
+        copyButton.classList.remove("is-copied");
+        copyButton.title = "\u590d\u5236\u8def\u5f84";
+      }, 1200);
+    } : null);
+    return el("div", { class: "p-head" },
+      icon(target.kind === "folder" ? "folder" : (target.kind === "image" ? "image" : "file")),
+      el("div", { class: "p-titles" },
+        el("span", { class: "fname", title: path || "\u672a\u6253\u5f00\u6587\u4ef6" },
+          target.name || (path ? previewBaseName(path) : "\u672a\u6253\u5f00\u6587\u4ef6")),
+        path ? el("span", { class: "fpath", title: path }, path) : null),
+      el("div", { class: "p-actions" },
+        previewState.root ? previewAction("folder", "\u56de\u5230\u76ee\u5f55", function () {
+          loadPreviewDir(previewState.dir || previewState.root.path);
+        }) : null,
+        copyButton,
+        previewAction("refresh", "\u91cd\u65b0\u8bfb\u53d6", previewReload),
+        path ? previewAction("download", "\u4e0b\u8f7d\u8fd9\u4e2a\u6587\u4ef6", function () {
+          previewDownload(path);
+        }) : null,
+        previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", closePreview, "p-close")));
+  }
+
+  /* The body is one window of the file, not the file: the answer carries its own
+   * position, so "more" is the next request rather than a bigger one. */
+  function previewBody(target) {
+    var body = el("div", { class: "p-body" });
+    /* A file view says where it came from. The folder mark in the header is the
+     * only other way back, and an icon with no label is a guess. */
+    if (previewState.dir) {
+      var back = el("button", { type: "button", class: "p-crumb", title: "\u56de\u5230 " + previewState.dir },
+        icon("back", true), el("span", { class: "nm" }, previewDirName(previewState.dir)));
+      back.addEventListener("click", function () { loadPreviewDir(previewState.dir); });
+      body.appendChild(back);
+    }
+    var holder = el("div", { class: "p-body-inner" },
+      el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    body.appendChild(holder);
+    loadPreviewInto(holder, target, 1);
+    return body;
+  }
+
+  /* The panel with nothing open. A transcript may never mention a path — a
+   * question, an error, an approval — and the reader still wants to look at a
+   * file. This is where a path can be named without one. */
+  /* The panel walks a tree instead of asking for a path: nobody remembers the
+   * shape of a directory they have not seen, and a typed path is a guess the
+   * reader has to verify by failing. */
+  /* The panel belongs to the conversation it was opened in. One shared key made
+   * A's directory show up while reading B, and coming back to A found B's — so
+   * the place is stored per session, and a session that never opened the panel
+   * opens without it. */
+  var PREVIEW_PLACE_PREFIX = "heron.preview.place:";
+
+  /* The id comes from the address bar, not from the module's active session:
+   * route() restores the panel before it renders the record, so the active
+   * session still names the conversation the reader just left. */
+  function previewSessionFromPath() {
+    var match = location.pathname.match(/^\/s\/(.+)$/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  function previewPlaceKey() {
+    var sid = previewSessionFromPath();
+    return sid ? PREVIEW_PLACE_PREFIX + sid : "";
+  }
+
+  function previewPlace() {
+    var key = previewPlaceKey();
+    if (!key) { return null; }
+    try {
+      return JSON.parse(window.localStorage.getItem(key) || "null");
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function rememberPreviewPlace(place) {
+    var key = previewPlaceKey();
+    if (!key) { return; }
+    try {
+      window.localStorage.setItem(key, JSON.stringify(place));
+    } catch (error) { /* storage disabled */ }
+  }
+
+  function forgetPreviewPlace() {
+    var key = previewPlaceKey();
+    if (!key) { return; }
+    try { window.localStorage.removeItem(key); } catch (error) { /* storage disabled */ }
+  }
+
+  function previewDirName(dir) {
+    var value = String(dir || "");
+    // The workspace root is spelled "." in every request; as a title it reads
+    // like a placeholder, so the root's own name stands in for it.
+    if (value === "." || value === "" || value === "/") {
+      return (previewState.root && previewState.root.name) || "/";
+    }
+    var parts = value.split("/").filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "/";
+  }
+
+  function previewJoin(dir, name) {
+    if (/^\//.test(dir)) { return dir.replace(/\/+$/, "") + "/" + name; }
+    if (dir === "." || dir === "") { return name; }
+    return dir.replace(/\/+$/, "") + "/" + name;
+  }
+
+  function previewParent(dir) {
+    var root = previewState.root ? previewState.root.path : ".";
+    if (dir === root) { return root; }
+    var trimmed = String(dir).replace(/\/+$/, "");
+    var cut = trimmed.lastIndexOf("/");
+    if (cut <= 0) { return root; }
+    var parent = trimmed.slice(0, cut);
+    return parent || root;
+  }
+
+  /* A link wins over memory (it names a place explicitly); otherwise the
+   * session's own place decides, and a session without one opens no panel. */
+  function restorePreviewPanel(wantedPreview, wantedDir) {
+    if (wantedPreview) {
+      openPreview({ kind: "file", path: wantedPreview, name: previewBaseName(wantedPreview) },
+        { focus: false });
+      return;
+    }
+    if (wantedDir) {
+      openPreviewBrowser(wantedDir);
+      return;
+    }
+    if (previewState.open === false) {
+      closePreview(true);
+      return;
+    }
+    var place = previewPlace();
+    if (place && place.file) {
+      // The crumb line needs to know which directory the file came from, and
+      // that is part of what the session remembered.
+      previewState.dir = place.dir || "";
+      openPreview({ kind: "file", path: place.file, name: previewBaseName(place.file) },
+        { focus: false });
+      return;
+    }
+    if (place && place.dir) {
+      openPreviewBrowser(place.dir);
+      return;
+    }
+    /* No memory for this conversation. If the reader left the panel open, it
+     * stays open at the root — a session they have not used yet is not a reason
+     * for the panel to vanish. If they closed it, closed is what they meant and
+     * it stays closed across the switch. */
+    if (previewState.open === true) {
+      if (!previewState.root) { previewState.root = { name: "workspace", path: "." }; }
+      loadPreviewDir(previewState.root.path);
+      return;
+    }
+    closePreview(true);
+  }
+
+  function openPreviewBrowser(initialDir) {
+    var panel = previewPanel();
+    if (!panel) { return; }
+    previewState.target = null;
+    previewState.opener = document.activeElement;
+    previewState.open = true;
+    panel.hidden = false;
+    setPreviewWidth(previewWidth());
+    apiFetch("/api/preview/roots").then(function (response) {
+      return response.ok ? response.json() : { roots: [] };
+    }).then(function (data) {
+      var roots = (data && data.roots) || [];
+      var place = previewPlace();
+      // The panel walks the workspace itself. The other granted roots stay
+      // reachable through paths a reply names; there is no picker, so a
+      // remembered place must not strand the reader in one of them.
+      var root = roots[0] || { name: "workspace", path: "." };
+      previewState.root = root;
+      var dir = initialDir || (place && place.root === root.path && place.dir ? place.dir : root.path);
+      loadPreviewDir(dir);
+    }).catch(function (error) {
+      clear(panel);
+      panel.appendChild(previewHandle());
+      panel.appendChild(previewHead({ kind: "file", name: "", path: "" }));
+      panel.appendChild(el("div", { class: "p-body" },
+        el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\u76ee\u5f55\uff1a" + (error.message || error))));
+    });
+  }
+
+  function loadPreviewDir(dir) {
+    var panel = previewPanel();
+    clear(panel);
+    panel.appendChild(previewHandle());
+    panel.appendChild(previewHead({ kind: "folder", name: previewDirName(dir), path: dir }));
+    var body = el("div", { class: "p-body" });
+    var list = el("div", { class: "p-list" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    body.appendChild(list);
+    panel.appendChild(body);
+    syncPreviewURL("", dir);
+    apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.json();
+    }).then(function (data) {
+      clear(list);
+      renderDirRows(list, data);
+      previewState.dir = data.path || dir;
+      rememberPreviewPlace({ dir: previewState.dir, file: "" });
+    }).catch(function (error) {
+      var root = previewState.root ? previewState.root.path : ".";
+      if (dir !== root) {
+        // A remembered or link-supplied directory can go stale; the root is the
+        // one place a browse is guaranteed to land.
+        loadPreviewDir(root);
+        return;
+      }
+      clear(list);
+      list.appendChild(el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+    });
+  }
+
+  function renderDirRows(list, data) {
+    var dir = data.path || ".";
+    var root = previewState.root ? previewState.root.path : ".";
+    if (dir !== root && dir !== ".") {
+      var up = el("button", { type: "button", class: "p-row p-up" },
+        icon("back", true), el("span", { class: "nm" }, "\u4e0a\u4e00\u7ea7"));
+      up.addEventListener("click", function () { loadPreviewDir(previewParent(dir)); });
+      list.appendChild(up);
+    }
+    var entries = data.entries || [];
+    if (!entries.length) {
+      list.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u76ee\u5f55\uff09"));
+      return;
+    }
+    var dirForJoin = dir;
+    previewState.imageSeq = {
+      dir: dir,
+      paths: entries.filter(function (entry) { return entry.kind === "image"; })
+        .map(function (entry) { return previewJoin(dirForJoin, entry.name); })
+    };
+    entries.forEach(function (entry) {
+      var row = el("button", { type: "button", class: "p-row" + (entry.dir ? " dir" : "") },
+        icon(entry.dir ? "folder" : "file", true),
+        el("span", { class: "nm" }, entry.name),
+        entry.dir ? null : el("span", { class: "sz" }, humanSize(entry.size)));
+      row.addEventListener("click", function () {
+        var child = previewJoin(dir, entry.name);
+        if (entry.dir) {
+          loadPreviewDir(child);
+          return;
+        }
+        openPreview({ kind: "file", path: child, name: entry.name });
+      });
+      list.appendChild(row);
+    });
+  }
+
+  /* ---------- position memory ---------- */
+  var PREVIEW_POS_PREFIX = "heron.preview.pos:";
+  var PREVIEW_POS_LIMIT = 30;
+
+  function previewPositions() {
+    var key = previewSessionFromPath();
+    if (!key) { return {}; }
+    try {
+      return JSON.parse(window.localStorage.getItem(PREVIEW_POS_PREFIX + key) || "{}") || {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function previewPosition(path) {
+    return previewPositions()[path] || null;
+  }
+
+  function savePreviewPosition(path, value) {
+    var key = previewSessionFromPath();
+    if (!key || !path) { return; }
+    var all = previewPositions();
+    all[path] = Object.assign({}, all[path] || {}, { at: Date.now() }, value || {});
+    var names = Object.keys(all);
+    if (names.length > PREVIEW_POS_LIMIT) {
+      names.sort(function (a, b) { return (all[a].at || 0) - (all[b].at || 0); });
+      names.slice(0, names.length - PREVIEW_POS_LIMIT).forEach(function (name) { delete all[name]; });
+    }
+    try {
+      window.localStorage.setItem(PREVIEW_POS_PREFIX + key, JSON.stringify(all));
+    } catch (error) { /* storage disabled */ }
+  }
+
+  function previewDirOf(path) {
+    var value = String(path || "");
+    var cut = value.lastIndexOf("/");
+    if (cut <= 0) { return "."; }
+    return value.slice(0, cut);
+  }
+
+  /* ---------- text size ---------- */
+  /* One number for the whole panel, remembered across sessions: how large code
+   * should be depends on the reader's screen, not on which file is open. */
+  var PREVIEW_FONT_KEY = "heron.preview.font";
+  var PREVIEW_FONT_DEFAULT = 13;
+  var PREVIEW_FONT_MIN = 11;
+  var PREVIEW_FONT_MAX = 19;
+
+  function previewFontSize() {
+    try {
+      var saved = parseInt(window.localStorage.getItem(PREVIEW_FONT_KEY) || "", 10);
+      if (saved >= PREVIEW_FONT_MIN && saved <= PREVIEW_FONT_MAX) { return saved; }
+    } catch (error) { /* storage disabled */ }
+    return PREVIEW_FONT_DEFAULT;
+  }
+
+  function applyPreviewFont(size) {
+    var clamped = Math.max(PREVIEW_FONT_MIN, Math.min(PREVIEW_FONT_MAX, size));
+    document.documentElement.style.setProperty("--preview-code-size", clamped + "px");
+    try {
+      window.localStorage.setItem(PREVIEW_FONT_KEY, String(clamped));
+    } catch (error) { /* storage disabled */ }
+    var label = document.querySelector(".p-fontsize");
+    if (label) { label.textContent = String(clamped); }
+  }
+
+  function previewFontControls() {
+    var group = el("span", { class: "p-font" });
+    var smaller = el("button", { type: "button", class: "p-fontstep",
+      title: "\u7f29\u5c0f\u5b57\u53f7\uff08Ctrl+-\uff09" }, "A\u2212");
+    var value = el("span", { class: "p-fontsize", title: "\u4ee3\u7801\u5b57\u53f7" },
+      String(previewFontSize()));
+    var larger = el("button", { type: "button", class: "p-fontstep",
+      title: "\u653e\u5927\u5b57\u53f7\uff08Ctrl++\uff09" }, "A+");
+    smaller.addEventListener("click", function () { applyPreviewFont(previewFontSize() - 1); });
+    larger.addEventListener("click", function () { applyPreviewFont(previewFontSize() + 1); });
+    group.appendChild(smaller);
+    group.appendChild(value);
+    group.appendChild(larger);
+    return group;
+  }
+
+  /* ---------- display formatting ---------- */
+  /* A layout is a view: the server never writes, and the toggle is remembered
+   * per file because a reader who wants minified JSON expanded wants it again
+   * next time, and one who wants exact bytes wants those. */
+  function previewFormatDefault(path) {
+    return /\.json$/i.test(String(path || ""));
+  }
+
+  function previewFormatEnabled(path) {
+    var place = previewPosition(path);
+    if (place && typeof place.format === "boolean") { return place.format; }
+    return previewFormatDefault(path);
+  }
+
+  function previewFormatToggle(target, active, reason) {
+    var button = el("button", { type: "button", class: "p-more" },
+      active ? "\u539f\u59cb" : "\u683c\u5f0f\u5316");
+    button.title = active ? "\u6309\u6587\u4ef6\u539f\u6837\u663e\u793a" : "\u6309\u9605\u8bfb\u7248\u5f0f\u663e\u793a\uff08\u4e0d\u4fee\u6539\u6587\u4ef6\uff09";
+    if (reason) { button.title = reason; }
+    button.addEventListener("click", function () {
+      savePreviewPosition(target.path, { format: !active });
+      openPreview(previewState.target, { focus: false });
+    });
+    return button;
+  }
+
+  /* ---------- highlighting ---------- */
+  var PREVIEW_LANG = {
+    go: "go", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+    ts: "typescript", tsx: "typescript", json: "json", yaml: "yaml", yml: "yaml",
+    toml: "ini", ini: "ini", md: "markdown", markdown: "markdown",
+    sh: "bash", bash: "bash", zsh: "bash", css: "css", scss: "scss",
+    html: "xml", htm: "xml", xml: "xml", svg: "xml", vue: "xml",
+    py: "python", rb: "ruby", rs: "rust", java: "java", kt: "kotlin",
+    swift: "swift", php: "php", sql: "sql", c: "c", h: "c",
+    cc: "cpp", cpp: "cpp", hpp: "cpp"
+  };
+
+  function previewLanguage(path) {
+    var name = String(path || "").toLowerCase();
+    var cut = name.lastIndexOf(".");
+    if (cut < 0) { return ""; }
+    return PREVIEW_LANG[name.slice(cut + 1)] || "";
+  }
+
+  /* Highlighted once per window and never split per line: a block comment or a
+   * template string produces spans that cross lines, and a per-line split would
+   * leave them open and paint the rest of the file in one colour. The gutter is
+   * a separate column for exactly this reason. */
+  function previewHighlight(text, path) {
+    var language = previewLanguage(path);
+    if (!window.hljs || !language || !text) { return ""; }
+    try {
+      return window.hljs.highlight(text, { language: language, ignoreIllegals: true }).value;
+    } catch (error) {
+      return "";
+    }
+  }
+
+  /* ---------- viewers ---------- */
+  function previewCodeLineHeight(scroll) {
+    var pre = scroll.querySelector(".p-pre");
+    if (!pre) { return 20; }
+    var value = parseFloat(window.getComputedStyle(pre).lineHeight);
+    return value > 0 ? value : 20;
+  }
+
+  function mountCodeView(host, target, data) {
+    previewState.codeText = data.content || "";
+    renderCodeWindow(host, target, data, "initial");
+    var scroll = host.querySelector(".p-code");
+    if (scroll) { trackCodeScroll(scroll, target, data); }
+    return null;
+  }
+
+  function renderCodeWindow(host, target, data, mode) {
+    var previous = host.querySelector(".p-code");
+    var keep = previous ? previous.scrollTop : 0;
+    clear(host);
+
+    var scroll = el("div", { class: "p-code" });
+    var gutter = el("div", { class: "p-gutter", "aria-hidden": "true" });
+    var pre = el("pre", { class: "p-pre" });
+    var code = el("code", null);
+    var text = String(data.content || "");
+    var lines = text.split("\n");
+    // A trailing newline terminates the last line; it does not open another.
+    if (lines.length && lines[lines.length - 1] === "") { lines.pop(); }
+    // The gutter is one <pre> of numbers, not one element per line: row heights
+    // and a fractionally tall line-height disagree by a subpixel per line, and
+    // over four hundred lines that is visible drift. Same font, same line
+    // height, same advance — always aligned, at any size.
+    var numbers = [];
+    lines.forEach(function (_, index) {
+      numbers.push(String(data.line_start + index));
+    });
+    gutter.textContent = numbers.join("\n");
+    var html = previewHighlight(text, target.path);
+    if (html) { code.innerHTML = html; } else { code.textContent = text; }
+    pre.appendChild(code);
+    scroll.appendChild(gutter);
+    scroll.appendChild(pre);
+    host.appendChild(scroll);
+    if (!lines.length) { host.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u6587\u4ef6\uff09")); }
+    host.appendChild(buildCodeFooter(host, target, data));
+
+    if (mode === "initial" && !restoreCodeScroll(scroll, target, data)) {
+      scroll.scrollTop = keep;
+    } else if (mode !== "initial") {
+      scroll.scrollTop = keep;
+    }
+  }
+
+  function buildCodeFooter(host, target, data) {
+    var foot = el("div", { class: "p-foot" });
+    foot.appendChild(el("span", { class: "pos" },
+      "\u884c " + data.line_start + "\u2013" + data.line_end + " / " + data.total_lines));
+    foot.appendChild(el("span", { class: "size" }, humanSize(data.total_bytes)));
+    foot.appendChild(previewFontControls());
+    if (data.formatted) {
+      foot.appendChild(el("span", { class: "p-badge" },
+        "\u5df2\u683c\u5f0f\u5316 \u00b7 \u539f\u59cb " + data.source_lines + " \u884c"));
+      foot.appendChild(previewFormatToggle(target, true));
+    } else if (data.format_available) {
+      foot.appendChild(previewFormatToggle(target, false, data.format_error));
+    }
+    if (data.line_end < data.total_lines) {
+      var more = el("button", { type: "button", class: "p-more" }, "\u7ee7\u7eed\u8bfb\u53d6");
+      more.addEventListener("click", function () {
+        more.disabled = true;
+        appendCodeWindow(host, target, data);
+      });
+      foot.appendChild(more);
+    }
+    return foot;
+  }
+
+  function appendCodeWindow(host, target, data) {
+    var scroll = host.querySelector(".p-code");
+    var keep = scroll ? scroll.scrollTop : 0;
+    apiFetch("/api/preview?path=" + encodeURIComponent(target.path) +
+      "&line_start=" + (data.line_end + 1)).then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    }).then(function (next) {
+      previewState.codeText = (previewState.codeText || "") + (next.content || "");
+      renderCodeWindow(host, target, {
+        content: previewState.codeText,
+        line_start: 1,
+        line_end: next.line_end,
+        total_lines: next.total_lines,
+        total_bytes: next.total_bytes,
+        truncated: next.truncated
+      }, "append");
+      var after = host.querySelector(".p-code");
+      if (after) { after.scrollTop = keep; }
+    }).catch(function (error) {
+      host.appendChild(el("div", { class: "p-error" },
+        "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+    });
+  }
+
+  function restoreCodeScroll(scroll, target, data) {
+    var place = previewPosition(target.path);
+    if (!place || !place.line) { return false; }
+    // A file that changed size has different line numbers; the remembered one
+    // would point at the wrong place, so it is dropped rather than trusted.
+    if (place.size && data.total_bytes && place.size !== data.total_bytes) { return false; }
+    if (place.line <= data.line_start || place.line > data.line_end) { return false; }
+    scroll.scrollTop = (place.line - data.line_start) * previewCodeLineHeight(scroll);
+    return true;
+  }
+
+  function trackCodeScroll(scroll, target, data) {
+    var timer = null;
+    scroll.addEventListener("scroll", function () {
+      if (timer) { return; }
+      timer = setTimeout(function () {
+        timer = null;
+        var line = data.line_start + Math.round(scroll.scrollTop / previewCodeLineHeight(scroll));
+        savePreviewPosition(target.path, { line: line, size: data.total_bytes });
+      }, 250);
+    }, { passive: true });
+  }
+
+  function mountBinaryView(host, target) {
+    clear(host);
+    host.appendChild(el("div", { class: "p-empty" },
+      icon("file"),
+      el("div", { class: "h" }, "\u8fd9\u662f\u4e8c\u8fdb\u5236\u6587\u4ef6"),
+      el("div", { class: "d" }, "\u9762\u677f\u53ea\u6e32\u67d3\u6587\u672c\uff1b\u7528\u5934\u90e8\u7684\u4e0b\u8f7d\u6309\u94ae\u53d6\u539f\u6587\u4ef6\u3002"),
+      el("code", null, target.path)));
+    return null;
+  }
+
+  function ensureImageSequence(target) {
+    var dir = previewDirOf(target.path);
+    if (previewState.imageSeq && previewState.imageSeq.dir === dir) { return Promise.resolve(); }
+    return apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
+      return response.ok ? response.json() : { entries: [] };
+    }).then(function (data) {
+      var base = data.path || dir;
+      var paths = (data.entries || []).filter(function (entry) {
+        return entry.kind === "image";
+      }).map(function (entry) {
+        return previewJoin(base, entry.name);
+      });
+      if (paths.indexOf(target.path) < 0) { paths.push(target.path); }
+      previewState.imageSeq = { dir: base, paths: paths };
+    }).catch(function () {
+      previewState.imageSeq = { dir: dir, paths: [target.path] };
+    });
+  }
+
+  /* One image at a time, with its neighbours in the same directory. The step
+   * wraps: the last image leads back to the first, because a directory of
+   * screenshots is a set to leaf through, not a list with two dead ends. */
+  function mountImageView(host, target) {
+    clear(host);
+    var images = (previewState.imageSeq && previewState.imageSeq.paths) || [target.path];
+    var index = images.indexOf(target.path);
+    if (index < 0) { index = 0; }
+    var cache = {};
+
+    var bar = el("div", { class: "p-imgbar" });
+    var back = el("button", { type: "button", class: "p-imgstep", title: "\u4e0a\u4e00\u5f20\uff08\u2190\uff09" },
+      icon("back", true));
+    var counter = el("span", { class: "p-imgcount" });
+    var size = el("span", { class: "p-imgsize" });
+    var forward = el("button", { type: "button", class: "p-imgstep next", title: "\u4e0b\u4e00\u5f20\uff08\u2192\uff09" },
+      icon("back", true));
+    var stage = el("div", { class: "p-stage" });
+    bar.appendChild(back);
+    bar.appendChild(counter);
+    bar.appendChild(size);
+    bar.appendChild(forward);
+    host.appendChild(bar);
+    host.appendChild(stage);
+
+    function loadImage(path) {
+      if (!cache[path]) {
+        cache[path] = apiFetch("/api/preview/raw?path=" + encodeURIComponent(path)).then(function (response) {
+          if (!response.ok) { throw new Error("HTTP " + response.status); }
+          return response.blob();
+        }).then(function (blob) {
+          return URL.createObjectURL(blob);
+        });
+      }
+      return cache[path];
+    }
+
+    function show(path) {
+      clear(stage);
+      stage.appendChild(el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+      loadImage(path).then(function (url) {
+        clear(stage);
+        var image = el("img", { src: url, alt: previewBaseName(path), class: "p-img" });
+        // A 64px icon in an 800px panel looks like a broken image until its size
+        // is stated; the label and the frame say "this is the whole picture".
+        image.addEventListener("load", function () {
+          size.textContent = image.naturalWidth + " \u00d7 " + image.naturalHeight;
+        });
+        image.addEventListener("click", function () { stage.classList.toggle("actual"); });
+        stage.appendChild(image);
+      }).catch(function (error) {
+        clear(stage);
+        stage.appendChild(el("div", { class: "p-empty" },
+          icon("image"),
+          el("div", { class: "h" }, "\u8fd9\u4e2a\u683c\u5f0f\u6d4f\u89c8\u5668\u6253\u4e0d\u5f00"),
+          el("div", { class: "d" }, "\u7528\u4e0b\u8f7d\u6309\u94ae\u53d6\u539f\u6587\u4ef6\u3002"),
+          el("code", null, error.message || String(error))));
+      });
+    }
+
+    function preload(offset) {
+      if (images.length < 2) { return; }
+      var path = images[(offset + images.length) % images.length];
+      if (!cache[path]) { loadImage(path).then(null, function () { /* the step will report it */ }); }
+    }
+
+    function paint() {
+      var path = images[index];
+      counter.textContent = (index + 1) + " / " + images.length;
+      show(path);
+      savePreviewPosition(path, { index: index, dir: previewDirOf(path) });
+      preload(index - 1);
+      preload(index + 1);
+    }
+
+    function step(delta) {
+      if (images.length < 2) { return; }
+      index = (index + delta + images.length) % images.length;
+      paint();
+    }
+
+    back.addEventListener("click", function () { step(-1); });
+    forward.addEventListener("click", function () { step(1); });
+
+    function onKey(event) {
+      if (!previewPanel() || previewPanel().hidden) { return; }
+      if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
+      if (event.key === "ArrowRight") { event.preventDefault(); step(1); }
+    }
+    document.addEventListener("keydown", onKey);
+    paint();
+
+    return function cleanup() {
+      document.removeEventListener("keydown", onKey);
+      Object.keys(cache).forEach(function (path) {
+        cache[path].then(function (url) { URL.revokeObjectURL(url); }, function () { /* never loaded */ });
+      });
+    };
+  }
+
+  var PREVIEW_VIEWERS = {
+    text: mountCodeView,
+    binary: mountBinaryView,
+    image: mountImageView
+  };
+
+  function loadPreviewInto(host, target, lineStart) {
+    var query = "/api/preview?path=" + encodeURIComponent(target.path) +
+      (lineStart > 1 ? "&line_start=" + lineStart : "") +
+      (previewFormatEnabled(target.path) ? "&format=1" : "");
+    apiFetch(query).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.json();
+    }).then(function (data) {
+      if (data.kind === "image") {
+        return ensureImageSequence(target).then(function () {
+          mountPreview(data.kind, host, target, data);
+        });
+      }
+      mountPreview(data.kind, host, target, data);
+      return null;
+    }).catch(function (error) {
+      clear(host);
+      host.appendChild(el("div", { class: "p-error" },
+        "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+    });
+  }
+
+  function mountPreview(kind, host, target, data) {
+    var viewer = PREVIEW_VIEWERS[kind] || PREVIEW_VIEWERS.text;
+    // The previous viewer may hold a blob URL, a key listener or a timer; the
+    // contract is that it hands back a cleanup and the panel calls it.
+    if (typeof previewState.cleanup === "function") {
+      previewState.cleanup();
+      previewState.cleanup = null;
+    }
+    previewState.cleanup = viewer(host, target, data) || null;
+  }
+
+  function previewHandle() {
+    var grip = el("div", { class: "grip", role: "separator", "aria-orientation": "vertical",
+      "aria-label": "\u8c03\u6574\u9762\u677f\u5bbd\u5ea6", tabindex: "0" });
+    grip.addEventListener("pointerdown", function (event) {
+      event.preventDefault();
+      var startX = event.clientX;
+      var startWidth = previewPanel().getBoundingClientRect().width;
+      function move(moveEvent) { setPreviewWidth(startWidth + (startX - moveEvent.clientX)); }
+      function up() {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      }
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    grip.addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") { return; }
+      event.preventDefault();
+      setPreviewWidth(previewPanel().getBoundingClientRect().width +
+        (event.key === "ArrowLeft" ? 16 : -16));
+    });
+    return grip;
+  }
+
+  function openPreview(target, options) {
+    var panel = previewPanel();
+    if (!panel || !target || !target.path) { return; }
+    previewState.target = target;
+    previewState.opener = document.activeElement;
+    previewState.open = true;
+    clear(panel);
+    panel.appendChild(previewHandle());
+    panel.appendChild(previewHead(target));
+    panel.appendChild(previewBody(target));
+    panel.hidden = false;
+    setPreviewWidth(previewWidth());
+    syncPreviewURL(target.path, "");
+    rememberPreviewPlace({ dir: previewState.dir || "", file: target.path });
+    // Focus moves in only when a person opened the panel. A link that arrives
+    // with ?preview= must not pull the caret out of the transcript.
+    if (!options || options.focus !== false) {
+      var close = panel.querySelector(".p-close");
+      if (close) { close.focus(); }
+    }
+  }
+
+  function closePreview(silent) {
+    var panel = previewPanel();
+    if (!panel || panel.hidden) { return; }
+    previewState.target = null;
+    if (typeof previewState.cleanup === "function") {
+      previewState.cleanup();
+      previewState.cleanup = null;
+    }
+    previewState.codeText = "";
+    if (!silent) { previewState.open = false; }
+    panel.hidden = true;
+    clear(panel);
+    syncPreviewURL("", "");
+    forgetPreviewPlace();
+    previewState.dir = "";
+    previewState.root = null;
+    if (!silent && previewState.opener && document.contains(previewState.opener)) {
+      previewState.opener.focus();
+    }
+    previewState.opener = null;
+  }
+
+  /* The open file is part of the address, so a refresh or a pasted link lands on
+   * the same thing. replaceState rather than pushState: every click on a path
+   * would otherwise leave an entry, and the back button would stop meaning "the
+   * page before this one". */
+  function previewURLParam() {
+    return new URLSearchParams(location.search).get("preview") || "";
+  }
+
+  /* Two parameters, not one: a file and a directory are different places to
+   * come back to. With a single parameter, browsing away from a file left its
+   * path in the address, so a refresh reopened the file the reader had already
+   * left instead of the directory they were looking at. */
+  function syncPreviewURL(path, dir) {
+    var url = new URL(location.href);
+    if (path) { url.searchParams.set("preview", path); } else { url.searchParams.delete("preview"); }
+    if (dir) { url.searchParams.set("files", dir); } else { url.searchParams.delete("files"); }
+    history.replaceState(null, "", url.pathname + url.search);
+  }
+
+  // Esc closes the panel from anywhere: it covers the window on a narrow screen,
+  // and a control that traps the reader without a key to leave is a trap. It
+  // keys off visibility rather than the open target, because a directory has no
+  // target and Esc must still leave it.
+  document.addEventListener("keydown", function (event) {
+    var panel = previewPanel();
+    var open = panel && !panel.hidden;
+    if (event.key === "Escape") {
+      if (open) { closePreview(); }
+      return;
+    }
+    if (!open || !(event.metaKey || event.ctrlKey)) { return; }
+    if (event.key === "=" || event.key === "+") {
+      event.preventDefault();
+      applyPreviewFont(previewFontSize() + 1);
+    } else if (event.key === "-") {
+      event.preventDefault();
+      applyPreviewFont(previewFontSize() - 1);
+    }
+  });
+
   function renderSidebarFoot() {
+    var version = el("span", { class: "ver hidden" });
+    if (serveVersion) {
+      version.textContent = serveVersion;
+      version.classList.remove("hidden");
+    } else {
+      loadServeVersion(version);
+    }
     return el("div", { class: "side-foot" },
-      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" }, "\u914d\u7f6e"));
+      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
+        icon("settings", true), "\u914d\u7f6e", version));
   }
 
   /* The entry's own highlight, kept apart from renderSidebarFoot so switching
@@ -776,9 +1751,18 @@
     });
     // The name is the page's anchor and takes the full width; the two controls
     // that act on the list below share the next row.
+    // The mark is the app icon itself, cropped to the bird: the tab and the rail
+    // then carry the same identity, and the wordmark gains the one thing a
+    // text-only lockup cannot have — a shape to recognise before reading.
     sidebar.appendChild(el("div", { class: "side-brand" },
-      el("a", { class: "side-title", href: "/", "data-link": "1" }, "heron-ai")));
-    sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), search));
+      el("a", { class: "side-title", href: "/", "data-link": "1" },
+        el("img", { class: "wm-mark", src: "/static/brand-mark.png", alt: "", width: "22", height: "22" }),
+        el("span", { class: "wm" }, "heron-"),
+        el("span", { class: "wm-tail" }, "ai"))));
+    // A field with no mark reads as a line of text until the reader clicks it;
+    // the mark is what says "you can type here" from across the rail.
+    var searchField = el("div", { class: "side-search-wrap" }, icon("search", true), search);
+    sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
     var rows = el("div", { class: "rows side-rows" });
     sidebar.appendChild(rows);
     sidebar.appendChild(renderSidebarFoot());
@@ -1089,6 +2073,12 @@
         : control.value;
       if (String(value) !== before) { drafts[control.getAttribute("data-path")] = value; }
     });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-tool-model]"), function (control) {
+      var before = control.getAttribute("data-before") || "";
+      if (control.value !== before) {
+        drafts["tools." + control.getAttribute("data-tool-model") + ".model"] = control.value;
+      }
+    });
     // A model switch is a definition edit rather than a settings field, but it is
     // still an unsaved change and has to survive a tab switch the same way.
     Array.prototype.forEach.call(container.querySelectorAll("[data-default-model]"), function (control) {
@@ -1375,6 +2365,17 @@
       var before = control.getAttribute("data-before") || "";
       if (control.value === before) { return; }
       agentUpdates.push({ agent: control.getAttribute("data-agent-model"), model: control.value });
+    });
+
+    // Opt-in tool models are settings fields with a nested path, so they use the
+    // same assignment as every other settings control. Choosing 自动 deletes the
+    // key rather than writing an empty string: the file should not grow a field
+    // that only says "unset".
+    Array.prototype.forEach.call(container.querySelectorAll("[data-tool-model]"), function (control) {
+      var before = control.getAttribute("data-before") || "";
+      if (control.value === before) { return; }
+      assignConfigPath(update, "tools." + control.getAttribute("data-tool-model") + ".model",
+        control.value === "" ? null : control.value);
     });
 
     Array.prototype.forEach.call(container.querySelectorAll("[data-path]"), function (control) {
@@ -1725,9 +2726,23 @@
       details.appendChild(el("div", { class: "muted config-hint" }, "\u76ee\u5f55\u4e3a\u7a7a"));
       return details;
     }
+    // Usable entries first, the rest behind one fold: a catalog where 40 of 116
+    // entries can never be registered should not make the reader scroll past them
+    // to find the 76 that can. The count stays visible either way, so the list is
+    // still the whole truth rather than a filtered one.
+    var usable = catalog.filter(catalogUsable);
+    var skipped = catalog.filter(function (entry) { return !catalogUsable(entry); });
+
     var list = el("div", { class: "config-catalog" });
-    catalog.forEach(function (entry) { list.appendChild(catalogRow(entry)); });
+    usable.forEach(function (entry) { list.appendChild(catalogRow(entry)); });
     details.appendChild(list);
+
+    if (skipped.length) {
+      var fold = el("details", { class: "config-fold config-catalog-skipped" },
+        el("summary", null, "\u4e0d\u53ef\u7528\u7684 " + skipped.length + " \u6761"));
+      skipped.forEach(function (entry) { fold.appendChild(catalogRow(entry)); });
+      details.appendChild(fold);
+    }
     return details;
   }
 
@@ -1741,19 +2756,68 @@
     error: "\u8bf7\u6c42\u5931\u8d25"
   };
 
+  /* What the provider charges, in USD per million tokens.
+   *
+   * Three states matter and two of them look alike from the outside: a price, a
+   * tiered price that only applies past a context size, and no published price
+   * at all. The last one is NOT free — printing $0 there would be a claim the
+   * catalog never made. */
+  function formatCatalogCost(cost) {
+    var text = cost && cost.text;
+    if (!text) { return ""; }
+    var input = text.input || null;
+    var output = text.output || null;
+    if (!input && !output) { return ""; }
+
+    var parts = [];
+    var priceLabel = function (unit, label) {
+      if (!unit) { return ""; }
+      var text = "$" + formatPrice(unit.price);
+      if (unit.cache_read) { text += "\uff08\u7f13\u5b58 $" + formatPrice(unit.cache_read) + "\uff09"; }
+      return label + " " + text;
+    };
+    var inputLabel = priceLabel(input, "\u5165");
+    var outputLabel = priceLabel(output, "\u51fa");
+    parts.push([inputLabel, outputLabel].filter(Boolean).join(" / "));
+
+    // A tier is a different price for the same model, so it gets its own clause
+    // rather than replacing the base one.
+    var tiers = []
+      .concat((input && input.overrides) || [])
+      .concat((output && output.overrides) || []);
+    if (tiers.length) {
+      var threshold = tiers[0].when_context_gt || 0;
+      parts.push("\u8d85 " + formatTokenCount(threshold) + " \u540e\u52a0\u4ef7");
+    }
+    return "\u4ef7\u683c " + parts.join(" \u00b7 ") + " /1M";
+  }
+
+  /* Two decimals covers the published prices (0.15, 4.4, 0.003), and trailing
+   * zeros are dropped so a whole number does not read as precision. */
+  function formatPrice(value) {
+    if (typeof value !== "number") { return "?"; }
+    var text = value.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+    return text === "" ? "0" : text;
+  }
+
   /* A catalog row shows the two attributes that decide most drops, so a reader
    * can see why an entry was not registered without reading the filter config. */
   /* catalogRow states three things per entry: what kind of model it is, which
    * protocol would call it, and whether this engine can call that protocol at all.
    * A list of ids alone cannot explain why one of them is selectable. */
+  function catalogUsable(entry) {
+    return (!entry.type || entry.type === "chat") && Boolean(SUPPORTED_FAMILIES[entry.api_family]);
+  }
+
   function catalogRow(entry) {
-    var usable = (!entry.type || entry.type === "chat") && SUPPORTED_FAMILIES[entry.api_family];
+    var usable = catalogUsable(entry);
     var meta = [
       TYPE_LABELS[entry.type] || entry.type || "\u672a\u6807\u6ce8",
       entry.api_family ? (FAMILY_LABELS[entry.api_family] || entry.api_family) : "",
       entry.context_tokens ? "\u4e0a\u4e0b\u6587 " + formatTokenCount(entry.context_tokens) : "",
       entry.output_tokens ? "\u8f93\u51fa " + formatTokenCount(entry.output_tokens) : "",
-      entry.tool_call === false ? "\u4e0d\u652f\u6301\u5de5\u5177" : ""
+      entry.tool_call === false ? "\u4e0d\u652f\u6301\u5de5\u5177" : "",
+      formatCatalogCost(entry.cost)
     ].filter(Boolean).join(" \u00b7 ");
 
     var row = el("div", { class: "config-catalog-row" },
@@ -1822,6 +2886,65 @@
     return "\u8be5\u6a21\u578b\u4e0d\u5728\u6ce8\u518c\u8868\u4e2d";
   }
 
+  /* Which models the opt-in tools use.
+   *
+   * The card exists only when a tool is enabled: someone who never turns on image
+   * generation should not be asked to pick an image model. "自动" means the first
+   * model of that type the catalog offered, which is what an empty setting does. */
+  function toolsCard(config) {
+    var tools = config.tools || {};
+    var rows = [];
+
+    [["image", "\u56fe\u7247\u6a21\u578b", "Image \u5de5\u5177\u7528\u54ea\u4e2a\u6a21\u578b\uff1b\u81ea\u52a8 = \u76ee\u5f55\u91cc\u7b2c\u4e00\u4e2a image \u6a21\u578b"],
+      ["judge", "\u5224\u5b9a\u6a21\u578b", "Judge \u5de5\u5177\u7528\u54ea\u4e2a\u6a21\u578b\uff1b\u81ea\u52a8 = \u76ee\u5f55\u91cc\u7b2c\u4e00\u4e2a decision \u6a21\u578b"]
+    ].forEach(function (spec) {
+      var key = spec[0];
+      var state = tools[key] || {};
+      if (!state.enabled) { return; }
+      var type = key === "image" ? "image" : "decision";
+      var candidates = capabilityNames(config, type);
+      var current = state.model || "";
+      var cell;
+      if (configState.editing) {
+        var select = el("select", {
+          class: "config-input config-model-select",
+          "data-tool-model": key,
+          "data-before": current
+        });
+        var auto = el("option", { value: "" }, "\u81ea\u52a8\uff08\u76ee\u5f55\u91cc\u7b2c\u4e00\u4e2a\uff09");
+        if (current === "") { auto.selected = true; }
+        select.appendChild(auto);
+        candidates.forEach(function (name) {
+          var option = el("option", { value: name }, name);
+          if (name === current) { option.selected = true; }
+          select.appendChild(option);
+        });
+        cell = select;
+      } else {
+        cell = current || "\u81ea\u52a8";
+      }
+      rows.push([spec[1], cell, spec[2]]);
+    });
+
+    if (!rows.length) { return null; }
+    return configCard("\u5de5\u5177\u6a21\u578b", el("div", null,
+      configRows(rows),
+      el("div", { class: "muted config-hint" },
+        "\u53ea\u6709\u5728 settings.json \u91cc\u5f00\u542f\u5de5\u5177\u540e\uff0c\u8fd9\u91cc\u624d\u4f1a\u51fa\u73b0\u5bf9\u5e94\u7684\u6a21\u578b\u9009\u62e9")));
+  }
+
+  /* capabilityNames lists the catalog entries of one type, which is the only
+   * place an image or decision model name exists: they are not chat profiles. */
+  function capabilityNames(config, type) {
+    var names = [];
+    ((config.model || {}).discovery || []).forEach(function (snapshot) {
+      (snapshot.catalog || []).forEach(function (entry) {
+        if (entry && entry.type === type && entry.id) { names.push(entry.id); }
+      });
+    });
+    return names.sort();
+  }
+
   function paintGlobalTab(container, config) {
     var runRows = [["\u5de5\u4f5c\u76ee\u5f55", workdirLabel(config.workdir)]];
     var build = buildLabel(config.version, config.commit);
@@ -1829,6 +2952,9 @@
     container.appendChild(configCard("\u8fd0\u884c", configRows(runRows)));
 
     container.appendChild(modelCard(config));
+
+    var tools = toolsCard(config);
+    if (tools) { container.appendChild(tools); }
 
     var flow = config.flow || {};
     if (flow.flow_id) {
@@ -2371,10 +3497,34 @@
     var top = el("div", { class: "top" },
       el("h1", { class: "session-title", title: heading }, heading));
     if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }
+    /* Session totals sit in the header because they answer the question the
+     * reader brings to a long conversation ("how much did this cost") without
+     * switching to 概览. They are reads of facts the record already carries. */
+    var facts = record.facts || {};
+    var stats = el("div", { class: "stats" });
+    function statItem(label, value) {
+      return el("span", { class: "stat" }, label, el("b", null, value));
+    }
+    if (facts.turns) { stats.appendChild(statItem("\u56de\u5408", String(facts.turns))); }
+    if (facts.input_tokens) { stats.appendChild(statItem("\u8f93\u5165", tokenCount(facts.input_tokens))); }
+    if (facts.output_tokens) { stats.appendChild(statItem("\u8f93\u51fa", tokenCount(facts.output_tokens))); }
+    if (facts.tool_calls) { stats.appendChild(statItem("\u5de5\u5177", String(facts.tool_calls))); }
+    // Painted by CSS off body.turn-active: the stream owns that class, so the
+    // indicator cannot disagree with the turn it describes.
+    stats.appendChild(el("span", { class: "live" }, "\u8fd0\u884c\u4e2d"));
+    top.appendChild(stats);
+    /* The panel opens from a path in the transcript, and nothing else on the
+     * page says it exists — so the reader who never clicks a path never learns
+     * there is a place to read files. This is that place. */
+    var panelToggle = el("button", { type: "button", class: "top-action",
+      title: "\u5728\u53f3\u4fa7\u6253\u5f00\u6587\u4ef6\u9762\u677f" },
+      icon("file", true), "\u6587\u4ef6");
+    panelToggle.addEventListener("click", function () { openPreviewBrowser(); });
+    top.appendChild(panelToggle);
     app.appendChild(top);
 
     app.appendChild(el("div", { class: "modes" },
-      el("div", { class: "seg", role: "group" },
+      el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
         modeButton("chat", "\u5bf9\u8bdd", true),
         modeButton("overview", "概览", false),
         modeButton("run", "\u8fd0\u884c", false),
@@ -2419,11 +3569,12 @@
     var button = el("button", {
       type: "button",
       "data-mode": mode,
-      "aria-pressed": pressed ? "true" : "false"
+      role: "tab",
+      "aria-selected": pressed ? "true" : "false"
     }, label);
     button.addEventListener("click", function () {
       Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (other) {
-        other.setAttribute("aria-pressed", other === button ? "true" : "false");
+        other.setAttribute("aria-selected", other === button ? "true" : "false");
       });
       showMode(document.getElementById("record-body"), mode);
       // Switching views must show the view's beginning: keeping the previous
@@ -2589,7 +3740,7 @@
       placeholder: "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002"
     });
     var filePicker = el("input", { type: "file", multiple: "multiple", class: "composer-file" });
-    var attachButton = el("button", { type: "button", class: "composer-attach" }, "\u9644\u4ef6");
+    var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
     var sendButton = el("button", { type: "button", class: "composer-send" }, "\u53d1\u9001");
     var stopButton = el("button", { type: "button", class: "composer-stop" }, "\u505c\u6b62");
     var status = el("span", { class: "composer-status" }, "");
@@ -2609,7 +3760,7 @@
       clear(chips);
       chips.style.display = pending.length ? "" : "none";
       pending.forEach(function (item, index) {
-        var remove = el("button", { type: "button", class: "chip-x", title: "\u79fb\u9664" }, "\u00d7");
+        var remove = el("button", { type: "button", class: "chip-x", title: "\u79fb\u9664", "aria-label": "\u79fb\u9664" }, icon("close", true));
         remove.addEventListener("click", function () {
           pending.splice(index, 1);
           refreshChips();
@@ -4175,13 +5326,31 @@
     return json.slice(0, 120);
   }
 
+  /* A file a tool touched is one click from being read. The row is a <details>,
+   * so the click is stopped here: opening the preview must not also fold the
+   * call the reader is looking at. */
+  function toolOpenButton(call) {
+    var path = String((call.arguments || {}).file_path || "").trim();
+    if (!path) { return null; }
+    var button = el("button", { type: "button", class: "tool-open",
+      title: "\u5728\u53f3\u4fa7\u6253\u5f00", "aria-label": "\u5728\u53f3\u4fa7\u6253\u5f00 " + path },
+      icon("external", true));
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPreview({ kind: "file", path: path, name: previewBaseName(path) });
+    });
+    return button;
+  }
+
   function buildTool(call) {
     var args = call.arguments || {};
     return el("details", { class: "tool" },
       el("summary", null,
         el("span", { class: "name" }, call.tool_name || "tool"),
         el("span", { class: "arg" }, toolSummary(call.tool_name, args)),
-        el("span", { class: "state" }, "\u8fdb\u884c\u4e2d")),
+        el("span", { class: "state" }, "\u8fdb\u884c\u4e2d"),
+        toolOpenButton(call)),
       el("div", { class: "tool-body" },
         Object.keys(args).length ? el("pre", { class: "args" }, JSON.stringify(args, null, 2)) : null,
         el("pre", { class: "out" }, "")));
@@ -5100,5 +6269,6 @@
   }
 
   renderSidebarToggle();
+  applyPreviewFont(previewFontSize());
   route();
 })();

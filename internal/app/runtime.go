@@ -112,6 +112,12 @@ type RuntimeBundle struct {
 	ModelDiscovery []types.DiscoverySnapshot
 	// ModelOrigins labels each registered model as written, discovered or both.
 	ModelOrigins map[string]string
+
+	// Workspace is the execution backend the tools read and write through. It is
+	// published for read-only consumers that must see the same files the tools
+	// see: same root, same configured read roots, same symlink rules. Nil when
+	// this process built without one.
+	Workspace workspace.Workspace
 }
 
 func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider types.ModelProvider, workspaceRoot string, logLevelOverride string, options ...BuildOption) (*RuntimeBundle, error) {
@@ -199,6 +205,16 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	if imageTool := tool.NewImageTool(workspaceService, buildOpts.capabilities, definitions.Image); imageTool != nil {
 		toolRegistry.Register(imageTool)
 	}
+	// Judge is opt-in the same way: the section has to enable it and the catalog
+	// has to have offered a decision model.
+	if judgeTool := tool.NewJudgeTool(buildOpts.capabilities, definitions.Judge); judgeTool != nil {
+		toolRegistry.Register(judgeTool)
+	}
+	// Speech carries its own endpoint and key: TTS services are not in the model
+	// catalog, so there is no capability entry to resolve a model from.
+	if speechTool := tool.NewSpeechTool(workspaceService, definitions.Speech); speechTool != nil {
+		toolRegistry.Register(speechTool)
+	}
 	// One store shared by the pair: TodoWrite and TodoRead must see the same
 	// list, or the model writes a plan it can never read back.
 	todoStore := tool.NewTodoStore()
@@ -228,6 +244,12 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		return nil, err
 	}
 	if err := executors.Register(call.NewWebhookExecutor(http.DefaultClient)); err != nil {
+		return nil, err
+	}
+	// Registered unconditionally: a Flow that names a classify call should be
+	// told "no decision model is available" when it runs, not "executor not
+	// registered" at load time.
+	if err := executors.Register(call.NewClassifyExecutor(buildOpts.capabilities)); err != nil {
 		return nil, err
 	}
 
@@ -663,6 +685,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		DefinitionStore:   store,
 		ReloadDefinitions: reloadDefinitions(store),
 		MCP:               mcpAdapter,
+		Workspace:         workspaceService,
 	}, nil
 }
 

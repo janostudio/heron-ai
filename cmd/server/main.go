@@ -258,6 +258,9 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	)
 	handler.SetFileStore(bundle.Files)
 	handler.SetBuildInfo(view.BuildInfo{Version: version, Commit: commit})
+	// The preview panel reads through the same backend the tools use: one set of
+	// path rules, one set of read roots.
+	handler.SetWorkspace(bundle.Workspace)
 	handler.WithModelPool(bundle.ModelDefault, bundle.ModelPool, bundle.ModelProfiles)
 	handler.SetModelDiscovery(bundle.ModelDiscovery)
 	handler.SetModelOrigins(bundle.ModelOrigins)
@@ -297,6 +300,15 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// Attachments live on disk; the page cannot read a workspace path, so the
 	// bytes have to come back over HTTP for an image to be visible at all.
 	mux.HandleFunc("/api/media", handler.HandleMedia)
+	// One window of one file for the preview panel. Reads through the workspace
+	// backend, so it can open exactly what a file tool could open.
+	mux.HandleFunc("GET /api/preview", handler.HandlePreview)
+	// The panel starts from a place it can walk, not from a path the reader has
+	// to remember: the workspace root plus whatever read roots this deployment
+	// already granted the file tools.
+	mux.HandleFunc("GET /api/preview/roots", handler.HandlePreviewRoots)
+	mux.HandleFunc("GET /api/preview/list", handler.HandlePreviewList)
+	mux.HandleFunc("GET /api/preview/raw", handler.HandlePreviewRaw)
 	// The page. Everything unmatched falls here and resolves inside the embed
 	// FS, so a traversal attempt can only 404.
 	mux.HandleFunc("/", handler.HandleWebStatic)
@@ -1460,6 +1472,50 @@ func printImageTool(image types.ImageToolConfig, capabilities []types.Capability
 	fmt.Printf("image tool: enabled (model %s)\n", chosen)
 }
 
+// printJudgeTool reports whether the Judge tool will be registered.
+func printJudgeTool(judge types.JudgeToolConfig, capabilities []types.CapabilityModel) {
+	if !judge.Enabled {
+		return
+	}
+	chosen := ""
+	for _, capability := range capabilities {
+		if capability.Type != "decision" || capability.BaseURL == "" {
+			continue
+		}
+		if judge.Model == "" || capability.Name == judge.Model {
+			chosen = capability.Name
+			break
+		}
+	}
+	if chosen == "" {
+		fmt.Printf("judge tool: disabled (tools.judge is on but the catalog listed no decision model)\n")
+		return
+	}
+	fmt.Printf("judge tool: enabled (model %s)\n", chosen)
+}
+
+// printSpeechTool reports whether the Speech tool will be registered.
+func printSpeechTool(speech types.SpeechToolConfig) {
+	if !speech.Enabled {
+		return
+	}
+	if strings.TrimSpace(speech.BaseURL) == "" {
+		fmt.Printf("speech tool: disabled (tools.speech is on but base_url is empty)\n")
+		return
+	}
+	if strings.TrimSpace(speech.Model) == "" {
+		fmt.Printf("speech tool: disabled (tools.speech is on but model is empty)\n")
+		return
+	}
+	fmt.Printf("speech tool: enabled (provider %s, model %s, voice %s)\n",
+		speech.Provider, speech.Model, speech.Voice)
+	// Two fields have no counterpart in the other shape. Silently dropping them
+	// is how "I set a speed and nothing changed" becomes a bug report.
+	if speech.Provider == "elevenlabs" && (speech.Speed > 0 || strings.TrimSpace(speech.Instructions) != "") {
+		fmt.Printf("speech tool: note - speed/instructions have no elevenlabs equivalent and are ignored\n")
+	}
+}
+
 // printAgentOverrides reports the settings.json agent overrides in effect.
 //
 // An override wins over the AGENT.md without editing it, which is the point —
@@ -1519,7 +1575,10 @@ func modelPoolCheck() int {
 	if profile, err := resolveModelProfile(models); err == nil {
 		defaultName = profile.Name
 	}
-	printImageTool(config.NewConfigLoader(".").LoadImageToolSettings(), models.Capabilities)
+	checkLoader := config.NewConfigLoader(".")
+	printImageTool(checkLoader.LoadImageToolSettings(), models.Capabilities)
+	printJudgeTool(checkLoader.LoadJudgeToolSettings(), models.Capabilities)
+	printSpeechTool(checkLoader.LoadSpeechToolSettings())
 
 	discoveryUsed := false
 	for _, report := range reports {
@@ -1892,6 +1951,7 @@ func discoverySnapshot(result model.DiscoveryResult) types.DiscoverySnapshot {
 			ContextTokens: entry.ContextTokens,
 			OutputTokens:  entry.OutputTokens,
 			ToolCall:      entry.ToolCall,
+			Cost:          entry.Cost,
 		})
 	}
 	return snapshot

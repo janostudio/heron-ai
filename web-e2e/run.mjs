@@ -185,7 +185,13 @@ const CONFIG_FIXTURE = {
     values: { bash: "allow", write: "allow", websearch: "allow", webfetch: "allow" },
     explicit: [],
   },
-  tools: { repl: { enabled: true }, restricted_bash_phrases: [] },
+  tools: {
+    repl: { enabled: true }, restricted_bash_phrases: [],
+    // Both opt-in tools on, image pinned to a model and judge left on 自动, so the
+    // card has to render one of each state.
+    image: { enabled: true, model: "gpt-image" },
+    judge: { enabled: true },
+  },
   web: { provider: "duckduckgo", api_key_set: false, search: {}, fetch: {} },
   knowledge: { values: {}, explicit: [] },
   env_keys: ["WORKSPACE"],
@@ -203,14 +209,17 @@ const CONFIG_FIXTURE = {
     // The provider catalog behind the registry: three entries, two of which this
     // deployment filtered out — the only place that difference is visible.
     discovery: [
-      { provider: "gw", source: "cache", fetched: 4, kept: 1, elapsed_ms: 2,
-        dropped: { include: 1, tool_call: 1, unsupported_type: 1 },
+      { provider: "gw", source: "cache", fetched: 6, kept: 1, elapsed_ms: 2,
+        dropped: { include: 1, tool_call: 1, unsupported_type: 3 },
         catalog: [
           { id: "model-a", type: "chat", api_family: "chat-completions",
             context_tokens: 200000, output_tokens: 32000, tool_call: true },
           { id: "no-tools", type: "chat", api_family: "chat-completions",
             context_tokens: 100000, tool_call: false },
           { id: "gpt-image", type: "image", api_family: "images", context_tokens: 32000 },
+          { id: "alt-image-model", type: "image", api_family: "images", context_tokens: 32000,
+            cost: { text: { input: { price: 0.15, cache_read: 0.003 }, output: { price: 0.6 } } } },
+          { id: "judge-model", type: "decision", api_family: "systemone", context_tokens: 8000 },
           { id: "elsewhere", type: "chat", api_family: "chat-completions", context_tokens: 8000 },
         ] },
       { provider: "broken", source: "error", fetched: 0, kept: 0, elapsed_ms: 30,
@@ -282,6 +291,17 @@ function apiRouter(options = {}) {
     if (locked) {
       return route.fulfill({ status: 401, body: "unauthorized" });
     }
+    // The page asks for its build identity once and hides the row when the
+    // answer is missing or says dev. Without a route here every console-error
+    // assertion fails on a 404 the fixture never meant to test.
+    if (url.pathname === "/api/health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        // No version: a source build reports none, and the page hides the row.
+        body: JSON.stringify({ status: "ok" }),
+      });
+    }
     if (url.pathname === "/api/sessions" && request.method() === "GET") {
       state.listRequests += 1;
       // A session created from the UI is in the real index the moment it is
@@ -313,6 +333,16 @@ function apiRouter(options = {}) {
     }
     // Configured graph plus execution state. Synthetic like every other fixture:
     // the names, ids and statuses are made up, not taken from a real session.
+    // The sidebar footer prints the build it was served from, so the page asks
+    // for it on every load. Answering it here keeps "no console error" honest
+    // instead of trading a missing route for a silent 404.
+    if (url.pathname === "/api/health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ready: true, version: "0.0.0-test", commit: "test", sessions_loaded: 8 }),
+      });
+    }
     if (url.pathname === "/api/topology") {
       // The graph has to describe the same Flow as the record being viewed, so
       // the multi-agent session gets its own fixture.
@@ -546,8 +576,18 @@ async function newPage(browser, options = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
+  if (process.env.HERON_E2E_DEBUG) {
+    page.on("response", (response) => {
+      if (response.status() >= 400 && !response.url().includes("/api/")) {
+        console.log("DEBUG 4xx:", response.status(), response.url());
+      }
+    });
+  }
   page.on("console", (message) => {
-    if (message.type() === "error") { errors.push(message.text()); }
+    if (message.type() === "error") {
+      const loc = message.location();
+      errors.push(message.text() + (loc && loc.url ? " @ " + loc.url : ""));
+    }
   });
   return { context, page, state: router.state, errors };
 }
@@ -670,7 +710,11 @@ await run("sidebar: layout, collapse, config", async () => {
   checkEqual("品牌独占一行", await page.locator(".side-brand .side-title").count(), 1);
   checkEqual("新建在操作行", await page.locator(".side-actions .new-toggle").count(), 1);
   checkEqual("搜索在操作行", await page.locator(".side-actions .side-search").count(), 1);
-  checkEqual("底部有配置入口", await page.locator(".side-foot .side-foot-link").innerText(), "配置");
+  // The row carries the label and, beside it, the build it was served from, so
+  // the assertion is about the entry being there rather than about the row
+  // ending after one word.
+  const footText = await page.locator(".side-foot .side-foot-link").innerText();
+  check("底部有配置入口", footText.includes("配置"), footText);
 
   // Two lines and a tooltip, not five lines per row.
   const title = page.locator(".row .title").first();
@@ -720,26 +764,40 @@ await run("sidebar: layout, collapse, config", async () => {
   const gwFold = page.locator(".config-fold", { hasText: "gw —" });
   const discoveryText = await gwFold.innerText();
   check("模型卡片给出目录发现结果",
-    discoveryText.includes("4 条") && discoveryText.includes("保留 1")
+    discoveryText.includes("6 条") && discoveryText.includes("保留 1")
       && discoveryText.includes("不在 include") && discoveryText.includes("非对话模型"),
     discoveryText);
   await gwFold.click();
   const catalogRows = await page.locator(".config-catalog-row").allInnerTexts();
   check("目录里列出接口返回的每个模型",
-    catalogRows.length === 4
+    catalogRows.length === 6
       && catalogRows.join(" ").includes("no-tools")
       && catalogRows.join(" ").includes("不支持工具"),
     catalogRows.join(" | "));
   // A non-chat model is shown but marked: it is part of what the provider offers
   // and never becomes a profile, which is exactly what a reader has to be able to
   // tell apart from a model this deployment merely chose not to use.
+  // The priced entry is behind the fold, so open it before reading.
+  await page.locator(".config-catalog-skipped > summary").click();
+  // The price is per million tokens; a tier and an unpublished price must not
+  // read as the same thing.
+  const pricedRow = await page.locator(".config-catalog-row", { hasText: "alt-image-model" }).innerText();
+  check("目录行展示价格", pricedRow.includes("$0.15") && pricedRow.includes("$0.6"), pricedRow);
+  check("缓存读取价一并展示", pricedRow.includes("缓存 $0.003"), pricedRow);
+  const plainRow = await page.locator(".config-catalog-row", { hasText: "model-a" }).innerText();
+  check("未公布价格不显示为 0", !plainRow.includes("价格"), plainRow);
+
   const imageRow = await page.locator(".config-catalog-row", { hasText: "gpt-image" }).innerText();
   check("非对话模型标出类型与原因",
     imageRow.includes("图片") && imageRow.includes("非对话模型"), imageRow);
   const chatRow = await page.locator(".config-catalog-row", { hasText: "model-a" }).innerText();
   check("对话模型标出可用", chatRow.includes("对话") && chatRow.includes("可用"), chatRow);
   checkEqual("不可用条目降级显示",
-    await page.locator(".config-catalog-row-skip").count(), 1);
+    await page.locator(".config-catalog-row-skip").count(), 3);
+  // The unusable tail is folded, so the 76 usable rows are not buried under 40
+  // that can never be registered.
+  checkEqual("不可用条目单独折叠",
+    await page.locator(".config-catalog-skipped").count(), 1);
   check("目录说明只注册对话模型",
     (await page.locator(".config-hint").first().innerText()).includes("chat-completions"),
     await page.locator(".config-hint").first().innerText());
@@ -861,6 +919,25 @@ await run("sidebar: layout, collapse, config", async () => {
 
   // Editing lands through PATCH, and only what changed travels: two readers
   // editing different fields must not overwrite each other.
+  // A tool's model picker appears only when the tool is enabled: someone who never
+  // turns on image generation should not be asked to pick an image model.
+  const toolsCard = await page
+    .locator(".config-card")
+    .filter({ has: page.locator('h2:text-is("工具模型")') })
+    .innerText();
+  check("启用的工具给出模型选择", toolsCard.includes("图片模型") && toolsCard.includes("判定模型"), toolsCard);
+  await page.click('[data-config-action="edit"]');
+  await page.waitForSelector('[data-tool-model="image"]', { timeout: 3000 });
+  const imageOptions = await page
+    .locator('[data-tool-model="image"] option')
+    .evaluateAll((nodes) => nodes.map((node) => node.value));
+  check("图片模型选项来自目录", imageOptions.includes("gpt-image") && imageOptions.includes("alt-image-model"),
+    JSON.stringify(imageOptions));
+  checkEqual("判定模型默认自动",
+    await page.locator('[data-tool-model="judge"]').inputValue(), "");
+  await page.selectOption('[data-tool-model="image"]', "alt-image-model");
+  await page.click('[data-config-action="cancel"]');
+
   await page.click('[data-config-action="edit"]');
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
   checkEqual("权限在编辑态用枚举选择", await page.locator(".config-select").count(), 4);

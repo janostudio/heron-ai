@@ -484,6 +484,35 @@ type CatalogModel struct {
 	ContextTokens int    `json:"context_tokens,omitempty"`
 	OutputTokens  int    `json:"output_tokens,omitempty"`
 	ToolCall      *bool  `json:"tool_call,omitempty"`
+	// Cost is what the provider charges, in USD per one million tokens. Nil when
+	// the provider published no price for this entry — which is not the same as
+	// free, so the page says "未公布" rather than "$0".
+	Cost *ModelCost `json:"cost,omitempty"`
+}
+
+// ModelCost is the price list of one model, in the shape providers publish:
+// per million tokens, split by modality and direction.
+type ModelCost struct {
+	Text *ModelTextCost `json:"text,omitempty"`
+}
+
+type ModelTextCost struct {
+	Input  *ModelTokenPrice `json:"input,omitempty"`
+	Output *ModelTokenPrice `json:"output,omitempty"`
+}
+
+type ModelTokenPrice struct {
+	Price float64 `json:"price"`
+	// CacheRead is the discounted price for a cache hit on input tokens.
+	CacheRead float64 `json:"cache_read,omitempty"`
+	// Overrides raise the price once the request grows past a context size.
+	Overrides []ModelCostOverride `json:"overrides,omitempty"`
+}
+
+type ModelCostOverride struct {
+	WhenContextGT int     `json:"when_context_gt,omitempty"`
+	Price         float64 `json:"price"`
+	CacheRead     float64 `json:"cache_read,omitempty"`
 }
 
 // CapabilityModel is a non-chat model a tool can call: an image generator, a
@@ -520,5 +549,47 @@ type ImageToolConfig struct {
 	Quality string `json:"quality,omitempty"`
 	Format  string `json:"format,omitempty"`
 	// TimeoutMS bounds one generation, including the wait. Default 120000.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+}
+
+// SpeechToolConfig is the settings.json tools.speech section: text-to-speech.
+//
+// It carries its own endpoint and key instead of resolving a model from the
+// catalog, because speech synthesis has no shared model directory — the
+// provider's /models lists chat, image and decision models, and a TTS service
+// (OpenAI audio, ElevenLabs) is reached by its own path and its own auth header.
+type SpeechToolConfig struct {
+	Enabled bool `json:"enabled"`
+	// Provider selects the wire shape: "openai" (/audio/speech, bearer token) or
+	// "elevenlabs" (/text-to-speech/{voice}, xi-api-key). OpenAI's shape is the
+	// de facto one: most gateways that offer TTS copy it.
+	Provider string `json:"provider,omitempty"`
+	BaseURL  string `json:"base_url,omitempty"`
+	// APIKey takes a literal or ${ENV_VAR}.
+	APIKey string `json:"api_key,omitempty"`
+	Model  string `json:"model,omitempty"`
+	// Voice is a voice name for openai and a voice id for elevenlabs.
+	Voice  string  `json:"voice,omitempty"`
+	Format string  `json:"format,omitempty"`
+	Speed  float64 `json:"speed,omitempty"`
+	// Instructions is delivery guidance; only some models honour it.
+	Instructions string `json:"instructions,omitempty"`
+	TimeoutMS    int    `json:"timeout_ms,omitempty"`
+}
+
+// JudgeToolConfig is the settings.json tools.judge section.
+//
+// Like the image tool it is off by default: a decision call is billed, and an
+// agent that can spend money should be given that ability deliberately.
+type JudgeToolConfig struct {
+	Enabled bool `json:"enabled"`
+	// Model names a capability model of type decision. Empty means the first one
+	// the catalog offered.
+	Model string `json:"model,omitempty"`
+	// NoulThreshold turns P(yes) into yes/no. Default 0.5. A verdict has to be
+	// one of two strings because a Route matches on a string, so the probability
+	// is collapsed here and the raw value is kept in the answer.
+	NoulThreshold float64 `json:"noul_threshold,omitempty"`
+	// TimeoutMS bounds one call. Default 30000.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 }

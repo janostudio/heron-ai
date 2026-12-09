@@ -97,6 +97,10 @@ tools:
 | `session.context.compacted` 出现得频繁 | 窗口是否被覆盖；单条工具输出是否过大 | 删 `max_input_tokens`；仍频繁再加 `max_tool_output_chars` |
 | `agent stuck: same read returned N times` | 是否压缩导致重读同一文件 | 删窗口覆盖；确属只读任务再放宽 `max_repeated_reads` |
 | 模型说"没有某工具" | `tools.builtin` 名字拼写 | 改名字（写错不报错） |
+| 模型说"不能判定" | `tools.judge` 是否启用 | 看 `--check-config` 的 `judge tool`：**无此行**=没开；`disabled (…)`=开了但目录里没有 `type: decision` 的模型；`enabled (model X)`=还要在 `tools.builtin` 里列 `Judge` |
+| 判定永远走 `default` 分支 | record 里有没有 `verdict` | 检查产出 verdict 的 call 是否真的执行、`output.record` 与 `from_record` 是否同名 |
+| 模型说"不能发声 / 不能生成语音" | `tools.speech` 是否启用、`model` 是否填了 | 看 `--check-config` 的 `speech tool`：**无此行**=没开；`disabled (…model is empty)`=缺 model（它没有默认值）；`enabled`=还要在 `tools.builtin` 里列 `Speech` |
+| 配了 `speed` / `instructions` 但没变化 | provider 是不是 `elevenlabs` | 这两个字段只有 openai 形状有；换 `provider: openai` 或接受忽略（加载时会提示） |
 | 子 agent 返回 `needs_input` / 找不到文件 | 路径是否相对**进程 cwd** | 改路径，或补 `read_roots` |
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
 | `stop_reason=max_rounds` | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `max_rounds` |
@@ -134,12 +138,18 @@ Flow(entry) → Team 绑定 → Call(agent | command | webhook) → Agent
 - Team 平权：没有 coordinator；能激活谁看绑定的 `can_activate`，结果回到激活者。
 - 数据靠 SharedRecord：`output.record` 产出，`inputs` 显式声明消费；名字是自由字符串，拼错在**加载期**报"没有生产者"。
 - 无依赖的 call 自动并行，有依赖的自动串行。
+- **判定有两个位置，按消费方选**：改变"下一个执行者是谁"用 `call.type: classify` + `on_proceed.from_record`；只是改变"这一轮怎么做"用 `Judge` 工具。工具结果到不了 flow，所以路由判断必须在流程里。
+- **决定下一个执行者的两种写法**：固定列表 `on_proceed: [code, review]`，或按 record 的 `verdict` 选 `routes`（未命中走 `default`，必填）。
+- **工具的模型有两种来源**：从模型目录取（`Image` 要目录里有 `type: image` 的模型）与自带 endpoint（`Speech` 的 TTS 不在 `/models` 里，`base_url`/`api_key` 写在 `tools.speech`）。判断标准是"这类服务会不会出现在 provider 的模型列表里"。
 
 ## 7. 参考索引
 
 | 你要做的事 | 读哪份 |
 |---|---|
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
+| 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
+| 让 agent 生图、做判定，或把文本变成语音 | `references/tools.md` |
+| 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
 | 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
 | 结果不对 / 卡住 / 报错 | `references/diagnose.md` |

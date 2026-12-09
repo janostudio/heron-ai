@@ -23,4 +23,9 @@ type Definitions struct {
 	// Image 来自 settings.json 的 tools.image 段。零值 = 关闭：不注册 Image
 	// 工具，模型看不到它，也就不会为一次生成付费。
 	Image ImageToolConfig
+	// Judge 来自 settings.json 的 tools.judge 段。零值 = 关闭：不注册 Judge
+	// 工具，模型看不到它。
+	Judge JudgeToolConfig
+	// Speech 来自 settings.json 的 tools.speech 段（语音生成）。零值 = 关闭。
+	Speech SpeechToolConfig
 }

@@ -102,6 +102,75 @@ leaves the FlowSession in `idle` so the client can continue the
 same `session_id`. Configuring `complete` or `wait_input` in `on_proceed`
 is a load-time validation error.
 
+### Classify calls
+
+A Team can ask a decision model to decide something before it hands control on:
+
+```yaml
+calls:
+  judge:
+    type: classify
+    state_from: Findings        # 或 user_message（默认）
+    questions:
+      - id: needs_code
+        type: noul
+        instructions: 这个问题需要修改代码吗？
+    output:
+      record: Judgement
+```
+
+`state_from` names where the material comes from: `user_message` (the default) is
+the turn input, anything else is the name of an earlier record — the usual shape
+being "an agent investigates, a classifier decides".
+
+Reading `user_message` takes two declarations, not one: the Flow binding and the
+Call each have to ask for it. Without them the turn input never reaches the Team,
+and the call fails with `state_from "user_message" resolved to an empty input`
+rather than classifying an empty prompt.
+
+```yaml
+teams:
+  triage:
+    team: triage
+    inputs: { user_message: true }      # Flow → Team
+```
+
+```yaml
+calls:
+  judge:
+    type: classify
+    inputs: { user_message: true }      # Team → Call
+```
+
+Question types are the ones the decision API defines:
+
+| type | you ask | you get | verdict |
+|---|---|---|---|
+| `noul` | a yes/no question | P(yes) 0..1 | `yes` / `no` by `noul_threshold` (default 0.5) |
+| `choice` | a set of labels | the chosen label | that label |
+| `score` | ordered levels | a weighted score | the score |
+
+With more than one question, `verdict_from` must name the one whose answer becomes
+the verdict — a Route matches a single value.
+
+`output.record` is required: a classify call without it is a billed request nobody
+consumes. The record's `data` carries `verdict`, plus every answer with its
+confidence, so a branch can be explained after the fact.
+
+The model is a catalog entry with `type: decision`; leave `model` empty to use the
+first one offered. A missing decision model fails the call with that message
+rather than falling back to a chat model that would answer in prose.
+
+`classify` cannot be used for routing by itself — pair it with
+`on_proceed.from_record`:
+
+```yaml
+on_proceed:
+  from_record: Judgement
+  routes: { "yes": [coding], "no": [answer] }
+  default: [answer]
+```
+
 ### Record-driven routing
 
 A Team can hand the routing decision to a value produced during its own run

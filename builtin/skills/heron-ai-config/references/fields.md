@@ -174,7 +174,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` |
+| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
 | 选 | `custom` / `mcp` | 自定义 / MCP 工具 |
 | 选 | `direct` | 覆盖推导：只有这些注入，其余 `builtin` 只进沙箱。一般不用写 |
 
@@ -326,10 +326,30 @@ Provider 的 `source/fetched/kept` 与各过滤原因；`HERON_MODEL_DISCOVERY=o
 | `knowledge` | `summary_model`（空 = 默认模型） |
 | `web` | `provider` / `api_key` / `fetch.provider` |
 | `mcp` | `name` / `transport`(`stdio`\|`http`) / `command`+`args` / `url`+`headers` / `env` |
-| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关）、`image.*`（默认关；开启后注册 `Image` 工具，需目录里有 `type: image` 的模型） |
+| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关）、`image.*`（默认关；开启后注册 `Image` 工具，需目录里有 `type: image` 的模型）、`judge.*`（默认关；开启后注册 `Judge` 工具，需目录里有 `type: decision` 的模型）、`speech.*`（默认关；开启后注册 `Speech` 工具，自带 `base_url`/`api_key`，不依赖模型目录） |
 | `permissions` | `bash` / `write` / `websearch` / `webfetch`，各取 `allow`\|`ask`\|`deny`（缺省 `allow`）。全局权限，本运行时所有 Flow / Agent 继承；字段名即工具名，`REPL` 无单独配置，程序内按步暂停 |
 | `env` | 注入子进程的环境变量；**每个值按路径解析**（相对工作区根），非路径值会被拼成路径，只适合放路径锚点 |
 | `agents` | **按 agent 名覆盖 `AGENT.md`**：`"*"` 是全体基线，具名条目在其后覆盖。字段级合并（对象递归、数组整体替换、`null` 删除该键）；`model` / `tools` / `skills` / `rules` / `knowledge` / `loop` / `context` / `budget` / `completion` / `hitl` / `hooks` / `workspace` 都可覆盖。写成不存在的 agent 名直接报错，`name` 不许改 |
+
+### tools.speech（`Speech` 工具：文本 → 音频）
+
+和 `Image` 最大的差别：**它不从模型目录取模型**。TTS 服务不出现在 provider 的 `/models` 里，所以 endpoint 和 key 由这里自带（和 `settings.web` 同一思路）。
+
+| 档 | 字段 | 含义 |
+|---|---|---|
+| 必 | `enabled` | true 才注册 |
+| 必 | `model` | **没有默认值**：各网关命名不同（`gpt-4o-mini-tts` / `elevenlabs/eleven-v4` / …），猜一个会在首次调用 404 |
+| 选 | `provider` | `openai`（默认）/ `elevenlabs` |
+| 选 | `base_url` | 按 provider 给默认：`api.openai.com/v1` / `api.elevenlabs.io/v1` |
+| 选 | `api_key` | 字面值或 `${ENV_VAR}`；两种 provider 的鉴权头不同，工具内部处理 |
+| 选 | `voice` | openai 是**名字**（`alloy`）；elevenlabs 是 **voice id**（`JBFqnCBsd6RMkjVDRZzb`），没有内置映射 |
+| 选 | `format` | 默认 `mp3`；elevenlabs 会映射成 `mp3_44100_128` 这类 query token |
+| 选 | `speed` / `instructions` | **只有 openai 有**。配在 elevenlabs 上不生效，加载时会打一条提示 |
+| 选 | `timeout_ms` | 默认 60000 |
+
+返回的是**路径**而不是音频（模型听不到内容，音频进上下文只是噪声）；同名文件不覆盖，写 `name-2.mp3`。
+
+`--check-config` 一行：`speech tool: enabled (provider openai, model …, voice …)`；`base_url` 或 `model` 为空时显示 `disabled (` 并说明缺哪个字段。
 
 **不生效的段**（老配置常见）：`logging.output`（被丢弃）、`paths.data`（硬编码 `.agents/data/`）、`agent`（单数，无此段；覆盖 agent 定义用 `agents`，全局轮次上限在 `runtime.max_agent_rounds`）、`observability`（包已删）。
 

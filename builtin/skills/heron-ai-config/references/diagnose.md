@@ -43,6 +43,16 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 | 子 agent 返回 `needs_input` | 派发文本是否给了完整目标 | 补目标；不要让它自己反查环境 |
 | 一轮迟迟不结束 | `runtime.max_team_turns` 与路由是否成环 | 先确认不是成环，再考虑调高兜底 |
 
+## 3.5 新能力的失败长什么样
+
+| 现象 | 原因 | 下一步 |
+|---|---|---|
+| 模型说没有 Image / Judge | 三个条件缺一个：`tools.<name>.enabled`、目录里有对应 `type` 的模型、agent 的 `builtin` 里列了它 | `--check-config`：无此行=没开；`disabled (…)`=没模型；`enabled (model X)`=就绪，只剩 `builtin` 没列 |
+| `classify call "x": state_from "user_message" resolved to an empty input` | 输入没声明两次（Flow binding + Call 各要 `inputs: {user_message: true}`） | 补上缺的那一处 |
+| `classify call "x": no decision model available` | 目录里没有 `type: decision` 的模型 | 开 discovery，或让 `classify.model` 指向存在的名字 |
+| 判定永远走 `default` 分支 | record 里没有 `verdict` | 确认产出 verdict 的 call 真的执行过、`output.record` 与 `from_record` 同名 |
+| 判定结论与预期相反 | `noul` 是概率，阈值决定折成 yes 还是 no | 看 record 里的 `confidence`；必要时调 `noul_threshold` |
+
 ## 4. 从配置预测"应该发生什么"
 
 排查的前提是知道正常形态。先读配置再对照运行时，能立刻分出"配置错了"还是"运行错了"。
