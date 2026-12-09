@@ -1556,6 +1556,7 @@
   }
 
   function paintRecord(sessionID, record, topology) {
+    activeSessionID = sessionID;
     currentRecord = record;
     topologyState = topology || null;
     indexCallAgents(record, topologyState);
@@ -2420,6 +2421,23 @@
        * resuming the stream uses its last seq. */
       if (currentRecord) { (currentRecord.events = currentRecord.events || []).push(event); }
 
+      // A pause request arrives mid-stream; the card has to appear now.
+      if (currentRecord && (event.type === "session.agent_turn.idle" ||
+          event.type === "session.approval.requested" ||
+          event.type === "session.approval.resolved" ||
+          event.type === "session.turn.started")) {
+        // The snapshot the record was fetched with is now behind the stream:
+        // keeping it would redraw an answered question. Derive from the events,
+        // which already include this one.
+        currentRecord.pending_input = null;
+        currentRecord.pending_approval = null;
+        if (!askSlot) {
+          var chatBox = document.querySelector(".chat");
+          if (chatBox) { askSlot = el("div", { class: "ask-slot" }); chatBox.appendChild(askSlot); }
+        }
+        renderAskInto(askSlot, currentRecord);
+      }
+
       var id = event.flow_turn_id || "flow";
       if (known[id]) {
         var live = turns[id];
@@ -2480,6 +2498,240 @@
    * the first paint. Older turns stay one click away instead of in the DOM. */
   var CHAT_PAGE_SIZE = 40;
 
+  /* ---------- pause requests ---------- */
+  /* The page selects sessions by click, not by URL, so the id has to be kept
+   * while a record is on screen: the streaming path redraws the card after the
+   * URL has stopped mentioning it. */
+  var activeSessionID = "";
+  var askSlot = null;
+
+  function currentSessionID() {
+    if (activeSessionID) { return activeSessionID; }
+    var match = /[?&]session=([^&]+)/.exec(window.location.search || "");
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  /* A turn that stopped to ask leaves its request where the server answers it
+   * (pending_input), or in the checkpoint for sessions recorded before that
+   * field existed. The text of the question also appears in the reply, but only
+   * this structure says what is answerable, so the card is never built by
+   * parsing a reply. */
+  function pendingRequest(record) {
+    if (record && record.pending_input) { return record.pending_input; }
+    var events = (record && record.events) || [];
+    var latest = null;
+    var answered = false;
+    events.forEach(function (event) {
+      if (event.type === "session.agent_turn.idle") {
+        var call = (event.payload && event.payload.call_result) || {};
+        var checkpoint = call.checkpoint || {};
+        if (call.status === "waiting_input" && checkpoint.pending_input) {
+          latest = { seq: event.seq, pending: checkpoint.pending_input };
+          answered = false;
+        }
+        return;
+      }
+      if (latest && event.type === "session.turn.started" && event.seq > latest.seq) {
+        answered = true;
+      }
+    });
+    return latest && !answered ? latest.pending : null;
+  }
+
+  /* An answer travels as an ordinary message: the tool is a pause request, not a
+   * form endpoint, so the next turn reads it the way it reads any other input. */
+  function pendingCard(record) {
+    var pending = pendingRequest(record);
+    if (!pending) { return null; }
+    var sessionID = (record && record.session && record.session.id) || currentSessionID();
+    if (!sessionID) { return null; }
+
+    var wrap = el("div", { class: "ask-card" });
+    if (pending.header) { wrap.appendChild(el("div", { class: "ask-header" }, pending.header)); }
+    wrap.appendChild(el("div", { class: "ask-question" }, pending.question || ""));
+
+    var answer = {};
+    var body = el("div", { class: "ask-body" });
+
+    (pending.fields || []).forEach(function (field) {
+      var name = field.name;
+      var id = "ask-" + name;
+      var label = el("label", { class: "ask-field", for: id },
+        el("span", { class: "ask-label" }, name + (field.required ? " *" : "")));
+      if (field.description) { label.appendChild(el("span", { class: "ask-hint" }, field.description)); }
+
+      var type = field.type || "string";
+      var control;
+      if (type === "enum") {
+        control = el("select", { id: id, class: "ask-input" },
+          el("option", { value: "" }, "\u8bf7\u9009\u62e9"),
+          (field.options || []).map(function (option) {
+            return el("option", { value: option }, option);
+          }));
+        control.value = field.default || "";
+        control.addEventListener("change", function () { answer[name] = control.value; });
+      } else if (type === "boolean") {
+        control = el("input", { id: id, type: "checkbox", class: "ask-check" });
+        control.checked = field.default === "true";
+        control.addEventListener("change", function () { answer[name] = control.checked ? "true" : "false"; });
+      } else {
+        control = el("input", {
+          id: id,
+          class: "ask-input",
+          type: type === "number" ? "number" : "text",
+          value: field.default || ""
+        });
+        control.addEventListener("input", function () { answer[name] = control.value; });
+      }
+      if (field.default) {
+        answer[name] = type === "boolean" ? (field.default === "true" ? "true" : "false") : field.default;
+      }
+      label.appendChild(control);
+      body.appendChild(label);
+    });
+
+    var options = pending.options || [];
+    if (options.length) {
+      var multi = !!pending.multi_select;
+      var picked = [];
+      answer.__options = picked;
+      options.forEach(function (option) {
+        var button = el("button", { type: "button", class: "ask-option", "data-value": option },
+          el("span", { class: "ask-option-mark" }, option.charAt(0).toUpperCase()),
+          el("span", null, option));
+        button.addEventListener("click", function () {
+          if (multi) {
+            var at = picked.indexOf(option);
+            if (at >= 0) { picked.splice(at, 1); } else { picked.push(option); }
+            button.setAttribute("aria-pressed", at >= 0 ? "false" : "true");
+          } else {
+            picked.length = 0;
+            picked.push(option);
+            Array.prototype.forEach.call(body.querySelectorAll(".ask-option"), function (other) {
+              other.setAttribute("aria-pressed", other === button ? "true" : "false");
+            });
+          }
+        });
+        body.appendChild(button);
+      });
+      if (multi) { body.appendChild(el("div", { class: "ask-hint" }, "\u53ef\u591a\u9009")); }
+    }
+    wrap.appendChild(body);
+
+    var status = el("div", { class: "ask-status" });
+    var submit = el("button", { type: "button", class: "ask-submit" }, "\u63d0\u4ea4");
+    submit.addEventListener("click", function () {
+      var lines = [];
+      var pickedOptions = answer.__options || [];
+      if (pickedOptions.length) { lines.push(pickedOptions.join("\u3001")); }
+      Object.keys(answer).forEach(function (name) {
+        if (name.indexOf("__") === 0) { return; }
+        var value = answer[name];
+        if (value === "" || value === undefined) { return; }
+        lines.push(name + ": " + value);
+      });
+      if (!lines.length) {
+        status.textContent = "\u5148\u9009\u4e00\u9879\u6216\u586b\u4e00\u4e2a\u503c\u3002";
+        return;
+      }
+      submit.disabled = true;
+      status.textContent = "\u63d0\u4ea4\u4e2d\u2026";
+      apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: lines.join("\n") })
+      })
+        .then(function (response) {
+          if (response.ok) { return response.json(); }
+          return response.text().then(function (text) {
+            throw new Error((text || "").trim() || ("HTTP " + response.status));
+          });
+        })
+        .then(function () {
+          status.textContent = "\u5df2\u63d0\u4ea4\uff0c\u7ed3\u679c\u4f1a\u5728\u4e0b\u9762\u51fa\u73b0\u3002";
+          wrap.classList.add("ask-done");
+          Array.prototype.forEach.call(wrap.querySelectorAll("button, input, select"), function (control) {
+            control.disabled = true;
+          });
+        })
+        .catch(function (error) {
+          submit.disabled = false;
+          status.textContent = "\u63d0\u4ea4\u5931\u8d25\uff1a" + (error.message || error);
+        });
+    });
+    wrap.appendChild(el("div", { class: "ask-actions" }, submit, status));
+    return wrap;
+  }
+
+  /* An approval is the other way a turn stops for a person. The request carries
+   * the tool call, so the card shows what would run — not just "waiting". */
+  function approvalCard(record) {
+    var approval = record && record.pending_approval;
+    if (!approval) { return null; }
+    var sessionID = (record.session && record.session.id) || currentSessionID();
+    if (!sessionID) { return null; }
+
+    var wrap = el("div", { class: "ask-card ask-approval" });
+    wrap.appendChild(el("div", { class: "ask-header" }, "\u9700\u8981\u4f60\u6279\u51c6"));
+    if (approval.reason) { wrap.appendChild(el("div", { class: "ask-question" }, approval.reason)); }
+    if (approval.tool_name) {
+      wrap.appendChild(el("div", { class: "ask-tool" },
+        el("code", null, approval.tool_name),
+        approval.channel ? el("span", { class: "ask-hint" }, " \u00b7 " + approval.channel) : null));
+    }
+    var args = approval.arguments;
+    if (args && Object.keys(args).length) {
+      wrap.appendChild(el("pre", { class: "ask-args" }, JSON.stringify(args, null, 2)));
+    } else if (!approval.reason) {
+      wrap.appendChild(el("div", { class: "ask-hint" }, "\u6ca1\u6709\u53c2\u6570\u9700\u8981\u5ba1\u67e5\u3002"));
+    }
+
+    var status = el("div", { class: "ask-status" });
+    var approve = el("button", { type: "button", class: "ask-approve" }, "\u6279\u51c6");
+    var deny = el("button", { type: "button", class: "ask-deny" }, "\u62d2\u7edd");
+    function submit(approved) {
+      approve.disabled = true;
+      deny.disabled = true;
+      status.textContent = "\u63d0\u4ea4\u4e2d\u2026";
+      apiFetch("/api/approvals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request_id: approval.request_id, approved: approved, channel: "web" })
+      })
+        .then(function (response) {
+          if (response.ok) { return response.json(); }
+          return response.text().then(function (text) {
+            throw new Error((text || "").trim() || ("HTTP " + response.status));
+          });
+        })
+        .then(function () {
+          status.textContent = approved ? "\u5df2\u6279\u51c6\uff0c\u7ee7\u7eed\u6267\u884c\u3002" : "\u5df2\u62d2\u7edd\u3002";
+          wrap.classList.add("ask-done");
+        })
+        .catch(function (error) {
+          approve.disabled = false;
+          deny.disabled = false;
+          status.textContent = "\u63d0\u4ea4\u5931\u8d25\uff1a" + (error.message || error);
+        });
+    }
+    approve.addEventListener("click", function () { submit(true); });
+    deny.addEventListener("click", function () { submit(false); });
+    wrap.appendChild(el("div", { class: "ask-actions" }, approve, deny, status));
+    return wrap;
+  }
+
+  /* Redrawn from the event list, not only on first paint: a question can arrive
+   * while the page is open, and asking the person to reload before they can
+   * answer is not an option. */
+  function renderAskInto(slot, record) {
+    if (!slot) { return; }
+    clear(slot);
+    var ask = pendingCard(record);
+    if (ask) { slot.appendChild(ask); }
+    var approval = approvalCard(record);
+    if (approval) { slot.appendChild(approval); }
+  }
+
   function renderChat(record) {
     var wrap = el("div", { class: "chat" });
     var turns = groupByTurn(record.events || []);
@@ -2489,6 +2741,10 @@
     liveTurnViews = {};
     if (turns.length === 0) {
       wrap.appendChild(el("div", { class: "empty" }, "\u8fd9\u662f\u4e00\u4e2a\u65b0\u4f1a\u8bdd\uff0c\u5728\u4e0b\u9762\u7684\u8f93\u5165\u6846\u8f93\u5165\u7b2c\u4e00\u6761\u6d88\u606f\u3002"));
+      // The slot exists before the first turn does: a question can be the very
+      // first thing that comes back.
+      askSlot = el("div", { class: "ask-slot" });
+      wrap.appendChild(askSlot);
       return wrap;
     }
 
@@ -2517,6 +2773,9 @@
       }
       wrap.appendChild(renderTurn(turn));
     });
+    askSlot = el("div", { class: "ask-slot" });
+    wrap.appendChild(askSlot);
+    renderAskInto(askSlot, record);
     return wrap;
   }
 

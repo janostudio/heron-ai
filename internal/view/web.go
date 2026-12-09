@@ -258,7 +258,72 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 		"latest_seq": latest,
 		"truncated":  truncated,
 		"after_seq":  afterSeq,
+		// A session can stop for a person in two ways: a question and an
+		// approval. Neither is derivable from the projected events without
+		// knowing where the request hides, so the projection answers both once
+		// and the renderer only has to draw them.
+		"pending_input":    pendingInput(facts.Events),
+		"pending_approval": pendingApproval(facts.Events),
 	}
+}
+
+// pendingInput returns the question the session is paused on, or nil.
+//
+// The request lives in the agent turn that asked; a later turn means it was
+// answered. Older sessions carry it only inside Checkpoint — a structure meant
+// for resume — so that shape stays readable as a fallback instead of losing the
+// form for every conversation recorded before the field existed.
+func pendingInput(events []storage.SessionEvent) map[string]any {
+	var pending map[string]any
+	var seq int64
+	for _, event := range events {
+		switch event.Type {
+		case "session.agent_turn.idle":
+			call, _ := event.Payload["call_result"].(map[string]any)
+			if call == nil || call["status"] != "waiting_input" {
+				continue
+			}
+			if request, ok := call["pending_input"].(map[string]any); ok {
+				pending, seq = request, event.Seq
+				continue
+			}
+			checkpoint, _ := call["checkpoint"].(map[string]any)
+			if checkpoint == nil {
+				continue
+			}
+			if request, ok := checkpoint["pending_input"].(map[string]any); ok {
+				pending, seq = request, event.Seq
+			}
+		case "session.turn.started":
+			if event.Seq > seq {
+				pending = nil
+			}
+		}
+	}
+	return pending
+}
+
+// pendingApproval returns the approval the session is blocked on, or nil.
+//
+// An approval has its own event family: requested carries the tool call that
+// needs the decision, resolved clears it. Without this field the page showed
+// "waiting" with nothing to act on.
+func pendingApproval(events []storage.SessionEvent) map[string]any {
+	var pending map[string]any
+	var seq int64
+	for _, event := range events {
+		switch event.Type {
+		case "session.approval.requested":
+			if approval, ok := event.Payload["approval"].(map[string]any); ok {
+				pending, seq = approval, event.Seq
+			}
+		case "session.approval.resolved", "session.turn.started":
+			if event.Seq > seq {
+				pending = nil
+			}
+		}
+	}
+	return pending
 }
 
 // sessionView is the record's session header.
