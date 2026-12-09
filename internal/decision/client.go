@@ -10,8 +10,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -296,7 +298,11 @@ func (c *Client) post(ctx context.Context, body []byte) (*wireResponse, error) {
 
 	response, err := c.client.Do(request)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		// The client carries its own timeout and the caller supplies a context;
+		// either can fire, and both mean "no answer came back", not "the network
+		// broke". Reporting the transport message instead would make a slow
+		// provider look like a misconfiguration.
+		if ctx.Err() == context.DeadlineExceeded || isTimeoutError(err) {
 			return nil, fmt.Errorf("决策模型在 %s 内没有返回", c.Timeout)
 		}
 		return nil, fmt.Errorf("决策模型请求失败：%w", err)
@@ -316,6 +322,11 @@ func (c *Client) post(ctx context.Context, body []byte) (*wireResponse, error) {
 		return nil, fmt.Errorf("决策响应无法解析：%w", err)
 	}
 	return decoded, nil
+}
+
+func isTimeoutError(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func truncate(text string) string {
