@@ -8,6 +8,16 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+<!-- One icon set for the whole page: 16-unit grid, 1.6 stroke, round caps,
+     colour inherited from the button that holds it. Nothing on this page draws
+     an icon out of text characters — a glyph's baseline and weight follow the
+     font, so the same "refresh" looked different beside every label. -->
+<svg class="icon-sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M9.5 4.5L6 8l3.5 3.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-paperclip" viewBox="0 0 16 16"><path d="M12.2 7.4l-4.4 4.4a3 3 0 0 1-4.2-4.2l4.6-4.6a2 2 0 0 1 2.8 2.8l-4.6 4.6a1 1 0 0 1-1.4-1.4l4.2-4.2"/></symbol>
+</svg>
 <div class="shell">
 <aside id="sidebar" class="sidebar"></aside>
 <main id="app" class="app"><p class="muted">加载中…</p></main>
