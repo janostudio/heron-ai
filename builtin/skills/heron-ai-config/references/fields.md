@@ -195,13 +195,14 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` |
+| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` |
 | 选 | `custom` / `mcp` | 自定义 / MCP 工具 |
 | 选 | `direct` | 覆盖推导：只有这些注入，其余 `builtin` 只进沙箱。一般不用写 |
 
 - **没有 `Edit`**：改文件用 `Read` → `Write`（整文件覆盖）。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
+- **`Image` / `Judge` 还要额外满足两个条件**才真的注册：`settings.json` 的 `tools.image` / `tools.judge` 开启，且目录里有对应 `type` 的模型。条件不满足时写进 `builtin` 也不生效；`--check-config` 有没有 `image tool` / `judge tool` 这一行、是 `disabled` 还是 `enabled`，分别对应"没开"/"开了但没模型"/"就绪"三种状态。用法见 `tools.md`。
 - **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写。
 - **声明 `REPL` 就是代码模式**：`Bash` / `Read` / `Write` / `Grep` / `Glob` 自动进沙箱（引擎常量，不必列），模型面只留 `builtin` 里剩下的工具（`Team`、`TodoWrite`、`WebSearch`…）。"模型只有 REPL"因此是一行：`builtin: [REPL, Team, TeamSession, …]`。
 - **`REPL` 同时授予那五个工具**：只写 `[REPL]` 也能跑 shell，所以 `builtin` 不再逐项等于权限清单；把 `Bash` 写在 `REPL` 旁边是多余的（加载时打一条提示，运行时照样移进沙箱）。
@@ -297,7 +298,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `model` | 默认模型，按 **`name`** 匹配；空则用第一条 |
 | 必 | `name` | 匹配键、显示名，也是 Agent `model.model` 要写的值 |
 | 选 | `id` | 发给 API 的 wire model；空则用 `name` |
-| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages`；不认识按 openai |
+| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` / `openai_responses`；不认识按 openai。端点跟着它走：`/chat/completions`、`/messages`、`/responses` |
 | 必 | `base_url` | Provider 地址；写 `provider_ref` 时可从模板继承 |
 | 选 | `provider_ref` | 引用 `providers[].name`，继承其 `base_url`/`api_key`/`protocol`；条目显式值优先 |
 | 禁 | `models_url` | 模型条目上的这个字段**无读取方**；目录发现写在 `providers[].discovery.models_url` |

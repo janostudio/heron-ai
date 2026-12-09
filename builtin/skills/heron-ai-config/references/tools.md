@@ -5,10 +5,16 @@
 | 条件 | 检查方式 |
 |---|---|
 | `settings.json` 的 `tools.<name>.enabled: true` | 文件里有没有这一段 |
-| 目录里有对应类型的模型（`type: image` / `type: decision`） | `--check-config` 的 `image tool` / `judge tool` 一行；显示 `disabled (...)` 会说明是哪一件缺 |
+| 目录里有对应类型的模型（`type: image` / `type: decision`） | `--check-config` 的 `image tool` / `judge tool` 一行 |
 | agent 的 `tools.builtin` 里列了 `Image` / `Judge` | 该 agent 的 AGENT.md；**写错工具名不报错**，只是模型看不见 |
 
-三个条件都满足后，`--check-config` 会打印 `image tool: enabled (model …)`。
+三种输出要分清：
+
+| `--check-config` 输出 | 含义 |
+|---|---|
+| 没有这一行 | `tools.<name>.enabled` 没开（默认就是没开） |
+| `image tool: disabled (…)` | 开了，但目录里没有对应 `type` 的模型 |
+| `image tool: enabled (model X)` | 注册就绪；agent 的 `tools.builtin` 里还要列 `Image` / `Judge` |
 
 ## Image：生成或编辑一张图
 

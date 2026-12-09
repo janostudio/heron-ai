@@ -103,7 +103,7 @@ tools:
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
 | `stop_reason=max_rounds` | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `max_rounds` |
 | 模型每轮都重发大段工具输出、token 涨得快 | 是否整读文件 | 加 `max_tool_output_chars`，或改用 Grep 定位 |
-| 模型说"不能生成图片 / 不能判定" | 工具是否已注册 | 先看 `--check-config` 的 `image tool` / `judge tool` 一行：`disabled` 说明 `settings.json` 没开或目录里没有对应类型的模型；两处都满足后还要在 agent 的 `tools.builtin` 里列 `Image` / `Judge` |
+| 模型说"不能生成图片 / 不能判定" | 工具是否已注册 | 看 `--check-config` 的 `image tool` / `judge tool`：**没有这一行** = `tools.<name>.enabled` 没开；`disabled (…)` = 开了但目录里没有对应 `type` 的模型；`enabled (model X)` = 就绪，那问题在 agent 的 `tools.builtin` 没列它 |
 | `classify call "x": state_from "user_message" resolved to an empty input` | 输入是否声明了两次 | Flow binding 和 Call 各要 `inputs: { user_message: true }`，少一处输入到不了 |
 | `classify call "x": no decision model available` | 目录里是否有 `type: decision` | 开 `providers[].discovery`，或把 `classify.model` 指向一个存在的名字 |
 | 判定永远走 `default` 分支 | record 里有没有 `verdict` | 检查产出 verdict 的 call 是否真的执行、`output.record` 名是否与 `from_record` 一致 |
@@ -129,6 +129,8 @@ heron --check-config      # 退出码 0 才算合法
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
 | `loop.timeout` / `max_wall_time` / `hard_limit_ratio` | 字段缺失带来的默认行为 |
 | 比率顺序（`target < threshold < 硬限`） | 多个上限互相钳制（取 min） |
+| `classify` 缺 questions、缺 `output.record`、多问题缺 `verdict_from`、`choice` 只有一个选项 | 判定模型实际会给什么值 |
+| `on_proceed.from_record` 与固定 `teams` 并存、`routes` 缺 `default`、`routes`/`default` 指向不存在的 team | 判定值在运行时落到哪条分支 |
 
 **`1 bindings ok` 只证明引用对得上，不证明配得对。**
 
