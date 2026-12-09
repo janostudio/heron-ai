@@ -457,14 +457,28 @@ body { overflow: hidden; }
    empty pane never has to mean both "nothing yet" and "not here yet". */
 /* Centred, and placed where the conversation will start: the placeholder is the
    pane's only content, so a line pinned to the top-left reads as a stray label
-   rather than "the answer is loading". */
-.rec-loading { display: flex; align-items: center; justify-content: center;
-  gap: 10px; padding: 30vh 0 0; font-size: var(--fs-sm); color: var(--text-2); }
+   rather than "the answer is loading". The blocks are the shape of the record —
+   a question, then an answer — so arriving content does not move the page. */
+.rec-loading { display: flex; flex-direction: column; align-items: stretch;
+  gap: 14px; width: min(560px, 84%); margin: 26vh auto 0; }
+.sk-bubble { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: var(--r-block); }
+.sk-bubble.ask { align-self: flex-end; width: 46%; }
+.sk-bubble.reply { align-self: flex-start; width: 86%; }
+.sk-bar { height: 10px; border-radius: 5px;
+  background: linear-gradient(90deg, var(--bg-subtle) 0%, var(--bg-hover) 40%, var(--bg-subtle) 80%);
+  background-size: 220% 100%; animation: shimmer 1.5s var(--ease) infinite; }
+.sk-caption { display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 2px; font-size: var(--fs-sm); color: var(--text-2); }
+@keyframes shimmer { from { background-position: 120% 0; } to { background-position: -60% 0; } }
 .spinner { width: 14px; height: 14px; flex: 0 0 auto; border-radius: 50%;
   border: 2px solid var(--border-strong); border-top-color: var(--accent);
   animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+  .sk-bar { animation: none; background: var(--bg-subtle); }
+}
 .welcome { padding: 18vh 0 0; text-align: center; }
 .welcome h1 { font-size: var(--fs-display); margin: 0 0 6px; letter-spacing: -.02em; }
 .turn-usage { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
