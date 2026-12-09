@@ -655,6 +655,13 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}()
 	}
 
+	// Every model call from here on belongs to this conversation. Gateways that
+	// route per conversation need the id on the request: without it they either
+	// spread one conversation across machines or refuse the call outright
+	// ("MissingSessionID"). The turn loop is the only place that knows which
+	// conversation this is, so it marks the context once, before the loop.
+	ctx = types.WithModelSession(ctx, req.FlowSessionID)
+
 	for round := startRound; round < maxRounds; round++ {
 		// Nothing more is owed once the turn is cancelled: stop before spending
 		// another model round on work the user withdrew.
