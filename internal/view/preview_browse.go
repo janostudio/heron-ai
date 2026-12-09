@@ -167,7 +167,7 @@ func (h *Handler) HandlePreviewRaw(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	name := filepath.Base(path)
 	contentType := mime.TypeByExtension(filepath.Ext(name))
