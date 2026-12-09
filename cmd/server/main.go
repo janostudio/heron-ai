@@ -1951,6 +1951,7 @@ func discoverySnapshot(result model.DiscoveryResult) types.DiscoverySnapshot {
 			ContextTokens: entry.ContextTokens,
 			OutputTokens:  entry.OutputTokens,
 			ToolCall:      entry.ToolCall,
+			Cost:          entry.Cost,
 		})
 	}
 	return snapshot

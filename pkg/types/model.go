@@ -484,6 +484,35 @@ type CatalogModel struct {
 	ContextTokens int    `json:"context_tokens,omitempty"`
 	OutputTokens  int    `json:"output_tokens,omitempty"`
 	ToolCall      *bool  `json:"tool_call,omitempty"`
+	// Cost is what the provider charges, in USD per one million tokens. Nil when
+	// the provider published no price for this entry — which is not the same as
+	// free, so the page says "未公布" rather than "$0".
+	Cost *ModelCost `json:"cost,omitempty"`
+}
+
+// ModelCost is the price list of one model, in the shape providers publish:
+// per million tokens, split by modality and direction.
+type ModelCost struct {
+	Text *ModelTextCost `json:"text,omitempty"`
+}
+
+type ModelTextCost struct {
+	Input  *ModelTokenPrice `json:"input,omitempty"`
+	Output *ModelTokenPrice `json:"output,omitempty"`
+}
+
+type ModelTokenPrice struct {
+	Price float64 `json:"price"`
+	// CacheRead is the discounted price for a cache hit on input tokens.
+	CacheRead float64 `json:"cache_read,omitempty"`
+	// Overrides raise the price once the request grows past a context size.
+	Overrides []ModelCostOverride `json:"overrides,omitempty"`
+}
+
+type ModelCostOverride struct {
+	WhenContextGT int     `json:"when_context_gt,omitempty"`
+	Price         float64 `json:"price"`
+	CacheRead     float64 `json:"cache_read,omitempty"`
 }
 
 // CapabilityModel is a non-chat model a tool can call: an image generator, a

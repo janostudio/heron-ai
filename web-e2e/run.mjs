@@ -217,7 +217,8 @@ const CONFIG_FIXTURE = {
           { id: "no-tools", type: "chat", api_family: "chat-completions",
             context_tokens: 100000, tool_call: false },
           { id: "gpt-image", type: "image", api_family: "images", context_tokens: 32000 },
-          { id: "alt-image-model", type: "image", api_family: "images", context_tokens: 32000 },
+          { id: "alt-image-model", type: "image", api_family: "images", context_tokens: 32000,
+            cost: { text: { input: { price: 0.15, cache_read: 0.003 }, output: { price: 0.6 } } } },
           { id: "judge-model", type: "decision", api_family: "systemone", context_tokens: 8000 },
           { id: "elsewhere", type: "chat", api_family: "chat-completions", context_tokens: 8000 },
         ] },
@@ -737,7 +738,16 @@ await run("sidebar: layout, collapse, config", async () => {
   // A non-chat model is shown but marked: it is part of what the provider offers
   // and never becomes a profile, which is exactly what a reader has to be able to
   // tell apart from a model this deployment merely chose not to use.
+  // The priced entry is behind the fold, so open it before reading.
   await page.locator(".config-catalog-skipped > summary").click();
+  // The price is per million tokens; a tier and an unpublished price must not
+  // read as the same thing.
+  const pricedRow = await page.locator(".config-catalog-row", { hasText: "alt-image-model" }).innerText();
+  check("目录行展示价格", pricedRow.includes("$0.15") && pricedRow.includes("$0.6"), pricedRow);
+  check("缓存读取价一并展示", pricedRow.includes("缓存 $0.003"), pricedRow);
+  const plainRow = await page.locator(".config-catalog-row", { hasText: "model-a" }).innerText();
+  check("未公布价格不显示为 0", !plainRow.includes("价格"), plainRow);
+
   const imageRow = await page.locator(".config-catalog-row", { hasText: "gpt-image" }).innerText();
   check("非对话模型标出类型与原因",
     imageRow.includes("图片") && imageRow.includes("非对话模型"), imageRow);
