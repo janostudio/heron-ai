@@ -891,9 +891,19 @@
   /* The body is one window of the file, not the file: the answer carries its own
    * position, so "more" is the next request rather than a bigger one. */
   function previewBody(target) {
-    var body = el("div", { class: "p-body" },
+    var body = el("div", { class: "p-body" });
+    /* A file view says where it came from. The folder mark in the header is the
+     * only other way back, and an icon with no label is a guess. */
+    if (previewState.dir) {
+      var back = el("button", { type: "button", class: "p-crumb", title: "\u56de\u5230 " + previewState.dir },
+        icon("back", true), el("span", { class: "nm" }, previewDirName(previewState.dir)));
+      back.addEventListener("click", function () { loadPreviewDir(previewState.dir); });
+      body.appendChild(back);
+    }
+    var holder = el("div", { class: "p-body-inner" },
       el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
-    loadPreviewInto(body, target, 1);
+    body.appendChild(holder);
+    loadPreviewInto(holder, target, 1);
     return body;
   }
 
@@ -966,6 +976,7 @@
       });
       if (!root) { root = roots[0] || { name: "workspace", path: "." }; }
       previewState.root = root;
+      previewState.roots = roots;
       var dir = place && place.root === root.path && place.dir ? place.dir : root.path;
       loadPreviewDir(dir);
     }).catch(function (error) {
@@ -982,7 +993,11 @@
     clear(panel);
     panel.appendChild(previewHandle());
     panel.appendChild(previewHead({ kind: "folder", name: previewDirName(dir), path: dir }));
-    var body = el("div", { class: "p-body" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    var body = el("div", { class: "p-body" });
+    var switcher = previewRootBar();
+    if (switcher) { body.appendChild(switcher); }
+    var list = el("div", { class: "p-list" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    body.appendChild(list);
     panel.appendChild(body);
     apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
       if (!response.ok) {
@@ -992,19 +1007,41 @@
       }
       return response.json();
     }).then(function (data) {
-      clear(body);
-      body.appendChild(previewDirList(data));
+      clear(list);
+      renderDirRows(list, data);
       if (previewState.root) { rememberPreviewPlace(previewState.root.path, data.path || dir); }
       previewState.dir = data.path || dir;
     }).catch(function (error) {
-      clear(body);
-      body.appendChild(el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+      clear(list);
+      list.appendChild(el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
     });
   }
 
-  function previewDirList(data) {
+  /* Which tree to walk. The deployment grants several roots and the panel can
+   * only ever be in one of them, so without this the other seven are
+   * unreachable — the reader would have to guess a path back into them. */
+  function previewRootBar() {
+    var roots = previewState.roots || [];
+    if (roots.length < 2) { return null; }
+    var picker = el("select", { class: "p-root", "aria-label": "\u9009\u62e9\u6839\u76ee\u5f55" });
+    roots.forEach(function (item) {
+      var option = el("option", { value: item.path }, item.name);
+      if (previewState.root && item.path === previewState.root.path) { option.selected = true; }
+      picker.appendChild(option);
+    });
+    picker.addEventListener("change", function () {
+      var chosen = null;
+      roots.forEach(function (item) { if (item.path === picker.value) { chosen = item; } });
+      if (!chosen) { return; }
+      previewState.root = chosen;
+      rememberPreviewPlace(chosen.path, chosen.path);
+      loadPreviewDir(chosen.path);
+    });
+    return el("div", { class: "p-rootbar" }, picker);
+  }
+
+  function renderDirRows(list, data) {
     var dir = data.path || ".";
-    var list = el("div", { class: "p-list" });
     var root = previewState.root ? previewState.root.path : ".";
     if (dir !== root && dir !== ".") {
       var up = el("button", { type: "button", class: "p-row p-up" },
@@ -1015,7 +1052,7 @@
     var entries = data.entries || [];
     if (!entries.length) {
       list.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u76ee\u5f55\uff09"));
-      return list;
+      return;
     }
     entries.forEach(function (entry) {
       var row = el("button", { type: "button", class: "p-row" + (entry.dir ? " dir" : "") },
@@ -1032,7 +1069,6 @@
       });
       list.appendChild(row);
     });
-    return list;
   }
 
   function loadPreviewInto(body, target, lineStart) {

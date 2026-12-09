@@ -204,6 +204,22 @@ summary::-webkit-details-marker { display: none; }
 .p-more:disabled { opacity: .5; cursor: default; }
 /* Directory rows: same height as a tool row, because both are lists of things
    you click. The size sits at the end so a column of names stays scannable. */
+.p-body-inner { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* Where the file came from, at the top of the body: the same 26px row as the
+   header actions, so it reads as chrome rather than content. */
+.p-crumb { display: flex; align-items: center; gap: 6px; flex: 0 0 30px; width: 100%;
+  padding: 0 12px; cursor: pointer; text-align: left;
+  font: inherit; font-size: var(--fs-sm); color: var(--text-2);
+  background: transparent; border: 0; border-bottom: 1px solid var(--border); }
+.p-crumb:hover { color: var(--text); background: var(--bg-subtle); }
+.p-crumb .i { color: var(--text-3); }
+.p-crumb .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Root switcher: a select, because the list of roots is a value, not a menu of
+   actions. Styled to the control height so it lines up with the rows below. */
+.p-rootbar { flex: 0 0 auto; padding: var(--s2) 12px; border-bottom: 1px solid var(--border); }
+.p-root { width: 100%; height: 26px; padding: 0 6px; cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--bg);
+  border: 1px solid var(--border-strong); border-radius: var(--r-ctl); }
 .p-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--s2) 0; }
 .p-row { display: flex; align-items: center; gap: 8px; width: 100%;
   height: 30px; padding: 0 12px; cursor: pointer; text-align: left;
