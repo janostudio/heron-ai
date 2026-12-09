@@ -8,6 +8,7 @@
 :root {
   --bg: #fff;
   --bg-subtle: #f7f8fa;
+  --bg-hover: #eef0f4;
   --bg-sunken: #eef0f4;
   --border: #e4e7ec;
   --border-strong: #cfd4dc;
@@ -65,6 +66,7 @@
   :root {
     --bg: #0d1117;
     --bg-subtle: #161b22;
+    --bg-hover: #1d232b;
     --bg-sunken: #21262d;
     --border: #30363d;
     --border-strong: #3d444d;
@@ -188,11 +190,12 @@ summary::-webkit-details-marker { display: none; }
    per-line split would cut the spans a multi-line string or comment produces,
    and an unclosed span paints the rest of the file in one colour. */
 .p-code { flex: 1 1 auto; min-height: 0; display: flex; overflow: auto;
-  font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.7;
+  font-family: var(--mono); font-size: var(--preview-code-size, 13px); line-height: 1.7;
   background: var(--bg); }
-.p-gutter { position: sticky; left: 0; z-index: 1; flex: 0 0 auto;
+.p-gutter { position: sticky; left: 0; z-index: 1; flex: 0 0 auto; margin: 0;
   padding: 6px 10px 6px 12px; text-align: right; color: var(--text-3);
-  background: var(--bg); user-select: none; font-variant-numeric: tabular-nums; }
+  background: var(--bg); user-select: none; white-space: pre;
+  font: inherit; font-variant-numeric: tabular-nums; }
 .p-pre { flex: 1 1 auto; margin: 0; padding: 6px 14px 6px 4px; min-width: 0; }
 .p-pre code { font: inherit; white-space: pre; color: var(--text); background: none; }
 /* Token colours: the highlighter emits classes, the palette decides what they
@@ -237,8 +240,19 @@ summary::-webkit-details-marker { display: none; }
 .p-stage.actual .p-img { max-width: none; max-height: none; cursor: zoom-out; }
 .p-foot { flex: 0 0 40px; display: flex; align-items: center; gap: 10px;
   padding: 0 12px; border-top: 1px solid var(--border);
-  font-size: var(--fs-xs); color: var(--text-3); }
+  font-size: var(--fs-xs); color: var(--text-3);
+  flex-wrap: nowrap; overflow: hidden; }
+.p-foot .pos { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .p-foot .size { margin-left: auto; font-variant-numeric: tabular-nums; }
+/* Text size: two steps and the current value, because "a bit bigger" is a
+   judgement about the reader's screen, not about the file. */
+.p-font { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.p-fontstep { height: 20px; padding: 0 5px; cursor: pointer; font: inherit;
+  font-size: var(--fs-xs); color: var(--text-2); background: transparent;
+  border: 0; border-radius: 4px; }
+.p-fontstep:hover { background: var(--bg-subtle); color: var(--text); }
+.p-fontsize { min-width: 14px; text-align: center; font-size: var(--fs-xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums; }
 .p-badge { padding: 1px 7px; border-radius: 999px; background: var(--bg-subtle);
   font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
 .p-more { height: 24px; padding: 0 9px; cursor: pointer; font: inherit; font-size: var(--fs-xs);
@@ -342,22 +356,30 @@ body { overflow: hidden; }
    large enough to name the place. Uppercase wants positive tracking — the
    negative tracking that suits a lowercase run closes these counters up.
    Lowercase in the DOM so the name still copies as it is spoken. */
-.side-brand { flex: 0 0 auto; display: flex; justify-content: center; }
+.side-brand { flex: 0 0 auto; display: flex; justify-content: center; padding-bottom: 4px; }
 .side-title { font-size: 17px; letter-spacing: .1em; text-transform: uppercase;
   color: var(--text); text-decoration: none; }
 .side-title:hover { text-decoration: none; }
 .side-title .wm { font-weight: 600; }
 .side-title .wm-tail { font-weight: 400; color: var(--text-2); }
-.side-actions { flex: 0 0 auto; display: flex; gap: 8px; align-items: center; }
+.side-actions { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; }
 .side-actions .new-session { flex: 0 0 auto; }
-/* A field that only looks like a field on focus: the list stays quiet until the
-   reader asks to search. */
-.side-search { flex: 1 1 auto; min-width: 0; padding: 5px 9px;
-  border: 1px solid transparent; border-radius: var(--r-ctl);
+/* Both controls are filled, borderless and the same height: they are one row of
+   the same material. The primary action is told apart by colour — the mark is
+   the accent, the label is full-strength text — not by giving one of them an
+   outline and the other a fill, which reads as two different systems. */
+.side-search-wrap { position: relative; flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; }
+.side-search-wrap > .i { position: absolute; left: 9px; width: 13px; height: 13px;
+  color: var(--text-3); pointer-events: none; }
+.side-search { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 9px 0 27px;
+  border: 0; border-radius: var(--r-ctl);
   font: inherit; font-size: var(--fs-sm); color: var(--text);
   background: var(--bg-subtle);
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+  transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
 .side-search::placeholder { color: var(--text-3); }
+.side-search:hover { background: var(--bg-hover); }
+.side-search:focus { background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent); }
 /* Focus styling for fields lives in one place (top of this file); a field only
    keeps the background swap that says "you are typing here". */
 .side-search:focus { background: var(--bg); }
@@ -947,9 +969,14 @@ tr.hidden { display: none; }
 .new-session { display: flex; flex-direction: column; gap: 6px; }
 .new-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-sm);
   height: 28px; padding: 0 10px; cursor: pointer; white-space: nowrap;
-  color: var(--text-2); background: transparent; border: 1px solid var(--border-strong);
-  border-radius: var(--r-ctl); }
-.new-toggle:hover { color: var(--text); border-color: var(--text-3); }
+  color: var(--text); background: var(--bg-subtle); border: 0;
+  border-radius: var(--r-ctl);
+  transition: background var(--t-fast) var(--ease); }
+/* The accent lives in one place per row: the mark. Painting the label too would
+   make the row louder than the list it acts on. */
+.new-toggle .i { color: var(--accent); }
+.new-toggle:hover { background: var(--bg-hover); }
+.new-toggle:disabled { opacity: .55; cursor: default; }
 .new-notice { font-size: var(--fs-sm); color: var(--text-2); }
 
 /* Same reason as the notice: a page with no messages has to announce itself,

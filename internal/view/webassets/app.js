@@ -1165,6 +1165,48 @@
     return value.slice(0, cut);
   }
 
+  /* ---------- text size ---------- */
+  /* One number for the whole panel, remembered across sessions: how large code
+   * should be depends on the reader's screen, not on which file is open. */
+  var PREVIEW_FONT_KEY = "heron.preview.font";
+  var PREVIEW_FONT_DEFAULT = 13;
+  var PREVIEW_FONT_MIN = 11;
+  var PREVIEW_FONT_MAX = 19;
+
+  function previewFontSize() {
+    try {
+      var saved = parseInt(window.localStorage.getItem(PREVIEW_FONT_KEY) || "", 10);
+      if (saved >= PREVIEW_FONT_MIN && saved <= PREVIEW_FONT_MAX) { return saved; }
+    } catch (error) { /* storage disabled */ }
+    return PREVIEW_FONT_DEFAULT;
+  }
+
+  function applyPreviewFont(size) {
+    var clamped = Math.max(PREVIEW_FONT_MIN, Math.min(PREVIEW_FONT_MAX, size));
+    document.documentElement.style.setProperty("--preview-code-size", clamped + "px");
+    try {
+      window.localStorage.setItem(PREVIEW_FONT_KEY, String(clamped));
+    } catch (error) { /* storage disabled */ }
+    var label = document.querySelector(".p-fontsize");
+    if (label) { label.textContent = String(clamped); }
+  }
+
+  function previewFontControls() {
+    var group = el("span", { class: "p-font" });
+    var smaller = el("button", { type: "button", class: "p-fontstep",
+      title: "\u7f29\u5c0f\u5b57\u53f7\uff08Ctrl+-\uff09" }, "A\u2212");
+    var value = el("span", { class: "p-fontsize", title: "\u4ee3\u7801\u5b57\u53f7" },
+      String(previewFontSize()));
+    var larger = el("button", { type: "button", class: "p-fontstep",
+      title: "\u653e\u5927\u5b57\u53f7\uff08Ctrl++\uff09" }, "A+");
+    smaller.addEventListener("click", function () { applyPreviewFont(previewFontSize() - 1); });
+    larger.addEventListener("click", function () { applyPreviewFont(previewFontSize() + 1); });
+    group.appendChild(smaller);
+    group.appendChild(value);
+    group.appendChild(larger);
+    return group;
+  }
+
   /* ---------- display formatting ---------- */
   /* A layout is a view: the server never writes, and the toggle is remembered
    * per file because a reader who wants minified JSON expanded wants it again
@@ -1253,9 +1295,15 @@
     var lines = text.split("\n");
     // A trailing newline terminates the last line; it does not open another.
     if (lines.length && lines[lines.length - 1] === "") { lines.pop(); }
+    // The gutter is one <pre> of numbers, not one element per line: row heights
+    // and a fractionally tall line-height disagree by a subpixel per line, and
+    // over four hundred lines that is visible drift. Same font, same line
+    // height, same advance — always aligned, at any size.
+    var numbers = [];
     lines.forEach(function (_, index) {
-      gutter.appendChild(el("div", null, String(data.line_start + index)));
+      numbers.push(String(data.line_start + index));
     });
+    gutter.textContent = numbers.join("\n");
     var html = previewHighlight(text, target.path);
     if (html) { code.innerHTML = html; } else { code.textContent = text; }
     pre.appendChild(code);
@@ -1277,6 +1325,7 @@
     foot.appendChild(el("span", { class: "pos" },
       "\u884c " + data.line_start + "\u2013" + data.line_end + " / " + data.total_lines));
     foot.appendChild(el("span", { class: "size" }, humanSize(data.total_bytes)));
+    foot.appendChild(previewFontControls());
     if (data.formatted) {
       foot.appendChild(el("span", { class: "p-badge" },
         "\u5df2\u683c\u5f0f\u5316 \u00b7 \u539f\u59cb " + data.source_lines + " \u884c"));
@@ -1607,9 +1656,20 @@
   // keys off visibility rather than the open target, because a directory has no
   // target and Esc must still leave it.
   document.addEventListener("keydown", function (event) {
-    if (event.key !== "Escape") { return; }
     var panel = previewPanel();
-    if (panel && !panel.hidden) { closePreview(); }
+    var open = panel && !panel.hidden;
+    if (event.key === "Escape") {
+      if (open) { closePreview(); }
+      return;
+    }
+    if (!open || !(event.metaKey || event.ctrlKey)) { return; }
+    if (event.key === "=" || event.key === "+") {
+      event.preventDefault();
+      applyPreviewFont(previewFontSize() + 1);
+    } else if (event.key === "-") {
+      event.preventDefault();
+      applyPreviewFont(previewFontSize() - 1);
+    }
   });
 
   function renderSidebarFoot() {
@@ -1695,7 +1755,10 @@
       el("a", { class: "side-title", href: "/", "data-link": "1" },
         el("span", { class: "wm" }, "heron"),
         el("span", { class: "wm-tail" }, "-ai"))));
-    sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), search));
+    // A field with no mark reads as a line of text until the reader clicks it;
+    // the mark is what says "you can type here" from across the rail.
+    var searchField = el("div", { class: "side-search-wrap" }, icon("search", true), search);
+    sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
     var rows = el("div", { class: "rows side-rows" });
     sidebar.appendChild(rows);
     sidebar.appendChild(renderSidebarFoot());
@@ -6002,5 +6065,6 @@
   }
 
   renderSidebarToggle();
+  applyPreviewFont(previewFontSize());
   route();
 })();
