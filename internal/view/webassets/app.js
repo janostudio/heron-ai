@@ -784,7 +784,9 @@
    * handle, empty state — and no viewer. Content arrives with the read protocol
    * (meta / slice / raw) in the next step. */
   var PREVIEW_WIDTH_KEY = "heron.preview.width";
-  var previewState = { target: null, opener: null };
+  // open is the reader's intent, not the panel's visibility: it survives a
+  // session switch so a panel closed in A does not come back in B.
+  var previewState = { target: null, opener: null, open: null };
 
   function previewPanel() { return document.getElementById("preview"); }
 
@@ -992,6 +994,10 @@
       openPreviewBrowser(wantedDir);
       return;
     }
+    if (previewState.open === false) {
+      closePreview(true);
+      return;
+    }
     var place = previewPlace();
     if (place && place.file) {
       // The crumb line needs to know which directory the file came from, and
@@ -1005,6 +1011,15 @@
       openPreviewBrowser(place.dir);
       return;
     }
+    /* No memory for this conversation. If the reader left the panel open, it
+     * stays open at the root — a session they have not used yet is not a reason
+     * for the panel to vanish. If they closed it, closed is what they meant and
+     * it stays closed across the switch. */
+    if (previewState.open === true) {
+      if (!previewState.root) { previewState.root = { name: "workspace", path: "." }; }
+      loadPreviewDir(previewState.root.path);
+      return;
+    }
     closePreview(true);
   }
 
@@ -1013,6 +1028,7 @@
     if (!panel) { return; }
     previewState.target = null;
     previewState.opener = document.activeElement;
+    previewState.open = true;
     panel.hidden = false;
     setPreviewWidth(previewWidth());
     apiFetch("/api/preview/roots").then(function (response) {
@@ -1199,6 +1215,7 @@
     if (!panel || !target || !target.path) { return; }
     previewState.target = target;
     previewState.opener = document.activeElement;
+    previewState.open = true;
     clear(panel);
     panel.appendChild(previewHandle());
     panel.appendChild(previewHead(target));
@@ -1219,6 +1236,7 @@
     var panel = previewPanel();
     if (!panel || panel.hidden) { return; }
     previewState.target = null;
+    if (!silent) { previewState.open = false; }
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
@@ -1251,9 +1269,13 @@
   }
 
   // Esc closes the panel from anywhere: it covers the window on a narrow screen,
-  // and a control that traps the reader without a key to leave is a trap.
+  // and a control that traps the reader without a key to leave is a trap. It
+  // keys off visibility rather than the open target, because a directory has no
+  // target and Esc must still leave it.
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && previewState.target) { closePreview(); }
+    if (event.key !== "Escape") { return; }
+    var panel = previewPanel();
+    if (panel && !panel.hidden) { closePreview(); }
   });
 
   function renderSidebarFoot() {
