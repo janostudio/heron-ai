@@ -16,8 +16,6 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-func intPtr(value int) *int { return &value }
-
 func TestParseCatalogOpenAIShape(t *testing.T) {
 	body := `{
 	  "object": "list",
