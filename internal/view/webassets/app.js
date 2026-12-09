@@ -585,14 +585,8 @@
     renderSidebar(sessionID);
     // A link that names a file opens that file. The panel is chrome, so it is
     // opened after the page it sits beside, not by it.
-    var wantedPreview = previewURLParam();
-    var wantedDir = new URLSearchParams(location.search).get("files") || "";
-    if (wantedPreview) {
-      openPreview({ kind: "file", path: wantedPreview, name: previewBaseName(wantedPreview) },
-        { focus: false });
-    } else if (wantedDir) {
-      openPreviewBrowser(wantedDir);
-    }
+    restorePreviewPanel(previewURLParam(),
+      new URLSearchParams(location.search).get("files") || "");
     if (sessionID) {
       renderRecord(sessionID);
       return;
@@ -916,21 +910,47 @@
   /* The panel walks a tree instead of asking for a path: nobody remembers the
    * shape of a directory they have not seen, and a typed path is a guess the
    * reader has to verify by failing. */
-  var PREVIEW_PLACE_KEY = "heron.preview.place";
+  /* The panel belongs to the conversation it was opened in. One shared key made
+   * A's directory show up while reading B, and coming back to A found B's — so
+   * the place is stored per session, and a session that never opened the panel
+   * opens without it. */
+  var PREVIEW_PLACE_PREFIX = "heron.preview.place:";
+
+  /* The id comes from the address bar, not from the module's active session:
+   * route() restores the panel before it renders the record, so the active
+   * session still names the conversation the reader just left. */
+  function previewSessionFromPath() {
+    var match = location.pathname.match(/^\/s\/(.+)$/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  function previewPlaceKey() {
+    var sid = previewSessionFromPath();
+    return sid ? PREVIEW_PLACE_PREFIX + sid : "";
+  }
 
   function previewPlace() {
+    var key = previewPlaceKey();
+    if (!key) { return null; }
     try {
-      return JSON.parse(window.localStorage.getItem(PREVIEW_PLACE_KEY) || "null");
+      return JSON.parse(window.localStorage.getItem(key) || "null");
     } catch (error) {
       return null;
     }
   }
 
-  function rememberPreviewPlace(root, dir) {
+  function rememberPreviewPlace(place) {
+    var key = previewPlaceKey();
+    if (!key) { return; }
     try {
-      window.localStorage.setItem(PREVIEW_PLACE_KEY,
-        JSON.stringify({ root: root || ".", dir: dir || "." }));
+      window.localStorage.setItem(key, JSON.stringify(place));
     } catch (error) { /* storage disabled */ }
+  }
+
+  function forgetPreviewPlace() {
+    var key = previewPlaceKey();
+    if (!key) { return; }
+    try { window.localStorage.removeItem(key); } catch (error) { /* storage disabled */ }
   }
 
   function previewDirName(dir) {
@@ -958,6 +978,34 @@
     if (cut <= 0) { return root; }
     var parent = trimmed.slice(0, cut);
     return parent || root;
+  }
+
+  /* A link wins over memory (it names a place explicitly); otherwise the
+   * session's own place decides, and a session without one opens no panel. */
+  function restorePreviewPanel(wantedPreview, wantedDir) {
+    if (wantedPreview) {
+      openPreview({ kind: "file", path: wantedPreview, name: previewBaseName(wantedPreview) },
+        { focus: false });
+      return;
+    }
+    if (wantedDir) {
+      openPreviewBrowser(wantedDir);
+      return;
+    }
+    var place = previewPlace();
+    if (place && place.file) {
+      // The crumb line needs to know which directory the file came from, and
+      // that is part of what the session remembered.
+      previewState.dir = place.dir || "";
+      openPreview({ kind: "file", path: place.file, name: previewBaseName(place.file) },
+        { focus: false });
+      return;
+    }
+    if (place && place.dir) {
+      openPreviewBrowser(place.dir);
+      return;
+    }
+    closePreview(true);
   }
 
   function openPreviewBrowser(initialDir) {
@@ -1008,8 +1056,8 @@
     }).then(function (data) {
       clear(list);
       renderDirRows(list, data);
-      if (previewState.root) { rememberPreviewPlace(previewState.root.path, data.path || dir); }
       previewState.dir = data.path || dir;
+      rememberPreviewPlace({ dir: previewState.dir, file: "" });
     }).catch(function (error) {
       var root = previewState.root ? previewState.root.path : ".";
       if (dir !== root) {
@@ -1158,6 +1206,7 @@
     panel.hidden = false;
     setPreviewWidth(previewWidth());
     syncPreviewURL(target.path, "");
+    rememberPreviewPlace({ dir: previewState.dir || "", file: target.path });
     // Focus moves in only when a person opened the panel. A link that arrives
     // with ?preview= must not pull the caret out of the transcript.
     if (!options || options.focus !== false) {
@@ -1166,14 +1215,17 @@
     }
   }
 
-  function closePreview() {
+  function closePreview(silent) {
     var panel = previewPanel();
     if (!panel || panel.hidden) { return; }
     previewState.target = null;
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
-    if (previewState.opener && document.contains(previewState.opener)) {
+    forgetPreviewPlace();
+    previewState.dir = "";
+    previewState.root = null;
+    if (!silent && previewState.opener && document.contains(previewState.opener)) {
       previewState.opener.focus();
     }
     previewState.opener = null;
