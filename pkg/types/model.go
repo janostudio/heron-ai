@@ -247,6 +247,13 @@ type ModelProfile struct {
 	ModelsURL string `json:"models_url,omitempty"`
 	APIKey    string `json:"api_key,omitempty"`
 
+	// Headers are extra request headers for gateways that ask for their own.
+	// Providers set what the protocol requires (Authorization, Content-Type,
+	// anthropic-version); everything else varies by platform — a routing
+	// session, a referer, a tenant id — and belongs in configuration rather
+	// than in an adapter. Placeholders: {{session_id}}, {{api_key}}, {{model}}.
+	Headers map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+
 	MaxAllowedSize  int `json:"maxAllowedSize,omitempty"`
 	MaxInputTokens  int `json:"maxInputTokens,omitempty"`
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
@@ -309,6 +316,10 @@ type ProviderTemplate struct {
 	BaseURL string `json:"base_url,omitempty"`
 	// APIKey supports ${ENV_VAR} like a ModelProfile's api_key.
 	APIKey string `json:"api_key,omitempty"`
+	// Headers are inherited by every profile that names this template. A
+	// profile's own headers merge over them, key by key, so a template can
+	// carry what the whole provider needs and one model can add its own.
+	Headers map[string]string `json:"headers,omitempty"`
 
 	// Discovery enables the provider's /models catalog. Nil or
 	// Enabled=false means static only.

@@ -371,6 +371,7 @@ func (p *ResponsesProvider) post(ctx context.Context, effective types.ModelConfi
 	if apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	applyProfileHeaders(httpReq, p.profile, apiKey, req.Model, types.ModelSessionFromContext(ctx))
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {

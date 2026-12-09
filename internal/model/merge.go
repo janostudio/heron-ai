@@ -58,6 +58,18 @@ func ApplyProviderTemplates(profiles []types.ModelProfile, templates []types.Pro
 		if !ok {
 			return nil, fmt.Errorf("model %q references unknown provider %q", modelName(result[i]), ref)
 		}
+		// Headers merge key by key with the profile winning: a template carries
+		// what the whole provider needs, one model may add or override its own.
+		if len(template.Headers) > 0 {
+			merged := make(map[string]string, len(template.Headers)+len(result[i].Headers))
+			for name, value := range template.Headers {
+				merged[name] = value
+			}
+			for name, value := range result[i].Headers {
+				merged[name] = value
+			}
+			result[i].Headers = merged
+		}
 		if result[i].Protocol == "" {
 			result[i].Protocol = template.Protocol
 		}
