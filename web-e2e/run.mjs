@@ -185,7 +185,13 @@ const CONFIG_FIXTURE = {
     values: { bash: "allow", write: "allow", websearch: "allow", webfetch: "allow" },
     explicit: [],
   },
-  tools: { repl: { enabled: true }, restricted_bash_phrases: [] },
+  tools: {
+    repl: { enabled: true }, restricted_bash_phrases: [],
+    // Both opt-in tools on, image pinned to a model and judge left on 自动, so the
+    // card has to render one of each state.
+    image: { enabled: true, model: "gpt-image" },
+    judge: { enabled: true },
+  },
   web: { provider: "duckduckgo", api_key_set: false, search: {}, fetch: {} },
   knowledge: { values: {}, explicit: [] },
   env_keys: ["WORKSPACE"],
@@ -203,14 +209,16 @@ const CONFIG_FIXTURE = {
     // The provider catalog behind the registry: three entries, two of which this
     // deployment filtered out — the only place that difference is visible.
     discovery: [
-      { provider: "gw", source: "cache", fetched: 4, kept: 1, elapsed_ms: 2,
-        dropped: { include: 1, tool_call: 1, unsupported_type: 1 },
+      { provider: "gw", source: "cache", fetched: 6, kept: 1, elapsed_ms: 2,
+        dropped: { include: 1, tool_call: 1, unsupported_type: 3 },
         catalog: [
           { id: "model-a", type: "chat", api_family: "chat-completions",
             context_tokens: 200000, output_tokens: 32000, tool_call: true },
           { id: "no-tools", type: "chat", api_family: "chat-completions",
             context_tokens: 100000, tool_call: false },
           { id: "gpt-image", type: "image", api_family: "images", context_tokens: 32000 },
+          { id: "alt-image-model", type: "image", api_family: "images", context_tokens: 32000 },
+          { id: "judge-model", type: "decision", api_family: "systemone", context_tokens: 8000 },
           { id: "elsewhere", type: "chat", api_family: "chat-completions", context_tokens: 8000 },
         ] },
       { provider: "broken", source: "error", fetched: 0, kept: 0, elapsed_ms: 30,
@@ -681,26 +689,31 @@ await run("sidebar: layout, collapse, config", async () => {
   const gwFold = page.locator(".config-fold", { hasText: "gw —" });
   const discoveryText = await gwFold.innerText();
   check("模型卡片给出目录发现结果",
-    discoveryText.includes("4 条") && discoveryText.includes("保留 1")
+    discoveryText.includes("6 条") && discoveryText.includes("保留 1")
       && discoveryText.includes("不在 include") && discoveryText.includes("非对话模型"),
     discoveryText);
   await gwFold.click();
   const catalogRows = await page.locator(".config-catalog-row").allInnerTexts();
   check("目录里列出接口返回的每个模型",
-    catalogRows.length === 4
+    catalogRows.length === 6
       && catalogRows.join(" ").includes("no-tools")
       && catalogRows.join(" ").includes("不支持工具"),
     catalogRows.join(" | "));
   // A non-chat model is shown but marked: it is part of what the provider offers
   // and never becomes a profile, which is exactly what a reader has to be able to
   // tell apart from a model this deployment merely chose not to use.
+  await page.locator(".config-catalog-skipped > summary").click();
   const imageRow = await page.locator(".config-catalog-row", { hasText: "gpt-image" }).innerText();
   check("非对话模型标出类型与原因",
     imageRow.includes("图片") && imageRow.includes("非对话模型"), imageRow);
   const chatRow = await page.locator(".config-catalog-row", { hasText: "model-a" }).innerText();
   check("对话模型标出可用", chatRow.includes("对话") && chatRow.includes("可用"), chatRow);
   checkEqual("不可用条目降级显示",
-    await page.locator(".config-catalog-row-skip").count(), 1);
+    await page.locator(".config-catalog-row-skip").count(), 3);
+  // The unusable tail is folded, so the 76 usable rows are not buried under 40
+  // that can never be registered.
+  checkEqual("不可用条目单独折叠",
+    await page.locator(".config-catalog-skipped").count(), 1);
   check("目录说明只注册对话模型",
     (await page.locator(".config-hint").first().innerText()).includes("chat-completions"),
     await page.locator(".config-hint").first().innerText());
@@ -822,6 +835,25 @@ await run("sidebar: layout, collapse, config", async () => {
 
   // Editing lands through PATCH, and only what changed travels: two readers
   // editing different fields must not overwrite each other.
+  // A tool's model picker appears only when the tool is enabled: someone who never
+  // turns on image generation should not be asked to pick an image model.
+  const toolsCard = await page
+    .locator(".config-card")
+    .filter({ has: page.locator('h2:text-is("工具模型")') })
+    .innerText();
+  check("启用的工具给出模型选择", toolsCard.includes("图片模型") && toolsCard.includes("判定模型"), toolsCard);
+  await page.click('[data-config-action="edit"]');
+  await page.waitForSelector('[data-tool-model="image"]', { timeout: 3000 });
+  const imageOptions = await page
+    .locator('[data-tool-model="image"] option')
+    .evaluateAll((nodes) => nodes.map((node) => node.value));
+  check("图片模型选项来自目录", imageOptions.includes("gpt-image") && imageOptions.includes("alt-image-model"),
+    JSON.stringify(imageOptions));
+  checkEqual("判定模型默认自动",
+    await page.locator('[data-tool-model="judge"]').inputValue(), "");
+  await page.selectOption('[data-tool-model="image"]', "alt-image-model");
+  await page.click('[data-config-action="cancel"]');
+
   await page.click('[data-config-action="edit"]');
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
   checkEqual("权限在编辑态用枚举选择", await page.locator(".config-select").count(), 4);

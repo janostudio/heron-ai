@@ -1143,6 +1143,12 @@
         : control.value;
       if (String(value) !== before) { drafts[control.getAttribute("data-path")] = value; }
     });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-tool-model]"), function (control) {
+      var before = control.getAttribute("data-before") || "";
+      if (control.value !== before) {
+        drafts["tools." + control.getAttribute("data-tool-model") + ".model"] = control.value;
+      }
+    });
     // A model switch is a definition edit rather than a settings field, but it is
     // still an unsaved change and has to survive a tab switch the same way.
     Array.prototype.forEach.call(container.querySelectorAll("[data-default-model]"), function (control) {
@@ -1429,6 +1435,17 @@
       var before = control.getAttribute("data-before") || "";
       if (control.value === before) { return; }
       agentUpdates.push({ agent: control.getAttribute("data-agent-model"), model: control.value });
+    });
+
+    // Opt-in tool models are settings fields with a nested path, so they use the
+    // same assignment as every other settings control. Choosing 自动 deletes the
+    // key rather than writing an empty string: the file should not grow a field
+    // that only says "unset".
+    Array.prototype.forEach.call(container.querySelectorAll("[data-tool-model]"), function (control) {
+      var before = control.getAttribute("data-before") || "";
+      if (control.value === before) { return; }
+      assignConfigPath(update, "tools." + control.getAttribute("data-tool-model") + ".model",
+        control.value === "" ? null : control.value);
     });
 
     Array.prototype.forEach.call(container.querySelectorAll("[data-path]"), function (control) {
@@ -1779,9 +1796,23 @@
       details.appendChild(el("div", { class: "muted config-hint" }, "\u76ee\u5f55\u4e3a\u7a7a"));
       return details;
     }
+    // Usable entries first, the rest behind one fold: a catalog where 40 of 116
+    // entries can never be registered should not make the reader scroll past them
+    // to find the 76 that can. The count stays visible either way, so the list is
+    // still the whole truth rather than a filtered one.
+    var usable = catalog.filter(catalogUsable);
+    var skipped = catalog.filter(function (entry) { return !catalogUsable(entry); });
+
     var list = el("div", { class: "config-catalog" });
-    catalog.forEach(function (entry) { list.appendChild(catalogRow(entry)); });
+    usable.forEach(function (entry) { list.appendChild(catalogRow(entry)); });
     details.appendChild(list);
+
+    if (skipped.length) {
+      var fold = el("details", { class: "config-fold config-catalog-skipped" },
+        el("summary", null, "\u4e0d\u53ef\u7528\u7684 " + skipped.length + " \u6761"));
+      skipped.forEach(function (entry) { fold.appendChild(catalogRow(entry)); });
+      details.appendChild(fold);
+    }
     return details;
   }
 
@@ -1800,8 +1831,12 @@
   /* catalogRow states three things per entry: what kind of model it is, which
    * protocol would call it, and whether this engine can call that protocol at all.
    * A list of ids alone cannot explain why one of them is selectable. */
+  function catalogUsable(entry) {
+    return (!entry.type || entry.type === "chat") && Boolean(SUPPORTED_FAMILIES[entry.api_family]);
+  }
+
   function catalogRow(entry) {
-    var usable = (!entry.type || entry.type === "chat") && SUPPORTED_FAMILIES[entry.api_family];
+    var usable = catalogUsable(entry);
     var meta = [
       TYPE_LABELS[entry.type] || entry.type || "\u672a\u6807\u6ce8",
       entry.api_family ? (FAMILY_LABELS[entry.api_family] || entry.api_family) : "",
@@ -1876,6 +1911,65 @@
     return "\u8be5\u6a21\u578b\u4e0d\u5728\u6ce8\u518c\u8868\u4e2d";
   }
 
+  /* Which models the opt-in tools use.
+   *
+   * The card exists only when a tool is enabled: someone who never turns on image
+   * generation should not be asked to pick an image model. "自动" means the first
+   * model of that type the catalog offered, which is what an empty setting does. */
+  function toolsCard(config) {
+    var tools = config.tools || {};
+    var rows = [];
+
+    [["image", "\u56fe\u7247\u6a21\u578b", "Image \u5de5\u5177\u7528\u54ea\u4e2a\u6a21\u578b\uff1b\u81ea\u52a8 = \u76ee\u5f55\u91cc\u7b2c\u4e00\u4e2a image \u6a21\u578b"],
+      ["judge", "\u5224\u5b9a\u6a21\u578b", "Judge \u5de5\u5177\u7528\u54ea\u4e2a\u6a21\u578b\uff1b\u81ea\u52a8 = \u76ee\u5f55\u91cc\u7b2c\u4e00\u4e2a decision \u6a21\u578b"]
+    ].forEach(function (spec) {
+      var key = spec[0];
+      var state = tools[key] || {};
+      if (!state.enabled) { return; }
+      var type = key === "image" ? "image" : "decision";
+      var candidates = capabilityNames(config, type);
+      var current = state.model || "";
+      var cell;
+      if (configState.editing) {
+        var select = el("select", {
+          class: "config-input config-model-select",
+          "data-tool-model": key,
+          "data-before": current
+        });
+        var auto = el("option", { value: "" }, "\u81ea\u52a8\uff08\u76ee\u5f55\u91cc\u7b2c\u4e00\u4e2a\uff09");
+        if (current === "") { auto.selected = true; }
+        select.appendChild(auto);
+        candidates.forEach(function (name) {
+          var option = el("option", { value: name }, name);
+          if (name === current) { option.selected = true; }
+          select.appendChild(option);
+        });
+        cell = select;
+      } else {
+        cell = current || "\u81ea\u52a8";
+      }
+      rows.push([spec[1], cell, spec[2]]);
+    });
+
+    if (!rows.length) { return null; }
+    return configCard("\u5de5\u5177\u6a21\u578b", el("div", null,
+      configRows(rows),
+      el("div", { class: "muted config-hint" },
+        "\u53ea\u6709\u5728 settings.json \u91cc\u5f00\u542f\u5de5\u5177\u540e\uff0c\u8fd9\u91cc\u624d\u4f1a\u51fa\u73b0\u5bf9\u5e94\u7684\u6a21\u578b\u9009\u62e9")));
+  }
+
+  /* capabilityNames lists the catalog entries of one type, which is the only
+   * place an image or decision model name exists: they are not chat profiles. */
+  function capabilityNames(config, type) {
+    var names = [];
+    ((config.model || {}).discovery || []).forEach(function (snapshot) {
+      (snapshot.catalog || []).forEach(function (entry) {
+        if (entry && entry.type === type && entry.id) { names.push(entry.id); }
+      });
+    });
+    return names.sort();
+  }
+
   function paintGlobalTab(container, config) {
     var runRows = [["\u5de5\u4f5c\u76ee\u5f55", workdirLabel(config.workdir)]];
     var build = buildLabel(config.version, config.commit);
@@ -1883,6 +1977,9 @@
     container.appendChild(configCard("\u8fd0\u884c", configRows(runRows)));
 
     container.appendChild(modelCard(config));
+
+    var tools = toolsCard(config);
+    if (tools) { container.appendChild(tools); }
 
     var flow = config.flow || {};
     if (flow.flow_id) {

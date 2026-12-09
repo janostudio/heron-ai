@@ -199,7 +199,37 @@ func toolsSnapshot(settings map[string]any) map[string]any {
 		}
 	}
 	sort.Strings(phrases)
-	return map[string]any{"repl": repl, "restricted_bash_phrases": phrases}
+	return map[string]any{
+		"repl":                    repl,
+		"restricted_bash_phrases": phrases,
+		"image":                   optionalToolSnapshot(nestedObject(settings, "tools"), "image"),
+		"judge":                   optionalToolSnapshot(nestedObject(settings, "tools"), "judge"),
+	}
+}
+
+// optionalToolSnapshot reports one opt-in tool: whether it is on, and which model
+// it was pinned to.
+//
+// The page only shows a tool's model picker when the tool is enabled — an
+// operator who never turns it on should not have to answer a question about it.
+func optionalToolSnapshot(tools map[string]any, name string) map[string]any {
+	out := map[string]any{"enabled": false}
+	if tools == nil {
+		return out
+	}
+	object := nestedObject(tools, name)
+	if object == nil {
+		return out
+	}
+	if enabled, ok := object["enabled"].(bool); ok {
+		out["enabled"] = enabled
+	}
+	// Absent means "the first model of that type the catalog offered", which is
+	// what most deployments want; the page shows that as 自动 rather than empty.
+	if model, ok := object["model"].(string); ok && model != "" {
+		out["model"] = model
+	}
+	return out
 }
 
 // webSnapshot answers "which provider, and is a key set" without ever carrying
