@@ -257,3 +257,54 @@ func TestPreviewClassifiesImagesWithoutReadingThem(t *testing.T) {
 	require.Equal(t, string(PreviewImage), body.Kind)
 	require.Empty(t, body.Content)
 }
+
+// Formatting is a view: the value spelling must survive it byte for byte, or the
+// page shows a different file than the one on disk.
+func TestFormatPreviewKeepsValuesExact(t *testing.T) {
+	raw := []byte(`{"big":1234567890123456789,"ratio":0.1,"order":["b","a"],"nested":{"k":"v"}}`)
+	laid, ok := formatPreview("config.json", raw)
+	require.True(t, ok)
+	require.Contains(t, laid.Content, "1234567890123456789", "a number must not be re-rendered")
+	require.Contains(t, laid.Content, "\"ratio\": 0.1")
+	require.Less(t, strings.Index(laid.Content, "\"b\""), strings.Index(laid.Content, "\"a\""),
+		"array order is the file's, not the formatter's")
+	require.Equal(t, 1, laid.SourceLines)
+	require.Greater(t, laid.LineCount, 1)
+}
+
+// A config tree with comments is common; guessing at a repair would show
+// something the file does not say.
+func TestFormatPreviewRefusesJSONWithComments(t *testing.T) {
+	laid, ok := formatPreview("settings.json", []byte("{\n  // note\n  \"a\": 1\n}\n"))
+	require.False(t, ok)
+	require.Contains(t, laid.Reason, "JSON")
+}
+
+func TestFormatPreviewLaysOutGo(t *testing.T) {
+	laid, ok := formatPreview("main.go", []byte("package main\nfunc  main( ){\nprintln( 1 )\n}\n"))
+	require.True(t, ok)
+	require.Contains(t, laid.Content, "func main() {")
+	require.False(t, previewFormattable("notes.md"))
+}
+
+// Asking for a layout of a minified file gets whole-file output with its own
+// line numbers, and says how many lines the file itself has.
+func TestPreviewFormatsJSONOnRequest(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "min.json"),
+		[]byte(`{"a":1,"b":[2,3]}`), 0o644))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	h := &Handler{}
+	h.SetWorkspace(ws)
+
+	raw := decodePreview(t, previewCall(t, h, "path=min.json"))
+	require.Equal(t, 1, raw.TotalLines)
+	require.True(t, raw.FormatAvailable)
+
+	laid := decodePreview(t, previewCall(t, h, "path=min.json&format=1"))
+	require.True(t, laid.Formatted)
+	require.Equal(t, 1, laid.SourceLines)
+	require.Greater(t, laid.TotalLines, 1)
+	require.Contains(t, laid.Content, "  \"a\": 1")
+}

@@ -31,6 +31,12 @@ type previewView struct {
 	TotalLines int    `json:"total_lines"`
 	TotalBytes int    `json:"total_bytes"`
 	Truncated  bool   `json:"truncated"`
+	// Formatted marks an answer laid out for reading. The line numbers describe
+	// that layout, so SourceLines repeats how many lines the file actually has.
+	Formatted       bool `json:"formatted,omitempty"`
+	FormatAvailable bool `json:"format_available,omitempty"`
+	FormatError     string `json:"format_error,omitempty"`
+	SourceLines     int    `json:"source_lines,omitempty"`
 	// Binary marks an answer that is not text. The content is empty then: the
 	// page has nothing to lay out, and sending the bytes would only reach the
 	// browser as replacement glyphs.
@@ -113,12 +119,20 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.workspace.Read(r.Context(), workspace.ReadRequest{
+	formattable := previewFormattable(path)
+	wantFormat := formattable && atoiDefault(r.URL.Query().Get("format"), 0) == 1
+	request := workspace.ReadRequest{
 		Path:      path,
 		LineStart: start,
 		LineEnd:   end,
 		MaxBytes:  previewMaxBytes,
-	})
+	}
+	if wantFormat {
+		// Formatting needs the whole document: a window that stops mid-object
+		// is not JSON, and half a function is not Go.
+		request.LineStart, request.LineEnd, request.MaxBytes = 1, 0, previewFormatMaxBytes
+	}
+	result, err := h.workspace.Read(r.Context(), request)
 	if err != nil {
 		// The workspace reports a denied path as absent, so one status covers
 		// both "no such file" and "not yours to read" — a distinct refusal
@@ -143,6 +157,26 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 		answer.Content = ""
 		answer.Binary = true
 		answer.Kind = string(PreviewBinary)
+	}
+	answer.FormatAvailable = formattable
+	if wantFormat {
+		switch {
+		case result.TotalBytes > previewFormatMaxBytes:
+			answer.FormatError = "文件超过 2 MiB，未格式化"
+		default:
+			laid, ok := formatPreview(path, []byte(result.Content))
+			if !ok {
+				answer.FormatError = laid.Reason
+				break
+			}
+			answer.Content = laid.Content
+			answer.Formatted = true
+			answer.SourceLines = laid.SourceLines
+			answer.LineStart = 1
+			answer.LineEnd = laid.LineCount
+			answer.TotalLines = laid.LineCount
+			answer.Truncated = laid.Truncated
+		}
 	}
 	writeJSON(w, answer)
 }

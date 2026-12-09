@@ -1147,7 +1147,7 @@
     var key = previewSessionFromPath();
     if (!key || !path) { return; }
     var all = previewPositions();
-    all[path] = Object.assign({ at: Date.now() }, value || {});
+    all[path] = Object.assign({}, all[path] || {}, { at: Date.now() }, value || {});
     var names = Object.keys(all);
     if (names.length > PREVIEW_POS_LIMIT) {
       names.sort(function (a, b) { return (all[a].at || 0) - (all[b].at || 0); });
@@ -1163,6 +1163,32 @@
     var cut = value.lastIndexOf("/");
     if (cut <= 0) { return "."; }
     return value.slice(0, cut);
+  }
+
+  /* ---------- display formatting ---------- */
+  /* A layout is a view: the server never writes, and the toggle is remembered
+   * per file because a reader who wants minified JSON expanded wants it again
+   * next time, and one who wants exact bytes wants those. */
+  function previewFormatDefault(path) {
+    return /\.json$/i.test(String(path || ""));
+  }
+
+  function previewFormatEnabled(path) {
+    var place = previewPosition(path);
+    if (place && typeof place.format === "boolean") { return place.format; }
+    return previewFormatDefault(path);
+  }
+
+  function previewFormatToggle(target, active, reason) {
+    var button = el("button", { type: "button", class: "p-more" },
+      active ? "\u539f\u59cb" : "\u683c\u5f0f\u5316");
+    button.title = active ? "\u6309\u6587\u4ef6\u539f\u6837\u663e\u793a" : "\u6309\u9605\u8bfb\u7248\u5f0f\u663e\u793a\uff08\u4e0d\u4fee\u6539\u6587\u4ef6\uff09";
+    if (reason) { button.title = reason; }
+    button.addEventListener("click", function () {
+      savePreviewPosition(target.path, { format: !active });
+      openPreview(previewState.target, { focus: false });
+    });
+    return button;
   }
 
   /* ---------- highlighting ---------- */
@@ -1251,6 +1277,13 @@
     foot.appendChild(el("span", { class: "pos" },
       "\u884c " + data.line_start + "\u2013" + data.line_end + " / " + data.total_lines));
     foot.appendChild(el("span", { class: "size" }, humanSize(data.total_bytes)));
+    if (data.formatted) {
+      foot.appendChild(el("span", { class: "p-badge" },
+        "\u5df2\u683c\u5f0f\u5316 \u00b7 \u539f\u59cb " + data.source_lines + " \u884c"));
+      foot.appendChild(previewFormatToggle(target, true));
+    } else if (data.format_available) {
+      foot.appendChild(previewFormatToggle(target, false, data.format_error));
+    }
     if (data.line_end < data.total_lines) {
       var more = el("button", { type: "button", class: "p-more" }, "\u7ee7\u7eed\u8bfb\u53d6");
       more.addEventListener("click", function () {
@@ -1446,8 +1479,10 @@
   };
 
   function loadPreviewInto(host, target, lineStart) {
-    apiFetch("/api/preview?path=" + encodeURIComponent(target.path) +
-      (lineStart > 1 ? "&line_start=" + lineStart : "")).then(function (response) {
+    var query = "/api/preview?path=" + encodeURIComponent(target.path) +
+      (lineStart > 1 ? "&line_start=" + lineStart : "") +
+      (previewFormatEnabled(target.path) ? "&format=1" : "");
+    apiFetch(query).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
           throw new Error((text || "").trim() || ("HTTP " + response.status));
