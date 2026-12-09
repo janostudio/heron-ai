@@ -522,3 +522,20 @@ type ImageToolConfig struct {
 	// TimeoutMS bounds one generation, including the wait. Default 120000.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 }
+
+// JudgeToolConfig is the settings.json tools.judge section.
+//
+// Like the image tool it is off by default: a decision call is billed, and an
+// agent that can spend money should be given that ability deliberately.
+type JudgeToolConfig struct {
+	Enabled bool `json:"enabled"`
+	// Model names a capability model of type decision. Empty means the first one
+	// the catalog offered.
+	Model string `json:"model,omitempty"`
+	// NoulThreshold turns P(yes) into yes/no. Default 0.5. A verdict has to be
+	// one of two strings because a Route matches on a string, so the probability
+	// is collapsed here and the raw value is kept in the answer.
+	NoulThreshold float64 `json:"noul_threshold,omitempty"`
+	// TimeoutMS bounds one call. Default 30000.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+}

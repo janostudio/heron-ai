@@ -1460,6 +1460,28 @@ func printImageTool(image types.ImageToolConfig, capabilities []types.Capability
 	fmt.Printf("image tool: enabled (model %s)\n", chosen)
 }
 
+// printJudgeTool reports whether the Judge tool will be registered.
+func printJudgeTool(judge types.JudgeToolConfig, capabilities []types.CapabilityModel) {
+	if !judge.Enabled {
+		return
+	}
+	chosen := ""
+	for _, capability := range capabilities {
+		if capability.Type != "decision" || capability.BaseURL == "" {
+			continue
+		}
+		if judge.Model == "" || capability.Name == judge.Model {
+			chosen = capability.Name
+			break
+		}
+	}
+	if chosen == "" {
+		fmt.Printf("judge tool: disabled (tools.judge is on but the catalog listed no decision model)\n")
+		return
+	}
+	fmt.Printf("judge tool: enabled (model %s)\n", chosen)
+}
+
 // printAgentOverrides reports the settings.json agent overrides in effect.
 //
 // An override wins over the AGENT.md without editing it, which is the point —
@@ -1519,7 +1541,9 @@ func modelPoolCheck() int {
 	if profile, err := resolveModelProfile(models); err == nil {
 		defaultName = profile.Name
 	}
-	printImageTool(config.NewConfigLoader(".").LoadImageToolSettings(), models.Capabilities)
+	loader := config.NewConfigLoader(".")
+	printImageTool(loader.LoadImageToolSettings(), models.Capabilities)
+	printJudgeTool(loader.LoadJudgeToolSettings(), models.Capabilities)
 
 	discoveryUsed := false
 	for _, report := range reports {

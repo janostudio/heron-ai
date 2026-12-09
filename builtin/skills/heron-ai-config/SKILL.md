@@ -39,6 +39,8 @@ tools:
 
 `flow` / `team` 各一份最小形态见 `references/minimal.md`。**先让它跑起来，再按症状加配置。**
 
+模型从哪来（手写 / 网关目录发现 / 按环境覆盖）见 `references/models.md`；模型列表不对时先看 `--check-config` 的各档丢弃计数，再决定改哪个键。
+
 ## 2. 三档字段
 
 | 档 | 判据 |
@@ -101,6 +103,11 @@ tools:
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
 | `stop_reason=max_rounds` | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `max_rounds` |
 | 模型每轮都重发大段工具输出、token 涨得快 | 是否整读文件 | 加 `max_tool_output_chars`，或改用 Grep 定位 |
+| 模型说"不能生成图片 / 不能判定" | 工具是否已注册 | 看 `--check-config` 的 `image tool` / `judge tool`：**没有这一行** = `tools.<name>.enabled` 没开；`disabled (…)` = 开了但目录里没有对应 `type` 的模型；`enabled (model X)` = 就绪，那问题在 agent 的 `tools.builtin` 没列它 |
+| `classify call "x": state_from "user_message" resolved to an empty input` | 输入是否声明了两次 | Flow binding 和 Call 各要 `inputs: { user_message: true }`，少一处输入到不了 |
+| `classify call "x": no decision model available` | 目录里是否有 `type: decision` | 开 `providers[].discovery`，或把 `classify.model` 指向一个存在的名字 |
+| 判定永远走 `default` 分支 | record 里有没有 `verdict` | 检查产出 verdict 的 call 是否真的执行、`output.record` 名是否与 `from_record` 一致 |
+| 模型列表比网关少一大截 | 每档丢弃计数 | `--check-config` 的 `models:` 行会列出 `unsupported_type` / `unsupported_api` / `include` / `tool_call` 等；按计数判断是"类型不支持"还是"你没选它" |
 
 ## 4. 必须配的例外（安全边界，不是调优）
 
@@ -122,27 +129,36 @@ heron --check-config      # 退出码 0 才算合法
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
 | `loop.timeout` / `max_wall_time` / `hard_limit_ratio` | 字段缺失带来的默认行为 |
 | 比率顺序（`target < threshold < 硬限`） | 多个上限互相钳制（取 min） |
+| `classify` 缺 questions、缺 `output.record`、多问题缺 `verdict_from`、`choice` 只有一个选项 | 判定模型实际会给什么值 |
+| `on_proceed.from_record` 与固定 `teams` 并存、`routes` 缺 `default`、`routes`/`default` 指向不存在的 team | 判定值在运行时落到哪条分支 |
 
 **`1 bindings ok` 只证明引用对得上，不证明配得对。**
 
 ## 6. 编排心智模型
 
 ```text
-Flow(entry) → Team 绑定 → Call(agent | command | webhook) → Agent
+Flow(entry) → Team 绑定 → Call(agent | command | webhook | classify) → Agent / 判定模型
 ```
 
 - Team 平权：没有 coordinator；能激活谁看绑定的 `can_activate`，结果回到激活者。
 - 数据靠 SharedRecord：`output.record` 产出，`inputs` 显式声明消费；名字是自由字符串，拼错在**加载期**报"没有生产者"。
 - 无依赖的 call 自动并行，有依赖的自动串行。
+- **判定有两个位置，按消费方选**：改变"下一个执行者是谁"用 `call.type: classify` + `on_proceed.from_record`（结果由 flow 消费，可测）；只是改变"这一轮怎么做"用 `Judge` 工具（结果回到 agent）。工具结果到不了 flow，所以路由判断必须在流程里。
+- **决定下一个执行者的两种写法**：固定列表 `on_proceed: [code, review]`，或按 record 的 `verdict` 选 `routes`（未命中走 `default`，必填）。
 
 ## 7. 参考索引
 
 | 你要做的事 | 读哪份 |
 |---|---|
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
+| 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
+| 让 agent 生图，或问一个能分支的判定 | `references/tools.md` |
+| 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
 | 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
 | 结果不对 / 卡住 / 报错 | `references/diagnose.md` |
+| 理解模型目录、协议分层、判定的设计取舍 | `docs/MODEL-DISCOVERY-AND-DECISIONS.md` |
+| 换模型 / 加模型 / 覆盖某个环境的模型 | `references/fields.md` 的 `settings.agents` 与 `providers[].discovery` 节 |
 | 找聊天记录、事件、token、调用链 | `references/observe.md` |
 | 让 agent 在对话里自建 agent / team | `references/define.md` |
 | 启停服务、CLI 参数、校验 | `references/operations.md` |

@@ -224,6 +224,30 @@ func (l *ConfigLoader) LoadImageToolSettings() types.ImageToolConfig {
 	return config
 }
 
+// LoadJudgeToolSettings reads settings.json's tools.judge section.
+func (l *ConfigLoader) LoadJudgeToolSettings() types.JudgeToolConfig {
+	data, present := l.settingsBytes()
+	if !present {
+		return types.JudgeToolConfig{}
+	}
+	var document struct {
+		Tools struct {
+			Judge types.JudgeToolConfig `json:"judge"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		return types.JudgeToolConfig{}
+	}
+	config := document.Tools.Judge
+	if config.TimeoutMS <= 0 {
+		config.TimeoutMS = 30000
+	}
+	if config.NoulThreshold <= 0 || config.NoulThreshold >= 1 {
+		config.NoulThreshold = 0.5
+	}
+	return config
+}
+
 func (l *ConfigLoader) LoadGlobalEnv() map[string]string {
 	data, present := l.settingsBytes()
 	if !present {
