@@ -3667,7 +3667,11 @@
     if (facts.tool_calls) { stats.appendChild(statItem("\u5de5\u5177", String(facts.tool_calls))); }
     // Painted by CSS off body.turn-active: the stream owns that class, so the
     // indicator cannot disagree with the turn it describes.
-    stats.appendChild(el("span", { class: "live" }, "\u8fd0\u884c\u4e2d"));
+    //
+    // Named live-pill, not live: a running turn carries `turn live`, and a global
+    // `.live` rule reached it too — the whole turn became an inline-flex row a
+    // third of the column wide.
+    stats.appendChild(el("span", { class: "live-pill" }, "\u8fd0\u884c\u4e2d"));
     top.appendChild(stats);
     /* The panel opens from a path in the transcript, and nothing else on the
      * page says it exists — so the reader who never clicks a path never learns

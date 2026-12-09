@@ -616,10 +616,13 @@ body { overflow: hidden; }
 .stat b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
   font-variant-numeric: tabular-nums; }
 /* A live indicator is a property of the stream, not of a redraw: the class is on
-   <body> and only the stream sets it. */
-.live { display: none; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--accent); }
-body.turn-active .live { display: inline-flex; }
-.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+   <body> and only the stream sets it.
+   Scoped to .live-pill: a running turn carries `turn live`, and the bare `.live`
+   selector matched it as well — display:inline-flex turned the whole turn into a
+   row a third of the column wide. */
+.live-pill { display: none; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--accent); }
+body.turn-active .live-pill { display: inline-flex; }
+.live-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 @media (max-width: 900px) { .stats { display: none; } }
 
