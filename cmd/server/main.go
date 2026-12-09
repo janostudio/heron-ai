@@ -258,6 +258,9 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	)
 	handler.SetFileStore(bundle.Files)
 	handler.SetBuildInfo(view.BuildInfo{Version: version, Commit: commit})
+	// The preview panel reads through the same backend the tools use: one set of
+	// path rules, one set of read roots.
+	handler.SetWorkspace(bundle.Workspace)
 	handler.WithModelPool(bundle.ModelDefault, bundle.ModelPool, bundle.ModelProfiles)
 	handler.SetModelDiscovery(bundle.ModelDiscovery)
 	handler.SetModelOrigins(bundle.ModelOrigins)
@@ -297,6 +300,9 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// Attachments live on disk; the page cannot read a workspace path, so the
 	// bytes have to come back over HTTP for an image to be visible at all.
 	mux.HandleFunc("/api/media", handler.HandleMedia)
+	// One window of one file for the preview panel. Reads through the workspace
+	// backend, so it can open exactly what a file tool could open.
+	mux.HandleFunc("GET /api/preview", handler.HandlePreview)
 	// The page. Everything unmatched falls here and resolves inside the embed
 	// FS, so a traversal attempt can only 404.
 	mux.HandleFunc("/", handler.HandleWebStatic)

@@ -583,6 +583,13 @@
     // visited session would pile up silently.
     stopSessionStream();
     renderSidebar(sessionID);
+    // A link that names a file opens that file. The panel is chrome, so it is
+    // opened after the page it sits beside, not by it.
+    var wantedPreview = previewURLParam();
+    if (wantedPreview) {
+      openPreview({ kind: "file", path: wantedPreview, name: previewBaseName(wantedPreview) },
+        { focus: false });
+    }
     if (sessionID) {
       renderRecord(sessionID);
       return;
@@ -836,14 +843,81 @@
         previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", closePreview, "p-close")));
   }
 
+  /* The body is one window of the file, not the file: the answer carries its own
+   * position, so "more" is the next request rather than a bigger one. */
   function previewBody(target) {
-    return el("div", { class: "p-body" },
-      el("div", { class: "p-empty" },
+    var body = el("div", { class: "p-body" },
+      el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    loadPreviewInto(body, target, 1);
+    return body;
+  }
+
+  function loadPreviewInto(body, target, lineStart) {
+    var query = "/api/preview?path=" + encodeURIComponent(target.path) +
+      (lineStart > 1 ? "&line_start=" + lineStart : "");
+    apiFetch(query).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.json();
+    }).then(function (data) {
+      if (lineStart === 1) { clear(body); }
+      renderPreviewWindow(body, target, data);
+    }).catch(function (error) {
+      if (lineStart === 1) { clear(body); }
+      body.appendChild(el("div", { class: "p-error" },
+        "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+    });
+  }
+
+  function renderPreviewWindow(body, target, data) {
+    if (data.binary) {
+      clear(body);
+      body.appendChild(el("div", { class: "p-empty" },
         icon("file"),
-        el("div", { class: "h" }, "\u67e5\u770b\u5668\u5c1a\u672a\u63a5\u5165"),
+        el("div", { class: "h" }, "\u8fd9\u662f\u4e8c\u8fdb\u5236\u6587\u4ef6"),
         el("div", { class: "d" },
-          "\u8fd9\u4e00\u6b65\u53ea\u9a8c\u8bc1\u9762\u677f\u5934\u90e8\u4e0e\u5206\u680f\uff1b\u5185\u5bb9\u8bfb\u53d6\u6309\u8bbe\u8ba1\u6587\u6863 \u00a74.3 \u7684\u4e09\u6b21\u8bf7\u6c42\u63a5\u3002"),
+          "\u9762\u677f\u53ea\u5c55\u793a\u6587\u672c\u3002\u56fe\u7247\u4e0e\u4e0b\u8f7d\u8d70 raw \u63a5\u53e3\uff0c\u4e0b\u4e00\u6b65\u63a5\u3002"),
         el("code", null, target.path)));
+      return;
+    }
+    var code = body.querySelector(".p-code");
+    if (!code) {
+      clear(body);
+      code = el("div", { class: "p-code" });
+      body.appendChild(code);
+    }
+    var lines = String(data.content || "").split("\n");
+    // A trailing newline terminates the last line; it does not open another.
+    if (lines.length && lines[lines.length - 1] === "") { lines.pop(); }
+    lines.forEach(function (text, index) {
+      code.appendChild(el("div", { class: "p-line" },
+        el("span", { class: "ln" }, String(data.line_start + index)),
+        el("span", { class: "lt" }, text)));
+    });
+    if (!lines.length) {
+      code.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u6587\u4ef6\uff09"));
+    }
+
+    var foot = body.querySelector(".p-foot");
+    if (!foot) {
+      foot = el("div", { class: "p-foot" });
+      body.appendChild(foot);
+    }
+    clear(foot);
+    foot.appendChild(el("span", { class: "pos" },
+      "\u884c " + data.line_start + "\u2013" + data.line_end + " / " + data.total_lines));
+    foot.appendChild(el("span", { class: "size" }, humanSize(data.total_bytes)));
+    if (data.line_end < data.total_lines) {
+      var more = el("button", { type: "button", class: "p-more" }, "\u7ee7\u7eed\u8bfb\u53d6");
+      more.addEventListener("click", function () {
+        more.disabled = true;
+        loadPreviewInto(body, target, data.line_end + 1);
+      });
+      foot.appendChild(more);
+    }
   }
 
   function previewHandle() {
@@ -870,7 +944,7 @@
     return grip;
   }
 
-  function openPreview(target) {
+  function openPreview(target, options) {
     var panel = previewPanel();
     if (!panel || !target || !target.path) { return; }
     previewState.target = target;
@@ -881,8 +955,13 @@
     panel.appendChild(previewBody(target));
     panel.hidden = false;
     setPreviewWidth(previewWidth());
-    var close = panel.querySelector(".p-close");
-    if (close) { close.focus(); }
+    syncPreviewURL(target.path);
+    // Focus moves in only when a person opened the panel. A link that arrives
+    // with ?preview= must not pull the caret out of the transcript.
+    if (!options || options.focus !== false) {
+      var close = panel.querySelector(".p-close");
+      if (close) { close.focus(); }
+    }
   }
 
   function closePreview() {
@@ -891,10 +970,25 @@
     previewState.target = null;
     panel.hidden = true;
     clear(panel);
+    syncPreviewURL("");
     if (previewState.opener && document.contains(previewState.opener)) {
       previewState.opener.focus();
     }
     previewState.opener = null;
+  }
+
+  /* The open file is part of the address, so a refresh or a pasted link lands on
+   * the same thing. replaceState rather than pushState: every click on a path
+   * would otherwise leave an entry, and the back button would stop meaning "the
+   * page before this one". */
+  function previewURLParam() {
+    return new URLSearchParams(location.search).get("preview") || "";
+  }
+
+  function syncPreviewURL(path) {
+    var url = new URL(location.href);
+    if (path) { url.searchParams.set("preview", path); } else { url.searchParams.delete("preview"); }
+    history.replaceState(null, "", url.pathname + url.search);
   }
 
   // Esc closes the panel from anywhere: it covers the window on a narrow screen,
