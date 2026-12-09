@@ -272,13 +272,14 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 必 | `models[]` | 至少一条 |
+| 必 | `models[]` | 合并后至少一条；为空且无发现结果则启动失败 |
 | 选 | `model` | 默认模型，按 **`name`** 匹配；空则用第一条 |
 | 必 | `name` | 匹配键、显示名，也是 Agent `model.model` 要写的值 |
 | 选 | `id` | 发给 API 的 wire model；空则用 `name` |
 | 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages`；不认识按 openai |
-| 必 | `base_url` | Provider 地址 |
-| 选 | `models_url` | `/models` 探测地址 |
+| 必 | `base_url` | Provider 地址；写 `provider_ref` 时可从模板继承 |
+| 选 | `provider_ref` | 引用 `providers[].name`，继承其 `base_url`/`api_key`/`protocol`；条目显式值优先 |
+| 禁 | `models_url` | 模型条目上的这个字段**无读取方**；目录发现写在 `providers[].discovery.models_url` |
 | 选 | `api_key` | 直接写值或 `${ENV_VAR}`；`${VAR}` 展开为空会报 `API key ... is not set`，不回退 |
 | 选 | `maxInputTokens` | **上下文预算**，`context.*` 各比率的**分母** |
 | 选 | `maxOutputTokens` | 单次输出上限 |
@@ -290,8 +291,32 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `cooldown_seconds` | 失败模型被跳过的时长，默认 600 |
 | 禁 | `maxAllowedSize` | 结构体有声明但**无人读取**；预算看 `maxInputTokens` |
 
-## settings.json（`.agents/settings.json`）
+### providers[]（共享连接配置 + 目录发现）
 
+一个 Provider 的连接信息收成一份模板，`models[].provider_ref` 引用它；打开 discovery
+后还能把该 Provider 的 `/models` 目录自动变成模型条目。静态与动态可以混用，**静态在前、
+同名字段级覆盖**。完整语义与示例见 `docs/configuration/models.md`。
+
+| 档 | 字段 | 含义 |
+|---|---|---|
+| 必 | `name` | 引用键 |
+| 必 | `base_url` | 请求发往 `base_url + /chat/completions` |
+| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` |
+| 选 | `api_key` | 支持 `${ENV_VAR}`；空则按协议回落 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
+| 选 | `discovery.enabled` | 默认 false |
+| 选 | `discovery.models_url` | 缺省 `base_url + "/models"`；**host 必须与 `base_url` 相同**，否则请求被拒（key 不能发往别的域名） |
+| 选 | `discovery.on_error` | `static_only`（默认，保留静态模型继续启动）/ `fail` |
+| 选 | `discovery.include` / `exclude` | 按目录 `id` 的 glob，`exclude` 优先 |
+| 选 | `discovery.require_tool_call` | 默认 **true**：不支持工具调用的模型直接丢弃 |
+| 选 | `discovery.min_input_tokens` / `max_models` | 上下文下限 / 单 Provider 条数上限（默认 64） |
+| 选 | `discovery.name_prefix` | 加到匹配键前，避免多 Provider 同名 |
+| 选 | `discovery.defaults` / `overrides` | 批量补字段 / 按 `id` 单条打补丁（都不能改 `name`、`id`） |
+| 选 | `discovery.timeout_ms` / `cache_ttl_seconds` | 默认 5000 / 86400；`-1` 表示不缓存 |
+
+目录缓存在 `.agents/data/models-cache.json`，不含凭据。`--check-config` 会打印每个
+Provider 的 `source/fetched/kept` 与各过滤原因；`HERON_MODEL_DISCOVERY=off` 可全局关闭。
+
+## settings.json（`.agents/settings.json`）
 可选，缺文件即全默认。**只有这些段有代码读取**：
 
 | 段 | 关键项 |
@@ -301,11 +326,12 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | `knowledge` | `summary_model`（空 = 默认模型） |
 | `web` | `provider` / `api_key` / `fetch.provider` |
 | `mcp` | `name` / `transport`(`stdio`\|`http`) / `command`+`args` / `url`+`headers` / `env` |
-| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关） |
+| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关）、`image.*`（默认关；开启后注册 `Image` 工具，需目录里有 `type: image` 的模型） |
 | `permissions` | `bash` / `write` / `websearch` / `webfetch`，各取 `allow`\|`ask`\|`deny`（缺省 `allow`）。全局权限，本运行时所有 Flow / Agent 继承；字段名即工具名，`REPL` 无单独配置，程序内按步暂停 |
 | `env` | 注入子进程的环境变量；**每个值按路径解析**（相对工作区根），非路径值会被拼成路径，只适合放路径锚点 |
+| `agents` | **按 agent 名覆盖 `AGENT.md`**：`"*"` 是全体基线，具名条目在其后覆盖。字段级合并（对象递归、数组整体替换、`null` 删除该键）；`model` / `tools` / `skills` / `rules` / `knowledge` / `loop` / `context` / `budget` / `completion` / `hitl` / `hooks` / `workspace` 都可覆盖。写成不存在的 agent 名直接报错，`name` 不许改 |
 
-**不生效的段**（老配置常见）：`logging.output`（被丢弃）、`paths.data`（硬编码 `.agents/data/`）、`agent.*`（没有全局 agent 段，单 agent 限制在 `AGENT.md`，全局在 `runtime.max_agent_rounds`）、`observability`（包已删）。
+**不生效的段**（老配置常见）：`logging.output`（被丢弃）、`paths.data`（硬编码 `.agents/data/`）、`agent`（单数，无此段；覆盖 agent 定义用 `agents`，全局轮次上限在 `runtime.max_agent_rounds`）、`observability`（包已删）。
 
 `runtime` 的上限是**防跑飞的兜底**，不是编排旋钮：正常 Flow 会来回移交很多次，默认值刻意远高于任何正常计数。
 

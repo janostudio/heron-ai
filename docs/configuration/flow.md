@@ -102,6 +102,30 @@ leaves the FlowSession in `idle` so the client can continue the
 same `session_id`. Configuring `complete` or `wait_input` in `on_proceed`
 is a load-time validation error.
 
+### Record-driven routing
+
+A Team can hand the routing decision to a value produced during its own run
+instead of naming the next Teams up front:
+
+```yaml
+on_proceed:
+  from_record: Judgement
+  routes:
+    "yes": [coding]
+    "no": [answer]
+  default: [answer]
+```
+
+The verdict is read from `Data["verdict"]` of the record named by
+`from_record` — the latest such record wins. An unmatched verdict goes to
+`default`. If no record with that name exists yet, it also goes to `default`.
+
+This is generic: any Call that writes a `verdict` field can drive routing, so a
+classifier does not need its own routing syntax. The rules are checked at load
+time — `from_record` cannot be combined with a fixed `teams` list, `routes`
+requires `default`, and every Team named in `routes` or `default` has to be a
+binding in the same Flow.
+
 ### Team failure
 
 A failed intermediate Team is not an automatic replay request:

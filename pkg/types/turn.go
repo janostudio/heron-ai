@@ -1,6 +1,8 @@
 package types
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -88,6 +90,104 @@ type Route struct {
 	Teams      []string   `yaml:"teams,omitempty" json:"teams,omitempty"`
 	CallerTeam string     `yaml:"caller_team,omitempty" json:"caller_team,omitempty"`
 	Reason     string     `yaml:"reason,omitempty" json:"reason,omitempty"`
+
+	// FromRecord names a record whose verdict picks the next Teams, instead of a
+	// fixed list. It is what makes a classification usable: a judgement written
+	// into a record by one Call is read by the Flow to choose where to go, and
+	// the decision stays in configuration rather than in code.
+	//
+	// The verdict is read from the record's Data["verdict"]. Any Call that
+	// writes that field can drive it, which is why this lives on Route and not
+	// on the classifier.
+	FromRecord string `yaml:"from_record,omitempty" json:"from_record,omitempty"`
+	// Routes maps a verdict to the Teams it activates. Keys are matched
+	// literally against the recorded verdict.
+	Routes map[string][]string `yaml:"routes,omitempty" json:"routes,omitempty"`
+	// Default is where an unmatched verdict goes. Required once Routes is set:
+	// a classifier can answer with something the Flow did not anticipate, and
+	// that answer needs a destination rather than a dead end.
+	Default []string `yaml:"default,omitempty" json:"default,omitempty"`
+}
+
+// RecordVerdictKey is the field inside a record's Data that a Route reads.
+const RecordVerdictKey = "verdict"
+
+// VerdictOf returns the verdict a record carries, and whether it carries one.
+func VerdictOf(record SharedRecord) (string, bool) {
+	if record.Data == nil {
+		return "", false
+	}
+	value, ok := record.Data[RecordVerdictKey]
+	if !ok {
+		return "", false
+	}
+	text, ok := value.(string)
+	if !ok {
+		return "", false
+	}
+	text = strings.TrimSpace(text)
+	return text, text != ""
+}
+
+// ResolveFromRecords returns the Teams a record-driven Route selects.
+//
+// Fallback order: the verdict's own entry, then Default. It never invents a
+// destination: an empty result means "nobody to activate", which the caller
+// treats the same as a fixed route with no teams.
+func (r Route) ResolveFromRecords(records []SharedRecord) []string {
+	want := strings.TrimSpace(r.FromRecord)
+	if want == "" {
+		return append([]string(nil), r.Teams...)
+	}
+	// The last record with that name wins: a loop can produce the same record
+	// more than once, and the newest judgement is the one that applies now.
+	verdict := ""
+	for index := len(records) - 1; index >= 0; index-- {
+		if records[index].Name != want {
+			continue
+		}
+		if value, ok := VerdictOf(records[index]); ok {
+			verdict = value
+			break
+		}
+	}
+	if verdict != "" {
+		if teams, ok := r.Routes[verdict]; ok {
+			return append([]string(nil), teams...)
+		}
+	}
+	return append([]string(nil), r.Default...)
+}
+
+// ValidateRouting rejects a route that can never work.
+func (r Route) ValidateRouting(context string) error {
+	from := strings.TrimSpace(r.FromRecord)
+	if from == "" {
+		if len(r.Routes) > 0 || len(r.Default) > 0 {
+			return fmt.Errorf("%s: routes/default require from_record (nothing selects a verdict)", context)
+		}
+		return nil
+	}
+	if len(r.Teams) > 0 {
+		return fmt.Errorf("%s: from_record %q cannot be combined with a fixed teams list", context, from)
+	}
+	if len(r.Routes) == 0 {
+		return fmt.Errorf("%s: from_record %q needs at least one routes entry", context, from)
+	}
+	if len(r.Default) == 0 {
+		return fmt.Errorf(
+			"%s: from_record %q needs default (a verdict the routes do not list would otherwise strand the turn)",
+			context, from)
+	}
+	for verdict, teams := range r.Routes {
+		if strings.TrimSpace(verdict) == "" {
+			return fmt.Errorf("%s: routes has an empty verdict key", context)
+		}
+		if len(teams) == 0 {
+			return fmt.Errorf("%s: routes[%q] lists no teams; use default or drop the entry", context, verdict)
+		}
+	}
+	return nil
 }
 
 // UnmarshalYAML accepts both:

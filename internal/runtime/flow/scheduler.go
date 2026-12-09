@@ -202,7 +202,7 @@ func (r *Runtime) postRoutes(
 			"team %q asked to activate %v: routing dispatch is retired, call the Team tool instead",
 			execution.activation.teamID, next.Teams)
 	case kind == routeForward:
-		targets := fixedTargets(execution.binding)
+		targets := fixedTargets(execution.binding, execution.result.Records)
 		if len(targets) == 0 {
 			return r.postResult(ctx, session, flowTurn, execution.activation.activator, execution)
 		}

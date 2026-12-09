@@ -1,0 +1,148 @@
+package types
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+)
+
+func verdictRecord(name, verdict string) SharedRecord {
+	return SharedRecord{Name: name, Data: map[string]any{RecordVerdictKey: verdict}}
+}
+
+// TestResolveFromRecordsPicksTheVerdictsTeams is the whole point of the field:
+// a judgement written by one Call decides where the Flow goes next.
+func TestResolveFromRecordsPicksTheVerdictsTeams(t *testing.T) {
+	route := Route{
+		Action:     NextProceed,
+		FromRecord: "Judgement",
+		Routes: map[string][]string{
+			"yes": {"coding"},
+			"no":  {"answer"},
+		},
+		Default: []string{"answer"},
+	}
+
+	require.Equal(t, []string{"coding"}, route.ResolveFromRecords([]SharedRecord{
+		verdictRecord("Judgement", "yes"),
+	}))
+	require.Equal(t, []string{"answer"}, route.ResolveFromRecords([]SharedRecord{
+		verdictRecord("Judgement", "no"),
+	}))
+}
+
+// TestResolveFromRecordsFallsBackToDefault: a classifier can answer with
+// something the Flow did not anticipate, and that answer still needs somewhere
+// to go.
+func TestResolveFromRecordsFallsBackToDefault(t *testing.T) {
+	route := Route{
+		FromRecord: "Judgement",
+		Routes:     map[string][]string{"yes": {"coding"}},
+		Default:    []string{"answer"},
+	}
+
+	require.Equal(t, []string{"answer"}, route.ResolveFromRecords([]SharedRecord{
+		verdictRecord("Judgement", "maybe"),
+	}))
+	// No record at all is the same situation: no verdict, so the default.
+	require.Equal(t, []string{"answer"}, route.ResolveFromRecords(nil))
+	// A record without a verdict field is also "no verdict".
+	require.Equal(t, []string{"answer"}, route.ResolveFromRecords([]SharedRecord{
+		{Name: "Judgement", Data: map[string]any{"note": "unstructured"}},
+	}))
+}
+
+// TestResolveFromRecordsUsesTheNewestJudgement: a loop produces the same record
+// name repeatedly, and only the latest verdict describes the current state.
+func TestResolveFromRecordsUsesTheNewestJudgement(t *testing.T) {
+	route := Route{
+		FromRecord: "Judgement",
+		Routes:     map[string][]string{"yes": {"coding"}, "no": {"answer"}},
+		Default:    []string{"answer"},
+	}
+
+	require.Equal(t, []string{"coding"}, route.ResolveFromRecords([]SharedRecord{
+		verdictRecord("Judgement", "no"),
+		verdictRecord("Judgement", "yes"),
+	}))
+}
+
+func TestResolveFromRecordsKeepsFixedTeamsWhenNoRecordIsNamed(t *testing.T) {
+	route := Route{Action: NextProceed, Teams: []string{"review"}}
+	// Records present but unused: a fixed route must not start reading them.
+	require.Equal(t, []string{"review"}, route.ResolveFromRecords([]SharedRecord{
+		verdictRecord("Judgement", "yes"),
+	}))
+}
+
+func TestValidateRoutingRejectsContradictions(t *testing.T) {
+	// A fixed list and a record cannot both decide the destination.
+	require.Error(t, Route{FromRecord: "J", Teams: []string{"a"}, Routes: map[string][]string{"x": {"a"}}, Default: []string{"a"}}.
+		ValidateRouting("flow"))
+	// A verdict map with no destination for the unlisted case.
+	require.Error(t, Route{FromRecord: "J", Routes: map[string][]string{"x": {"a"}}}.
+		ValidateRouting("flow"))
+	// Routes without from_record: nothing would ever select them.
+	require.Error(t, Route{Routes: map[string][]string{"x": {"a"}}}.ValidateRouting("flow"))
+	// An entry that activates nobody.
+	require.Error(t, Route{FromRecord: "J", Routes: map[string][]string{"x": {}}, Default: []string{"a"}}.
+		ValidateRouting("flow"))
+
+	require.NoError(t, Route{FromRecord: "J", Routes: map[string][]string{"x": {"a"}}, Default: []string{"b"}}.
+		ValidateRouting("flow"))
+	require.NoError(t, Route{Action: NextProceed, Teams: []string{"a"}}.ValidateRouting("flow"))
+}
+
+// TestRouteYAMLKeepsBothExistingForms guards the compatibility the writer and
+// every existing flow file depend on.
+func TestRouteYAMLKeepsBothExistingForms(t *testing.T) {
+	var short Route
+	require.NoError(t, yaml.Unmarshal([]byte("[research, fix]"), &short))
+	require.Equal(t, NextProceed, short.Action)
+	require.Equal(t, []string{"research", "fix"}, short.Teams)
+
+	var long Route
+	require.NoError(t, yaml.Unmarshal([]byte("action: coordinate\nteams: [a]"), &long))
+	require.Equal(t, NextCoordinate, long.Action)
+	require.Equal(t, []string{"a"}, long.Teams)
+
+	var routed Route
+	require.NoError(t, yaml.Unmarshal([]byte(`
+from_record: Judgement
+routes:
+  "yes": [coding]
+  "no": [answer]
+default: [answer]
+`), &routed))
+	require.Equal(t, "Judgement", routed.FromRecord)
+	require.Equal(t, []string{"coding"}, routed.Routes["yes"])
+	require.Equal(t, []string{"answer"}, routed.Default)
+}
+
+// TestFlowValidationChecksRouteTargets: a verdict pointing at a Team that does
+// not exist would only fail once that branch was taken.
+func TestFlowValidationChecksRouteTargets(t *testing.T) {
+	flow := Flow{
+		ID:          "flow",
+		EntryTeamID: "judge",
+		Teams: map[string]FlowTeamBinding{
+			"judge": {
+				TeamID: "judge",
+				OnProceed: &Route{
+					FromRecord: "Judgement",
+					Routes:     map[string][]string{"yes": {"missing"}},
+					Default:    []string{"judge"},
+				},
+			},
+		},
+	}
+	teams := map[string]Team{"judge": {ID: "judge", Calls: map[string]Call{
+		"work": {ID: "work", Type: CallAgent, AgentID: "assistant",
+			Output: OutputSpec{Record: "Reply"}},
+	}}}
+
+	err := flow.ValidateWithTeams(teams)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not a team binding")
+}

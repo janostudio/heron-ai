@@ -119,6 +119,7 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		Limits:    l.LoadRuntimeLimits(),
 		Knowledge: l.LoadKnowledgeSettings(),
 		Web:       l.LoadWebSettings(),
+		Image:     l.LoadImageToolSettings(),
 		Workspace: workspace,
 		Env:       l.LoadGlobalEnv(),
 		Script:    l.LoadScriptSettings(),
@@ -340,14 +341,29 @@ func (l *ConfigLoader) loadDefinitionTeams(dir string) (map[string]types.Team, e
 }
 
 func (l *ConfigLoader) loadAgentDefinitions(dir string) (map[string]types.AgentConfig, error) {
-	agents := make(map[string]types.AgentConfig)
+	loaded := make(map[string]types.AgentConfig)
 	if !l.fileStore.Exists(dir) {
-		return agents, nil
+		return loaded, nil
 	}
 
 	files, err := l.fileStore.List(dir)
 	if err != nil {
 		return nil, err
+	}
+
+	// Files are parsed into a first map, then settings.json overrides are merged
+	// on top, and only then are the definitions published. Applying the
+	// overrides afterwards would validate the author's configuration instead of
+	// the one that runs.
+	collect := func(agent *types.AgentConfig) error {
+		if strings.TrimSpace(agent.Name) == "" {
+			return fmt.Errorf("agent definition name is required")
+		}
+		if _, exists := loaded[agent.Name]; exists {
+			return fmt.Errorf("duplicate agent definition %q", agent.Name)
+		}
+		loaded[agent.Name] = *agent
+		return nil
 	}
 
 	for _, name := range files {
@@ -365,7 +381,7 @@ func (l *ConfigLoader) loadAgentDefinitions(dir string) (map[string]types.AgentC
 			if err != nil {
 				return nil, fmt.Errorf("decode %s: %w", name, err)
 			}
-			if err := addAgentDefinition(agents, *agent); err != nil {
+			if err := collect(agent); err != nil {
 				return nil, err
 			}
 			continue
@@ -382,7 +398,27 @@ func (l *ConfigLoader) loadAgentDefinitions(dir string) (map[string]types.AgentC
 		if err != nil {
 			return nil, fmt.Errorf("decode %s: %w", name, err)
 		}
-		if err := addAgentDefinition(agents, *agent); err != nil {
+		if err := collect(agent); err != nil {
+			return nil, err
+		}
+	}
+
+	overrides, err := l.LoadAgentOverrides()
+	if err != nil {
+		return nil, err
+	}
+	if err := applyAgentOverrides(loaded, overrides); err != nil {
+		return nil, err
+	}
+
+	agents := make(map[string]types.AgentConfig, len(loaded))
+	names := make([]string, 0, len(loaded))
+	for name := range loaded {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := addAgentDefinition(agents, loaded[name]); err != nil {
 			return nil, err
 		}
 	}

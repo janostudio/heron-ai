@@ -419,9 +419,12 @@ tr.hidden { display: none; }
 .config-card { border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--bg-subtle); padding: 12px 14px; }
 .config-card h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.config-rows { display: grid; grid-template-columns: 132px minmax(0,1fr); gap: 6px 12px; margin: 0;
-  font-size: 13px; }
-.config-rows dt { color: var(--faint); }
+/* The label column is sized by its content, not by a fixed width: keys such as
+ * context.recent_message_groups are longer than any number that looks right for
+ * the short ones, and a fixed column let a long key run into its value. */
+.config-rows { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0,1fr);
+  gap: 6px 16px; margin: 0; font-size: 13px; }
+.config-rows dt { color: var(--faint); overflow-wrap: anywhere; max-width: 240px; }
 .config-rows dd { margin: 0; overflow-wrap: anywhere; }
 .config-teams { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .config-team { display: flex; gap: 10px; align-items: baseline; padding: 4px 8px;
@@ -678,3 +681,80 @@ body:not(.turn-active) .composer-stop { display: none; }
   font-family: var(--mono); font-size: 12px; line-height: 1.5; color: var(--text); white-space: pre-wrap; }
 .ask-approve { border: 1px solid var(--ok); background: var(--ok); color: #fff; }
 .ask-deny { border: 1px solid var(--border-strong); background: var(--bg); color: var(--danger); }
+/* Configuration is split by where it is declared — workspace settings, Teams,
+ * Agents — because that is the level a reader arrives with. The tab bar sits
+ * under the toolbar and stays one line: three entries is not a navigation
+ * problem, it is a heading. */
+.config-tabs { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid var(--border); }
+.config-tab { padding: 7px 14px; background: none; border: 0; border-bottom: 2px solid transparent;
+  color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.config-tab:hover { color: var(--text); }
+.config-tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.config-panel { display: flex; flex-direction: column; gap: 16px; }
+/* A Call is one line: its name and what it dispatches to. The list is folded
+ * because a Team with ten calls would otherwise push the next Team off screen. */
+.config-call-list { margin-top: 6px; }
+.config-call { display: flex; gap: 8px; font-size: 12px; line-height: 1.8; }
+.config-call code { color: var(--text); }
+
+/* An Agent's model is the one field this page edits, so it renders as a control
+ * in the same column the read-only value would occupy. */
+.config-rows dd .config-model-select { min-width: 220px; max-width: 100%; }
+.config-model-select { font-size: 13px; }
+
+/* Definition rows carry the human label first and the file's own key under it:
+ * the label is what a reader understands, the key is what they search for. */
+.config-key { display: block; font-family: var(--mono); font-size: 10px; color: var(--faint);
+  letter-spacing: 0; }
+.config-path { font-family: var(--mono); }
+.config-hint { margin-top: 8px; font-size: 12px; }
+
+/* Sections that are read rarely sit behind one fold, and the summary names what
+ * is inside so nothing is hidden without being identified. */
+.config-group { margin-top: 4px; }
+.config-group > summary { cursor: pointer; font-size: 12px; color: var(--muted); padding: 6px 0; }
+.config-group > summary::before { content: "\25B8 "; }
+.config-group[open] > summary::before { content: "\25BE "; }
+.config-more { display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }
+
+/* Which agent runs what: the model card's reason for existing. */
+.config-model-assign { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
+.config-model-row { display: flex; gap: 10px; align-items: baseline; font-size: 12px; }
+.config-model-row code { color: var(--text); min-width: 120px; }
+.config-model-value { color: var(--muted); overflow-wrap: anywhere; }
+.config-badge { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-strong);
+  color: var(--muted); font-size: 10px; }
+/* A model picker and its own save button stay on one line. */
+.config-inline { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* One line per registered model: the id, then the numbers that decide whether it
+ * fits a task. The endpoint and the rest of the profile are in the tooltip — a
+ * row wide enough for everything would scroll sideways. */
+.config-model-item { display: flex; gap: 10px; align-items: baseline; padding: 3px 0;
+  font-size: 12px; line-height: 1.6; }
+.config-model-item code { color: var(--text); min-width: 200px; }
+.config-model-meta { color: var(--muted); overflow-wrap: anywhere; }
+
+/* A truncated name list stays expandable in place: "+8" that does nothing is a
+ * dead end, and the tooltip is unusable on a touch screen. */
+.config-name-summary { overflow-wrap: anywhere; }
+.config-more-names { padding: 0 6px; margin-left: 2px; background: var(--bg-sunken);
+  border: 1px solid var(--border); border-radius: 999px; color: var(--muted);
+  font: inherit; font-size: 11px; cursor: pointer; }
+.config-more-names:hover { color: var(--text); border-color: var(--border-strong); }
+
+/* The provider catalog: identity, then the two attributes that decide most
+ * drops. Long lists scroll inside the fold rather than pushing the card down. */
+.config-catalog { margin-top: 6px; max-height: 320px; overflow: auto; }
+.config-catalog-row { display: flex; gap: 10px; align-items: baseline; padding: 2px 0;
+  font-size: 12px; line-height: 1.6; }
+.config-catalog-row code { color: var(--text); min-width: 220px; }
+.config-error { margin-top: 6px; padding: 6px 8px; border-left: 2px solid #d92d20;
+  background: rgba(217, 45, 32, .06); font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+
+/* Catalog entries this engine cannot turn into a profile are dimmed rather than
+ * hidden: they are still part of what the provider offers, and seeing them is how
+ * a reader learns why the registry is shorter than the catalog. */
+.config-catalog-row-skip { opacity: .55; }
+
+.config-badge-muted { border-color: var(--border); color: var(--faint); }

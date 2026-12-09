@@ -282,6 +282,78 @@ type ModelProfile struct {
 	// CooldownSeconds is how long a failed model is skipped as a passive
 	// fallback before it is retried. 0 means the default (600s).
 	CooldownSeconds int `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
+
+	// ProviderRef names the providers[] template this profile inherits
+	// base_url/api_key/protocol from. Empty means the profile is
+	// self-contained, which is how every models.json written before
+	// providers[] existed keeps working unchanged.
+	ProviderRef string `json:"provider_ref,omitempty" yaml:"provider_ref,omitempty"`
+}
+
+// ProviderTemplate holds the connection settings one provider shares across
+// every model it serves.
+//
+// Why a separate section instead of repeating base_url/api_key on each model:
+// discovery is a provider-level operation — one request returns a whole
+// catalog — so hanging models_url off individual models would mean either N
+// duplicated requests or an arbitrary "first model wins" rule. Static profiles
+// opt in by naming the template in provider_ref; profiles that keep writing
+// their own base_url are unaffected.
+type ProviderTemplate struct {
+	// Name is the reference key used by ModelProfile.ProviderRef.
+	Name string `json:"name"`
+	// Protocol is openai_chat (default) or anthropic_messages.
+	Protocol string `json:"protocol,omitempty"`
+	// BaseURL is the provider API root; requests are sent to
+	// BaseURL + "/chat/completions".
+	BaseURL string `json:"base_url,omitempty"`
+	// APIKey supports ${ENV_VAR} like a ModelProfile's api_key.
+	APIKey string `json:"api_key,omitempty"`
+
+	// Discovery enables the provider's /models catalog. Nil or
+	// Enabled=false means static only.
+	Discovery *DiscoveryPolicy `json:"discovery,omitempty"`
+}
+
+// DiscoveryPolicy controls how a provider's model catalog is fetched, cached
+// and filtered into registry profiles.
+//
+// Filters are applied on every start rather than at fetch time, so a cached
+// catalog can be re-interpreted after editing include/exclude/overrides without
+// waiting for the cache to expire or paying another request.
+type DiscoveryPolicy struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// ModelsURL is the catalog endpoint. Empty derives BaseURL + "/models",
+	// which is only right for providers whose catalog sits next to the API
+	// root; a gateway with a split path (opencode serves
+	// /inference/v1/models for a /inference/openai/v1 base) must set it.
+	ModelsURL string `json:"models_url,omitempty"`
+	// TimeoutMS bounds one catalog request. 0 means 5000.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// CacheTTLSeconds is how long a fetched catalog is reused. 0 means the
+	// default (86400); -1 means never cache.
+	CacheTTLSeconds int `json:"cache_ttl_seconds,omitempty"`
+	// OnError is static_only (default) or fail. static_only keeps the engine
+	// bootable when a provider catalog is unreachable; fail makes a broken
+	// discovery configuration visible at startup.
+	OnError string `json:"on_error,omitempty"`
+	// Include/Exclude are globs matched against the catalog id. Exclude wins.
+	Include []string `json:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+	// RequireToolCall defaults to true: a model that cannot call tools cannot
+	// run an agent, and registering it only produces a runtime failure later.
+	RequireToolCall *bool `json:"require_tool_call,omitempty"`
+	// MinInputTokens drops catalog entries below this context budget.
+	MinInputTokens int `json:"min_input_tokens,omitempty"`
+	// MaxModels caps how many entries one provider contributes. 0 means 64.
+	MaxModels int `json:"max_models,omitempty"`
+	// NamePrefix is prepended to the discovered name (not the wire id), so two
+	// providers serving the same model id stay distinguishable.
+	NamePrefix string `json:"name_prefix,omitempty"`
+	// Defaults are applied to every discovered entry before Overrides.
+	Defaults *ModelProfile `json:"defaults,omitempty"`
+	// Overrides patches individual catalog entries, keyed by catalog id.
+	Overrides map[string]ModelProfile `json:"overrides,omitempty"`
 }
 
 // Message represents a chat message
@@ -376,4 +448,77 @@ func (u TokenUsage) CacheHitTokens() int {
 		return u.CacheReadInputTokens
 	}
 	return u.PromptCacheHitTokens
+}
+
+// DiscoverySnapshot reports one provider's catalog as the configuration page
+// shows it.
+//
+// It exists so the page can distinguish "the provider offers these models" from
+// "this deployment registers these models": a list of registered names alone
+// cannot explain why a model the provider lists is missing, which is the
+// question discovery raises the moment it is switched on.
+type DiscoverySnapshot struct {
+	Provider  string `json:"provider"`
+	Source    string `json:"source"`
+	ModelsURL string `json:"models_url,omitempty"`
+	Fetched   int    `json:"fetched"`
+	Kept      int    `json:"kept"`
+	// Dropped counts the entries each filter rejected, keyed by reason.
+	Dropped   map[string]int `json:"dropped,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	ElapsedMS int64          `json:"elapsed_ms"`
+	Catalog   []CatalogModel `json:"catalog,omitempty"`
+}
+
+// CatalogModel is one entry of a provider catalog.
+type CatalogModel struct {
+	ID string `json:"id"`
+	// Type and APIFamily are what decide whether this entry could be registered
+	// at all: only chat models on a protocol the engine speaks become profiles.
+	Type      string `json:"type,omitempty"`
+	APIFamily string `json:"api_family,omitempty"`
+	// FamilyBaseURL is the endpoint this family is served under. It is what a
+	// tool needs in order to call a non-chat surface: those models are not
+	// registered as chat profiles, so their endpoint cannot be read from one.
+	FamilyBaseURL string `json:"family_base_url,omitempty"`
+	ContextTokens int    `json:"context_tokens,omitempty"`
+	OutputTokens  int    `json:"output_tokens,omitempty"`
+	ToolCall      *bool  `json:"tool_call,omitempty"`
+}
+
+// CapabilityModel is a non-chat model a tool can call: an image generator, a
+// decision model, an embedding model.
+//
+// They are deliberately not ModelProfiles. A profile is something an agent can
+// hold a conversation with, and registering a video model as one produces a
+// configuration that fails on the first turn. A capability is addressed by a
+// tool that knows the shape of that call instead.
+type CapabilityModel struct {
+	// Name is the catalog id, which is what a tool's config names.
+	Name string `json:"name"`
+	// Type is the catalog classification: image, decision, embedding, video,
+	// realtime, transcription.
+	Type string `json:"type"`
+	// APIFamily is the wire surface: images, systemone, embeddings, videos.
+	APIFamily string `json:"api_family"`
+	BaseURL   string `json:"base_url"`
+	// APIKey is the provider credential. It never reaches a page or a log.
+	APIKey string `json:"-"`
+}
+
+// ImageToolConfig is the settings.json tools.image section.
+type ImageToolConfig struct {
+	// Enabled turns the Image tool on. Off by default: every call costs money at
+	// the provider, and a tool that spends money should be asked for.
+	Enabled bool `json:"enabled"`
+	// Model names a capability model. Empty means "the first image model the
+	// catalog offers", which is what most deployments want.
+	Model string `json:"model,omitempty"`
+	Size  string `json:"size,omitempty"`
+	// Quality and Format are passed through when set. Empty means the provider's
+	// own default, which is the only value that stays correct as models change.
+	Quality string `json:"quality,omitempty"`
+	Format  string `json:"format,omitempty"`
+	// TimeoutMS bounds one generation, including the wait. Default 120000.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
 }

@@ -51,6 +51,10 @@ type settingsSchema struct {
 	Permissions types.PermissionsConfig `json:"permissions"`
 	Env         map[string]string       `json:"env"`
 	MCP         []types.MCPServerConfig `json:"mcp"`
+	// Agents holds per-agent overrides keyed by agent name. The keys are the
+	// user's own data; the values are AgentConfig patches and are checked
+	// against that schema.
+	Agents map[string]types.AgentConfig `json:"agents"`
 }
 
 // UnknownSettingsFields reports keys in .agents/settings.json that no loader
@@ -111,6 +115,25 @@ func walkUnknownFields(value any, target reflect.Type, path string, out *[]Unkno
 	}
 	switch typed := value.(type) {
 	case map[string]any:
+		if target.Kind() == reflect.Map {
+			// A map's keys are the user's own data (env names, headers), so they
+			// are never checked. The values still have a schema when the map is
+			// declared as map[string]<struct> — agents.<name> is an AgentConfig
+			// patch, and a misspelled field there would silently do nothing.
+			elem := indirectType(target.Elem())
+			if elem == nil || elem.Kind() != reflect.Struct {
+				return
+			}
+			keys := make([]string, 0, len(typed))
+			for key := range typed {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				walkUnknownFields(typed[key], elem, joinFieldPath(path, key), out)
+			}
+			return
+		}
 		if target.Kind() != reflect.Struct {
 			// A map's keys are the user's own data (env names, headers), not a
 			// schema to check against.

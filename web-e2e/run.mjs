@@ -189,7 +189,34 @@ const CONFIG_FIXTURE = {
   web: { provider: "duckduckgo", api_key_set: false, search: {}, fetch: {} },
   knowledge: { values: {}, explicit: [] },
   env_keys: ["WORKSPACE"],
-  model: { default: "model-a", available: ["model-a", "model-b"] },
+  model: {
+    default: "model-a",
+    available: ["model-a", "model-b"],
+    // The registry behind the ids: the page lists what each model is, and the
+    // credential is reduced to whether one exists.
+    profiles: [
+      { name: "model-a", protocol: "openai_chat", maxInputTokens: 200000, maxOutputTokens: 32000,
+        base_url: "https://api.example.com/v1", api_key_set: true, origin: "static" },
+      { name: "model-b", protocol: "openai_chat", maxInputTokens: 128000, api_key_set: false,
+        origin: "discovery" },
+    ],
+    // The provider catalog behind the registry: three entries, two of which this
+    // deployment filtered out — the only place that difference is visible.
+    discovery: [
+      { provider: "gw", source: "cache", fetched: 4, kept: 1, elapsed_ms: 2,
+        dropped: { include: 1, tool_call: 1, unsupported_type: 1 },
+        catalog: [
+          { id: "model-a", type: "chat", api_family: "chat-completions",
+            context_tokens: 200000, output_tokens: 32000, tool_call: true },
+          { id: "no-tools", type: "chat", api_family: "chat-completions",
+            context_tokens: 100000, tool_call: false },
+          { id: "gpt-image", type: "image", api_family: "images", context_tokens: 32000 },
+          { id: "elsewhere", type: "chat", api_family: "chat-completions", context_tokens: 8000 },
+        ] },
+      { provider: "broken", source: "error", fetched: 0, kept: 0, elapsed_ms: 30,
+        error: "catalog request returned HTTP 401" },
+    ],
+  },
   assets: {
     flows: ["default.yml"], teams: ["desk.yml"], agents: ["planner", "fixer"],
     skills: ["demo-skill"], rules: ["minimal-change.md"], knowledge: [],
@@ -202,13 +229,50 @@ const CONFIG_FIXTURE = {
       { name: "fixer", lifecycle: "isolated", calls: [{ name: "patch", type: "agent", agent: "fixer" }] },
     ],
   },
+  // Teams and Agents are definitions, not settings: the page reports them as
+  // the runtime loaded them, so the fixtures mirror that shape.
+  teams: [
+    {
+      name: "desk", id: "desk",
+      calls: { plan: { id: "plan", type: "agent", agent: "planner" } },
+      bindings: [{ alias: "desk", lifecycle: "shared" }],
+      goal: "plan the work",
+    },
+    {
+      name: "fixer", id: "fixer",
+      calls: { patch: { id: "patch", type: "agent", agent: "fixer" } },
+      bindings: [{ alias: "fixer", lifecycle: "isolated" }],
+      goal: "",
+    },
+  ],
+  agents: [
+    {
+      name: "planner",
+      model: { model: "model-a", provider: "openai" },
+      model_source: "AGENT.md",
+      tools: { builtin: ["Read", "Grep"], custom: [], mcp: [] },
+      // More than three, so the list has a tail that has to open.
+      skills: ["demo-skill", "alpha", "beta", "gamma", "delta"],
+      rules: ["minimal-change.md"],
+      persona: { role: "planner" },
+    },
+    {
+      name: "fixer",
+      model: { model: "model-b" },
+      model_source: "settings.agents.fixer",
+      tools: { builtin: ["Read"], custom: [], mcp: [] },
+      skills: [],
+      rules: [],
+      persona: { role: "fixer" },
+    },
+  ],
 };
 
 /* locked=true reproduces a server that requires the bearer token. The stream is
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0 };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [] };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -264,6 +328,24 @@ function apiRouter(options = {}) {
     // The settings page behind the sidebar's config entry. Shape only: the
     // server sends no credentials, so neither does this fixture. PATCH returns
     // the same snapshot with the flags the real endpoint sets.
+    // Switching an Agent's model edits a definition file, so the page posts to
+    // its own endpoint instead of patching settings.json.
+    if (url.pathname === "/api/models/default" && request.method() === "POST") {
+      state.defaultModelUpdates.push(JSON.parse(request.postData() || "{}"));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ updated: true, restart_required: true, files: [".agents/models.json"] }),
+      });
+    }
+    if (url.pathname === "/api/agents/model" && request.method() === "POST") {
+      state.agentModelUpdates.push(JSON.parse(request.postData() || "{}"));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ updated: true, files: [".agents/agents/planner/AGENT.md"] }),
+      });
+    }
     if (url.pathname === "/api/config") {
       if (request.method() === "PATCH") {
         state.configPatch = JSON.parse(request.postData() || "{}");
@@ -549,7 +631,7 @@ await run("sidebar: layout, collapse, config", async () => {
   checkEqual("品牌独占一行", await page.locator(".side-brand .side-title").count(), 1);
   checkEqual("新建在操作行", await page.locator(".side-actions .new-toggle").count(), 1);
   checkEqual("搜索在操作行", await page.locator(".side-actions .side-search").count(), 1);
-  checkEqual("底部有配置入口", await page.locator(".side-foot .side-foot-link").innerText(), "全局配置");
+  checkEqual("底部有配置入口", await page.locator(".side-foot .side-foot-link").innerText(), "配置");
 
   // Two lines and a tooltip, not five lines per row.
   const title = page.locator(".row .title").first();
@@ -571,28 +653,172 @@ await run("sidebar: layout, collapse, config", async () => {
   await page.waitForSelector(".config-card", { timeout: 5000 });
   const cards = await page.locator(".config-card h2").allInnerTexts();
   check("配置页给出运行与 Flow", cards.includes("运行") && cards.includes("Flow"), cards.join(" | "));
-  // settings.json has more sections than the limits and the log: the posture
-  // each governed tool gets, the REPL block, the web provider and the knowledge
-  // summary model are part of the same file and belong on the same page.
-  check("配置页覆盖全部设置段",
-    ["运行时限制", "日志", "权限", "工具", "Web", "知识"].every((name) => cards.includes(name)),
-    cards.join(" | "));
+  // The rarely-read sections are folded rather than dropped: the fold's summary
+  // names them, and one click has to bring them all back.
+  check("主要配置在首屏",
+    ["模型", "运行时限制", "权限", "工具"].every((name) => cards.includes(name)), cards.join(" | "));
+  await page.click(".config-group > summary");
+  const allCards = await page.locator(".config-card h2").allInnerTexts();
+  check("折叠区覆盖其余设置段",
+    ["日志", "Web", "知识", "环境变量", "配置文件"].every((name) => allCards.includes(name)),
+    allCards.join(" | "));
   check("未配置的值标为默认", (await page.locator(".config-default").count()) >= 1);
-  check("定义资产列出内容",
-    (await page.locator(".config-assets").textContent()).includes("planner"),
-    await page.locator(".config-assets").textContent());
   // The product name and a "back to the list" link were saying what the sidebar
   // already shows; the page's own title is the only heading left.
-  checkEqual("配置页标题", await page.locator(".top h1").innerText(), "全局配置");
+  checkEqual("配置页标题", await page.locator(".top h1").innerText(), "配置");
   checkEqual("配置页没有返回跳转", await page.locator(".top .crumb").count(), 0);
   const text = await page.locator(".config-view").innerText();
-  check("配置页显示工作目录", text.includes("/path/to/workspace"), text.slice(0, 80));
-  checkEqual("配置页列出 team", await page.locator(".config-team-name").count(), 2);
-  checkEqual("可用模型默认收起",
+  check("工作目录只显示目录名", text.includes("workspace") && !text.includes("/path/to/workspace"), text.slice(0, 80));
+  checkEqual("完整路径留在 tooltip",
+    await page.locator(".config-path").first().getAttribute("title"), "/path/to/workspace");
+  check("Flow 卡片把明细指向 Team 标签页", text.includes("team 数"), text.slice(0, 120));
+  // The agent-to-model mapping lives in the Agent tab; repeating it here was the
+  // duplicate the reader had to skip twice.
+  checkEqual("模型卡片不重复 agent 列表", await page.locator(".config-model-row").count(), 0);
+
+  // The catalog is what the provider offered, not what this deployment kept: the
+  // registry list alone cannot explain a model that is missing from it.
+  const gwFold = page.locator(".config-fold", { hasText: "gw —" });
+  const discoveryText = await gwFold.innerText();
+  check("模型卡片给出目录发现结果",
+    discoveryText.includes("4 条") && discoveryText.includes("保留 1")
+      && discoveryText.includes("不在 include") && discoveryText.includes("非对话模型"),
+    discoveryText);
+  await gwFold.click();
+  const catalogRows = await page.locator(".config-catalog-row").allInnerTexts();
+  check("目录里列出接口返回的每个模型",
+    catalogRows.length === 4
+      && catalogRows.join(" ").includes("no-tools")
+      && catalogRows.join(" ").includes("不支持工具"),
+    catalogRows.join(" | "));
+  // A non-chat model is shown but marked: it is part of what the provider offers
+  // and never becomes a profile, which is exactly what a reader has to be able to
+  // tell apart from a model this deployment merely chose not to use.
+  const imageRow = await page.locator(".config-catalog-row", { hasText: "gpt-image" }).innerText();
+  check("非对话模型标出类型与原因",
+    imageRow.includes("图片") && imageRow.includes("非对话模型"), imageRow);
+  const chatRow = await page.locator(".config-catalog-row", { hasText: "model-a" }).innerText();
+  check("对话模型标出可用", chatRow.includes("对话") && chatRow.includes("可用"), chatRow);
+  checkEqual("不可用条目降级显示",
+    await page.locator(".config-catalog-row-skip").count(), 1);
+  check("目录说明只注册对话模型",
+    (await page.locator(".config-hint").first().innerText()).includes("chat-completions"),
+    await page.locator(".config-hint").first().innerText());
+  const brokenFold = page.locator(".config-fold", { hasText: "broken" });
+  await brokenFold.click();
+  check("请求失败时给出错误原文",
+    (await brokenFold.innerText()).includes("HTTP 401"),
+    await brokenFold.innerText());
+  checkEqual("已注册模型默认收起",
     await page.locator(".config-fold").first().evaluate((node) => node.open), false);
+  await page.locator(".config-fold", { hasText: "已注册模型" }).click();
+  const profileRows = await page.locator(".config-model-item").allInnerTexts();
+  check("模型卡片列出每个模型的设置",
+    profileRows.length === 2
+      && profileRows.join(" ").includes("200K")
+      && profileRows.join(" ").includes("凭据已配置")
+      && profileRows.join(" ").includes("凭据未配置"),
+    profileRows.join(" | "));
+  check("模型行给出端点与上限",
+    (await page.locator(".config-model-item").first().getAttribute("title")).includes("api.example.com"),
+    await page.locator(".config-model-item").first().getAttribute("title"));
+  check("注册表标出目录发现的模型",
+    (await page.locator(".config-model-item", { hasText: "model-b" }).innerText()).includes("目录发现"),
+    await page.locator(".config-model-item", { hasText: "model-b" }).innerText());
   // The page shows what a reader can act on; credentials never leave the
   // process, so no fixture can put one on this page either.
   check("配置页不含凭据", !text.includes("api_key") && !text.includes("secret"), text.slice(0, 80));
+
+  // Configuration is split by where it is declared. The Agent list is the only
+  // place that answers "which model does this agent actually run", which is the
+  // merged value, not the one in the file it was read from.
+  const tabs = await page.locator(".config-tab").allInnerTexts();
+  check("配置页按全局/team/agent 分块", tabs.length === 3 && tabs[0].startsWith("全局"), tabs.join(" | "));
+
+  await page.locator(".config-tab", { hasText: "Agent" }).click();
+  await page.waitForSelector(".config-card h2:has-text('agent planner')", { timeout: 3000 });
+  const agentCards = await page.locator(".config-card h2").allInnerTexts();
+  check("agent Tab 列出全部 agent",
+    agentCards.includes("agent planner") && agentCards.includes("agent fixer"), agentCards.join(" | "));
+  const agentText = await page.locator(".config-panel").innerText();
+  check("agent 列表给出实际模型与来源",
+    agentText.includes("model-a") && agentText.includes("settings.agents.fixer"), agentText.slice(0, 120));
+  checkEqual("详情默认收起",
+    await page.locator(".config-fold").first().evaluate((node) => node.open), false);
+  checkEqual("agent 卡片没有第二个保存按钮", await page.locator("[data-agent-save]").count(), 0);
+  const plannerCard = await page.locator(".config-card", { hasText: "agent planner" }).innerText();
+  check("未被覆盖时不显示来源行", !plannerCard.includes("来源"), plannerCard.slice(0, 140));
+  const fixerCard = await page.locator(".config-card", { hasText: "agent fixer" }).innerText();
+  check("被覆盖时标出来源",
+    fixerCard.includes("来源") && fixerCard.includes("settings.agents.fixer"), fixerCard.slice(0, 140));
+
+  // The tail of a truncated list opens in place: three of eleven names still
+  // hides the one being looked for.
+  const tail = page.locator(".config-more-names").first();
+  const tailBefore = await page.locator(".config-name-summary").first().innerText();
+  await tail.click();
+  const tailAfter = await page.locator(".config-name-summary").first().innerText();
+  check("名字列表可以就地展开", tailAfter.length > tailBefore.length && !tailAfter.includes("+"),
+    tailBefore + " -> " + tailAfter);
+
+  // The model is editable where it is listed: switch it, save, and the change
+  // must travel to the definition endpoint rather than to settings.json.
+  await page.click('[data-config-action="edit"]');
+  await page.waitForSelector(".config-model-select", { timeout: 3000 });
+  // The picker separates written models from discovered ones: the two arrive by
+  // different routes and only one of them can vanish when the provider changes.
+  const groups = await page
+    .locator('.config-model-select[data-agent-model="planner"] optgroup')
+    .evaluateAll((nodes) => nodes.map((node) => node.label));
+  check("模型下拉按来源分组",
+    groups.length === 2 && groups.join(" ").includes("目录发现"), JSON.stringify(groups));
+  await page.selectOption('.config-model-select[data-agent-model="planner"]', "model-b");
+  await page.click('[data-config-action="save"]');
+  await page.waitForFunction(() => !document.querySelector('[data-config-action="save"]'), { timeout: 5000 });
+  checkEqual("agent 模型改动写到定义接口", state.agentModelUpdates.length, 1);
+  checkEqual("提交的是该 agent 与新模型",
+    JSON.stringify(state.agentModelUpdates[0]), JSON.stringify({ agent: "planner", model: "model-b" }));
+
+  await page.locator(".config-tab", { hasText: "Team" }).click();
+  await page.waitForSelector(".config-card h2:has-text('team desk')", { timeout: 3000 });
+  const teamText = await page.locator(".config-panel").innerText();
+  check("team Tab 列出 team 与其 Flow 绑定",
+    teamText.includes("desk") && teamText.includes("isolated"), teamText.slice(0, 120));
+  checkEqual("team Tab 不提供无效的编辑按钮",
+    await page.locator('[data-config-action="edit"]').count(), 0);
+  check("team Tab 说明只读",
+    (await page.locator(".config-bar").innerText()).includes("暂不支持"), await page.locator(".config-bar").innerText());
+
+  await page.locator(".config-tab", { hasText: "全局" }).click();
+  await page.waitForSelector(".config-card h2:has-text('运行时限制')", { timeout: 3000 });
+  // A draft started in one tab has to stay savable from a tab that has nothing of
+  // its own to edit, otherwise switching tabs after an edit strands the work.
+  await page.click('[data-config-action="edit"]');
+  await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
+  await page.fill('[data-path="runtime.max_agent_rounds"]', "77");
+  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  await page.locator(".config-tab", { hasText: "Team" }).click();
+  checkEqual("编辑态切到 Team 仍有保存入口", await page.locator('[data-config-action="save"]').count(), 1);
+  check("Team 说明为何处于编辑态",
+    (await page.locator(".config-hint").first().innerText()).includes("只读"),
+    await page.locator(".config-hint").first().innerText());
+  await page.click('[data-config-action="cancel"]');
+  // Cancelling leaves the reader on the tab they were on; the next block expects
+  // the global one.
+  await page.locator(".config-tab", { hasText: "全局" }).click();
+  await page.waitForSelector('[data-config-action="edit"]', { timeout: 3000 });
+
+  // A tab switch rebuilds the panel: with an unsaved change it has to ask, and
+  // dismissing the question has to leave the reader where the change is.
+  await page.click('[data-config-action="edit"]');
+  await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
+  await page.fill('[data-path="runtime.max_agent_rounds"]', "99");
+  let prompted = "";
+  page.once("dialog", async (dialog) => { prompted = dialog.message(); await dialog.dismiss(); });
+  await page.locator(".config-tab", { hasText: "Agent" }).click();
+  check("未保存时切标签页会提示", prompted.includes("未保存"), prompted);
+  checkEqual("取消后停在原标签页", await page.locator(".config-tab.active").innerText(), "全局");
+  await page.click('[data-config-action="cancel"]');
 
   // Editing lands through PATCH, and only what changed travels: two readers
   // editing different fields must not overwrite each other.
@@ -600,11 +826,14 @@ await run("sidebar: layout, collapse, config", async () => {
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
   checkEqual("权限在编辑态用枚举选择", await page.locator(".config-select").count(), 4);
   checkEqual("工具预算在编辑态可改", await page.locator('[data-path="tools.repl.max_steps"]').count(), 1);
+  await page.selectOption('[data-default-model]', "model-b");
   await page.fill('[data-path="runtime.max_agent_rounds"]', "30");
   await page.click('[data-config-action="save"]');
   await page.waitForFunction(() => {
     const notice = document.querySelector(".config-notice");
-    return Boolean(notice) && notice.textContent.indexOf("已保存") >= 0;
+    // The notice names the files that changed, so it says 已更新 rather than
+    // 已保存 as soon as a definition file is involved.
+    return Boolean(notice) && /已保存|已更新/.test(notice.textContent);
   }, null, { timeout: 5000 });
   const notice = await page.locator(".config-notice").innerText();
   check("保存后提示重启生效", notice.includes("重启"), notice);
@@ -614,6 +843,12 @@ await run("sidebar: layout, collapse, config", async () => {
   check("PATCH 不带没动的段", !(state.configPatch && state.configPatch.logging),
     JSON.stringify(state.configPatch));
   checkEqual("保存后退出编辑态", await page.locator("[data-path]").count(), 0);
+  // The default model lives in models.json, not settings.json, so it travels on
+  // its own endpoint and reports that a restart is needed.
+  checkEqual("默认模型改动写到 models.json 接口", state.defaultModelUpdates.length, 1);
+  checkEqual("提交的是选中的模型",
+    JSON.stringify(state.defaultModelUpdates[0]), JSON.stringify({ model: "model-b" }));
+  check("默认模型改动提示重启", notice.includes("重启"), notice);
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
@@ -984,12 +1219,19 @@ await run("run board: configured graph", async () => {
     missingLabels.includes("fixer / patch") && !missingLabels.includes("fixer / fixer"),
     missingLabels.join(" | "));
   await page.click('.seg button[data-mode="run"]');
-  await page.waitForSelector(".run-canvas", { timeout: 3000 });
-
-  const canvas = await page.locator(".run-canvas").evaluate((node) => ({
-    width: node.getBoundingClientRect().width,
-    height: node.getBoundingClientRect().height,
-  }));
+  await page.waitForSelector(".run-canvas", { state: "visible", timeout: 5000 });
+  // The canvas is sized from the nodes that were just laid out, so its size lands
+  // a frame after the element does, and a re-render replaces the element. Asking
+  // for the size and asserting on that same answer avoids judging one node by a
+  // measurement taken from another.
+  const sized = await page.waitForFunction(() => {
+    const node = document.querySelector(".run-canvas");
+    if (!node) { return false; }
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 300 || rect.height <= 60) { return false; }
+    return { width: rect.width, height: rect.height };
+  }, { timeout: 8000 });
+  const canvas = await sized.jsonValue();
   check("画布有确定的宽高（连线按同一套坐标画）", canvas.width > 300 && canvas.height > 60,
     JSON.stringify(canvas));
   check("无 console error", errors.length === 0, errors.join(" | "));

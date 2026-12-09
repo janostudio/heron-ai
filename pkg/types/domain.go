@@ -336,8 +336,36 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 		if err := team.Validate(); err != nil {
 			return fmt.Errorf("flow %q: %w", f.ID, err)
 		}
+		if binding.OnProceed == nil {
+			continue
+		}
+		context := fmt.Sprintf("flow %q: team %q on_proceed", f.ID, flowTeamName)
+		if err := binding.OnProceed.ValidateRouting(context); err != nil {
+			return err
+		}
+		// Every destination a record-driven route can name has to be a binding in
+		// this Flow. A verdict pointing at a Team that does not exist would only
+		// fail once that branch was taken, which may be the branch nobody tests.
+		for _, teamsForVerdict := range append(
+			append([][]string{}, binding.OnProceed.Default), mapsValues(binding.OnProceed.Routes)...,
+		) {
+			for _, target := range teamsForVerdict {
+				if _, ok := f.Teams[target]; !ok {
+					return fmt.Errorf("%s: routes target %q is not a team binding in this flow", context, target)
+				}
+			}
+		}
 	}
 	return nil
+}
+
+// mapsValues flattens a verdict-to-teams map for the routing checks above.
+func mapsValues(routes map[string][]string) [][]string {
+	out := make([][]string, 0, len(routes))
+	for _, teams := range routes {
+		out = append(out, teams)
+	}
+	return out
 }
 
 // validateOnProceedAction keeps session lifecycle decisions out of Flow

@@ -32,6 +32,11 @@ var routeMethods = map[string][]string{
 	"/api/recovery":      {http.MethodPost},
 	"/api/tasks/cancel":  {http.MethodPost},
 
+	// Switching one Agent's model writes a definition file, so it is a state
+	// change and answers POST only.
+	"/api/agents/model":   {http.MethodPost},
+	"/api/models/default": {http.MethodPost},
+
 	// Read-only views.
 	"/api/status":          {http.MethodGet},
 	"/api/result":          {http.MethodGet},

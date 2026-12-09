@@ -45,6 +45,9 @@ type buildOptions struct {
 	// the tool there would let a model arrange something that never reaches
 	// anyone.
 	wakeupTools bool
+	// capabilities are the non-chat models a tool can call. They arrive from the
+	// model layer because only it knows what the provider catalogs reported.
+	capabilities []types.CapabilityModel
 }
 
 // WithWakeupTools exposes the wake-up tools to models. It is enabled by the
@@ -52,6 +55,12 @@ type buildOptions struct {
 // readable by a client.
 func WithWakeupTools(enabled bool) BuildOption {
 	return func(options *buildOptions) { options.wakeupTools = enabled }
+}
+
+// WithCapabilityModels publishes the non-chat models the catalog offered, so the
+// tools that call them (image generation today) can resolve an endpoint.
+func WithCapabilityModels(models []types.CapabilityModel) BuildOption {
+	return func(options *buildOptions) { options.capabilities = models }
 }
 
 // RuntimeBundle wires the new FlowRuntime without exposing its internal
@@ -86,6 +95,23 @@ type RuntimeBundle struct {
 	// Close them: a stdio MCP server is a child process, and only the caller
 	// knows when the process is about to exit.
 	MCP *mcp.MCPAdapter
+
+	// ModelDefault and ModelPool describe the registry this process actually
+	// built. They are published because reading models.json cannot answer
+	// "which models can be selected": a catalog-discovered model exists only in
+	// memory, so a page that re-reads the file would offer an incomplete list.
+	ModelDefault string
+	ModelPool    []string
+	// ModelProfiles is the registry the names in ModelPool point at. A page that
+	// lists names without their settings answers "which models exist" and nothing
+	// else, while the question a reader actually asks is "what does this one do".
+	ModelProfiles map[string]types.ModelProfile
+	// ModelDiscovery is what each provider's catalog returned and what the
+	// filters kept. Registered names alone cannot explain a model that the
+	// provider lists but this deployment does not run.
+	ModelDiscovery []types.DiscoverySnapshot
+	// ModelOrigins labels each registered model as written, discovered or both.
+	ModelOrigins map[string]string
 }
 
 func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider types.ModelProvider, workspaceRoot string, logLevelOverride string, options ...BuildOption) (*RuntimeBundle, error) {
@@ -166,6 +192,13 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	}))
 	toolRegistry.Register(tool.NewCodeNavTool(workspaceService, "codels", injectEnv))
 	toolRegistry.Register(tool.NewAskUserQuestionTool())
+	// Image generation is opt-in twice over: the file has to enable
+	// tools.image, and the catalog has to have offered an image model. Without
+	// both there is nothing to call, and a tool that always fails is worse than
+	// an absent one.
+	if imageTool := tool.NewImageTool(workspaceService, buildOpts.capabilities, definitions.Image); imageTool != nil {
+		toolRegistry.Register(imageTool)
+	}
 	// One store shared by the pair: TodoWrite and TodoRead must see the same
 	// list, or the model writes a plan it can never read back.
 	todoStore := tool.NewTodoStore()
