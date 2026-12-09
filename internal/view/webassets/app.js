@@ -983,7 +983,9 @@
     // The name is the page's anchor and takes the full width; the two controls
     // that act on the list below share the next row.
     sidebar.appendChild(el("div", { class: "side-brand" },
-      el("a", { class: "side-title", href: "/", "data-link": "1" }, "heron-ai")));
+      el("a", { class: "side-title", href: "/", "data-link": "1" },
+        el("span", { class: "wm" }, "heron"),
+        el("span", { class: "wm-tail" }, "-ai"))));
     sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), search));
     var rows = el("div", { class: "rows side-rows" });
     sidebar.appendChild(rows);
