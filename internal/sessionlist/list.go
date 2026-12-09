@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -50,23 +51,47 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 		return nil, err
 	}
 
-	var sessions []Session
-	for _, name := range top {
-		sessionDir := dir + "/" + name
-		// List returns files and directories alike; a session is a directory,
-		// which is exactly a name that itself lists successfully with at least
-		// one child. A plain file lists to an empty result, so require the
-		// child marker explicitly.
-		children, childErr := fs.List(sessionDir)
-		if childErr != nil || len(children) == 0 {
-			continue
-		}
-		session, ok := readSession(fs, name, sessionDir)
-		if !ok {
-			continue
-		}
-		sessions = append(sessions, session)
+	// Each session is an independent directory, and a transcript can be
+	// hundreds of megabytes in total. Read them concurrently: one after another
+	// made the list cost the sum of every transcript, which is why opening the
+	// page waited on the whole workspace. The bound keeps a large tree from
+	// turning into a thousand open files.
+	const readers = 8
+	var (
+		mu   sync.Mutex
+		wg   sync.WaitGroup
+		work = make(chan string)
+	)
+	sessions := make([]Session, 0, len(top))
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range work {
+				sessionDir := dir + "/" + name
+				// List returns files and directories alike; a session is a
+				// directory, which is exactly a name that itself lists
+				// successfully with at least one child. A plain file lists to an
+				// empty result, so require the child marker explicitly.
+				children, childErr := fs.List(sessionDir)
+				if childErr != nil || len(children) == 0 {
+					continue
+				}
+				session, ok := readSession(fs, name, sessionDir)
+				if !ok {
+					continue
+				}
+				mu.Lock()
+				sessions = append(sessions, session)
+				mu.Unlock()
+			}
+		}()
 	}
+	for _, name := range top {
+		work <- name
+	}
+	close(work)
+	wg.Wait()
 
 	sort.Slice(sessions, func(i, j int) bool {
 		return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
@@ -98,7 +123,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			var wrapper struct {
 				Session types.FlowSession `json:"session"`
 			}
-			if decode(event.Payload, &wrapper) == nil && !wrapper.Session.UpdatedAt.IsZero() {
+			if json.Unmarshal(event.Payload, &wrapper) == nil && !wrapper.Session.UpdatedAt.IsZero() {
 				sessionUpdatedAt = wrapper.Session.UpdatedAt
 			}
 		case types.EventFlowTurnStarted:
@@ -106,26 +131,28 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			// downstream Team and the continuation after a tool result are also
 			// FlowTurns, but they are the engine's own steps.
 			var started struct {
-				Turn types.FlowTurn `json:"turn"`
+				Input string        `json:"input"`
+				Turn  types.FlowTurn `json:"turn"`
 			}
 			origin := ""
-			if decode(event.Payload, &started) == nil {
+			if json.Unmarshal(event.Payload, &started) == nil {
 				origin = started.Turn.Origin
 			}
 			if origin == "" || origin == "user" {
 				session.Turns++
 			}
-			if !titleSet {
-				if input, _ := event.Payload["input"].(string); strings.TrimSpace(input) != "" {
-					session.Title = truncateTitle(input)
-					titleSet = true
-				}
+			if !titleSet && strings.TrimSpace(started.Input) != "" {
+				session.Title = truncateTitle(started.Input)
+				titleSet = true
 			}
 			lastTurnEvent = event.Type
 		case types.EventFlowTurnEnded:
 			lastTurnEvent = event.Type
-			if awaiting, ok := event.Payload["awaiting"].(string); ok {
-				lastTurnAwaiting = awaiting
+			var ended struct {
+				Awaiting string `json:"awaiting"`
+			}
+			if json.Unmarshal(event.Payload, &ended) == nil {
+				lastTurnAwaiting = ended.Awaiting
 			}
 		}
 	}
@@ -166,7 +193,7 @@ func sumTeamTokens(fs storage.FileStore, path string) int64 {
 		var wrapper struct {
 			CallResult types.CallResult `json:"call_result"`
 		}
-		if decode(event.Payload, &wrapper) != nil {
+		if json.Unmarshal(event.Payload, &wrapper) != nil {
 			continue
 		}
 		total += int64(wrapper.CallResult.Usage.TotalTokens)
@@ -175,10 +202,15 @@ func sumTeamTokens(fs storage.FileStore, path string) int64 {
 }
 
 // event is the subset of the on-disk event envelope this package needs.
+//
+// Payload stays raw. A session's bytes are mostly message bodies inside events
+// this package ignores, and decoding every payload into map[string]any made
+// listing a workspace cost a full parse of every transcript — the summary needs
+// four event types, so it decodes four shapes and skips the rest.
 type event struct {
-	Type      string         `json:"type"`
-	CreatedAt time.Time      `json:"created_at"`
-	Payload   map[string]any `json:"payload"`
+	Type      string          `json:"type"`
+	CreatedAt time.Time       `json:"created_at"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
 // readEvents parses a jsonl file, skipping blank and malformed lines. A missing
@@ -206,16 +238,6 @@ func readEvents(fs storage.FileStore, path string) ([]event, error) {
 		events = append(events, ev)
 	}
 	return events, nil
-}
-
-// decode round-trips a payload value into a typed struct via JSON, so the
-// caller gets the same field names the file carries.
-func decode(payload map[string]any, out any) error {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, out)
 }
 
 func truncateTitle(s string) string {
