@@ -248,6 +248,61 @@ func (l *ConfigLoader) LoadJudgeToolSettings() types.JudgeToolConfig {
 	return config
 }
 
+// LoadSpeechToolSettings reads settings.json's tools.speech section.
+//
+// Defaults are filled here rather than in the tool so `--check-config` reports
+// the values that will actually be used.
+func (l *ConfigLoader) LoadSpeechToolSettings() types.SpeechToolConfig {
+	data, present := l.settingsBytes()
+	if !present {
+		return types.SpeechToolConfig{}
+	}
+	var document struct {
+		Tools struct {
+			Speech types.SpeechToolConfig `json:"speech"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		return types.SpeechToolConfig{}
+	}
+	config := document.Tools.Speech
+	if !config.Enabled {
+		return config
+	}
+	if strings.TrimSpace(config.Provider) == "" {
+		config.Provider = "openai"
+	}
+	config.Provider = strings.ToLower(strings.TrimSpace(config.Provider))
+	switch config.Provider {
+	case "elevenlabs":
+		if strings.TrimSpace(config.BaseURL) == "" {
+			config.BaseURL = "https://api.elevenlabs.io/v1"
+		}
+		// eleven_v4 is the model the provider's own migration guide recommends:
+		// highest fidelity, 90+ languages, 100k characters per request.
+		if strings.TrimSpace(config.Model) == "" {
+			config.Model = "eleven_v4"
+		}
+	default:
+		config.Provider = "openai"
+		if strings.TrimSpace(config.BaseURL) == "" {
+			config.BaseURL = "https://api.openai.com/v1"
+		}
+		// No model default on purpose: provider model names differ per gateway,
+		// and guessing one produces a request that 404s on the first call.
+		if strings.TrimSpace(config.Voice) == "" {
+			config.Voice = "alloy"
+		}
+	}
+	if strings.TrimSpace(config.Format) == "" {
+		config.Format = "mp3"
+	}
+	if config.TimeoutMS <= 0 {
+		config.TimeoutMS = 60000
+	}
+	return config
+}
+
 func (l *ConfigLoader) LoadGlobalEnv() map[string]string {
 	data, present := l.settingsBytes()
 	if !present {

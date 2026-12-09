@@ -523,6 +523,31 @@ type ImageToolConfig struct {
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 }
 
+// SpeechToolConfig is the settings.json tools.speech section: text-to-speech.
+//
+// It carries its own endpoint and key instead of resolving a model from the
+// catalog, because speech synthesis has no shared model directory — the
+// provider's /models lists chat, image and decision models, and a TTS service
+// (OpenAI audio, ElevenLabs) is reached by its own path and its own auth header.
+type SpeechToolConfig struct {
+	Enabled bool `json:"enabled"`
+	// Provider selects the wire shape: "openai" (/audio/speech, bearer token) or
+	// "elevenlabs" (/text-to-speech/{voice}, xi-api-key). OpenAI's shape is the
+	// de facto one: most gateways that offer TTS copy it.
+	Provider string `json:"provider,omitempty"`
+	BaseURL  string `json:"base_url,omitempty"`
+	// APIKey takes a literal or ${ENV_VAR}.
+	APIKey string `json:"api_key,omitempty"`
+	Model  string `json:"model,omitempty"`
+	// Voice is a voice name for openai and a voice id for elevenlabs.
+	Voice  string  `json:"voice,omitempty"`
+	Format string  `json:"format,omitempty"`
+	Speed  float64 `json:"speed,omitempty"`
+	// Instructions is delivery guidance; only some models honour it.
+	Instructions string `json:"instructions,omitempty"`
+	TimeoutMS    int    `json:"timeout_ms,omitempty"`
+}
+
 // JudgeToolConfig is the settings.json tools.judge section.
 //
 // Like the image tool it is off by default: a decision call is billed, and an

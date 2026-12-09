@@ -1482,6 +1482,28 @@ func printJudgeTool(judge types.JudgeToolConfig, capabilities []types.Capability
 	fmt.Printf("judge tool: enabled (model %s)\n", chosen)
 }
 
+// printSpeechTool reports whether the Speech tool will be registered.
+func printSpeechTool(speech types.SpeechToolConfig) {
+	if !speech.Enabled {
+		return
+	}
+	if strings.TrimSpace(speech.BaseURL) == "" {
+		fmt.Printf("speech tool: disabled (tools.speech is on but base_url is empty)\n")
+		return
+	}
+	if strings.TrimSpace(speech.Model) == "" {
+		fmt.Printf("speech tool: disabled (tools.speech is on but model is empty)\n")
+		return
+	}
+	fmt.Printf("speech tool: enabled (provider %s, model %s, voice %s)\n",
+		speech.Provider, speech.Model, speech.Voice)
+	// Two fields have no counterpart in the other shape. Silently dropping them
+	// is how "I set a speed and nothing changed" becomes a bug report.
+	if speech.Provider == "elevenlabs" && (speech.Speed > 0 || strings.TrimSpace(speech.Instructions) != "") {
+		fmt.Printf("speech tool: note - speed/instructions have no elevenlabs equivalent and are ignored\n")
+	}
+}
+
 // printAgentOverrides reports the settings.json agent overrides in effect.
 //
 // An override wins over the AGENT.md without editing it, which is the point —
@@ -1541,9 +1563,10 @@ func modelPoolCheck() int {
 	if profile, err := resolveModelProfile(models); err == nil {
 		defaultName = profile.Name
 	}
-	loader := config.NewConfigLoader(".")
-	printImageTool(loader.LoadImageToolSettings(), models.Capabilities)
-	printJudgeTool(loader.LoadJudgeToolSettings(), models.Capabilities)
+	checkLoader := config.NewConfigLoader(".")
+	printImageTool(checkLoader.LoadImageToolSettings(), models.Capabilities)
+	printJudgeTool(checkLoader.LoadJudgeToolSettings(), models.Capabilities)
+	printSpeechTool(checkLoader.LoadSpeechToolSettings())
 
 	discoveryUsed := false
 	for _, report := range reports {

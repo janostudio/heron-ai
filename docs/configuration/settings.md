@@ -279,6 +279,63 @@ This tool answers "what should I do next in this turn". It cannot change which
 Team runs next: a tool result only comes back to the model. Routing on a
 judgement is `on_proceed.from_record` — see `flow.md`.
 
+### tools.speech
+
+Registers the `Speech` tool: text in, an audio file in the workspace out.
+
+```json
+{
+  "tools": {
+    "speech": {
+      "enabled": true,
+      "provider": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "${OPENAI_API_KEY}",
+      "model": "gpt-4o-mini-tts",
+      "voice": "alloy",
+      "format": "mp3"
+    }
+  }
+}
+```
+
+Speech synthesis has **no standard API**. Two shapes cover the field:
+
+| `provider` | request | auth |
+|---|---|---|
+| `openai` (default) | `POST {base_url}/audio/speech` `{model, input, voice, response_format, speed?, instructions?}` | `Authorization: Bearer` |
+| `elevenlabs` | `POST {base_url}/text-to-speech/{voice}?output_format=…` `{text, model_id}` | `xi-api-key` |
+
+OpenAI's shape is the de facto one — most gateways that offer TTS copy it, so
+`provider: openai` with a different `base_url` usually works.
+
+ElevenLabs does **not** expose an OpenAI-compatible endpoint; its own migration
+guide lists what changes. Beyond the path and the auth header: the voice is an
+**id** rather than a name, `input` becomes `text`, and the output format moves to
+a query parameter in `codec_samplerate_bitrate` form (`mp3` → `mp3_44100_128`,
+`wav`/`pcm` → `pcm_44100`, `opus` → `opus_48000_128`). There is no `speed` and no
+`instructions` field. All of that is handled by the `elevenlabs` adapter.
+
+If you would rather keep one shape, point `provider: openai` at a gateway that
+fronts ElevenLabs — several do, and the model then carries the vendor prefix
+(`elevenlabs/eleven-v4`).
+
+- **Off unless `enabled` is true**, and the agent still has to list `Speech` in
+  `tools.builtin`.
+- **`model` is required.** There is no safe default: provider model names differ
+  per gateway, and OpenAI's own TTS models (`tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`)
+  are deprecated with a shutdown date, their replacement being a realtime model
+  rather than an `/audio/speech` one.
+- `api_key` takes a literal or `${ENV_VAR}`.
+- `voice` is a name for `openai` and a **voice id** for `elevenlabs`.
+- `speed` applies to `openai` only; the other API has no such field.
+
+Unlike `Image` and `Judge`, this tool resolves nothing from the model catalog:
+TTS services do not appear in a chat provider's `/models`, so the endpoint and
+key are configured here. The tool writes into the workspace (default
+`.agents/data/media/`) and returns the path — audio has no place in the
+transcript.
+
 ### tools.repl
 
 The `REPL` tool lets a model orchestrate several synchronous tool calls in
