@@ -546,3 +546,37 @@ func TestParseCatalogReadsTypeAndFamily(t *testing.T) {
 	require.Equal(t, "decision", byID["jev-1.14"].Type)
 	require.Equal(t, "systemone", byID["jev-1.14"].APIFamily)
 }
+
+// TestCatalogKeepsThePublishedPrice: the page shows what the provider charges,
+// so the number has to survive normalization — and an absent price has to stay
+// absent, because "free" and "not published" are different claims.
+func TestCatalogKeepsThePublishedPrice(t *testing.T) {
+	models, err := parseCatalog([]byte(`{"data":[
+	  {"id":"paid","type":"chat","limit":{"context":1000},
+	   "cost":{"text":{"input":{"price":0.15,"cache":{"read":0.003}},"output":{"price":0.6}}},
+	   "api":{"chat-completions":{"base_url":"https://api.example.com/v1"}}},
+	  {"id":"tiered","type":"chat","limit":{"context":1000},
+	   "cost":{"text":{"output":{"price":6,"overrides":[{"when":{"context":{"gt":200000}},"price":12}]}}},
+	   "api":{"chat-completions":{"base_url":"https://api.example.com/v1"}}},
+	  {"id":"unpriced","type":"chat","limit":{"context":1000},
+	   "api":{"chat-completions":{"base_url":"https://api.example.com/v1"}}}
+	]}`))
+	require.NoError(t, err)
+	require.Len(t, models, 3)
+
+	paid := models[0]
+	require.NotNil(t, paid.Cost)
+	require.NotNil(t, paid.Cost.Text)
+	require.Equal(t, 0.15, paid.Cost.Text.Input.Price)
+	require.Equal(t, 0.003, paid.Cost.Text.Input.CacheRead)
+	require.Equal(t, 0.6, paid.Cost.Text.Output.Price)
+
+	tiered := models[1]
+	require.NotNil(t, tiered.Cost.Text.Output)
+	require.Len(t, tiered.Cost.Text.Output.Overrides, 1)
+	require.Equal(t, 200000, tiered.Cost.Text.Output.Overrides[0].WhenContextGT)
+	require.Equal(t, 12.0, tiered.Cost.Text.Output.Overrides[0].Price)
+	require.Nil(t, tiered.Cost.Text.Input, "no input price means the page shows nothing, not zero")
+
+	require.Nil(t, models[2].Cost, "an unpriced entry must not look free")
+}

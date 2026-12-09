@@ -73,6 +73,47 @@ type DiscoveredModel struct {
 	// reports it. It is authoritative: the same host serves
 	// /openai/v1, /anthropic/v1 and /google/v1beta.
 	FamilyBaseURL string `json:"family_base_url,omitempty"`
+	// Cost is the provider's published price, per million tokens. Nil when the
+	// catalog did not publish one.
+	Cost *types.ModelCost `json:"cost,omitempty"`
+}
+
+// convertCost translates the provider's nested price object into the shape the
+// page renders. Absent pieces stay absent: "$0" and "not published" are
+// different statements and the page has to be able to tell them apart.
+func convertCost(wire *struct {
+	Text *struct {
+		Input  *wirePrice `json:"input"`
+		Output *wirePrice `json:"output"`
+	} `json:"text"`
+}) *types.ModelCost {
+	if wire == nil || wire.Text == nil {
+		return nil
+	}
+	price := func(source *wirePrice) *types.ModelTokenPrice {
+		if source == nil {
+			return nil
+		}
+		out := &types.ModelTokenPrice{Price: source.Price}
+		if source.Cache != nil {
+			out.CacheRead = source.Cache.Read
+		}
+		for _, override := range source.Overrides {
+			converted := types.ModelCostOverride{Price: override.Price}
+			if override.When != nil && override.When.Context != nil {
+				converted.WhenContextGT = override.When.Context.GT
+			}
+			if override.Cache != nil {
+				converted.CacheRead = override.Cache.Read
+			}
+			out.Overrides = append(out.Overrides, converted)
+		}
+		return out
+	}
+	return &types.ModelCost{Text: &types.ModelTextCost{
+		Input:  price(wire.Text.Input),
+		Output: price(wire.Text.Output),
+	}}
 }
 
 // DiscoveryDropCounts records why catalog entries did not become profiles. The
@@ -441,6 +482,33 @@ type catalogEntry struct {
 	API map[string]struct {
 		BaseURL string `json:"base_url"`
 	} `json:"api"`
+	// Cost is the provider's price list, per million tokens. The nested shape is
+	// the one in use; fields are pointers so "absent" stays distinguishable from
+	// a real zero.
+	Cost *struct {
+		Text *struct {
+			Input  *wirePrice `json:"input"`
+			Output *wirePrice `json:"output"`
+		} `json:"text"`
+	} `json:"cost"`
+}
+
+type wirePrice struct {
+	Price float64 `json:"price"`
+	Cache *struct {
+		Read float64 `json:"read"`
+	} `json:"cache"`
+	Overrides []struct {
+		When *struct {
+			Context *struct {
+				GT int `json:"gt"`
+			} `json:"context"`
+		} `json:"when"`
+		Price float64 `json:"price"`
+		Cache *struct {
+			Read float64 `json:"read"`
+		} `json:"cache"`
+	} `json:"overrides"`
 }
 
 // parseCatalog accepts the shapes providers actually return: the OpenAI-style
@@ -483,6 +551,7 @@ func normalizeCatalog(entries []catalogEntry) []DiscoveredModel {
 			ChatBaseURL:   chatCompletionsBaseURL(entry),
 			APIFamily:     catalogFamily(entry),
 			FamilyBaseURL: familyBaseURL(entry),
+			Cost:          convertCost(entry.Cost),
 		}
 		if entry.Limit != nil {
 			model.ContextTokens = intValue(entry.Limit.Context)

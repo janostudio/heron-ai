@@ -3081,6 +3081,52 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			},
 			Required: []string{"action", "spec"},
 		},
+		// The opt-in tools. Each is registered by internal/app only when its
+		// settings section enables it, so an agent that does not declare it never
+		// sees it either way; but registering without an entry here makes the tool
+		// invisible with no symptom at all, which is exactly the failure this map
+		// was warned about above. Mirrors Parameters() in image.go, judge.go and
+		// speech.go — TestBuildToolSchemasCoversOptInTools keeps them in step.
+		"Image": {
+			Name: "Image", Type: "object",
+			Description: "用配置的图像模型生成或编辑图片，返回保存路径。" +
+				"生成的是文件，模型看不到画面内容；想看图用 Read 打开路径。",
+			Properties: map[string]types.JSONProperty{
+				"prompt":      {Type: "string", Description: "想要的画面或修改说明"},
+				"action":      {Type: "string", Enum: []string{"generate", "edit"}, Description: "generate 生成新图（默认），edit 修改 source 指向的图片"},
+				"source":      {Type: "string", Description: "action=edit 时的源图路径（相对工作区）"},
+				"size":        {Type: "string", Description: "尺寸，如 1024x1024；默认取值见配置"},
+				"quality":     {Type: "string", Enum: []string{"low", "medium", "high"}, Description: "low / medium / high，留空用服务商默认"},
+				"output_path": {Type: "string", Description: "保存路径（相对工作区）；留空则写入 .agents/data/media/"},
+			},
+			Required: []string{"prompt"},
+		},
+		"Judge": {
+			Name: "Judge", Type: "object",
+			Description: "用配置的判定模型问一个能直接分支的结论（是/否、多选一、评分）。" +
+				"它不生成解释，也改变不了下一个执行者是谁：需要流程分支时用 classify call + on_proceed.from_record。",
+			Properties: map[string]types.JSONProperty{
+				"state": {Type: "string", Description: "被判断的上下文：现象、证据、已知条件。判定模型只看这一段"},
+				"questions": {Type: "array", Description: "要判定的问题，1 到 8 个。每项是 {id, type, instructions}：" +
+					"id 是答案的键名（verdict_from 引用它），type 取 noul（是/否，默认）、choice（多选一，需 options）、" +
+					"score（评分，需 levels 从低到高），instructions 说清要判什么、不要描述输出格式"},
+				"verdict_from": {Type: "string", Description: "多个问题时指定用哪个问题的答案作为结论"},
+			},
+			Required: []string{"state", "questions"},
+		},
+		"Speech": {
+			Name: "Speech", Type: "object",
+			Description: "把文本合成语音并保存到工作区，返回音频文件路径。" +
+				"生成的是文件，模型自己听不到内容；音频进上下文没有意义。",
+			Properties: map[string]types.JSONProperty{
+				"text":        {Type: "string", Description: "要合成的文本"},
+				"voice":       {Type: "string", Description: "音色：openai 是名字（alloy/nova/…），elevenlabs 是 voice id；留空用配置里的"},
+				"format":      {Type: "string", Description: "mp3 / wav / opus 等；留空用配置里的"},
+				"speed":       {Type: "number", Description: "语速，0.25–4.0；留空用服务商默认"},
+				"output_path": {Type: "string", Description: "保存路径（相对工作区）；留空写 .agents/data/media/"},
+			},
+			Required: []string{"text"},
+		},
 	}
 
 	// Script is registered only when a describer is wired. The describer is what

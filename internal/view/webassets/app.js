@@ -2752,6 +2752,50 @@
     error: "\u8bf7\u6c42\u5931\u8d25"
   };
 
+  /* What the provider charges, in USD per million tokens.
+   *
+   * Three states matter and two of them look alike from the outside: a price, a
+   * tiered price that only applies past a context size, and no published price
+   * at all. The last one is NOT free — printing $0 there would be a claim the
+   * catalog never made. */
+  function formatCatalogCost(cost) {
+    var text = cost && cost.text;
+    if (!text) { return ""; }
+    var input = text.input || null;
+    var output = text.output || null;
+    if (!input && !output) { return ""; }
+
+    var parts = [];
+    var priceLabel = function (unit, label) {
+      if (!unit) { return ""; }
+      var text = "$" + formatPrice(unit.price);
+      if (unit.cache_read) { text += "\uff08\u7f13\u5b58 $" + formatPrice(unit.cache_read) + "\uff09"; }
+      return label + " " + text;
+    };
+    var inputLabel = priceLabel(input, "\u5165");
+    var outputLabel = priceLabel(output, "\u51fa");
+    parts.push([inputLabel, outputLabel].filter(Boolean).join(" / "));
+
+    // A tier is a different price for the same model, so it gets its own clause
+    // rather than replacing the base one.
+    var tiers = []
+      .concat((input && input.overrides) || [])
+      .concat((output && output.overrides) || []);
+    if (tiers.length) {
+      var threshold = tiers[0].when_context_gt || 0;
+      parts.push("\u8d85 " + formatTokenCount(threshold) + " \u540e\u52a0\u4ef7");
+    }
+    return "\u4ef7\u683c " + parts.join(" \u00b7 ") + " /1M";
+  }
+
+  /* Two decimals covers the published prices (0.15, 4.4, 0.003), and trailing
+   * zeros are dropped so a whole number does not read as precision. */
+  function formatPrice(value) {
+    if (typeof value !== "number") { return "?"; }
+    var text = value.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+    return text === "" ? "0" : text;
+  }
+
   /* A catalog row shows the two attributes that decide most drops, so a reader
    * can see why an entry was not registered without reading the filter config. */
   /* catalogRow states three things per entry: what kind of model it is, which
@@ -2768,7 +2812,8 @@
       entry.api_family ? (FAMILY_LABELS[entry.api_family] || entry.api_family) : "",
       entry.context_tokens ? "\u4e0a\u4e0b\u6587 " + formatTokenCount(entry.context_tokens) : "",
       entry.output_tokens ? "\u8f93\u51fa " + formatTokenCount(entry.output_tokens) : "",
-      entry.tool_call === false ? "\u4e0d\u652f\u6301\u5de5\u5177" : ""
+      entry.tool_call === false ? "\u4e0d\u652f\u6301\u5de5\u5177" : "",
+      formatCatalogCost(entry.cost)
     ].filter(Boolean).join(" \u00b7 ");
 
     var row = el("div", { class: "config-catalog-row" },

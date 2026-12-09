@@ -115,3 +115,39 @@ func TestResponsesProviderReportsRateLimit(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "openai responses")
 }
+
+// TestConvertMessagesEmitsTheFunctionCall: the Responses API rejects a
+// function_call_output whose function_call is absent, so the assistant turn has
+// to contribute its calls before the tool result is appended.
+func TestConvertMessagesEmitsTheFunctionCall(t *testing.T) {
+	provider := &ResponsesProvider{}
+	input, instructions, err := provider.convertMessages(context.Background(), []types.Message{
+		{Role: "system", Content: "be brief"},
+		{Role: "user", Content: "run uname"},
+		{Role: "assistant", ToolCalls: []types.ToolCall{
+			{ID: "call_1", Name: "Bash", Arguments: map[string]any{"command": "uname -s"}},
+		}},
+		{Role: "tool", ToolCallID: "call_1", Content: "Linux"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "be brief", instructions)
+	require.Len(t, input, 3)
+
+	byType := map[string]responsesInputItem{}
+	for _, item := range input {
+		byType[item.Type] = item
+	}
+
+	call, ok := byType["function_call"]
+	require.True(t, ok, "the call has to be present or the API rejects its output")
+	require.Equal(t, "call_1", call.CallID)
+	require.Equal(t, "Bash", call.Name)
+	require.JSONEq(t, `{"command":"uname -s"}`, call.Arguments)
+
+	output, ok := byType["function_call_output"]
+	require.True(t, ok)
+	require.Equal(t, "call_1", output.CallID)
+	require.Equal(t, "Linux", output.Output)
+
+	require.Equal(t, "user", input[0].Role, "the transcript keeps its order")
+}
