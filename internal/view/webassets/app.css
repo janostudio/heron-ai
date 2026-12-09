@@ -8,6 +8,7 @@
 :root {
   --bg: #fff;
   --bg-subtle: #f7f8fa;
+  --bg-hover: #eef0f4;
   --bg-sunken: #eef0f4;
   --border: #e4e7ec;
   --border-strong: #cfd4dc;
@@ -65,6 +66,7 @@
   :root {
     --bg: #0d1117;
     --bg-subtle: #161b22;
+    --bg-hover: #1d232b;
     --bg-sunken: #21262d;
     --border: #30363d;
     --border-strong: #3d444d;
@@ -182,7 +184,119 @@ summary::-webkit-details-marker { display: none; }
 .iconbtn:disabled { color: var(--text-3); opacity: .45; cursor: default; }
 .iconbtn:disabled:hover { background: transparent; color: var(--text-3); }
 .iconbtn.is-copied { color: var(--ok); }
-.p-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--s4); }
+.p-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+  overflow: hidden; }
+/* The code stays one <pre> and the numbers live in their own column: a
+   per-line split would cut the spans a multi-line string or comment produces,
+   and an unclosed span paints the rest of the file in one colour. */
+.p-code { flex: 1 1 auto; min-height: 0; display: flex; overflow: auto;
+  font-family: var(--mono); font-size: var(--preview-code-size, 13px); line-height: 1.7;
+  background: var(--bg); }
+.p-gutter { position: sticky; left: 0; z-index: 1; flex: 0 0 auto; margin: 0;
+  padding: 6px 10px 6px 12px; text-align: right; color: var(--text-3);
+  background: var(--bg); user-select: none; white-space: pre;
+  font: inherit; font-variant-numeric: tabular-nums; }
+.p-pre { flex: 1 1 auto; margin: 0; padding: 6px 14px 6px 4px; min-width: 0; }
+.p-pre code { font: inherit; white-space: pre; color: var(--text); background: none; }
+/* Token colours: the highlighter emits classes, the palette decides what they
+   look like, so light and dark share one mapping. */
+.hljs-comment, .hljs-quote { color: var(--text-3); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type { color: #a626a4; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #2f7a3f; }
+.hljs-number, .hljs-symbol, .hljs-bullet { color: #b76b01; }
+.hljs-title, .hljs-name, .hljs-section, .hljs-function { color: #2a5db0; }
+.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable { color: #b76b01; }
+.hljs-built_in, .hljs-class .hljs-title { color: #0f7d8a; }
+.hljs-meta, .hljs-doctag { color: var(--text-3); }
+.hljs-deletion { color: #b3363b; }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type { color: #c678dd; }
+  .hljs-string, .hljs-regexp, .hljs-addition { color: #9ecb7a; }
+  .hljs-number, .hljs-symbol, .hljs-bullet { color: #e5c07b; }
+  .hljs-title, .hljs-name, .hljs-section, .hljs-function { color: #7cb0ff; }
+  .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable { color: #e5c07b; }
+  .hljs-built_in, .hljs-class .hljs-title { color: #56b6c2; }
+  .hljs-deletion { color: #e06c75; }
+}
+/* Images: one at a time, fitted to the panel until the reader asks for 1:1. */
+.p-imgbar { flex: 0 0 34px; display: flex; align-items: center; gap: 8px;
+  padding: 0 8px; border-bottom: 1px solid var(--border); }
+.p-imgstep { display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  cursor: pointer; color: var(--text-2); background: transparent; border: 0;
+  border-radius: var(--r-ctl); }
+.p-imgstep:hover { background: var(--bg-subtle); color: var(--text); }
+.p-imgstep.next .i { transform: rotate(180deg); }
+.p-imgcount { flex: 1 1 auto; text-align: center; font-size: var(--fs-xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums; }
+.p-imgsize { font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.p-stage { flex: 1 1 auto; min-height: 0; display: grid; place-items: center;
+  padding: var(--s3); overflow: auto; }
+.p-stage .p-img { max-width: 100%; max-height: 100%; cursor: zoom-in;
+  border-radius: var(--r-ctl); box-shadow: 0 0 0 1px var(--border); }
+.p-stage.actual { place-items: start; }
+.p-stage.actual .p-img { max-width: none; max-height: none; cursor: zoom-out; }
+.p-foot { flex: 0 0 40px; display: flex; align-items: center; gap: 10px;
+  padding: 0 12px; border-top: 1px solid var(--border);
+  font-size: var(--fs-xs); color: var(--text-3);
+  flex-wrap: nowrap; overflow: hidden; }
+.p-foot .pos { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-foot .size { margin-left: auto; font-variant-numeric: tabular-nums; }
+/* Text size: two steps and the current value, because "a bit bigger" is a
+   judgement about the reader's screen, not about the file. */
+.p-font { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.p-fontstep { height: 20px; padding: 0 5px; cursor: pointer; font: inherit;
+  font-size: var(--fs-xs); color: var(--text-2); background: transparent;
+  border: 0; border-radius: 4px; }
+.p-fontstep:hover { background: var(--bg-subtle); color: var(--text); }
+.p-fontsize { min-width: 14px; text-align: center; font-size: var(--fs-xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums; }
+.p-badge { padding: 1px 7px; border-radius: 999px; background: var(--bg-subtle);
+  font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.p-more { height: 24px; padding: 0 9px; cursor: pointer; font: inherit; font-size: var(--fs-xs);
+  color: var(--text); background: transparent; border: 1px solid var(--border-strong);
+  border-radius: var(--r-ctl); }
+.p-more:hover { border-color: var(--text-3); }
+.p-more:disabled { opacity: .5; cursor: default; }
+/* Directory rows: same height as a tool row, because both are lists of things
+   you click. The size sits at the end so a column of names stays scannable. */
+.p-body-inner { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* Where the file came from, at the top of the body: the same 26px row as the
+   header actions, so it reads as chrome rather than content. */
+.p-crumb { display: flex; align-items: center; gap: 6px; flex: 0 0 30px; width: 100%;
+  padding: 0 12px; cursor: pointer; text-align: left;
+  font: inherit; font-size: var(--fs-sm); color: var(--text-2);
+  background: transparent; border: 0; border-bottom: 1px solid var(--border); }
+.p-crumb:hover { color: var(--text); background: var(--bg-subtle); }
+.p-crumb .i { color: var(--text-3); }
+.p-crumb .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--s2) 0; }
+.p-row { display: flex; align-items: center; gap: 8px; width: 100%;
+  height: 30px; padding: 0 12px; cursor: pointer; text-align: left;
+  font: inherit; font-size: var(--fs-md); color: var(--text);
+  background: transparent; border: 0; }
+.p-row:hover { background: var(--bg-subtle); }
+.p-row .i { color: var(--text-3); }
+.p-row.dir .i { color: var(--text-2); }
+.p-row .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.p-row .sz { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.p-row.p-up { color: var(--text-2); font-size: var(--fs-sm); }
+.p-openrow { display: flex; gap: 6px; width: 100%; max-width: 320px; margin-top: 12px; }
+.p-input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px;
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--bg);
+  border: 1px solid var(--border-strong); border-radius: var(--r-ctl); }
+.p-input::placeholder { color: var(--text-3); }
+.p-open { flex: 0 0 auto; height: 28px; padding: 0 12px; cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); font-weight: 550; color: var(--accent-ink);
+  background: var(--accent); border: 0; border-radius: var(--r-ctl); }
+.p-loading { padding: var(--s4); font-size: var(--fs-sm); color: var(--text-2); }
+.p-error { margin: var(--s3) var(--s4) 0; padding: 8px 10px; border-left: 2px solid var(--danger);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0; background: var(--danger-bg);
+  font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
 /* Until a viewer is wired, the body says so instead of showing an empty frame. */
 .p-empty { display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding-top: 18vh; text-align: center; }
@@ -242,22 +356,30 @@ body { overflow: hidden; }
    large enough to name the place. Uppercase wants positive tracking — the
    negative tracking that suits a lowercase run closes these counters up.
    Lowercase in the DOM so the name still copies as it is spoken. */
-.side-brand { flex: 0 0 auto; display: flex; justify-content: center; }
+.side-brand { flex: 0 0 auto; display: flex; justify-content: center; padding-bottom: 4px; }
 .side-title { font-size: 17px; letter-spacing: .1em; text-transform: uppercase;
   color: var(--text); text-decoration: none; }
 .side-title:hover { text-decoration: none; }
 .side-title .wm { font-weight: 600; }
 .side-title .wm-tail { font-weight: 400; color: var(--text-2); }
-.side-actions { flex: 0 0 auto; display: flex; gap: 8px; align-items: center; }
+.side-actions { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; }
 .side-actions .new-session { flex: 0 0 auto; }
-/* A field that only looks like a field on focus: the list stays quiet until the
-   reader asks to search. */
-.side-search { flex: 1 1 auto; min-width: 0; padding: 5px 9px;
-  border: 1px solid transparent; border-radius: var(--r-ctl);
+/* Both controls are filled, borderless and the same height: they are one row of
+   the same material. The primary action is told apart by colour — the mark is
+   the accent, the label is full-strength text — not by giving one of them an
+   outline and the other a fill, which reads as two different systems. */
+.side-search-wrap { position: relative; flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; }
+.side-search-wrap > .i { position: absolute; left: 9px; width: 13px; height: 13px;
+  color: var(--text-3); pointer-events: none; }
+.side-search { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 9px 0 27px;
+  border: 0; border-radius: var(--r-ctl);
   font: inherit; font-size: var(--fs-sm); color: var(--text);
   background: var(--bg-subtle);
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+  transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
 .side-search::placeholder { color: var(--text-3); }
+.side-search:hover { background: var(--bg-hover); }
+.side-search:focus { background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent); }
 /* Focus styling for fields lives in one place (top of this file); a field only
    keeps the background swap that says "you are typing here". */
 .side-search:focus { background: var(--bg); }
@@ -443,6 +565,15 @@ body { overflow: hidden; }
 /* Session totals: label in the small size, number one step up and tabular, so a
    column of them can be scanned instead of read. */
 .stats { margin-left: auto; display: flex; align-items: baseline; gap: var(--s5); }
+/* The panel's only visible entry: without it the reader has to discover that a
+   path in a reply is clickable. */
+.top-action { display: inline-flex; align-items: center; gap: 5px; height: 26px;
+  margin-left: var(--s4); padding: 0 9px; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); color: var(--text-2);
+  background: transparent; border: 1px solid var(--border); border-radius: var(--r-ctl);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.top-action:hover { color: var(--text); border-color: var(--border-strong); }
+.top-action .i { color: var(--text-3); }
 .stat { display: inline-flex; align-items: baseline; gap: 5px;
   font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .stat b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
@@ -838,9 +969,14 @@ tr.hidden { display: none; }
 .new-session { display: flex; flex-direction: column; gap: 6px; }
 .new-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-sm);
   height: 28px; padding: 0 10px; cursor: pointer; white-space: nowrap;
-  color: var(--text-2); background: transparent; border: 1px solid var(--border-strong);
-  border-radius: var(--r-ctl); }
-.new-toggle:hover { color: var(--text); border-color: var(--text-3); }
+  color: var(--text); background: var(--bg-subtle); border: 0;
+  border-radius: var(--r-ctl);
+  transition: background var(--t-fast) var(--ease); }
+/* The accent lives in one place per row: the mark. Painting the label too would
+   make the row louder than the list it acts on. */
+.new-toggle .i { color: var(--accent); }
+.new-toggle:hover { background: var(--bg-hover); }
+.new-toggle:disabled { opacity: .55; cursor: default; }
 .new-notice { font-size: var(--fs-sm); color: var(--text-2); }
 
 /* Same reason as the notice: a page with no messages has to announce itself,

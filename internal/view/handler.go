@@ -27,6 +27,10 @@ type Handler struct {
 	// files is the read-only history source the web record view replays. It is
 	// nil for handlers built without one; those answer 503 rather than panic.
 	files storage.FileStore
+	// workspace is the execution backend the preview panel reads through. Nil
+	// for handlers built without one; those answer 503 rather than opening
+	// files with their own path rules.
+	workspace workspace.Workspace
 	// build names the binary that is serving. Without it a deployment cannot be
 	// identified from the outside: two restarts look identical, and a rollback
 	// that silently kept the new binary looks like a rollback that worked.

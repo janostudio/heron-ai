@@ -112,6 +112,12 @@ type RuntimeBundle struct {
 	ModelDiscovery []types.DiscoverySnapshot
 	// ModelOrigins labels each registered model as written, discovered or both.
 	ModelOrigins map[string]string
+
+	// Workspace is the execution backend the tools read and write through. It is
+	// published for read-only consumers that must see the same files the tools
+	// see: same root, same configured read roots, same symlink rules. Nil when
+	// this process built without one.
+	Workspace workspace.Workspace
 }
 
 func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider types.ModelProvider, workspaceRoot string, logLevelOverride string, options ...BuildOption) (*RuntimeBundle, error) {
@@ -679,6 +685,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		DefinitionStore:   store,
 		ReloadDefinitions: reloadDefinitions(store),
 		MCP:               mcpAdapter,
+		Workspace:         workspaceService,
 	}, nil
 }
 
