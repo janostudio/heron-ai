@@ -235,6 +235,12 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	if err := executors.Register(call.NewWebhookExecutor(http.DefaultClient)); err != nil {
 		return nil, err
 	}
+	// Registered unconditionally: a Flow that names a classify call should be
+	// told "no decision model is available" when it runs, not "executor not
+	// registered" at load time.
+	if err := executors.Register(call.NewClassifyExecutor(buildOpts.capabilities)); err != nil {
+		return nil, err
+	}
 
 	teamRuntime := team.NewRuntime(executors, store)
 	files := storage.NewFileStore(workspaceRoot)
