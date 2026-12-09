@@ -41,6 +41,9 @@ const files = {
   topologyMulti: JSON.parse(await readFile(path.join(fixtures, "topology-multi.json"), "utf8")),
   stream: await readFile(path.join(fixtures, "stream.txt"), "utf8"),
   streamOpenTurn: await readFile(path.join(fixtures, "stream-open-turn.txt"), "utf8"),
+  // One frame: the first turn of a conversation that had none. Used to prove the
+  // "new conversation" hint leaves when the turn it was waiting for arrives.
+  streamFirstTurn: await readFile(path.join(fixtures, "stream-first-turn.txt"), "utf8"),
 };
 
 /* emptyRecord is what GET /record answers for a session opened from the UI and
@@ -562,6 +565,10 @@ function apiRouter(options = {}) {
       return route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
     }
     if (url.pathname === "/api/stream") {
+      if (options.firstTurn) {
+        return route.fulfill({ status: 200, headers: { "Content-Type": "text/event-stream" },
+          body: files.streamFirstTurn });
+      }
       if (!options.stream) {
         // An idle conversation: the endpoint stays open with nothing to send.
         return route.fulfill({ status: 200, headers: { "Content-Type": "text/event-stream" }, body: "" });
@@ -1086,6 +1093,8 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   // the window between the shell painting and the conversation arriving.
   await page.waitForSelector(".rec-loading", { timeout: 2000 });
   checkEqual("打开会话时先给加载态", await page.locator(".rec-loading").count(), 1);
+  check("加载态给出内容形状（骨架条）", await page.locator(".rec-loading .sk-bar").count() >= 3,
+    String(await page.locator(".rec-loading .sk-bar").count()));
   await page.waitForSelector(".chat .turn", { timeout: 8000 });
   checkEqual("第一页只渲染 40 个回合", await page.locator(".chat .turn").count(), 40);
   const bar = await page.locator(".load-older").innerText();
@@ -1499,6 +1508,28 @@ await run("composer: stop button only while a turn runs", async () => {
   check("回合未结束时给出执行中提示",
     (await live.page.locator(".composer-status").innerText()).includes("正在执行"));
   check("运行态无 console error", live.errors.length === 0, live.errors.join(" | "));
+  await live.context.close();
+});
+
+/* ---------- the new-conversation hint ---------- */
+await run("empty: the hint leaves when the first turn starts", async () => {
+  // Without a stream the session stays empty, so the hint is the only content.
+  const idle = await newPage(browser, {});
+  await idle.page.goto(`${base}/s/fs_created_from_ui`);
+  await idle.page.waitForSelector(".chat", { timeout: 5000 });
+  checkEqual("空会话给出提示", await idle.page.locator(".chat .empty").count(), 1);
+  await idle.context.close();
+
+  // The first turn arrives over the stream, not through a redraw: the hint has
+  // to be dropped by whoever appends it, or it sits above the conversation the
+  // reader just started.
+  const live = await newPage(browser, { firstTurn: true });
+  await live.page.goto(`${base}/s/fs_created_from_ui`);
+  await live.page.waitForSelector(".chat .turn", { timeout: 5000 });
+  checkEqual("首条消息到达后提示消失", await live.page.locator(".chat .empty").count(), 0);
+  check("首条消息渲染成回合", await live.page.locator(".chat .turn").count() >= 1,
+    String(await live.page.locator(".chat .turn").count()));
+  check("空态切换无 console error", live.errors.length === 0, live.errors.join(" | "));
   await live.context.close();
 });
 

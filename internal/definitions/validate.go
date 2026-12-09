@@ -149,7 +149,10 @@ func checkAgentSpecSupport(
 ) error {
 	for _, name := range agent.Skills {
 		if _, ok := skills[name]; !ok {
-			return fmt.Errorf("agent %q references missing skill %q", agent.Name, name)
+			// Naming the file and the fix: this error reaches a person who asked an
+			// agent to write the definition, and "missing skill" alone leaves them
+			// guessing which of the three things to change.
+			return fmt.Errorf("agent %q references missing skill %q (declared in agents/%s/AGENT.md): add .agents/skills/%s/SKILL.md, fix that file's name: field, or remove the reference", agent.Name, name, agent.Name, name)
 		}
 	}
 	for _, id := range agent.Knowledge {

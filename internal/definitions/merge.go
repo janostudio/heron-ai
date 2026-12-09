@@ -588,6 +588,25 @@ func copyConfigTree(src, dst string) error {
 }
 
 func copyTree(src, dst string) error {
+	copier := &treeCopier{seen: map[string]bool{}}
+	return copier.walk(src, dst)
+}
+
+// treeCopier mirrors a config subtree, following symlinks.
+//
+// A symlinked skill directory is how people share one skills checkout between
+// workspaces, and filepath.WalkDir does not descend into one — the entry is a
+// link, not a directory. Skipping it made the staging tree differ from the live
+// one in exactly the place validation looks, so a tree that loads fine reported
+// "missing skill" on every save. The mirror copies what a link points at
+// instead: the candidate then means the same thing as the tree it replaces.
+type treeCopier struct {
+	// seen holds resolved directories, so a link pointing at an ancestor (or at
+	// a directory already mirrored) ends instead of walking forever.
+	seen map[string]bool
+}
+
+func (c *treeCopier) walk(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -598,13 +617,13 @@ func copyTree(src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 
+		if entry.Type()&os.ModeSymlink != 0 {
+			return c.copyLink(path, target)
+		}
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
 		if !entry.Type().IsRegular() {
-			// Symlinks and devices are not definitions; copying them would make
-			// the staging tree an incomplete mirror the loader might follow into
-			// the live tree.
 			return nil
 		}
 		info, err := entry.Info()
@@ -613,6 +632,28 @@ func copyTree(src, dst string) error {
 		}
 		return copyFile(path, target, info.Mode().Perm())
 	})
+}
+
+// copyLink mirrors whatever the link resolves to. A link that resolves to
+// nothing is skipped rather than failed: it cannot be a definition, and
+// rejecting every write over a dangling link would be the worse trade.
+func (c *treeCopier) copyLink(path, target string) error {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return nil
+	}
+	if !info.IsDir() {
+		return copyFile(resolved, target, info.Mode().Perm())
+	}
+	if c.seen[resolved] {
+		return nil
+	}
+	c.seen[resolved] = true
+	return c.walk(resolved, target)
 }
 
 func copyFile(src, dst string, mode fs.FileMode) error {
