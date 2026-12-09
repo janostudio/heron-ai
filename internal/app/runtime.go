@@ -204,6 +204,11 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	if judgeTool := tool.NewJudgeTool(buildOpts.capabilities, definitions.Judge); judgeTool != nil {
 		toolRegistry.Register(judgeTool)
 	}
+	// Speech carries its own endpoint and key: TTS services are not in the model
+	// catalog, so there is no capability entry to resolve a model from.
+	if speechTool := tool.NewSpeechTool(workspaceService, definitions.Speech); speechTool != nil {
+		toolRegistry.Register(speechTool)
+	}
 	// One store shared by the pair: TodoWrite and TodoRead must see the same
 	// list, or the model writes a plan it can never read back.
 	todoStore := tool.NewTodoStore()
