@@ -1511,6 +1511,30 @@ await run("composer: stop button only while a turn runs", async () => {
   await live.context.close();
 });
 
+/* ---------- a running turn keeps the column ---------- */
+await run("live: a running turn is as wide as the conversation", async () => {
+  // The turn element carries `turn live`. A bare `.live` rule (the status pill in
+  // the header) matched it too and set display:inline-flex, which turned the
+  // whole turn into a row a third of the column wide — header chips and message
+  // bubble side by side, everything left of the column.
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  await page.goto(`${base}/s/fs_open_turn`);
+  await page.waitForSelector(".chat .turn.live", { timeout: 5000 });
+
+  const measured = await page.evaluate(() => {
+    const chat = document.querySelector(".chat").getBoundingClientRect();
+    const turn = document.querySelector(".chat .turn.live");
+    const rect = turn.getBoundingClientRect();
+    return { chatWidth: Math.round(chat.width), turnWidth: Math.round(rect.width),
+      display: getComputedStyle(turn).display, left: Math.round(rect.x - chat.x) };
+  });
+  checkEqual("运行中的回合仍占满整列", measured.turnWidth, measured.chatWidth);
+  checkEqual("运行中的回合是块级，不是行内 flex", measured.display, "block");
+  checkEqual("运行中的回合不偏移", measured.left, 0);
+  check("运行中回合无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- the new-conversation hint ---------- */
 await run("empty: the hint leaves when the first turn starts", async () => {
   // Without a stream the session stays empty, so the hint is the only content.
