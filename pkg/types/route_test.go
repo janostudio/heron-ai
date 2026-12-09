@@ -214,3 +214,39 @@ func TestClassifyCallValidationRejectsUnroutableConfigurations(t *testing.T) {
 
 	require.NoError(t, base(&ClassifySpec{Questions: []ClassifyQuestion{noul}}, "Judgement").Validate())
 }
+
+// TestClassifyFlatFormKeepsModel: the model has to survive parsing, or a call
+// that names a free model silently runs the first decision entry instead — which
+// is a different price and a different answer.
+func TestClassifyFlatFormKeepsModel(t *testing.T) {
+	var call Call
+	require.NoError(t, yaml.Unmarshal([]byte(`
+id: judge
+type: classify
+model: decision-free
+questions:
+  - id: q
+    type: noul
+    instructions: ok?
+output:
+  record: Judgement
+`), &call))
+	require.NotNil(t, call.Classify)
+	require.Equal(t, "decision-free", call.Classify.Model)
+
+	// The nested form keeps it too.
+	var nested Call
+	require.NoError(t, yaml.Unmarshal([]byte(`
+id: judge
+type: classify
+classify:
+  model: decision-free
+  questions:
+    - id: q
+      type: noul
+      instructions: ok?
+output:
+  record: Judgement
+`), &nested))
+	require.Equal(t, "decision-free", nested.Classify.Model)
+}
