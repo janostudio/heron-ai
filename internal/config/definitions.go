@@ -897,7 +897,7 @@ func validateAgentSupportDefinitions(
 			}
 			for _, skillName := range agent.Skills {
 				if _, ok := skills[skillName]; !ok {
-					return fmt.Errorf("agent %q references missing skill %q", agent.Name, skillName)
+					return fmt.Errorf("agent %q references missing skill %q (declared in agents/%s/AGENT.md): add .agents/skills/%s/SKILL.md, fix that file's name: field, or remove the reference", agent.Name, skillName, agent.Name, skillName)
 				}
 			}
 		}
