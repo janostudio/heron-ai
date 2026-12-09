@@ -123,6 +123,25 @@ calls:
 the turn input, anything else is the name of an earlier record — the usual shape
 being "an agent investigates, a classifier decides".
 
+Reading `user_message` takes two declarations, not one: the Flow binding and the
+Call each have to ask for it. Without them the turn input never reaches the Team,
+and the call fails with `state_from "user_message" resolved to an empty input`
+rather than classifying an empty prompt.
+
+```yaml
+teams:
+  triage:
+    team: triage
+    inputs: { user_message: true }      # Flow → Team
+```
+
+```yaml
+calls:
+  judge:
+    type: classify
+    inputs: { user_message: true }      # Team → Call
+```
+
 Question types are the ones the decision API defines:
 
 | type | you ask | you get | verdict |
