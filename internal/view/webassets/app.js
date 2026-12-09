@@ -970,13 +970,11 @@
     }).then(function (data) {
       var roots = (data && data.roots) || [];
       var place = previewPlace();
-      var root = null;
-      roots.forEach(function (item) {
-        if (place && place.root === item.path) { root = item; }
-      });
-      if (!root) { root = roots[0] || { name: "workspace", path: "." }; }
+      // The panel walks the workspace itself. The other granted roots stay
+      // reachable through paths a reply names; there is no picker, so a
+      // remembered place must not strand the reader in one of them.
+      var root = roots[0] || { name: "workspace", path: "." };
       previewState.root = root;
-      previewState.roots = roots;
       var dir = place && place.root === root.path && place.dir ? place.dir : root.path;
       loadPreviewDir(dir);
     }).catch(function (error) {
@@ -994,8 +992,6 @@
     panel.appendChild(previewHandle());
     panel.appendChild(previewHead({ kind: "folder", name: previewDirName(dir), path: dir }));
     var body = el("div", { class: "p-body" });
-    var switcher = previewRootBar();
-    if (switcher) { body.appendChild(switcher); }
     var list = el("div", { class: "p-list" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
     body.appendChild(list);
     panel.appendChild(body);
@@ -1015,29 +1011,6 @@
       clear(list);
       list.appendChild(el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
     });
-  }
-
-  /* Which tree to walk. The deployment grants several roots and the panel can
-   * only ever be in one of them, so without this the other seven are
-   * unreachable — the reader would have to guess a path back into them. */
-  function previewRootBar() {
-    var roots = previewState.roots || [];
-    if (roots.length < 2) { return null; }
-    var picker = el("select", { class: "p-root", "aria-label": "\u9009\u62e9\u6839\u76ee\u5f55" });
-    roots.forEach(function (item) {
-      var option = el("option", { value: item.path }, item.name);
-      if (previewState.root && item.path === previewState.root.path) { option.selected = true; }
-      picker.appendChild(option);
-    });
-    picker.addEventListener("change", function () {
-      var chosen = null;
-      roots.forEach(function (item) { if (item.path === picker.value) { chosen = item; } });
-      if (!chosen) { return; }
-      previewState.root = chosen;
-      rememberPreviewPlace(chosen.path, chosen.path);
-      loadPreviewDir(chosen.path);
-    });
-    return el("div", { class: "p-rootbar" }, picker);
   }
 
   function renderDirRows(list, data) {
