@@ -39,6 +39,8 @@ tools:
 
 `flow` / `team` 各一份最小形态见 `references/minimal.md`。**先让它跑起来，再按症状加配置。**
 
+模型从哪来（手写 / 网关目录发现 / 按环境覆盖）见 `references/models.md`；模型列表不对时先看 `--check-config` 的各档丢弃计数，再决定改哪个键。
+
 ## 2. 三档字段
 
 | 档 | 判据 |
@@ -147,6 +149,9 @@ Flow(entry) → Team 绑定 → Call(agent | command | webhook | classify) → A
 | 你要做的事 | 读哪份 |
 |---|---|
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
+| 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
+| 让 agent 生图，或问一个能分支的判定 | `references/tools.md` |
+| 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
 | 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
 | 结果不对 / 卡住 / 报错 | `references/diagnose.md` |
