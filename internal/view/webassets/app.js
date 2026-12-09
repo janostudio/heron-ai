@@ -1751,10 +1751,14 @@
     });
     // The name is the page's anchor and takes the full width; the two controls
     // that act on the list below share the next row.
+    // The mark is the app icon itself, cropped to the bird: the tab and the rail
+    // then carry the same identity, and the wordmark gains the one thing a
+    // text-only lockup cannot have — a shape to recognise before reading.
     sidebar.appendChild(el("div", { class: "side-brand" },
       el("a", { class: "side-title", href: "/", "data-link": "1" },
-        el("span", { class: "wm" }, "heron"),
-        el("span", { class: "wm-tail" }, "-ai"))));
+        el("img", { class: "wm-mark", src: "/static/brand-mark.png", alt: "", width: "22", height: "22" }),
+        el("span", { class: "wm" }, "heron-"),
+        el("span", { class: "wm-tail" }, "ai"))));
     // A field with no mark reads as a line of text until the reader clicks it;
     // the mark is what says "you can type here" from across the rail.
     var searchField = el("div", { class: "side-search-wrap" }, icon("search", true), search);

@@ -357,8 +357,14 @@ body { overflow: hidden; }
    negative tracking that suits a lowercase run closes these counters up.
    Lowercase in the DOM so the name still copies as it is spoken. */
 .side-brand { flex: 0 0 auto; display: flex; justify-content: center; padding-bottom: 4px; }
-.side-title { font-size: 17px; letter-spacing: .1em; text-transform: uppercase;
+.side-title { display: inline-flex; align-items: center;
+  font-size: 16px; letter-spacing: .06em; text-transform: uppercase;
   color: var(--text); text-decoration: none; }
+/* The tab icon and the rail share one asset, so a reader who pinned the page
+   recognises the header without reading it. Rounded like every other tile. */
+/* The space belongs between the mark and the name, not between the mark, "heron-"
+   and "ai": a flex gap would push the wordmark apart. */
+.wm-mark { width: 22px; height: 22px; margin-right: 9px; border-radius: 6px; flex: 0 0 auto; }
 .side-title:hover { text-decoration: none; }
 .side-title .wm { font-weight: 600; }
 .side-title .wm-tail { font-weight: 400; color: var(--text-2); }
