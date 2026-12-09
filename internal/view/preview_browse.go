@@ -1,10 +1,13 @@
 package view
 
 import (
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -125,4 +128,54 @@ func (h *Handler) HandlePreviewList(w http.ResponseWriter, r *http.Request) {
 		return strings.ToLower(answer.Entries[i].Name) < strings.ToLower(answer.Entries[j].Name)
 	})
 	writeJSON(w, answer)
+}
+
+// HandlePreviewRaw sends the bytes of one file as a download. It exists for the
+// two cases the text window cannot serve: an image, and a file the reader wants
+// on disk. Resolution and the credential refusal are the same as a read; only
+// the transfer differs.
+func (h *Handler) HandlePreviewRaw(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.workspace == nil {
+		http.Error(w, "file preview is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	if previewDenied(path) {
+		http.Error(w, "this file is not readable here", http.StatusForbidden)
+		return
+	}
+	if h.workspace.IsRemote() {
+		http.Error(w, "download is not available on a remote workspace", http.StatusNotImplemented)
+		return
+	}
+	full, _, err := h.workspace.ResolvePathForTool(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() {
+		http.Error(w, "not a file", http.StatusNotFound)
+		return
+	}
+	file, err := os.Open(full)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer file.Close()
+
+	name := filepath.Base(path)
+	contentType := mime.TypeByExtension(filepath.Ext(name))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+name+"\"")
+	_, _ = io.Copy(w, file)
 }

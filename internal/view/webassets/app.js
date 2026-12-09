@@ -817,6 +817,45 @@
     return button;
   }
 
+  /* Re-read what the panel is showing: the file's first window, or the
+   * directory list. The label says 重新读取 rather than 刷新 because nothing is
+   * cached — it repeats the request. */
+  function previewReload() {
+    if (previewState.target && previewState.target.path) {
+      openPreview(previewState.target, { focus: false });
+      return;
+    }
+    var root = previewState.root ? previewState.root.path : ".";
+    loadPreviewDir(previewState.dir || root);
+  }
+
+  /* The bytes come back through apiFetch because the token lives in a header: a
+   * plain navigation to the raw URL would arrive without it. Hence blob + a
+   * temporary anchor rather than setting location. */
+  function previewDownload(path) {
+    apiFetch("/api/preview/raw?path=" + encodeURIComponent(path)).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.blob();
+    }).then(function (blob) {
+      var url = URL.createObjectURL(blob);
+      var link = el("a", { href: url, download: previewBaseName(path) });
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }).catch(function (error) {
+      var body = document.querySelector("#preview .p-body");
+      if (body) {
+        body.appendChild(el("div", { class: "p-error" },
+          "\u4e0b\u8f7d\u5931\u8d25\uff1a" + (error.message || error)));
+      }
+    });
+  }
+
   function previewHead(target) {
     var path = target.path || "";
     /* copyText() writes "已复制" into its button when given one, which would
@@ -842,8 +881,10 @@
           loadPreviewDir(previewState.dir || previewState.root.path);
         }) : null,
         copyButton,
-        previewAction("refresh", "\u5237\u65b0\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
-        previewAction("download", "\u4e0b\u8f7d\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
+        previewAction("refresh", "\u91cd\u65b0\u8bfb\u53d6", previewReload),
+        path ? previewAction("download", "\u4e0b\u8f7d\u8fd9\u4e2a\u6587\u4ef6", function () {
+          previewDownload(path);
+        }) : null,
         previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", closePreview, "p-close")));
   }
 

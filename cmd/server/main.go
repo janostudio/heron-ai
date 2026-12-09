@@ -308,6 +308,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// already granted the file tools.
 	mux.HandleFunc("GET /api/preview/roots", handler.HandlePreviewRoots)
 	mux.HandleFunc("GET /api/preview/list", handler.HandlePreviewList)
+	mux.HandleFunc("GET /api/preview/raw", handler.HandlePreviewRaw)
 	// The page. Everything unmatched falls here and resolves inside the embed
 	// FS, so a traversal attempt can only 404.
 	mux.HandleFunc("/", handler.HandleWebStatic)

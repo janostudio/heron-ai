@@ -187,3 +187,23 @@ func TestPreviewRefusesCredentialFiles(t *testing.T) {
 	require.NotContains(t, listing.Body.String(), "server.pem")
 	_ = h
 }
+
+// The download path sends bytes, and it refuses the same names the reader path
+// refuses — a credential file is not less of a credential for being sent as an
+// attachment.
+func TestPreviewRawSendsBytesAndRefusesCredentials(t *testing.T) {
+	h := previewTestHandler(t)
+	rec := httptest.NewRecorder()
+	h.HandlePreviewRaw(rec, httptest.NewRequest(http.MethodGet, "/api/preview/raw?path=docs/note.md", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "one\ntwo\nthree\n", rec.Body.String())
+	require.Contains(t, rec.Header().Get("Content-Disposition"), "note.md")
+
+	denied := httptest.NewRecorder()
+	h.HandlePreviewRaw(denied, httptest.NewRequest(http.MethodGet, "/api/preview/raw?path=.credentials", nil))
+	require.Equal(t, http.StatusForbidden, denied.Code)
+
+	outside := httptest.NewRecorder()
+	h.HandlePreviewRaw(outside, httptest.NewRequest(http.MethodGet, "/api/preview/raw?path=../../etc/passwd", nil))
+	require.Equal(t, http.StatusNotFound, outside.Code)
+}
