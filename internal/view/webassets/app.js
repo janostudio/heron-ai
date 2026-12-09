@@ -4159,6 +4159,15 @@
 
   /* One flow turn, built event by event. Mirrors renderTurn's markup so a live
    * turn and the same turn replayed from history look alike. */
+  /* The "this is a new conversation" line is drawn only while there are no turns.
+   * Turns arrive later over the stream, not through a redraw, so the hint has to
+   * be dropped by whoever appends the first one — otherwise it sits above the
+   * conversation the reader just started. */
+  function dropEmptyHint() {
+    var hint = app.querySelector(".chat > .empty");
+    if (hint) { hint.remove(); }
+  }
+
   function createLiveTurn(flowTurnID) {
     var view = {
       id: flowTurnID,
@@ -4516,6 +4525,9 @@
       if (!turns[id]) {
         turns[id] = createLiveTurn(id);
         container.appendChild(turns[id].box);
+        // First turn of a conversation: the hint that says there is none has to
+        // go, or it stays above the message the reader just sent.
+        dropEmptyHint();
       }
       return turns[id];
     }
@@ -4925,9 +4937,11 @@
         turn.events.forEach(function (past) { live.push(past); });
         liveTurnViews[turn.id] = live;
         wrap.appendChild(live.box);
+        dropEmptyHint();
         return;
       }
       wrap.appendChild(renderTurn(turn));
+      dropEmptyHint();
     });
     askSlot = el("div", { class: "ask-slot" });
     wrap.appendChild(askSlot);
