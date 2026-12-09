@@ -818,24 +818,25 @@
   }
 
   function previewHead(target) {
+    var path = target.path || "";
     /* copyText() writes "已复制" into its button when given one, which would
      * erase an icon-only control. The feedback here is the label in the title
      * plus a colour flash, so the mark survives the copy. */
-    var copyButton = previewAction("copy", "\u590d\u5236\u8def\u5f84", function () {
-      copyText(target.path);
+    var copyButton = previewAction("copy", "\u590d\u5236\u8def\u5f84", path ? function () {
+      copyText(path);
       copyButton.classList.add("is-copied");
       copyButton.title = "\u5df2\u590d\u5236";
       setTimeout(function () {
         copyButton.classList.remove("is-copied");
         copyButton.title = "\u590d\u5236\u8def\u5f84";
       }, 1200);
-    });
+    } : null);
     return el("div", { class: "p-head" },
       icon(target.kind === "image" ? "image" : "file"),
       el("div", { class: "p-titles" },
-        el("span", { class: "fname", title: target.name || target.path },
-          target.name || previewBaseName(target.path)),
-        el("span", { class: "fpath", title: target.path }, target.path)),
+        el("span", { class: "fname", title: path || "\u672a\u6253\u5f00\u6587\u4ef6" },
+          target.name || (path ? previewBaseName(path) : "\u672a\u6253\u5f00\u6587\u4ef6")),
+        path ? el("span", { class: "fpath", title: path }, path) : null),
       el("div", { class: "p-actions" },
         copyButton,
         previewAction("refresh", "\u5237\u65b0\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
@@ -850,6 +851,49 @@
       el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
     loadPreviewInto(body, target, 1);
     return body;
+  }
+
+  /* The panel with nothing open. A transcript may never mention a path — a
+   * question, an error, an approval — and the reader still wants to look at a
+   * file. This is where a path can be named without one. */
+  function openPreviewEmpty() {
+    var panel = previewPanel();
+    if (!panel) { return; }
+    previewState.target = null;
+    previewState.opener = document.activeElement;
+    clear(panel);
+    panel.appendChild(previewHandle());
+    panel.appendChild(previewHead({ kind: "file", name: "", path: "" }));
+    panel.appendChild(previewBodyEmpty());
+    panel.hidden = false;
+    setPreviewWidth(previewWidth());
+    syncPreviewURL("");
+    var input = panel.querySelector(".p-input");
+    if (input) { input.focus(); }
+  }
+
+  function previewBodyEmpty() {
+    var input = el("input", { type: "text", class: "p-input", spellcheck: "false",
+      placeholder: "\u76f8\u5bf9\u5de5\u4f5c\u533a\u7684\u8def\u5f84\uff0c\u5982 README.md" });
+    var open = el("button", { type: "button", class: "p-open" }, "\u6253\u5f00");
+    function submit() {
+      var value = input.value.trim();
+      if (!value) { return; }
+      openPreview({ kind: "file", path: value, name: previewBaseName(value) });
+    }
+    open.addEventListener("click", submit);
+    input.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") { return; }
+      event.preventDefault();
+      submit();
+    });
+    return el("div", { class: "p-body" },
+      el("div", { class: "p-empty" },
+        icon("file"),
+        el("div", { class: "h" }, "\u6253\u5f00\u4e00\u4e2a\u6587\u4ef6"),
+        el("div", { class: "d" },
+          "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u5728\u6b63\u6587\u91cc\u70b9\u8def\u5f84\u3002\u8fd9\u91cc\u586b\u76f8\u5bf9\u5de5\u4f5c\u533a\u7684\u8def\u5f84\u3002"),
+        el("div", { class: "p-openrow" }, input, open)));
   }
 
   function loadPreviewInto(body, target, lineStart) {
@@ -2680,6 +2724,14 @@
     // indicator cannot disagree with the turn it describes.
     stats.appendChild(el("span", { class: "live" }, "\u8fd0\u884c\u4e2d"));
     top.appendChild(stats);
+    /* The panel opens from a path in the transcript, and nothing else on the
+     * page says it exists — so the reader who never clicks a path never learns
+     * there is a place to read files. This is that place. */
+    var panelToggle = el("button", { type: "button", class: "top-action",
+      title: "\u5728\u53f3\u4fa7\u6253\u5f00\u6587\u4ef6\u9762\u677f" },
+      icon("file", true), "\u6587\u4ef6");
+    panelToggle.addEventListener("click", openPreviewEmpty);
+    top.appendChild(panelToggle);
     app.appendChild(top);
 
     app.appendChild(el("div", { class: "modes" },

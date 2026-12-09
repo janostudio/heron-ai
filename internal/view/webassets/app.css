@@ -202,6 +202,14 @@ summary::-webkit-details-marker { display: none; }
   border-radius: var(--r-ctl); }
 .p-more:hover { border-color: var(--text-3); }
 .p-more:disabled { opacity: .5; cursor: default; }
+.p-openrow { display: flex; gap: 6px; width: 100%; max-width: 320px; margin-top: 12px; }
+.p-input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px;
+  font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--bg);
+  border: 1px solid var(--border-strong); border-radius: var(--r-ctl); }
+.p-input::placeholder { color: var(--text-3); }
+.p-open { flex: 0 0 auto; height: 28px; padding: 0 12px; cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); font-weight: 550; color: var(--accent-ink);
+  background: var(--accent); border: 0; border-radius: var(--r-ctl); }
 .p-loading { padding: var(--s4); font-size: var(--fs-sm); color: var(--text-2); }
 .p-error { margin: var(--s3) var(--s4) 0; padding: 8px 10px; border-left: 2px solid var(--danger);
   border-radius: 0 var(--r-ctl) var(--r-ctl) 0; background: var(--danger-bg);
@@ -466,6 +474,15 @@ body { overflow: hidden; }
 /* Session totals: label in the small size, number one step up and tabular, so a
    column of them can be scanned instead of read. */
 .stats { margin-left: auto; display: flex; align-items: baseline; gap: var(--s5); }
+/* The panel's only visible entry: without it the reader has to discover that a
+   path in a reply is clickable. */
+.top-action { display: inline-flex; align-items: center; gap: 5px; height: 26px;
+  margin-left: var(--s4); padding: 0 9px; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); color: var(--text-2);
+  background: transparent; border: 1px solid var(--border); border-radius: var(--r-ctl);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
+.top-action:hover { color: var(--text); border-color: var(--border-strong); }
+.top-action .i { color: var(--text-3); }
 .stat { display: inline-flex; align-items: baseline; gap: 5px;
   font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .stat b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
