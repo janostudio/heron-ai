@@ -2595,6 +2595,148 @@
   /* defaultModelSelect is the workspace default: the fallback for agents that
    * declare no model. It is writable, and the row says what changing it does — a
    * deployment whose agents all name their own model sees no effect from it. */
+  /* A native <select> sizes its popup to the option count. With fifty models
+   * that is taller than the window: it covers the form it belongs to, and there
+   * is no way to narrow the list. This is the same control with a bounded,
+   * searchable popup, and it keeps the value in a hidden input carrying the same
+   * attributes — the save path reads it exactly as it read the select. */
+  function modelCombo(attrs, current, available, groups) {
+    var wrapper = el("div", { class: "combo" });
+    var hidden = el("input", { type: "hidden" });
+    Object.keys(attrs).forEach(function (key) { hidden.setAttribute(key, attrs[key]); });
+    hidden.value = current || "";
+
+    var trigger = el("button", { type: "button", class: "config-input combo-trigger",
+      "aria-haspopup": "listbox", "aria-expanded": "false" });
+    function paintTrigger() {
+      clear(trigger);
+      trigger.appendChild(el("span", { class: "combo-value" }, hidden.value || "\uff08\u672a\u8bbe\u7f6e\uff09"));
+      trigger.appendChild(icon("back", true));
+    }
+    paintTrigger();
+    wrapper.appendChild(hidden);
+    wrapper.appendChild(trigger);
+
+    var entries = [];
+    (groups && groups.length ? groups : [{ label: "", names: available }]).forEach(function (group) {
+      (group.names || []).forEach(function (name) {
+        entries.push({ name: name, group: group.label || "" });
+      });
+    });
+
+    var popup = null;
+    var list = null;
+    var search = null;
+    var active = -1;
+
+    function visibleEntries() {
+      var needle = (search && search.value || "").trim().toLowerCase();
+      if (!needle) { return entries; }
+      return entries.filter(function (entry) {
+        return entry.name.toLowerCase().indexOf(needle) !== -1;
+      });
+    }
+
+    function paintList() {
+      clear(list);
+      var items = visibleEntries();
+      var shownGroup = null;
+      if (!items.length) {
+        list.appendChild(el("div", { class: "combo-empty" }, "\u6ca1\u6709\u5339\u914d\u7684\u6a21\u578b"));
+        return;
+      }
+      items.forEach(function (entry, index) {
+        if (entry.group && entry.group !== shownGroup) {
+          shownGroup = entry.group;
+          list.appendChild(el("div", { class: "combo-group" }, entry.group));
+        }
+        var option = el("button", { type: "button", class: "combo-opt", role: "option",
+          "aria-selected": entry.name === hidden.value ? "true" : "false" });
+        option.appendChild(el("span", { class: "tick" }, entry.name === hidden.value ? "\u2713" : ""));
+        option.appendChild(el("span", { class: "combo-name" }, entry.name));
+        if (entry.name === hidden.value) { option.classList.add("is-selected"); }
+        if (index === active) { option.classList.add("is-active"); }
+        option.addEventListener("click", function () { pick(entry.name); });
+        list.appendChild(option);
+      });
+    }
+
+    function closePopup() {
+      if (!popup) { return; }
+      popup.remove();
+      popup = null;
+      list = null;
+      search = null;
+      active = -1;
+      trigger.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", onOutside, true);
+      document.removeEventListener("keydown", onKey, true);
+    }
+
+    function onOutside(event) {
+      if (!wrapper.contains(event.target)) { closePopup(); }
+    }
+
+    function onKey(event) {
+      if (!popup) { return; }
+      var items = visibleEntries();
+      if (event.key === "Escape") { event.preventDefault(); closePopup(); trigger.focus(); return; }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!items.length) { return; }
+        active = (active + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        paintList();
+        var node = list.querySelectorAll(".combo-opt")[Math.max(0, active)];
+        if (node) { node.scrollIntoView({ block: "nearest" }); }
+        return;
+      }
+      if (event.key === "Enter" && (event.target === search || event.target === trigger)) {
+        event.preventDefault();
+        if (items.length) { pick(items[Math.max(0, active)].name); }
+      }
+    }
+
+    function pick(name) {
+      hidden.value = name;
+      paintTrigger();
+      closePopup();
+      trigger.focus();
+    }
+
+    function openPopup() {
+      if (popup) { closePopup(); return; }
+      popup = el("div", { class: "combo-pop", role: "listbox" });
+      // Flip above the trigger when the window below cannot hold the popup; the
+      // cap keeps it inside the viewport either way.
+      var rect = trigger.getBoundingClientRect();
+      var below = window.innerHeight - rect.bottom;
+      wrapper.classList.toggle("up", below < 280 && rect.top > 280);
+      if (entries.length > 12) {
+        search = el("input", { class: "combo-search", type: "search",
+          placeholder: "\u7b5b\u9009\u6a21\u578b\uff08" + entries.length + " \u4e2a\uff09" });
+        search.addEventListener("input", function () { active = -1; paintList(); });
+        popup.appendChild(search);
+      }
+      list = el("div", { class: "combo-list" });
+      popup.appendChild(list);
+      wrapper.appendChild(popup);
+      trigger.setAttribute("aria-expanded", "true");
+      active = entries.findIndex(function (entry) { return entry.name === hidden.value; });
+      paintList();
+      if (search) { search.focus(); }
+      var chosen = list.querySelector(".is-active") || list.querySelector(".is-selected");
+      if (chosen) { chosen.scrollIntoView({ block: "nearest" }); }
+      document.addEventListener("mousedown", onOutside, true);
+      document.addEventListener("keydown", onKey, true);
+    }
+
+    trigger.addEventListener("click", function (event) {
+      event.preventDefault();
+      openPopup();
+    });
+    return wrapper;
+  }
+
   function defaultModelSelect(config) {
     var model = config.model || {};
     var current = model.default || "";
@@ -2602,17 +2744,7 @@
     if (current && available.indexOf(current) === -1) { available.push(current); }
     available.sort();
 
-    var select = el("select", {
-      class: "config-input config-model-select",
-      "data-default-model": "1",
-      "data-before": current
-    });
-    available.forEach(function (name) {
-      var option = el("option", { value: name }, name);
-      if (name === current) { option.selected = true; }
-      select.appendChild(option);
-    });
-    return select;
+    return modelCombo({ "data-default-model": "1", "data-before": current }, current, available);
   }
 
   function modelCard(config) {
@@ -3176,12 +3308,6 @@
     if (selected && available.indexOf(selected) === -1) { available.push(selected); }
     available.sort();
 
-    var select = el("select", {
-      class: "config-input config-model-select",
-      "data-agent-model": agent.name,
-      "data-before": current
-    });
-
     var origins = modelOriginsOf(config);
     var written = [];
     var discovered = [];
@@ -3189,29 +3315,16 @@
       if (origins[name] === "discovery") { discovered.push(name); } else { written.push(name); }
     });
 
-    function group(label, names) {
-      var node = el("optgroup", { label: label });
-      names.forEach(function (name) {
-        var option = el("option", { value: name }, name);
-        if (name === selected) { option.selected = true; }
-        node.appendChild(option);
-      });
-      return node;
-    }
-
     // Two groups only when the distinction exists: a single "static" group when
     // nothing was discovered would be a label with no other side.
+    var groups = [];
     if (discovered.length) {
-      if (written.length) { select.appendChild(group("静态（models.json）", written)); }
-      select.appendChild(group("目录发现", discovered));
-      return select;
+      if (written.length) { groups.push({ label: "\u9759\u6001\uff08models.json\uff09", names: written }); }
+      groups.push({ label: "\u76ee\u5f55\u53d1\u73b0", names: discovered });
+    } else {
+      groups.push({ label: "", names: written });
     }
-    written.forEach(function (name) {
-      var option = el("option", { value: name }, name);
-      if (name === selected) { option.selected = true; }
-      select.appendChild(option);
-    });
-    return select;
+    return modelCombo({ "data-agent-model": agent.name, "data-before": current }, selected, available, groups);
   }
 
   /* flattenInto collects (key, value) pairs: nested objects become dotted paths so

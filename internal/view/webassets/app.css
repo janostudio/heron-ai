@@ -885,6 +885,36 @@ tr.hidden { display: none; }
 .config-sub:first-child { margin-top: 0; }
 .config-phrases { font-size: var(--fs-sm); color: var(--text-2); overflow-wrap: anywhere; }
 .config-input-wide { max-width: 100%; }
+/* combobox: a bounded, searchable stand-in for a <select> whose popup grew to
+   the height of the option list and covered the form it belonged to. */
+.combo { position: relative; display: inline-block; min-width: 220px; max-width: 100%; }
+.combo-trigger { display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; width: 100%; text-align: left; cursor: pointer; }
+.combo-trigger .combo-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-trigger .i { flex: 0 0 auto; color: var(--text-3); transform: rotate(-90deg); }
+.combo-trigger[aria-expanded="true"] { border-color: var(--accent); }
+.combo-pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0;
+  display: flex; flex-direction: column;
+  max-height: min(320px, 55vh); padding: 4px;
+  background: var(--bg); border: 1px solid var(--border-strong);
+  border-radius: var(--r-ctl); box-shadow: var(--shadow-pop); }
+.combo.up .combo-pop { top: auto; bottom: calc(100% + 4px); }
+.combo-search { flex: 0 0 auto; height: 26px; margin: 2px 2px 4px; padding: 0 8px;
+  font: inherit; font-size: var(--fs-sm); color: var(--text);
+  background: var(--bg-subtle); border: 0; border-radius: 6px; }
+.combo-search::placeholder { color: var(--text-3); }
+.combo-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.combo-group { padding: 6px 8px 2px; font-size: var(--fs-xs); color: var(--text-3);
+  letter-spacing: .06em; text-transform: uppercase; }
+.combo-opt { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px;
+  padding: 0 8px; cursor: pointer; text-align: left;
+  font: inherit; font-size: var(--fs-md); color: var(--text);
+  background: transparent; border: 0; border-radius: 6px; }
+.combo-opt:hover, .combo-opt.is-active { background: var(--bg-subtle); }
+.combo-opt.is-selected { color: var(--accent); }
+.combo-opt .tick { flex: 0 0 12px; font-size: var(--fs-xs); }
+.combo-opt .combo-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-empty { padding: 10px 8px; font-size: var(--fs-sm); color: var(--text-2); }
 .config-select { max-width: 160px; }
 .config-assets { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .config-asset { display: flex; gap: 10px; align-items: baseline; font-size: var(--fs-md); }
