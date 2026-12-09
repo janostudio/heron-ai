@@ -3256,9 +3256,12 @@
     var body = el("div", null, configRows(summaryRows));
 
     var rows = [];
-    flattenInto(agent, "", rows, ["name", "model_source", "body"]);
-    body.appendChild(el("details", foldAttrs(),
-      el("summary", null, "\u5168\u90e8\u914d\u7f6e"), configDefinitionRows(rows)));
+    flattenInto(agent, "", rows, AGENT_FOLD_SKIP);
+    if (rows.length) {
+      body.appendChild(el("details", foldAttrs(),
+        el("summary", null, "\u5168\u90e8\u914d\u7f6e"),
+        configDefinitionRows(orderDefinitionRows(rows, AGENT_FOLD_FIRST))));
+    }
 
     return configCard("agent " + agent.name, body);
   }
@@ -3370,6 +3373,26 @@
     return configState.editing
       ? { class: "config-fold", open: true }
       : { class: "config-fold" };
+  }
+
+  /* The summary at the top of the card already says model / tools / skills /
+   * rules. Repeating them in the fold made the reader compare two lists to be
+   * sure they agreed — and they always did. What is left is ordered by what the
+   * agent *is* (persona) rather than by config key, then the budgets and
+   * switches in a stable order. */
+  var AGENT_FOLD_SKIP = ["name", "model_source", "body", "model", "tools", "skills", "rules"];
+  var AGENT_FOLD_FIRST = ["persona.role", "persona.goal", "persona.backstory"];
+
+  function orderDefinitionRows(rows, first) {
+    function rank(key) {
+      var at = first.indexOf(key);
+      return at < 0 ? first.length : at;
+    }
+    return rows.slice().sort(function (a, b) {
+      var difference = rank(a[0]) - rank(b[0]);
+      if (difference) { return difference; }
+      return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0);
+    });
   }
 
   function configDefinitionRows(rows) {
