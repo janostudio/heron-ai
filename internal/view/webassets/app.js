@@ -70,6 +70,22 @@
     while (node.firstChild) { node.removeChild(node.firstChild); }
   }
 
+  /* One icon set for the page. The <symbol> definitions live in index.html and
+   * this is the only builder: every mark here is drawn from the same 16-unit
+   * grid with the same 1.6 stroke, and inherits the button's colour, so weight
+   * and baseline cannot drift the way they did when the marks were characters. */
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function icon(name, small) {
+    var node = document.createElementNS(SVG_NS, "svg");
+    node.setAttribute("class", small ? "i i-sm" : "i");
+    node.setAttribute("aria-hidden", "true");
+    node.setAttribute("focusable", "false");
+    var use = document.createElementNS(SVG_NS, "use");
+    use.setAttribute("href", "#i-" + name);
+    node.appendChild(use);
+    return node;
+  }
+
   function link(href, label) {
     return el("a", { href: href, "data-link": "1" }, label);
   }
@@ -559,7 +575,9 @@
     clear(app);
     setRecordView(false);
     app.appendChild(el("div", { class: "error-box" }, message));
-    app.appendChild(el("p", null, link("/", "\u2190 \u8fd4\u56de\u4f1a\u8bdd\u5217\u8868")));
+    app.appendChild(el("p", null,
+      el("a", { href: "/", "data-link": "1", class: "back-link" },
+        icon("back", true), "\u8fd4\u56de\u4f1a\u8bdd\u5217\u8868")));
   }
 
   /* ---------- new session helpers ---------- */
@@ -593,7 +611,16 @@
    * dispatch can take minutes — leaves them with nothing to look at. */
   function renderNewSession() {
     var busy = false;
-    var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" }, "\uff0b \u65b0\u5efa");
+    /* The label is rebuilt rather than overwritten: textContent would drop the
+     * icon, and the button is the first thing on the page that must look like
+     * every other button. */
+    function paintToggle(label) {
+      clear(toggle);
+      toggle.appendChild(icon("plus", true));
+      toggle.appendChild(text(label));
+    }
+    var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" });
+    paintToggle("\u65b0\u5efa");
     var notice = el("div", { class: "new-notice hidden" });
     var box = el("div", { class: "new-session" }, toggle, notice);
 
@@ -605,7 +632,7 @@
     function reset() {
       busy = false;
       toggle.disabled = false;
-      toggle.textContent = "\uff0b \u65b0\u5efa";
+      paintToggle("\u65b0\u5efa");
     }
 
     function create() {
@@ -625,7 +652,7 @@
       say("");
       busy = true;
       toggle.disabled = true;
-      toggle.textContent = "\u521b\u5efa\u4e2d\u2026";
+      paintToggle("\u521b\u5efa\u4e2d\u2026");
       apiFetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -705,9 +732,36 @@
 
   /* The configuration entry sits at the bottom, away from the list it does not
    * act on: it opens the server's own settings, not a session. */
+  /* The build this page was served from, asked for once and kept. A source
+   * build reports dev/unknown, which would make a working page look like an
+   * unconfigured install, so only a named build earns the row. */
+  var serveVersion = "";
+  function loadServeVersion(slot) {
+    apiFetch("/api/health").then(function (response) {
+      return response.ok ? response.json() : null;
+    }).then(function (body) {
+      var version = String((body && body.version) || "").trim();
+      var lowered = version.toLowerCase();
+      if (!version || lowered === "dev" || lowered === "unknown") { return; }
+      serveVersion = "v" + version;
+      slot.textContent = serveVersion;
+      slot.classList.remove("hidden");
+    }).catch(function () {
+      // The footer is worth nothing when the answer does not arrive.
+    });
+  }
+
   function renderSidebarFoot() {
+    var version = el("span", { class: "ver hidden" });
+    if (serveVersion) {
+      version.textContent = serveVersion;
+      version.classList.remove("hidden");
+    } else {
+      loadServeVersion(version);
+    }
     return el("div", { class: "side-foot" },
-      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" }, "\u914d\u7f6e"));
+      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
+        icon("settings", true), "\u914d\u7f6e", version));
   }
 
   /* The entry's own highlight, kept apart from renderSidebarFoot so switching
@@ -2362,10 +2416,26 @@
     var top = el("div", { class: "top" },
       el("h1", { class: "session-title", title: heading }, heading));
     if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }
+    /* Session totals sit in the header because they answer the question the
+     * reader brings to a long conversation ("how much did this cost") without
+     * switching to 概览. They are reads of facts the record already carries. */
+    var facts = record.facts || {};
+    var stats = el("div", { class: "stats" });
+    function statItem(label, value) {
+      return el("span", { class: "stat" }, label, el("b", null, value));
+    }
+    if (facts.turns) { stats.appendChild(statItem("\u56de\u5408", String(facts.turns))); }
+    if (facts.input_tokens) { stats.appendChild(statItem("\u8f93\u5165", tokenCount(facts.input_tokens))); }
+    if (facts.output_tokens) { stats.appendChild(statItem("\u8f93\u51fa", tokenCount(facts.output_tokens))); }
+    if (facts.tool_calls) { stats.appendChild(statItem("\u5de5\u5177", String(facts.tool_calls))); }
+    // Painted by CSS off body.turn-active: the stream owns that class, so the
+    // indicator cannot disagree with the turn it describes.
+    stats.appendChild(el("span", { class: "live" }, "\u8fd0\u884c\u4e2d"));
+    top.appendChild(stats);
     app.appendChild(top);
 
     app.appendChild(el("div", { class: "modes" },
-      el("div", { class: "seg", role: "group" },
+      el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
         modeButton("chat", "\u5bf9\u8bdd", true),
         modeButton("overview", "概览", false),
         modeButton("run", "\u8fd0\u884c", false),
@@ -2410,11 +2480,12 @@
     var button = el("button", {
       type: "button",
       "data-mode": mode,
-      "aria-pressed": pressed ? "true" : "false"
+      role: "tab",
+      "aria-selected": pressed ? "true" : "false"
     }, label);
     button.addEventListener("click", function () {
       Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (other) {
-        other.setAttribute("aria-pressed", other === button ? "true" : "false");
+        other.setAttribute("aria-selected", other === button ? "true" : "false");
       });
       showMode(document.getElementById("record-body"), mode);
       // Switching views must show the view's beginning: keeping the previous
@@ -2580,7 +2651,7 @@
       placeholder: "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002"
     });
     var filePicker = el("input", { type: "file", multiple: "multiple", class: "composer-file" });
-    var attachButton = el("button", { type: "button", class: "composer-attach" }, "\u9644\u4ef6");
+    var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
     var sendButton = el("button", { type: "button", class: "composer-send" }, "\u53d1\u9001");
     var stopButton = el("button", { type: "button", class: "composer-stop" }, "\u505c\u6b62");
     var status = el("span", { class: "composer-status" }, "");
@@ -2600,7 +2671,7 @@
       clear(chips);
       chips.style.display = pending.length ? "" : "none";
       pending.forEach(function (item, index) {
-        var remove = el("button", { type: "button", class: "chip-x", title: "\u79fb\u9664" }, "\u00d7");
+        var remove = el("button", { type: "button", class: "chip-x", title: "\u79fb\u9664", "aria-label": "\u79fb\u9664" }, icon("close", true));
         remove.addEventListener("click", function () {
           pending.splice(index, 1);
           refreshChips();
