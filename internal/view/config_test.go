@@ -318,3 +318,35 @@ func TestHandleConfigUpdateCoversTheRestOfSettings(t *testing.T) {
 	require.Equal(t, "internal", repl["sandbox"], "fields the page does not edit stay")
 	require.Equal(t, []any{"curl"}, tools["restricted_bash_phrases"])
 }
+
+// TestHandleConfigModelPoolComesFromTheRunningRegistry covers the case the file
+// cannot express: a model discovered from a provider catalog exists only in
+// memory, so the page must read the live registry rather than models.json.
+func TestHandleConfigModelPoolComesFromTheRunningRegistry(t *testing.T) {
+	handler := newConfigFixture(t)
+	handler.WithModelPool("gw/model-c", []string{"gw/model-c", "model-a", "model-b"}, map[string]types.ModelProfile{
+		"gw/model-c": {Name: "gw/model-c", Protocol: "openai_chat", MaxInputTokens: 200000, APIKey: "sk-secret-value"},
+	})
+
+	body := getConfig(t, handler)
+	model, ok := body["model"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "gw/model-c", model["default"])
+	require.Equal(t, []any{"gw/model-c", "model-a", "model-b"}, model["available"])
+
+	raw, err := json.Marshal(model)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "http", "endpoints must not leave the process")
+	require.NotContains(t, string(raw), "sk-", "credentials must not leave the process")
+
+	// The registry behind the names is what a reader needs next: a list of ids
+	// alone cannot say which one has a 200K window or where it points.
+	profiles, ok := body["model"].(map[string]any)["profiles"].([]any)
+	require.True(t, ok)
+	require.Len(t, profiles, 1)
+	profile := profiles[0].(map[string]any)
+	require.Equal(t, "gw/model-c", profile["name"])
+	require.Equal(t, float64(200000), profile["maxInputTokens"])
+	require.Equal(t, true, profile["api_key_set"], "whether a key is configured is not the key")
+	require.NotContains(t, profile, "api_key")
+}

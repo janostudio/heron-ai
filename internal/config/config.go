@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
@@ -196,6 +197,33 @@ func (l *ConfigLoader) LoadWebSettings() types.WebConfig {
 // 就得到配置目录的上一级绝对路径（工作区根），子进程无论 cwd 在哪都能命中。
 //
 // 文件或 env 段缺失是合法状态，返回 nil。
+// LoadImageToolSettings reads settings.json's tools.image section.
+//
+// Absent means off: an image tool spends money at the provider on every call, so
+// it is registered only when the file asks for it.
+func (l *ConfigLoader) LoadImageToolSettings() types.ImageToolConfig {
+	data, present := l.settingsBytes()
+	if !present {
+		return types.ImageToolConfig{}
+	}
+	var document struct {
+		Tools struct {
+			Image types.ImageToolConfig `json:"image"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		return types.ImageToolConfig{}
+	}
+	config := document.Tools.Image
+	if config.TimeoutMS <= 0 {
+		config.TimeoutMS = 120000
+	}
+	if strings.TrimSpace(config.Size) == "" {
+		config.Size = "1024x1024"
+	}
+	return config
+}
+
 func (l *ConfigLoader) LoadGlobalEnv() map[string]string {
 	data, present := l.settingsBytes()
 	if !present {

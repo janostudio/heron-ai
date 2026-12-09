@@ -64,6 +64,32 @@ my_agent.md
   → create my_agent/knowledge/index.md
 ```
 
+## Overrides from settings.json
+
+What this file declares is the default, not the last word. A deployment can
+override any field from `.agents/settings.json`:
+
+```json
+{
+  "agents": {
+    "*": { "model": { "model": "gpt-4o-mini" } },
+    "reviewer": {
+      "model": { "model": "claude-sonnet-5" },
+      "tools": { "builtin": ["Read", "Grep"] }
+    }
+  }
+}
+```
+
+`"*"` is the baseline for every agent, a named entry wins over it on the fields
+both set, and both win over this file. The merge is field-level, so overriding
+the model leaves the rest of the model section as written here. Merge rules and
+the `null`-deletes-a-key convention are in
+[settings.json](settings.md#agents).
+
+This is what lets one definition serve several deployments: this file says what
+the agent is, the deployment says which model it runs and which tools it gets.
+
 ## Full Configuration
 
 ```yaml

@@ -19,6 +19,7 @@ model registry (endpoints and keys), `settings.json` is engine behavior.
 | `mcp` | `ConfigLoader.LoadMCPServers` | MCP servers connected at startup |
 | `tools` | `LoadToolPolicyPhrases`, `LoadScriptSettings` | Extra Bash policy phrases, `REPL` tool (`tools.repl`) |
 | `permissions` | `ConfigLoader.LoadPermissions` | Global posture: what a run on this machine may do without a human |
+| `agents` | `ConfigLoader.LoadAgentOverrides` | Per-agent overrides of the model, tools and every other agent field |
 | `env` | `ConfigLoader.LoadGlobalEnv` | Env vars injected into every subprocess |
 
 Sections that are **not** read by any code path are listed in
@@ -211,6 +212,43 @@ config cannot unblock a phrase the engine already refuses. It is a *per-command*
 backstop; the broader question ("may runs on this machine use a shell at all") is
 the `permissions` section [below](#permissions).
 
+### tools.image
+
+Registers the `Image` tool: the model can generate or edit a picture and get back
+a path in the workspace.
+
+```json
+{
+  "tools": {
+    "image": {
+      "enabled": true,
+      "model": "gpt-image-2.5-sunburst",
+      "size": "1024x1024",
+      "quality": "high",
+      "format": "png",
+      "timeout_ms": 120000
+    }
+  }
+}
+```
+
+- **Off unless `enabled` is true.** Every call is billed by the image provider,
+  so the tool is only registered when the file asks for it — and an agent that
+  never lists `Image` in `tools.builtin` cannot reach it either.
+- `model` names an entry from the provider catalog (`type: image`). Empty means
+  the first image model the catalog offers.
+- `size`, `quality`, `format` are passed through; empty means the provider's own
+  default, which is the value that keeps working as models change.
+- `timeout_ms` bounds one generation including the wait (default 120000). A
+  timeout returns a failure the model can react to; it does not hang the turn.
+- The tool needs an image model in the catalog. With `enabled: true` but no
+  catalog image model, nothing is registered and `--check-config` says so.
+
+The tool writes into the workspace (default `.agents/data/media/`) and returns
+the path rather than the bytes: the agent can already read an image file, and
+keeping the picture out of the transcript keeps the context small. An existing
+file is never overwritten — a second generation lands next to the first.
+
 ### tools.repl
 
 The `REPL` tool lets a model orchestrate several synchronous tool calls in
@@ -335,6 +373,50 @@ agrees to the program, not to a list of statements they cannot see.
 misspelled posture would otherwise fall back to `allow` and read as a restriction
 that is not there.
 
+## agents
+
+Per-agent overrides: deployment policy layered over the agent definitions that
+ship with a flow or a team package.
+
+An `AGENT.md` travels with the package that owns it, so without this section an
+operator who needs a different model, a smaller tool surface or a tighter budget
+for one agent has to fork the package. The override changes what runs without
+editing the file its author wrote.
+
+```json
+{
+  "agents": {
+    "*": { "model": { "model": "gpt-4o-mini" } },
+    "assistant": {
+      "model": { "model": "claude-sonnet-5", "max_output_tokens": 8192 },
+      "tools": { "builtin": ["Read", "Grep"] },
+      "budget": { "max_model_rounds": 40 }
+    }
+  }
+}
+```
+
+- `"*"` applies to every agent first. A named entry applies after it and wins
+  where both set the same field, so a deployment can state its baseline once and
+  keep the exceptions beside it.
+- Merging is field-level: `"model": {"model": "x"}` changes the model and keeps
+  everything else the agent declared about its model.
+- Objects merge into objects, arrays replace — a tool list is a decision, not an
+  addition to what the author wrote — and `null` deletes the key, which is how
+  "use the default again" is spelled.
+- Anything an `AGENT.md` can declare can be overridden: `model`, `tools`,
+  `skills`, `rules`, `knowledge`, `loop`, `context`, `budget`, `completion`,
+  `hitl`, `hooks`, `workspace`, `structured_output`, and `persona`.
+- An entry named after an agent that does not exist is an error. A typo would
+  otherwise apply nothing at all and leave you convinced a model was pinned.
+- `name` cannot be changed here; rename the definition instead.
+- The merged result is validated exactly like a hand-written file, so an
+  override cannot introduce a `context` or `loop` value the loader rejects.
+
+`heron --check-config` prints every override in effect together with the
+sections it touches, because an override that wins silently is precisely the
+thing you cannot debug from the definition files afterwards.
+
 ## env
 
 Environment variables injected into every subprocess the engine starts —
@@ -438,6 +520,10 @@ There is currently no configuration for run-data retention.
     "write": "allow",
     "websearch": "allow",
     "webfetch": "allow"
+  },
+  "agents": {
+    "*": { "model": { "model": "gpt-4o-mini" } },
+    "reviewer": { "model": { "model": "claude-sonnet-5" } }
   },
   "env": {
     "WORKSPACE_ROOT": ".",

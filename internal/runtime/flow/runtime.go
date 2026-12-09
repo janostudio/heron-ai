@@ -1351,7 +1351,7 @@ func (r *Runtime) runTurnWithOrigin(
 					routeFailure = fmt.Errorf("unsupported next action %q", next.Action)
 				}
 			case kind == routeForward:
-				targets := fixedTargets(execution.binding)
+				targets := fixedTargets(execution.binding, execution.result.Records)
 				if len(targets) == 0 {
 					// With no fixed route the result goes back to whoever activated this Team.
 					// The entry has no activator, so the FlowTurn ends and waits for the user.
@@ -2518,11 +2518,17 @@ func dependenciesCompleted(dependencies []string, completed map[string]bool) boo
 	return true
 }
 
-func fixedTargets(binding types.FlowTeamBinding) []string {
+// fixedTargets returns the Teams a finished binding proceeds to.
+//
+// A binding may name a record instead of a list: the verdict that Call wrote
+// then picks the destination, which is how a classification drives routing
+// without any code knowing about it. With neither, the caller falls back to the
+// activating Team.
+func fixedTargets(binding types.FlowTeamBinding, records []types.SharedRecord) []string {
 	if binding.OnProceed == nil {
 		return nil
 	}
-	return append([]string(nil), binding.OnProceed.Teams...)
+	return binding.OnProceed.ResolveFromRecords(records)
 }
 
 func teamInput(input string, spec types.InputSpec) string {

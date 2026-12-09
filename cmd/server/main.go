@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -23,6 +24,7 @@ import (
 	"github.com/adrg/frontmatter"
 	"github.com/heron-ai/heron-engine/internal/app"
 	"github.com/heron-ai/heron-engine/internal/config"
+	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/model"
@@ -256,6 +258,13 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	)
 	handler.SetFileStore(bundle.Files)
 	handler.SetBuildInfo(view.BuildInfo{Version: version, Commit: commit})
+	handler.WithModelPool(bundle.ModelDefault, bundle.ModelPool, bundle.ModelProfiles)
+	handler.SetModelDiscovery(bundle.ModelDiscovery)
+	handler.SetModelOrigins(bundle.ModelOrigins)
+	handler.SetDefinitionStore(bundle.DefinitionStore)
+	if bundle.DefinitionStore != nil {
+		handler.SetDefinitionWriter(definitions.NewWriter(bundle.DefinitionStore))
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/run", handler.HandleRun)
 	mux.HandleFunc("/api/sessions", handler.HandleRun)
@@ -269,6 +278,8 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// destination, tool switches, model ids and the Flow graph. Credentials and
 	// environment values are not part of the answer. PATCH edits the fields the
 	// page can change; the file is merged, so the rest of it survives.
+	mux.HandleFunc("POST /api/agents/model", handler.HandleAgentModelUpdate)
+	mux.HandleFunc("POST /api/models/default", handler.HandleDefaultModelUpdate)
 	mux.HandleFunc("GET /api/config", handler.HandleConfig)
 	mux.HandleFunc("PATCH /api/config", handler.HandleConfigUpdate)
 	// Readiness for an embedding client: it starts sending work only after the
@@ -1336,7 +1347,8 @@ type cliOverrides struct {
 }
 
 func buildCurrentRuntime(ctx context.Context, flowPath string, o cliOverrides, options ...app.BuildOption) (*app.RuntimeBundle, string, error) {
-	definitions, provider, err := buildProvider(ctx, flowPath, o.model)
+	var resolved ModelsConfig
+	definitions, provider, err := buildProvider(ctx, flowPath, o.model, &resolved)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1350,11 +1362,32 @@ func buildCurrentRuntime(ctx context.Context, flowPath string, o cliOverrides, o
 		return nil, "", fmt.Errorf("resolve flow path %q: %w", flowPath, err)
 	}
 	store := types.NewDefinitionStore(definitions, config.ConfigRootForFlow(absFlow), absFlow)
+	options = append(options, app.WithCapabilityModels(resolved.Capabilities))
 	bundle, err := app.BuildRuntime(ctx, store, provider, ".", o.logLevel, options...)
 	if err != nil {
 		return nil, "", err
 	}
+	// Publish the registry the process built. The config page cannot derive
+	// this from models.json: a catalog-discovered model never gets written
+	// there, so re-reading the file would under-report what is selectable.
+	bundle.ModelDefault = provider.DefaultModel()
+	bundle.ModelPool = modelProfileNames(provider)
+	bundle.ModelProfiles = provider.Profiles()
+	bundle.ModelDiscovery = resolved.Discovery
+	bundle.ModelOrigins = resolved.Origins
 	return bundle, provider.DefaultModel(), nil
+}
+
+// modelProfileNames lists the model names the router registered, sorted so the
+// page's output is stable across restarts.
+func modelProfileNames(provider *model.ProviderRouter) []string {
+	profiles := provider.Profiles()
+	names := make([]string, 0, len(profiles))
+	for name := range profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // applyMaxRounds overrides MaxAgentRounds when maxRounds is positive.
@@ -1386,6 +1419,7 @@ func checkConfigOnly(flowPath string) int {
 	}
 	fmt.Printf("flow %s: %d bindings ok (%d isolated)\n", defs.Flow.ID, len(names), isolated)
 	printConditionalRules(defs)
+	printAgentOverrides()
 	printToolSurfaceWarnings(defs)
 	printUnknownSettingsWarnings()
 	// The permission posture is validated here: this mode exists to refuse a
@@ -1397,6 +1431,108 @@ func checkConfigOnly(flowPath string) int {
 		}
 		return 1
 	}
+	return modelPoolCheck()
+}
+
+// printImageTool reports whether the Image tool will be registered.
+//
+// It is a one-line answer to "why can't the model generate images": the section
+// can be on while the catalog offered no image model, and that difference is
+// otherwise only visible as an absent tool.
+func printImageTool(image types.ImageToolConfig, capabilities []types.CapabilityModel) {
+	if !image.Enabled {
+		return
+	}
+	chosen := ""
+	for _, capability := range capabilities {
+		if capability.Type != "image" || capability.BaseURL == "" {
+			continue
+		}
+		if image.Model == "" || capability.Name == image.Model {
+			chosen = capability.Name
+			break
+		}
+	}
+	if chosen == "" {
+		fmt.Printf("image tool: disabled (tools.image is on but the catalog listed no image model)\n")
+		return
+	}
+	fmt.Printf("image tool: enabled (model %s)\n", chosen)
+}
+
+// printAgentOverrides reports the settings.json agent overrides in effect.
+//
+// An override wins over the AGENT.md without editing it, which is the point —
+// and also the reason it has to be printed: otherwise "why is this agent
+// running that model" has no answer short of diffing settings against every
+// definition on disk.
+func printAgentOverrides() {
+	overrides, err := config.NewConfigLoader(".").LoadAgentOverrides()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		return
+	}
+	if len(overrides) == 0 {
+		return
+	}
+	names := make([]string, 0, len(overrides))
+	for name := range overrides {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		sections := make([]string, 0, 4)
+		var patch map[string]any
+		if err := json.Unmarshal(overrides[name], &patch); err == nil {
+			for key := range patch {
+				sections = append(sections, key)
+			}
+			sort.Strings(sections)
+		}
+		fmt.Printf("agent %-16s overridden by settings.json agents.%s (%s)\n",
+			name, name, strings.Join(sections, ", "))
+	}
+}
+
+// modelPoolCheck reports what .agents/models.json resolves to, including the
+// catalogs discovery fetched or served from cache.
+//
+// It resolves models without building a provider: --check-config answers "is
+// this configuration valid", and constructing a provider would also pin the
+// HTTP and streaming decisions that belong to a real run.
+//
+// A project without models.json is warned about rather than rejected — this mode
+// has always validated orchestration definitions, and a registry is not a
+// prerequisite for checking them. A models.json that exists but does not resolve
+// is an error: that is the case a person runs this command to catch.
+func modelPoolCheck() int {
+	if _, err := os.Stat(filepath.Join(".agents", "models.json")); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: .agents/models.json not found; model pool not checked")
+		return 0
+	}
+	models, reports, err := resolveModels(context.Background(), "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config invalid: %v\n", err)
+		return 1
+	}
+	defaultName := models.Model
+	if profile, err := resolveModelProfile(models); err == nil {
+		defaultName = profile.Name
+	}
+	printImageTool(config.NewConfigLoader(".").LoadImageToolSettings(), models.Capabilities)
+
+	discoveryUsed := false
+	for _, report := range reports {
+		fmt.Printf("%-12s models: %s\n", report.Provider, report.Summary())
+		if report.Source != "disabled" {
+			discoveryUsed = true
+		}
+	}
+	source := "static"
+	if discoveryUsed {
+		source = "static+discovery"
+	}
+	fmt.Printf("model pool: %d profiles (%s), default %s\n", len(models.Models), source, defaultName)
 	return 0
 }
 
@@ -1493,7 +1629,13 @@ func applyMaxRounds(limits *types.RuntimeLimits, maxRounds int) {
 // resolved against the process cwd, so switching it to an absolute base would
 // silently change which files the engine starts from. The reload path, built
 // separately in BuildRuntime, is the one that needs an absolute root.
-func buildProvider(ctx context.Context, flowPath, modelOverride string) (*types.Definitions, *model.ProviderRouter, error) {
+// buildProvider builds the definition tree and the model router.
+//
+// capture, when given, receives the resolved model configuration including the
+// catalog snapshots. It is an out-parameter rather than a fourth return value
+// because every other caller (single-prompt runs, --check-config, tests) has no
+// use for it and would only carry a blank identifier for it.
+func buildProvider(ctx context.Context, flowPath, modelOverride string, capture ...*ModelsConfig) (*types.Definitions, *model.ProviderRouter, error) {
 	loader := config.NewConfigLoader(".")
 	definitions, err := loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{
 		FlowPath: flowPath,
@@ -1503,18 +1645,12 @@ func buildProvider(ctx context.Context, flowPath, modelOverride string) (*types.
 	}
 	printConditionalRules(definitions)
 
-	models, err := loadModelsConfig()
+	models, _, err := resolveModels(ctx, modelOverride)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load .agents/models.json: %w", err)
+		return nil, nil, err
 	}
-	if models == nil || len(models.Models) == 0 {
-		return nil, nil, fmt.Errorf("models.json has no models")
-	}
-	if strings.TrimSpace(modelOverride) != "" {
-		models.Model = modelOverride
-	}
-	for i := range models.Models {
-		models.Models[i].APIKey = resolveAPIKey(models.Models[i].APIKey, apiKeyFallbackFor(models.Models[i]))
+	if len(capture) > 0 && capture[0] != nil {
+		*capture[0] = *models
 	}
 	defaultProfile, err := resolveModelProfile(models)
 	if err != nil {
@@ -1532,9 +1668,28 @@ func buildProvider(ctx context.Context, flowPath, modelOverride string) (*types.
 }
 
 type ModelsConfig struct {
-	Model  string               `json:"model"`
-	Models []types.ModelProfile `json:"models"`
+	Model string `json:"model"`
+	// Providers declares the connection settings shared by models that name it
+	// through provider_ref, and optionally the catalog to discover models from.
+	Providers []types.ProviderTemplate `json:"providers,omitempty"`
+	Models    []types.ModelProfile     `json:"models"`
+	// Discovery is what each provider's catalog returned. It is resolved, not
+	// read: no file may set it, which is why it has no JSON name.
+	Discovery []types.DiscoverySnapshot `json:"-"`
+	// Origins says where each registered model came from: written in models[],
+	// discovered from a catalog, or both. Without it a model picker cannot show
+	// that two entries with the same shape arrived by different routes.
+	Origins map[string]string `json:"-"`
+	// Capabilities are the non-chat models a tool can call. They are kept apart
+	// from Models because a video or embedding model registered as a chat profile
+	// would fail on its first turn.
+	Capabilities []types.CapabilityModel `json:"-"`
 }
+
+// discoveryCachePath is where a fetched catalog is kept between starts. It sits
+// under .agents/data/ because that tree is already the runtime's scratch space
+// and is gitignored.
+var discoveryCachePath = filepath.Join(".agents", "data", "models-cache.json")
 
 func loadModelsConfig() (*ModelsConfig, error) {
 	data, err := os.ReadFile(filepath.Join(".agents", "models.json"))
@@ -1548,6 +1703,265 @@ func loadModelsConfig() (*ModelsConfig, error) {
 	return &config, nil
 }
 
+// resolveModels turns .agents/models.json into the flat profile list the router
+// needs: templates expanded, catalogs discovered, both sources merged.
+//
+// Discovery runs for every provider that enables it, in parallel, before the
+// merge. Serially would pay one timeout per provider on start-up, so three
+// unreachable providers would delay every command by fifteen seconds.
+//
+// The returned reports describe what each provider contributed, including the
+// failures that were survived; callers print them rather than logging twice.
+func resolveModels(ctx context.Context, modelOverride string) (*ModelsConfig, []model.DiscoveryReport, error) {
+	models, err := loadModelsConfig()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load .agents/models.json: %w", err)
+	}
+
+	// Template keys are resolved before discovery because the catalog request
+	// authenticates with them. The resolved value is kept in a copy: profiles
+	// inherit the template's original spelling, so a `${VAR}` that is not set
+	// stays "not set" instead of silently borrowing OPENAI_API_KEY from the
+	// environment and sending it to whatever host the template points at.
+	discoveryProviders := make([]types.ProviderTemplate, len(models.Providers))
+	copy(discoveryProviders, models.Providers)
+	for i := range discoveryProviders {
+		discoveryProviders[i].APIKey = resolveAPIKey(discoveryProviders[i].APIKey, envAPIKeyForProtocol(discoveryProviders[i].Protocol))
+	}
+
+	staticProfiles, err := model.ApplyProviderTemplates(models.Models, models.Providers)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve providers[]: %w", err)
+	}
+	// Static keys resolve exactly once, after inheritance, so an inherited
+	// `${VAR}` is expanded while a profile that declares no key at all still
+	// gets the provider-scoped environment fallback it always had.
+	for i := range staticProfiles {
+		staticProfiles[i].APIKey = resolveAPIKey(staticProfiles[i].APIKey, apiKeyFallbackFor(staticProfiles[i]))
+	}
+
+	discoverer := &model.Discoverer{
+		Cache:    model.OpenDiscoveryCache(discoveryCachePath),
+		Disabled: discoveryDisabled(),
+	}
+	discovered, reports, snapshots := discoverCatalogs(ctx, discoverer, discoveryProviders)
+
+	// Discovered profiles already carry the resolved template key, so they are
+	// not resolved again: a second pass would turn "template key missing" into
+	// "fall back to another provider's key".
+	merged, _ := model.MergeProfiles(staticProfiles, discovered)
+	if err := enforceDiscoveryPolicy(models.Providers, reports); err != nil {
+		return nil, reports, err
+	}
+	if len(merged) == 0 {
+		return nil, reports, fmt.Errorf("models.json has no models: no models[] entries and none discovered (%s)", describeDiscovery(reports))
+	}
+
+	models.Models = merged
+	models.Discovery = snapshots
+	models.Origins = modelOrigins(staticProfiles, discovered)
+	models.Capabilities = buildCapabilities(discoveryProviders, snapshots)
+	if strings.TrimSpace(modelOverride) != "" {
+		models.Model = modelOverride
+	}
+	return models, reports, nil
+}
+
+// discoverCatalogs runs every enabled provider's discovery concurrently and
+// returns the discovered profiles in provider order.
+//
+// Provider order is part of the result: two providers that serve the same model
+// id produce two distinct names only when name_prefix is set, and the later one
+// must lose predictably rather than by goroutine scheduling.
+func discoverCatalogs(ctx context.Context, discoverer *model.Discoverer, providers []types.ProviderTemplate) ([]types.ModelProfile, []model.DiscoveryReport, []types.DiscoverySnapshot) {
+	results := make([]model.DiscoveryResult, len(providers))
+	var wg sync.WaitGroup
+	for i, template := range providers {
+		wg.Add(1)
+		go func(index int, template types.ProviderTemplate) {
+			defer wg.Done()
+			results[index] = discoverer.Discover(ctx, template)
+		}(i, template)
+	}
+	wg.Wait()
+
+	profiles := make([]types.ModelProfile, 0, len(providers))
+	reports := make([]model.DiscoveryReport, 0, len(providers))
+	snapshots := make([]types.DiscoverySnapshot, 0, len(providers))
+	seen := make(map[string]int, len(providers))
+	for _, result := range results {
+		if result.Provider == "" && len(result.Models) == 0 {
+			continue
+		}
+		reports = append(reports, result.Report)
+		snapshots = append(snapshots, discoverySnapshot(result))
+		for _, profile := range result.Models {
+			seen[profile.Name]++
+			if seen[profile.Name] > 1 {
+				// Duplicate names across providers are a configuration conflict:
+				// the router indexes by name, so only the first can win.
+				report := result.Report
+				report.Err = fmt.Errorf("model %q is served by more than one provider; only the first wins (set discovery.name_prefix to keep both)", profile.Name)
+				reports[len(reports)-1] = report
+				continue
+			}
+			profiles = append(profiles, profile)
+		}
+	}
+	return profiles, reports, snapshots
+}
+
+// buildCapabilities turns non-chat catalog entries into something a tool can
+// call: a name, the surface it lives on, the endpoint, and the provider key.
+func buildCapabilities(providers []types.ProviderTemplate, snapshots []types.DiscoverySnapshot) []types.CapabilityModel {
+	keys := make(map[string]string, len(providers))
+	for _, provider := range providers {
+		keys[provider.Name] = provider.APIKey
+	}
+
+	var out []types.CapabilityModel
+	for _, snapshot := range snapshots {
+		key := keys[snapshot.Provider]
+		for _, entry := range snapshot.Catalog {
+			if entry.Type == "" || entry.Type == "chat" {
+				continue
+			}
+			// Without a family endpoint there is nothing to call: the provider
+			// listed the model but not the surface that serves it.
+			if entry.APIFamily == "" || entry.FamilyBaseURL == "" {
+				continue
+			}
+			out = append(out, types.CapabilityModel{
+				Name:      entry.ID,
+				Type:      entry.Type,
+				APIFamily: entry.APIFamily,
+				BaseURL:   entry.FamilyBaseURL,
+				APIKey:    key,
+			})
+		}
+	}
+	return out
+}
+
+// modelOrigins labels each registered model by how it got into the registry.
+func modelOrigins(staticProfiles, discovered []types.ModelProfile) map[string]string {
+	origins := make(map[string]string, len(staticProfiles)+len(discovered))
+	for _, profile := range staticProfiles {
+		origins[profile.Name] = "static"
+	}
+	for _, profile := range discovered {
+		if origins[profile.Name] == "static" {
+			origins[profile.Name] = "static+discovery"
+			continue
+		}
+		origins[profile.Name] = "discovery"
+	}
+	return origins
+}
+
+// discoverySnapshot flattens one provider's result into the shape the page
+// renders: the counts, the reasons entries were dropped, and the catalog itself.
+func discoverySnapshot(result model.DiscoveryResult) types.DiscoverySnapshot {
+	snapshot := types.DiscoverySnapshot{
+		Provider:  result.Provider,
+		Source:    result.Report.Source,
+		Fetched:   result.Report.Fetched,
+		Kept:      result.Report.Kept,
+		ElapsedMS: result.Report.Elapsed.Milliseconds(),
+		Dropped: map[string]int{
+			"no_id":            result.Report.Dropped.NoID,
+			"no_context":       result.Report.Dropped.NoContext,
+			"include":          result.Report.Dropped.Include,
+			"exclude":          result.Report.Dropped.Exclude,
+			"tool_call":        result.Report.Dropped.ToolCall,
+			"min_input_tokens": result.Report.Dropped.MinTokens,
+			"max_models":       result.Report.Dropped.Truncated,
+			"unsupported_type": result.Report.Dropped.UnsupportedType,
+			"unsupported_api":  result.Report.Dropped.UnsupportedAPI,
+		},
+	}
+	if result.Report.Err != nil {
+		snapshot.Error = result.Report.Err.Error()
+	}
+	for _, entry := range result.Catalog {
+		snapshot.Catalog = append(snapshot.Catalog, types.CatalogModel{
+			ID:            entry.ID,
+			Type:          entry.Type,
+			APIFamily:     entry.APIFamily,
+			FamilyBaseURL: entry.FamilyBaseURL,
+			ContextTokens: entry.ContextTokens,
+			OutputTokens:  entry.OutputTokens,
+			ToolCall:      entry.ToolCall,
+		})
+	}
+	return snapshot
+}
+
+// enforceDiscoveryPolicy turns a catalog failure into a startup error for
+// providers configured with on_error: fail.
+//
+// A stale cache does not count as a failure: the model pool is complete, only
+// possibly out of date, and refusing to start on that basis would make a
+// transient network blip indistinguishable from a broken configuration.
+func enforceDiscoveryPolicy(providers []types.ProviderTemplate, reports []model.DiscoveryReport) error {
+	policies := make(map[string]types.ProviderTemplate, len(providers))
+	for _, provider := range providers {
+		policies[provider.Name] = provider
+	}
+	for _, report := range reports {
+		if report.Err == nil || report.Source != "error" {
+			continue
+		}
+		provider, ok := policies[report.Provider]
+		if !ok || provider.Discovery == nil {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(provider.Discovery.OnError), model.DiscoveryOnErrorFail) {
+			continue
+		}
+		return fmt.Errorf("provider %q model discovery failed: %w", report.Provider, report.Err)
+	}
+	return nil
+}
+
+// describeDiscovery condenses the reports into the clause the "no models"
+// error needs, so the reason a pool is empty is in the message itself.
+func describeDiscovery(reports []model.DiscoveryReport) string {
+	if len(reports) == 0 {
+		return "no providers[] discovery configured"
+	}
+	parts := make([]string, 0, len(reports))
+	for _, report := range reports {
+		detail := report.Provider + " " + report.Source
+		if report.Err != nil {
+			detail += ": " + report.Err.Error()
+		}
+		parts = append(parts, detail)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// discoveryDisabled reports whether the operator turned catalog discovery off
+// for this machine.
+//
+// The switch exists because the usual reason to disable discovery is the host
+// (an air-gapped build, a CI job that must not depend on a third party), which
+// no single provider's configuration can express.
+func discoveryDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("HERON_MODEL_DISCOVERY"))) {
+	case "off", "false", "0", "disabled":
+		return true
+	default:
+		return false
+	}
+}
+
+// envAPIKeyForProtocol maps a template's protocol to the environment variable
+// used when the template declares no api_key.
+func envAPIKeyForProtocol(protocol string) string {
+	return apiKeyFallbackFor(types.ModelProfile{Protocol: protocol})
+}
+
 func resolveModelProfile(config *ModelsConfig) (types.ModelProfile, error) {
 	if config == nil || len(config.Models) == 0 {
 		return types.ModelProfile{}, fmt.Errorf("models.json has no models")
@@ -1559,7 +1973,10 @@ func resolveModelProfile(config *ModelsConfig) (types.ModelProfile, error) {
 				return item, nil
 			}
 		}
-		return types.ModelProfile{}, fmt.Errorf("model %q not found in models.json", selected)
+		return types.ModelProfile{}, fmt.Errorf(
+			"model %q not found in the model registry: no models[] entry and nothing discovered with that name",
+			selected,
+		)
 	}
 	return config.Models[0], nil
 }

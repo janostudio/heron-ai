@@ -88,8 +88,21 @@ func (h *Handler) configSnapshot(r *http.Request) map[string]any {
 		response["env_keys"] = sortedKeys(env)
 	}
 	response["assets"] = h.assetsSnapshot()
+	if teams := h.teamsSnapshot(); teams != nil {
+		response["teams"] = teams
+	}
+	if agents := h.agentsSnapshot(); agents != nil {
+		response["agents"] = agents
+	}
 
-	if models := h.readConfigJSON(modelsConfigPath); models != nil {
+	if h.hasModelPool {
+		response["model"] = map[string]any{
+			"default":   h.modelDefault,
+			"available": h.modelPool,
+			"profiles":  h.modelProfileSummaries(),
+			"discovery": h.modelDiscovery,
+		}
+	} else if models := h.readConfigJSON(modelsConfigPath); models != nil {
 		response["model"] = modelSummary(models)
 	}
 
@@ -627,6 +640,37 @@ func toInt(value any) (int, bool) {
 		return typed, true
 	}
 	return 0, false
+}
+
+// modelProfileSummaries reports each registered model's settings, sorted by name.
+//
+// The credential is reduced to a yes/no: the page is served by the same process
+// that holds the keys, and echoing one back would turn a read of the config page
+// into a way to collect them. Everything else — endpoint, protocol, limits,
+// fallbacks — is what a reader needs in order to understand a model's behaviour.
+func (h *Handler) modelProfileSummaries() []map[string]any {
+	names := make([]string, 0, len(h.modelProfiles))
+	for name := range h.modelProfiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	out := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		profile := h.modelProfiles[name]
+		entry := structToMap(profile)
+		if entry == nil {
+			continue
+		}
+		entry["name"] = name
+		delete(entry, "api_key")
+		entry["api_key_set"] = strings.TrimSpace(profile.APIKey) != ""
+		if origin := h.modelOrigins[name]; origin != "" {
+			entry["origin"] = origin
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // modelSummary lists what can be selected. base_url and api_key never leave the

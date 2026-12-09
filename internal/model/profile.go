@@ -84,6 +84,8 @@ func profileProtocol(profile types.ModelProfile, override types.ModelConfig) str
 	}
 
 	switch value {
+	case "responses", "openai_responses":
+		return "openai_responses"
 	case "anthropic", "anthropic_messages", "messages":
 		return "anthropic_messages"
 	case "openai", "openai_chat", "openai-compatible", "openai_compatible", "chat":

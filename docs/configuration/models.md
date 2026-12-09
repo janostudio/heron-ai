@@ -47,7 +47,19 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` / `name` | string | 模型标识；`name` 缺省时使用 `id` |
-| `protocol` | string | `openai_chat` 或 `anthropic_messages` |
+| `protocol` | string | `openai_chat`、`anthropic_messages` 或 `openai_responses` |
+
+`protocol` 决定请求走哪种线上格式，三种互不兼容：
+
+| 取值 | 请求路径 | 何时用 |
+|---|---|---|
+| `openai_chat` | `{base_url}/chat/completions` | 大多数开源模型与兼容网关（Chat Completions） |
+| `anthropic_messages` | `{base_url}/messages` | Claude、Qwen 等 Messages API 模型，`max_tokens` 必填 |
+| `openai_responses` | `{base_url}/responses` | OpenAI 的 GPT 系列：请求用 `input` 项，工具声明是扁平的，响应是 `output` 列表 |
+
+同一个主机常常三种路径并存（`/openai/v1`、`/anthropic/v1`、`/openai/v1/responses`），所以
+`base_url` 要跟着 `protocol` 选，不能只按厂商填。`providers[].discovery` 打开时，模型目录里
+的 `recommended_api` 会自动决定这两项，用不着手写。
 | `base_url` | string | Provider API 基地址 |
 | `api_key` | string | API Key，支持 `${ENV_VAR}` |
 | `maxAllowedSize` | integer | 预留字段，**当前无读取方**；上下文上限实际取 `maxInputTokens` |
@@ -141,12 +153,178 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
   `payload.call_result.requests[].model`（`requests` 是 snake_case，见
   `docs/context-management.md` §6.4）。
 
+## providers[]：共享连接配置与动态发现
+
+一个 Provider 通常服务多个模型，连接信息（`base_url`、`api_key`、`protocol`）
+对所有模型相同。`providers[]` 把这份共享配置收成一份，并可选地把该 Provider
+的 `/models` 目录拉下来，直接变成可用的模型条目。
+
+两种来源可以混用：
+
+- **静态条目**：写在 `models[]` 里，逐字段明确。
+- **动态条目**：`providers[].discovery.enabled = true` 时，启动阶段从
+  `models_url` 拉取目录并自动生成条目。
+
+静态条目优先，动态条目补齐。一个模型只写一条静态条目、其余交给发现，是最常见
+的用法。
+
+### 结构
+
+```json
+{
+  "model": "gw/model-a",
+  "providers": [
+    {
+      "name": "gw",
+      "protocol": "openai_chat",
+      "base_url": "https://gateway.example.com/openai/v1",
+      "api_key": "${GATEWAY_API_KEY}",
+      "discovery": {
+        "enabled": true,
+        "models_url": "https://gateway.example.com/catalog/v1/models",
+        "timeout_ms": 5000,
+        "cache_ttl_seconds": 86400,
+        "on_error": "static_only",
+        "include": ["model-a*", "model-b*"],
+        "exclude": ["*-deprecated"],
+        "require_tool_call": true,
+        "min_input_tokens": 64000,
+        "max_models": 16,
+        "name_prefix": "gw/",
+        "defaults": { "maxOutputTokens": 32000, "stream": true },
+        "overrides": { "model-a": { "maxOutputTokens": 128000 } }
+      }
+    }
+  ],
+  "models": [
+    {
+      "name": "gw/model-a",
+      "provider_ref": "gw",
+      "maxOutputTokens": 128000,
+      "fallback": ["gw/model-b", "static-backup"]
+    },
+    {
+      "name": "static-backup",
+      "protocol": "openai_chat",
+      "base_url": "https://api.example.net/v1",
+      "api_key": "${BACKUP_API_KEY}",
+      "maxInputTokens": 128000
+    }
+  ]
+}
+```
+
+上例中 `gw/model-a` 同时出现在两份来源里：静态条目钉住输出上限与 fallback 链，
+其余字段（上下文容量、能力位）来自目录。`gw/model-b` 只有动态来源。
+
+### providers[] 字段
+
+| Field | 必/选 | Description |
+|-------|------|-------------|
+| `name` | 必 | 引用键，`models[].provider_ref` 指向它 |
+| `protocol` | 选 | `openai_chat`（默认）/ `anthropic_messages` |
+| `base_url` | 必 | Provider API 根地址，请求发往 `base_url + "/chat/completions"` |
+| `api_key` | 选 | 支持 `${ENV_VAR}`；留空时按协议回落到 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
+| `discovery` | 选 | 见下表；缺省不发现，只提供共享连接配置 |
+
+### discovery 字段
+
+| Field | 默认 | Description |
+|-------|------|-------------|
+| `enabled` | `false` | 是否拉取目录 |
+| `models_url` | `base_url + "/models"` | 目录地址；目录与 API 根不同路径的网关必须显式写 |
+| `timeout_ms` | `5000` | 单次目录请求上限 |
+| `cache_ttl_seconds` | `86400` | 目录缓存有效期；`-1` 表示不缓存 |
+| `on_error` | `static_only` | `static_only` 保留静态模型继续启动；`fail` 让目录故障直接失败 |
+| `include` / `exclude` | 空 | 按目录 `id` 匹配的 glob，`exclude` 优先。`include` 为空表示不筛选 |
+| `require_tool_call` | `true` | 目录声明不支持工具调用的模型直接丢弃——它跑不了 Agent |
+| `min_input_tokens` | `0` | 上下文容量低于此值的模型丢弃 |
+| `max_models` | `64` | 单 Provider 最多贡献多少条，按 `id` 排序截断 |
+| `name_prefix` | 空 | 加到模型匹配键前（不改 wire model id），避免多 Provider 同名冲突 |
+| `defaults` | 空 | 给所有发现条目补的字段 |
+| `overrides` | 空 | 按目录 `id` 给单条发现结果打补丁 |
+
+`defaults` 与 `overrides` 不能修改 `name` 和 `id`：前者作用于所有条目，可改名字
+会让整份目录塌成同一个键；要钉不同的 wire model，写一条静态条目。
+
+### 目录字段如何映射
+
+| 目录字段 | 注册表字段 |
+|----------|-----------|
+| `id` | `id`（wire model）与匹配键（加 `name_prefix`） |
+| `limit.input`，缺省回退 `limit.context` | `maxInputTokens`；两者都缺的条目丢弃（没有上下文预算就无法调度） |
+| `limit.output` | `maxOutputTokens` |
+| `capabilities.tools.supported` | `supportsToolCall` |
+| `capabilities.reasoning.supported` | `supportsReasoning` |
+| `capabilities.structured_output` | `supportsStructuredOutput` |
+| `capabilities.temperature` | `supportsTemperature` |
+| `modalities.input` 含 `image` | `supportsImages` |
+| `api["chat-completions"].base_url` | `base_url`（仅当 Provider 未声明时采用） |
+
+能力字段缺省表示"未知"，不是"支持"也不是"不支持"；目录显式给出 `false` 时会
+保留成"不支持"，引擎据此不发该参数。
+
+`temperature` / `top_p` / `top_k` 不会从目录推断：能力为 `false` 的模型设了会被
+服务端拒绝，能力为 `true` 的模型该用多少是人的决定。
+
+### 合并语义
+
+```text
+静态条目（models[]，按文件顺序）
+    +
+动态条目（目录，按 id 排序）
+    ↓
+按 name 去重，静态在前
+```
+
+- 同名时静态条目为底、目录只补它没写的字段（`0` / `""` / `null` 视为未配置）。
+- 静态条目的顺序不变：`model` 缺省时默认模型取第一条，把动态条目插到前面会
+  悄悄改变部署实际跑的模型。
+- 静态条目内部重名：保留第一条，其余丢弃。
+- 不同 Provider 发现出同名模型：保留先声明的那个，并给出告警（用 `name_prefix` 区分）。
+
+### 失败与缓存
+
+| 情况 | `static_only`（默认） | `fail` |
+|------|----------------------|--------|
+| 超时 / 网络错误 / 5xx | 用缓存；无缓存则只剩静态模型，告警 | 启动失败 |
+| 401 / 403 | 同上，错误日志指出 Key 未生效 | 启动失败 |
+| 响应不是可识别的模型列表 | 同上，告警附响应摘要 | 启动失败 |
+| 缓存可用但已过期、网络又失败 | 用过期缓存（`cache-stale`），保留目录条目 | 启动成功：模型池完整，只有数据可能过期 |
+
+缓存文件是 `.agents/data/models-cache.json`，只存目录条目、不存任何凭据；文件
+损坏按"没有缓存"处理，不阻断启动。Provider 的 `base_url` 或 `models_url` 变更会让
+旧缓存失效——换了端点还沿用旧目录是最难排查的一类错配。
+
+### 凭据边界
+
+目录请求会带 `Authorization: Bearer <api_key>`，因此：
+
+- `models_url` 的 host 必须与 `base_url` 一致，否则该 Provider 的发现被拒绝；
+- `base_url` 是 `https` 时 `models_url` 不允许降级成 `http`；
+- 日志只记 host、路径、状态码与条数，不记 Key。
+
+### 观测
+
+`--check-config` 会打印每个 Provider 的发现结果，包括过滤掉了多少条、为什么：
+
+```text
+gw           models: source=network fetched=116 kept=8 include -58 require_tool_call -41 min_input_tokens -9 elapsed=340ms
+model pool: 9 profiles (static+discovery), default gw/model-a
+```
+
+离线或 CI 环境用 `HERON_MODEL_DISCOVERY=off` 关掉发现，只走静态条目与缓存。
+
 ## Agent 覆盖规则
 
 参数合并优先级如下：
 
 ```text
-Agent 显式配置
+settings.json 的 agents.<name> 覆盖
+    >
+settings.json 的 agents["*"] 覆盖
+    >
+Agent 显式配置（AGENT.md）
     >
 models.json 当前模型条目
     >
@@ -154,6 +332,10 @@ Provider 默认值
     >
 省略该参数
 ```
+
+前两层是**部署策略**：它让同一个 `AGENT.md` 在不同部署里跑不同模型，而不必改
+文件。字段级合并，只覆盖写了的字段；规则见
+[settings.json 的 agents 段](settings.md#agents)。
 
 推荐的 Agent 配置：
 

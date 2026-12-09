@@ -80,6 +80,8 @@ func providerForProfile(profile types.ModelProfile) (types.ModelProvider, error)
 		return NewAnthropicProviderWithProfile(profile.APIKey, profile.BaseURL, profile.Name, profile), nil
 	case "openai_chat":
 		return NewOpenAIProviderWithProfile(profile.APIKey, profile.BaseURL, profile.Name, profile), nil
+	case "openai_responses":
+		return NewResponsesProviderWithProfile(profile.APIKey, profile.BaseURL, profile.Name, profile), nil
 	default:
 		return nil, fmt.Errorf("unsupported model protocol for %q", profile.Name)
 	}

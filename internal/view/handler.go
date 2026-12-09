@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/agent"
+	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/media"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
@@ -34,6 +35,70 @@ type Handler struct {
 	// means the package default; tests set a small value rather than waiting
 	// fifteen seconds to observe one frame.
 	streamHeartbeat time.Duration
+	// modelDefault/modelPool publish the model registry the process built.
+	// They are only meaningful when hasModelPool is set; a handler built
+	// without one has the config snapshot read models.json instead.
+	modelDefault string
+	modelPool    []string
+	// modelProfiles is the registry behind modelPool: a name alone cannot
+	// answer "what does this model do", which is what a reader asks next.
+	modelProfiles map[string]types.ModelProfile
+	// modelDiscovery is what each provider catalog returned before filtering.
+	// The registry list cannot explain a model the provider offers and this
+	// deployment does not run; the catalog can.
+	modelDiscovery []types.DiscoverySnapshot
+	// modelOrigins labels each profile as written, discovered, or both.
+	modelOrigins map[string]string
+	hasModelPool bool
+	// definitions is the live definition store, so the configuration page
+	// reports the Teams and Agents the runtime is serving rather than the tree
+	// it started with. Nil means the handler has no definitions to report.
+	definitions *types.DefinitionStore
+	// writer applies edits back to definition files. Nil means the handler is
+	// read-only, which is the case for handlers built without a config root.
+	writer *definitions.Writer
+}
+
+// SetDefinitionWriter wires the writer that applies edits to definition files.
+func (h *Handler) SetDefinitionWriter(writer *definitions.Writer) {
+	h.writer = writer
+}
+
+// SetDefinitionStore wires the live store in. It is the same store the reload
+// path publishes into, which is what keeps the page and the runtime from
+// disagreeing after a definition is installed mid-run.
+func (h *Handler) SetDefinitionStore(store *types.DefinitionStore) {
+	h.definitions = store
+}
+
+// WithModelPool publishes the models the running process registered, so the
+// config page lists what can actually be selected.
+//
+// It exists because models.json is not the whole registry any more: models
+// discovered from a provider catalog live only in memory, and a page that
+// re-read the file would show a list that silently omits them.
+// SetModelOrigins publishes where each registered model came from.
+func (h *Handler) SetModelOrigins(origins map[string]string) {
+	h.modelOrigins = make(map[string]string, len(origins))
+	for name, origin := range origins {
+		h.modelOrigins[name] = origin
+	}
+}
+
+// SetModelDiscovery publishes the catalog snapshots behind the registry.
+func (h *Handler) SetModelDiscovery(snapshots []types.DiscoverySnapshot) {
+	h.modelDiscovery = append([]types.DiscoverySnapshot{}, snapshots...)
+}
+
+func (h *Handler) WithModelPool(defaultModel string, available []string, profiles map[string]types.ModelProfile) *Handler {
+	h.modelDefault = defaultModel
+	h.modelPool = append([]string{}, available...)
+	h.modelProfiles = make(map[string]types.ModelProfile, len(profiles))
+	for name, profile := range profiles {
+		h.modelProfiles[name] = profile
+	}
+	h.hasModelPool = true
+	return h
 }
 
 // BuildInfo identifies a running binary.
