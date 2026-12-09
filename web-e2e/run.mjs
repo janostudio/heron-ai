@@ -140,6 +140,17 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 
+/* The model pickers are comboboxes, not native selects: a select's popup grows
+ * to the height of its option list, which with fifty models covered the form it
+ * belonged to. Driving one means open it, optionally filter, then pick. */
+async function pickModel(page, marker, value) {
+  const combo = page.locator(`.combo:has(${marker})`).first();
+  await combo.locator(".combo-trigger").click();
+  const search = combo.locator(".combo-search");
+  if (await search.count()) { await search.fill(value); }
+  await combo.locator(".combo-opt").filter({ hasText: value }).first().click();
+}
+
 /* ---------- assertion bookkeeping ---------- */
 const checks = [];
 function check(name, ok, detail) {
@@ -861,15 +872,17 @@ await run("sidebar: layout, collapse, config", async () => {
   // The model is editable where it is listed: switch it, save, and the change
   // must travel to the definition endpoint rather than to settings.json.
   await page.click('[data-config-action="edit"]');
-  await page.waitForSelector(".config-model-select", { timeout: 3000 });
+  await page.waitForSelector('.combo [data-agent-model="planner"]', { state: "attached", timeout: 3000 });
   // The picker separates written models from discovered ones: the two arrive by
   // different routes and only one of them can vanish when the provider changes.
+  await page.locator('.combo:has([data-agent-model="planner"]) .combo-trigger').click();
   const groups = await page
-    .locator('.config-model-select[data-agent-model="planner"] optgroup')
-    .evaluateAll((nodes) => nodes.map((node) => node.label));
+    .locator('.combo:has([data-agent-model="planner"]) .combo-group')
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent));
   check("模型下拉按来源分组",
     groups.length === 2 && groups.join(" ").includes("目录发现"), JSON.stringify(groups));
-  await page.selectOption('.config-model-select[data-agent-model="planner"]', "model-b");
+  await page.keyboard.press("Escape");
+  await pickModel(page, '[data-agent-model="planner"]', "model-b");
   await page.click('[data-config-action="save"]');
   await page.waitForFunction(() => !document.querySelector('[data-config-action="save"]'), { timeout: 5000 });
   checkEqual("agent 模型改动写到定义接口", state.agentModelUpdates.length, 1);
@@ -942,7 +955,7 @@ await run("sidebar: layout, collapse, config", async () => {
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
   checkEqual("权限在编辑态用枚举选择", await page.locator(".config-select").count(), 4);
   checkEqual("工具预算在编辑态可改", await page.locator('[data-path="tools.repl.max_steps"]').count(), 1);
-  await page.selectOption('[data-default-model]', "model-b");
+  await pickModel(page, '[data-default-model]', "model-b");
   await page.fill('[data-path="runtime.max_agent_rounds"]', "30");
   await page.click('[data-config-action="save"]');
   await page.waitForFunction(() => {
