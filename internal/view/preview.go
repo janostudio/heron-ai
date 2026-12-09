@@ -22,6 +22,9 @@ const (
 
 type previewView struct {
 	Path       string `json:"path"`
+	// Kind is the server's answer to "what can be done with this": text,
+	// binary or image. The page looks up a viewer by this and never guesses.
+	Kind       string `json:"kind"`
 	Content    string `json:"content"`
 	LineStart  int    `json:"line_start"`
 	LineEnd    int    `json:"line_end"`
@@ -86,8 +89,9 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "path is required", http.StatusBadRequest)
 		return
 	}
-	if previewDenied(path) {
-		http.Error(w, "this file is not readable here", http.StatusForbidden)
+	if planPreview(path) == PreviewHidden {
+		// Absent, not forbidden: a distinct refusal confirms the file exists.
+		http.NotFound(w, r)
 		return
 	}
 	start := atoiDefault(r.URL.Query().Get("line_start"), 1)
@@ -100,6 +104,13 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	if end == 0 {
 		end = start + previewDefaultLines - 1
+	}
+
+	if planPreview(path) == PreviewImage {
+		// The bytes are fetched by the image viewer through raw; reading them
+		// here only to discard them would cost a megabyte per open.
+		writeJSON(w, previewView{Path: path, Kind: string(PreviewImage)})
+		return
 	}
 
 	result, err := h.workspace.Read(r.Context(), workspace.ReadRequest{
@@ -118,6 +129,7 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 
 	answer := previewView{
 		Path:       path,
+		Kind:       string(PreviewText),
 		Content:    result.Content,
 		LineStart:  result.LineStart,
 		LineEnd:    result.LineEnd,
@@ -130,6 +142,7 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	if !isTextContent(result.Content) {
 		answer.Content = ""
 		answer.Binary = true
+		answer.Kind = string(PreviewBinary)
 	}
 	writeJSON(w, answer)
 }

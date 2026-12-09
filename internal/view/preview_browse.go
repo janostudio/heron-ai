@@ -20,6 +20,8 @@ type previewEntry struct {
 	Name string `json:"name"`
 	Dir  bool   `json:"dir"`
 	Size int64  `json:"size,omitempty"`
+	// Kind lets the list build an image sequence without opening anything.
+	Kind string `json:"kind,omitempty"`
 }
 
 type previewListView struct {
@@ -93,8 +95,8 @@ func (h *Handler) HandlePreviewList(w http.ResponseWriter, r *http.Request) {
 	if dir == "" {
 		dir = "."
 	}
-	if previewDenied(dir) {
-		http.Error(w, "this file is not readable here", http.StatusForbidden)
+	if planPreview(dir) == PreviewHidden {
+		http.NotFound(w, r)
 		return
 	}
 	full, relative, err := h.workspace.ResolvePathForTool(dir)
@@ -110,12 +112,13 @@ func (h *Handler) HandlePreviewList(w http.ResponseWriter, r *http.Request) {
 	answer := previewListView{Path: relative, Entries: make([]previewEntry, 0, len(entries))}
 	for _, entry := range entries {
 		child := previewJoinPath(relative, entry.Name())
-		if previewDenied(child) {
+		if planPreview(child) == PreviewHidden {
 			continue
 		}
 		item := previewEntry{Name: entry.Name(), Dir: entry.IsDir()}
 		if info, infoErr := entry.Info(); infoErr == nil && !item.Dir {
 			item.Size = info.Size()
+			item.Kind = string(planPreview(entry.Name()))
 		}
 		answer.Entries = append(answer.Entries, item)
 	}
@@ -144,8 +147,8 @@ func (h *Handler) HandlePreviewRaw(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "path is required", http.StatusBadRequest)
 		return
 	}
-	if previewDenied(path) {
-		http.Error(w, "this file is not readable here", http.StatusForbidden)
+	if planPreview(path) == PreviewHidden {
+		http.NotFound(w, r)
 		return
 	}
 	if h.workspace.IsRemote() {

@@ -786,7 +786,8 @@
   var PREVIEW_WIDTH_KEY = "heron.preview.width";
   // open is the reader's intent, not the panel's visibility: it survives a
   // session switch so a panel closed in A does not come back in B.
-  var previewState = { target: null, opener: null, open: null };
+  var previewState = { target: null, opener: null, open: null,
+    cleanup: null, codeText: "", imageSeq: null };
 
   function previewPanel() { return document.getElementById("preview"); }
 
@@ -1101,6 +1102,12 @@
       list.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u76ee\u5f55\uff09"));
       return;
     }
+    var dirForJoin = dir;
+    previewState.imageSeq = {
+      dir: dir,
+      paths: entries.filter(function (entry) { return entry.kind === "image"; })
+        .map(function (entry) { return previewJoin(dirForJoin, entry.name); })
+    };
     entries.forEach(function (entry) {
       var row = el("button", { type: "button", class: "p-row" + (entry.dir ? " dir" : "") },
         icon(entry.dir ? "folder" : "file", true),
@@ -1118,61 +1125,129 @@
     });
   }
 
-  function loadPreviewInto(body, target, lineStart) {
-    var query = "/api/preview?path=" + encodeURIComponent(target.path) +
-      (lineStart > 1 ? "&line_start=" + lineStart : "");
-    apiFetch(query).then(function (response) {
-      if (!response.ok) {
-        return response.text().then(function (text) {
-          throw new Error((text || "").trim() || ("HTTP " + response.status));
-        });
-      }
-      return response.json();
-    }).then(function (data) {
-      if (lineStart === 1) { clear(body); }
-      renderPreviewWindow(body, target, data);
-    }).catch(function (error) {
-      if (lineStart === 1) { clear(body); }
-      body.appendChild(el("div", { class: "p-error" },
-        "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
-    });
+  /* ---------- position memory ---------- */
+  var PREVIEW_POS_PREFIX = "heron.preview.pos:";
+  var PREVIEW_POS_LIMIT = 30;
+
+  function previewPositions() {
+    var key = previewSessionFromPath();
+    if (!key) { return {}; }
+    try {
+      return JSON.parse(window.localStorage.getItem(PREVIEW_POS_PREFIX + key) || "{}") || {};
+    } catch (error) {
+      return {};
+    }
   }
 
-  function renderPreviewWindow(body, target, data) {
-    if (data.binary) {
-      clear(body);
-      body.appendChild(el("div", { class: "p-empty" },
-        icon("file"),
-        el("div", { class: "h" }, "\u8fd9\u662f\u4e8c\u8fdb\u5236\u6587\u4ef6"),
-        el("div", { class: "d" },
-          "\u9762\u677f\u53ea\u5c55\u793a\u6587\u672c\u3002\u56fe\u7247\u4e0e\u4e0b\u8f7d\u8d70 raw \u63a5\u53e3\uff0c\u4e0b\u4e00\u6b65\u63a5\u3002"),
-        el("code", null, target.path)));
-      return;
+  function previewPosition(path) {
+    return previewPositions()[path] || null;
+  }
+
+  function savePreviewPosition(path, value) {
+    var key = previewSessionFromPath();
+    if (!key || !path) { return; }
+    var all = previewPositions();
+    all[path] = Object.assign({ at: Date.now() }, value || {});
+    var names = Object.keys(all);
+    if (names.length > PREVIEW_POS_LIMIT) {
+      names.sort(function (a, b) { return (all[a].at || 0) - (all[b].at || 0); });
+      names.slice(0, names.length - PREVIEW_POS_LIMIT).forEach(function (name) { delete all[name]; });
     }
-    var code = body.querySelector(".p-code");
-    if (!code) {
-      clear(body);
-      code = el("div", { class: "p-code" });
-      body.appendChild(code);
+    try {
+      window.localStorage.setItem(PREVIEW_POS_PREFIX + key, JSON.stringify(all));
+    } catch (error) { /* storage disabled */ }
+  }
+
+  function previewDirOf(path) {
+    var value = String(path || "");
+    var cut = value.lastIndexOf("/");
+    if (cut <= 0) { return "."; }
+    return value.slice(0, cut);
+  }
+
+  /* ---------- highlighting ---------- */
+  var PREVIEW_LANG = {
+    go: "go", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+    ts: "typescript", tsx: "typescript", json: "json", yaml: "yaml", yml: "yaml",
+    toml: "ini", ini: "ini", md: "markdown", markdown: "markdown",
+    sh: "bash", bash: "bash", zsh: "bash", css: "css", scss: "scss",
+    html: "xml", htm: "xml", xml: "xml", svg: "xml", vue: "xml",
+    py: "python", rb: "ruby", rs: "rust", java: "java", kt: "kotlin",
+    swift: "swift", php: "php", sql: "sql", c: "c", h: "c",
+    cc: "cpp", cpp: "cpp", hpp: "cpp"
+  };
+
+  function previewLanguage(path) {
+    var name = String(path || "").toLowerCase();
+    var cut = name.lastIndexOf(".");
+    if (cut < 0) { return ""; }
+    return PREVIEW_LANG[name.slice(cut + 1)] || "";
+  }
+
+  /* Highlighted once per window and never split per line: a block comment or a
+   * template string produces spans that cross lines, and a per-line split would
+   * leave them open and paint the rest of the file in one colour. The gutter is
+   * a separate column for exactly this reason. */
+  function previewHighlight(text, path) {
+    var language = previewLanguage(path);
+    if (!window.hljs || !language || !text) { return ""; }
+    try {
+      return window.hljs.highlight(text, { language: language, ignoreIllegals: true }).value;
+    } catch (error) {
+      return "";
     }
-    var lines = String(data.content || "").split("\n");
+  }
+
+  /* ---------- viewers ---------- */
+  function previewCodeLineHeight(scroll) {
+    var pre = scroll.querySelector(".p-pre");
+    if (!pre) { return 20; }
+    var value = parseFloat(window.getComputedStyle(pre).lineHeight);
+    return value > 0 ? value : 20;
+  }
+
+  function mountCodeView(host, target, data) {
+    previewState.codeText = data.content || "";
+    renderCodeWindow(host, target, data, "initial");
+    var scroll = host.querySelector(".p-code");
+    if (scroll) { trackCodeScroll(scroll, target, data); }
+    return null;
+  }
+
+  function renderCodeWindow(host, target, data, mode) {
+    var previous = host.querySelector(".p-code");
+    var keep = previous ? previous.scrollTop : 0;
+    clear(host);
+
+    var scroll = el("div", { class: "p-code" });
+    var gutter = el("div", { class: "p-gutter", "aria-hidden": "true" });
+    var pre = el("pre", { class: "p-pre" });
+    var code = el("code", null);
+    var text = String(data.content || "");
+    var lines = text.split("\n");
     // A trailing newline terminates the last line; it does not open another.
     if (lines.length && lines[lines.length - 1] === "") { lines.pop(); }
-    lines.forEach(function (text, index) {
-      code.appendChild(el("div", { class: "p-line" },
-        el("span", { class: "ln" }, String(data.line_start + index)),
-        el("span", { class: "lt" }, text)));
+    lines.forEach(function (_, index) {
+      gutter.appendChild(el("div", null, String(data.line_start + index)));
     });
-    if (!lines.length) {
-      code.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u6587\u4ef6\uff09"));
-    }
+    var html = previewHighlight(text, target.path);
+    if (html) { code.innerHTML = html; } else { code.textContent = text; }
+    pre.appendChild(code);
+    scroll.appendChild(gutter);
+    scroll.appendChild(pre);
+    host.appendChild(scroll);
+    if (!lines.length) { host.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u6587\u4ef6\uff09")); }
+    host.appendChild(buildCodeFooter(host, target, data));
 
-    var foot = body.querySelector(".p-foot");
-    if (!foot) {
-      foot = el("div", { class: "p-foot" });
-      body.appendChild(foot);
+    if (mode === "initial" && !restoreCodeScroll(scroll, target, data)) {
+      scroll.scrollTop = keep;
+    } else if (mode !== "initial") {
+      scroll.scrollTop = keep;
     }
-    clear(foot);
+  }
+
+  function buildCodeFooter(host, target, data) {
+    var foot = el("div", { class: "p-foot" });
     foot.appendChild(el("span", { class: "pos" },
       "\u884c " + data.line_start + "\u2013" + data.line_end + " / " + data.total_lines));
     foot.appendChild(el("span", { class: "size" }, humanSize(data.total_bytes)));
@@ -1180,10 +1255,229 @@
       var more = el("button", { type: "button", class: "p-more" }, "\u7ee7\u7eed\u8bfb\u53d6");
       more.addEventListener("click", function () {
         more.disabled = true;
-        loadPreviewInto(body, target, data.line_end + 1);
+        appendCodeWindow(host, target, data);
       });
       foot.appendChild(more);
     }
+    return foot;
+  }
+
+  function appendCodeWindow(host, target, data) {
+    var scroll = host.querySelector(".p-code");
+    var keep = scroll ? scroll.scrollTop : 0;
+    apiFetch("/api/preview?path=" + encodeURIComponent(target.path) +
+      "&line_start=" + (data.line_end + 1)).then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    }).then(function (next) {
+      previewState.codeText = (previewState.codeText || "") + (next.content || "");
+      renderCodeWindow(host, target, {
+        content: previewState.codeText,
+        line_start: 1,
+        line_end: next.line_end,
+        total_lines: next.total_lines,
+        total_bytes: next.total_bytes,
+        truncated: next.truncated
+      }, "append");
+      var after = host.querySelector(".p-code");
+      if (after) { after.scrollTop = keep; }
+    }).catch(function (error) {
+      host.appendChild(el("div", { class: "p-error" },
+        "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+    });
+  }
+
+  function restoreCodeScroll(scroll, target, data) {
+    var place = previewPosition(target.path);
+    if (!place || !place.line) { return false; }
+    // A file that changed size has different line numbers; the remembered one
+    // would point at the wrong place, so it is dropped rather than trusted.
+    if (place.size && data.total_bytes && place.size !== data.total_bytes) { return false; }
+    if (place.line <= data.line_start || place.line > data.line_end) { return false; }
+    scroll.scrollTop = (place.line - data.line_start) * previewCodeLineHeight(scroll);
+    return true;
+  }
+
+  function trackCodeScroll(scroll, target, data) {
+    var timer = null;
+    scroll.addEventListener("scroll", function () {
+      if (timer) { return; }
+      timer = setTimeout(function () {
+        timer = null;
+        var line = data.line_start + Math.round(scroll.scrollTop / previewCodeLineHeight(scroll));
+        savePreviewPosition(target.path, { line: line, size: data.total_bytes });
+      }, 250);
+    }, { passive: true });
+  }
+
+  function mountBinaryView(host, target) {
+    clear(host);
+    host.appendChild(el("div", { class: "p-empty" },
+      icon("file"),
+      el("div", { class: "h" }, "\u8fd9\u662f\u4e8c\u8fdb\u5236\u6587\u4ef6"),
+      el("div", { class: "d" }, "\u9762\u677f\u53ea\u6e32\u67d3\u6587\u672c\uff1b\u7528\u5934\u90e8\u7684\u4e0b\u8f7d\u6309\u94ae\u53d6\u539f\u6587\u4ef6\u3002"),
+      el("code", null, target.path)));
+    return null;
+  }
+
+  function ensureImageSequence(target) {
+    var dir = previewDirOf(target.path);
+    if (previewState.imageSeq && previewState.imageSeq.dir === dir) { return Promise.resolve(); }
+    return apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
+      return response.ok ? response.json() : { entries: [] };
+    }).then(function (data) {
+      var base = data.path || dir;
+      var paths = (data.entries || []).filter(function (entry) {
+        return entry.kind === "image";
+      }).map(function (entry) {
+        return previewJoin(base, entry.name);
+      });
+      if (paths.indexOf(target.path) < 0) { paths.push(target.path); }
+      previewState.imageSeq = { dir: base, paths: paths };
+    }).catch(function () {
+      previewState.imageSeq = { dir: dir, paths: [target.path] };
+    });
+  }
+
+  /* One image at a time, with its neighbours in the same directory. The step
+   * wraps: the last image leads back to the first, because a directory of
+   * screenshots is a set to leaf through, not a list with two dead ends. */
+  function mountImageView(host, target) {
+    clear(host);
+    var images = (previewState.imageSeq && previewState.imageSeq.paths) || [target.path];
+    var index = images.indexOf(target.path);
+    if (index < 0) { index = 0; }
+    var cache = {};
+
+    var bar = el("div", { class: "p-imgbar" });
+    var back = el("button", { type: "button", class: "p-imgstep", title: "\u4e0a\u4e00\u5f20\uff08\u2190\uff09" },
+      icon("back", true));
+    var counter = el("span", { class: "p-imgcount" });
+    var size = el("span", { class: "p-imgsize" });
+    var forward = el("button", { type: "button", class: "p-imgstep next", title: "\u4e0b\u4e00\u5f20\uff08\u2192\uff09" },
+      icon("back", true));
+    var stage = el("div", { class: "p-stage" });
+    bar.appendChild(back);
+    bar.appendChild(counter);
+    bar.appendChild(size);
+    bar.appendChild(forward);
+    host.appendChild(bar);
+    host.appendChild(stage);
+
+    function loadImage(path) {
+      if (!cache[path]) {
+        cache[path] = apiFetch("/api/preview/raw?path=" + encodeURIComponent(path)).then(function (response) {
+          if (!response.ok) { throw new Error("HTTP " + response.status); }
+          return response.blob();
+        }).then(function (blob) {
+          return URL.createObjectURL(blob);
+        });
+      }
+      return cache[path];
+    }
+
+    function show(path) {
+      clear(stage);
+      stage.appendChild(el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+      loadImage(path).then(function (url) {
+        clear(stage);
+        var image = el("img", { src: url, alt: previewBaseName(path), class: "p-img" });
+        // A 64px icon in an 800px panel looks like a broken image until its size
+        // is stated; the label and the frame say "this is the whole picture".
+        image.addEventListener("load", function () {
+          size.textContent = image.naturalWidth + " \u00d7 " + image.naturalHeight;
+        });
+        image.addEventListener("click", function () { stage.classList.toggle("actual"); });
+        stage.appendChild(image);
+      }).catch(function (error) {
+        clear(stage);
+        stage.appendChild(el("div", { class: "p-empty" },
+          icon("image"),
+          el("div", { class: "h" }, "\u8fd9\u4e2a\u683c\u5f0f\u6d4f\u89c8\u5668\u6253\u4e0d\u5f00"),
+          el("div", { class: "d" }, "\u7528\u4e0b\u8f7d\u6309\u94ae\u53d6\u539f\u6587\u4ef6\u3002"),
+          el("code", null, error.message || String(error))));
+      });
+    }
+
+    function preload(offset) {
+      if (images.length < 2) { return; }
+      var path = images[(offset + images.length) % images.length];
+      if (!cache[path]) { loadImage(path).then(null, function () { /* the step will report it */ }); }
+    }
+
+    function paint() {
+      var path = images[index];
+      counter.textContent = (index + 1) + " / " + images.length;
+      show(path);
+      savePreviewPosition(path, { index: index, dir: previewDirOf(path) });
+      preload(index - 1);
+      preload(index + 1);
+    }
+
+    function step(delta) {
+      if (images.length < 2) { return; }
+      index = (index + delta + images.length) % images.length;
+      paint();
+    }
+
+    back.addEventListener("click", function () { step(-1); });
+    forward.addEventListener("click", function () { step(1); });
+
+    function onKey(event) {
+      if (!previewPanel() || previewPanel().hidden) { return; }
+      if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
+      if (event.key === "ArrowRight") { event.preventDefault(); step(1); }
+    }
+    document.addEventListener("keydown", onKey);
+    paint();
+
+    return function cleanup() {
+      document.removeEventListener("keydown", onKey);
+      Object.keys(cache).forEach(function (path) {
+        cache[path].then(function (url) { URL.revokeObjectURL(url); }, function () { /* never loaded */ });
+      });
+    };
+  }
+
+  var PREVIEW_VIEWERS = {
+    text: mountCodeView,
+    binary: mountBinaryView,
+    image: mountImageView
+  };
+
+  function loadPreviewInto(host, target, lineStart) {
+    apiFetch("/api/preview?path=" + encodeURIComponent(target.path) +
+      (lineStart > 1 ? "&line_start=" + lineStart : "")).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.json();
+    }).then(function (data) {
+      if (data.kind === "image") {
+        return ensureImageSequence(target).then(function () {
+          mountPreview(data.kind, host, target, data);
+        });
+      }
+      mountPreview(data.kind, host, target, data);
+      return null;
+    }).catch(function (error) {
+      clear(host);
+      host.appendChild(el("div", { class: "p-error" },
+        "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
+    });
+  }
+
+  function mountPreview(kind, host, target, data) {
+    var viewer = PREVIEW_VIEWERS[kind] || PREVIEW_VIEWERS.text;
+    // The previous viewer may hold a blob URL, a key listener or a timer; the
+    // contract is that it hands back a cleanup and the panel calls it.
+    if (typeof previewState.cleanup === "function") {
+      previewState.cleanup();
+      previewState.cleanup = null;
+    }
+    previewState.cleanup = viewer(host, target, data) || null;
   }
 
   function previewHandle() {
@@ -1236,6 +1530,11 @@
     var panel = previewPanel();
     if (!panel || panel.hidden) { return; }
     previewState.target = null;
+    if (typeof previewState.cleanup === "function") {
+      previewState.cleanup();
+      previewState.cleanup = null;
+    }
+    previewState.codeText = "";
     if (!silent) { previewState.open = false; }
     panel.hidden = true;
     clear(panel);

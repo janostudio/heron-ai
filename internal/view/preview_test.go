@@ -178,7 +178,9 @@ func TestPreviewRefusesCredentialFiles(t *testing.T) {
 
 	for _, name := range []string{".credentials", "server.pem"} {
 		rec := previewCall(t, guard, "path="+name)
-		require.Equal(t, http.StatusForbidden, rec.Code, name+" must not be rendered in the page")
+		// Absent rather than forbidden: a distinct refusal would confirm that a
+		// credential file is there.
+		require.Equal(t, http.StatusNotFound, rec.Code, name+" must not be rendered in the page")
 	}
 
 	listing := previewListCall(t, guard, "path=.")
@@ -201,9 +203,57 @@ func TestPreviewRawSendsBytesAndRefusesCredentials(t *testing.T) {
 
 	denied := httptest.NewRecorder()
 	h.HandlePreviewRaw(denied, httptest.NewRequest(http.MethodGet, "/api/preview/raw?path=.credentials", nil))
-	require.Equal(t, http.StatusForbidden, denied.Code)
+	require.Equal(t, http.StatusNotFound, denied.Code)
 
 	outside := httptest.NewRecorder()
 	h.HandlePreviewRaw(outside, httptest.NewRequest(http.MethodGet, "/api/preview/raw?path=../../etc/passwd", nil))
 	require.Equal(t, http.StatusNotFound, outside.Code)
+}
+
+func TestPlanPreviewClassifiesByName(t *testing.T) {
+	require.Equal(t, PreviewImage, planPreview("shot.PNG"), "extension match is case-insensitive")
+	require.Equal(t, PreviewHidden, planPreview(".credentials"))
+	require.Equal(t, PreviewHidden, planPreview(".env.local"))
+	require.Equal(t, PreviewHidden, planPreview("server.pem"))
+	require.Equal(t, PreviewText, planPreview("main.go"))
+	require.Equal(t, PreviewText, planPreview(".gitignore"), "no extension is still a text candidate")
+}
+
+// The listing carries the classification so an image sequence can be built
+// without opening a single file, and hides what the reader must not see.
+func TestPreviewListCarriesKindAndHidesCredentials(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.png"), []byte{0x89, 'P', 'N', 'G'}, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "b.md"), []byte("# hi\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".credentials"), []byte("x"), 0o600))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	h := &Handler{}
+	h.SetWorkspace(ws)
+
+	rec := previewListCall(t, h, "path=.")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body previewListView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	kinds := map[string]string{}
+	for _, entry := range body.Entries {
+		kinds[entry.Name] = entry.Kind
+	}
+	require.Equal(t, string(PreviewImage), kinds["a.png"])
+	require.Equal(t, string(PreviewText), kinds["b.md"])
+	require.NotContains(t, kinds, ".credentials")
+}
+
+// An image answers with its kind and no content: the bytes come from raw.
+func TestPreviewClassifiesImagesWithoutReadingThem(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "pic.png"), []byte{0x89, 'P', 'N', 'G', 0x00}, 0o644))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	h := &Handler{}
+	h.SetWorkspace(ws)
+
+	body := decodePreview(t, previewCall(t, h, "path=pic.png"))
+	require.Equal(t, string(PreviewImage), body.Kind)
+	require.Empty(t, body.Content)
 }
