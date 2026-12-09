@@ -1007,3 +1007,8 @@ body:not(.turn-active) .composer-stop { display: none; }
 .config-catalog-row-skip { opacity: .55; }
 
 .config-badge-muted { border-color: var(--border); color: var(--text-3); }
+
+/* The unusable tail of a catalog is folded, not hidden: it still belongs to what
+ * the provider offers, and its count is what explains a short registry. */
+.config-catalog-skipped { margin-top: 8px; }
+.config-catalog-skipped > summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
