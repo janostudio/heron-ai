@@ -8,7 +8,7 @@
 // 不再是唯一获取途径。
 //
 // 产物结构：
-//   <out>/main/                 主包：bin/heron + install.js + lib/
+//   <out>/main/                 主包：bin/heron + install.js + lib/ + builtin/skills/
 //   <out>/platform-<key>/       平台包：bin/<binary>，带 os/cpu 约束
 //
 // 用法：
@@ -61,6 +61,12 @@ function copyInto(source, target) {
   fs.chmodSync(target, fs.statSync(source).mode & 0o777);
 }
 
+// 目录用 cpSync 整棵复制，产物里的文件权限保持与源一致。
+function copyTree(source, target) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.cpSync(source, target, { recursive: true, preserveTimestamps: true });
+}
+
 // buildMainPackage 复制主包模板并注入版本与实际存在的平台包依赖。
 // optionalDependencies 用 npm: 别名指向同一包名的预发布版本，安装时落到
 // node_modules/@qinghuangniao/heron-ai-<platform>。
@@ -87,6 +93,11 @@ function buildMainPackage(outDir, version) {
   const icon = path.join(repoRoot, "assets", "icon.png");
   if (fs.existsSync(readme)) copyInto(readme, path.join(pkgDir, "README.md"));
   if (fs.existsSync(icon)) copyInto(icon, path.join(pkgDir, "assets", "icon.png"));
+
+  // 内置 skill 随主包分发：装上 CLI 的人本机就有 skill 目录，不必再 clone 仓库。
+  // 只进主包，六个平台包里重复放同一份文本没有意义。
+  const builtinSkills = path.join(repoRoot, "builtin", "skills");
+  if (fs.existsSync(builtinSkills)) copyTree(builtinSkills, path.join(pkgDir, "builtin", "skills"));
 
   return pkgDir;
 }

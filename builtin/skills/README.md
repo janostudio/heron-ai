@@ -2,19 +2,23 @@
 
 引擎内置的、可复用的 Skill。用户通过**软连接**在自己的项目里复用，无需拷贝维护两份。
 
-> **前提**：这个目录随源码仓库分发，npm 包只装二进制、不含 `builtin/`。所以软连接
-> 方式只适用于从源码使用（clone 或 `go build`）的场景；npm 安装的用户想用这份 skill，
-> 需要另行取得该目录（例如 clone 仓库后指过去）。
+> **分发方式**：这个目录既随源码仓库分发，也打进 npm 主包——`npm i -g @qinghuangniao/heron-ai`
+> 之后位于 `$(npm root -g)/@qinghuangniao/heron-ai/builtin/skills/`。两种来源都在项目里
+> 软连接复用，不需要拷贝维护两份。
 
 ## 使用方式（软连接）
 
-在你的项目 `.agents/skills/` 下软连接到本目录的某个 skill：
+在你的项目 `.agents/skills/` 下软连接到某个 skill。npm 安装的用包内路径：
 
 ```bash
 # 在项目根目录执行
 mkdir -p .agents/skills
-ln -s <heron-ai 仓库路径>/builtin/skills/heron-ai-config .agents/skills/heron-ai-config
+ln -s "$(npm root -g)/@qinghuangniao/heron-ai/builtin/skills/heron-ai-config" \
+      .agents/skills/heron-ai-config
 ```
+
+从源码使用（clone 或 `go build`）时，把同样的路径换成仓库内的
+`<heron-ai 仓库路径>/builtin/skills/heron-ai-config` 即可。
 
 然后在 Agent 的 `AGENT.md` frontmatter 里引用：
 

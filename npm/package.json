@@ -13,6 +13,7 @@
     "install.js",
     "bin/heron",
     "lib/resolve-binary.js",
+    "builtin/skills",
     "README.md",
     "assets/icon.png"
   ],
