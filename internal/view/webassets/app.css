@@ -453,6 +453,18 @@ body { overflow: hidden; }
 .scroll-bottom:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
 .scroll-bottom:active { transform: translateY(1px); }
 .scroll-bottom.hidden { display: none; }
+/* Loading a session: a spinner in the place the conversation will appear, so an
+   empty pane never has to mean both "nothing yet" and "not here yet". */
+/* Centred, and placed where the conversation will start: the placeholder is the
+   pane's only content, so a line pinned to the top-left reads as a stray label
+   rather than "the answer is loading". */
+.rec-loading { display: flex; align-items: center; justify-content: center;
+  gap: 10px; padding: 30vh 0 0; font-size: var(--fs-sm); color: var(--text-2); }
+.spinner { width: 14px; height: 14px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid var(--border-strong); border-top-color: var(--accent);
+  animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 .welcome { padding: 18vh 0 0; text-align: center; }
 .welcome h1 { font-size: var(--fs-display); margin: 0 0 6px; letter-spacing: -.02em; }
 .turn-usage { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }

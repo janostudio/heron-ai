@@ -444,6 +444,45 @@ function apiRouter(options = {}) {
         }),
       });
     }
+    /* A conversation longer than one render page, answered in a single response
+     * so the page's own paging (40 turns at a time) is what is under test.
+     * Built from the single-turn fixture so the event shapes stay synthetic and
+     * in one place. */
+    if (url.pathname === "/api/sessions/fs_long/record") {
+      state.recordRequests.push(url.search || "(no query)");
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const template = files.single.events;
+      const events = [];
+      for (let turn = 1; turn <= 60; turn += 1) {
+        for (const source of template) {
+          const copy = JSON.parse(JSON.stringify(source));
+          copy.seq = events.length + 1;
+          copy.payload = copy.payload || {};
+          if (copy.payload.input !== undefined) {
+            copy.payload.input = `第 ${turn} 个回合：看看当前目录`;
+          }
+          for (const key of ["turn", "team_turn"]) {
+            const value = copy.payload[key];
+            if (value && typeof value === "object") { value.id = `${value.id}_${turn}`; }
+          }
+          // The page groups events by these envelope ids, not by the payload.
+          for (const key of ["flow_turn_id", "team_turn_id", "call_turn_id"]) {
+            if (copy[key]) { copy[key] = `${copy[key]}_${turn}`; }
+          }
+          events.push(copy);
+        }
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...files.single,
+          events,
+          truncated: 0,
+          latest_seq: events.length,
+        }),
+      });
+    }
     if (url.pathname === "/api/sessions/fs_paged/record") {
       const afterSeq = parseInt(url.searchParams.get("after_seq") || "0", 10) || 0;
       state.recordRequests.push(url.search || "(no query)");
@@ -1021,6 +1060,34 @@ await run("record: every page loads", async () => {
   checkEqual("跨页之后答复只渲染一次", await page.locator(".msg.from-agent").count(), 1);
   check("第一页的工具输出仍在",
     (await page.locator(".tool pre.out").first().textContent()).includes("drwxr-xr-x"));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- 5b2. a conversation longer than one render page ---------- */
+await run("record: older turns load by scrolling, not all at once", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_long`, { waitUntil: "domcontentloaded" });
+
+  // The record answer is delayed by 350ms, so the placeholder is observable in
+  // the window between the shell painting and the conversation arriving.
+  await page.waitForSelector(".rec-loading", { timeout: 2000 });
+  checkEqual("打开会话时先给加载态", await page.locator(".rec-loading").count(), 1);
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  checkEqual("第一页只渲染 40 个回合", await page.locator(".chat .turn").count(), 40);
+  const bar = await page.locator(".load-older").innerText();
+  check("更早的回合分批提示", bar.includes("还有 20 个"), bar);
+
+  const pane = page.locator("#record-body");
+  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.waitForFunction(() => {
+    const bar = document.querySelector(".load-older");
+    return !bar || !bar.textContent.includes("还有");
+  }, { timeout: 8000 });
+  checkEqual("滚到顶部后补上剩余回合", await page.locator(".chat .turn").count(), 60);
+  checkEqual("补完后不再有加载条", await page.locator(".load-older").count(), 0);
+  const scrolled = await pane.evaluate((node) => node.scrollTop);
+  check("插入更早内容后视口不跳回顶部", scrolled > 0, String(scrolled));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

@@ -3454,6 +3454,9 @@
     // one more thing to read on every page and pointed at the same place.
     app.appendChild(el("div", { class: "top" },
       el("h1", { class: "session-title" }, "")));
+    // A long conversation can take a moment to arrive; an empty pane in the
+    // meantime is indistinguishable from a session with nothing in it.
+    app.appendChild(recordLoading());
 
     fetchRecord(sessionID)
       .then(function (record) {
@@ -3470,6 +3473,12 @@
         if (error && error.unauthorized) { return; }
         fail("\u8bfb\u53d6\u4f1a\u8bdd\u8bb0\u5f55\u5931\u8d25\uff1a" + error.message);
       });
+  }
+
+  function recordLoading() {
+    return el("div", { class: "rec-loading", role: "status", "aria-live": "polite" },
+      el("span", { class: "spinner", "aria-hidden": "true" }),
+      el("span", null, "\u8bfb\u53d6\u4f1a\u8bdd\u2026"));
   }
 
   function paintRecord(sessionID, record, topology) {
@@ -4690,20 +4699,69 @@
       return wrap;
     }
 
+    /* Older turns arrive in pages, not all at once: a long conversation is read
+     * by scrolling up into it, and rendering every turn to show the last page
+     * is what made opening one slow in the first place. The bar sits at the top
+     * and loads the next page as soon as it comes into view. */
     var hiddenCount = Math.max(0, turns.length - CHAT_PAGE_SIZE);
-    if (hiddenCount > 0) {
-      var older = el("button", { type: "button", class: "load-older" },
-        "\u52a0\u8f7d\u66f4\u65e9\u7684 " + hiddenCount + " \u4e2a\u56de\u5408");
-      older.addEventListener("click", function () {
-        older.remove();
+    var loadingOlder = false;
+    var older = null;
+    var observer = null;
+
+    function paintOlderBar() {
+      if (older) { older.remove(); older = null; }
+      if (hiddenCount <= 0) {
+        if (observer) { observer.disconnect(); observer = null; }
+        return;
+      }
+      older = el("button", { type: "button", class: "load-older" },
+        "\u52a0\u8f7d\u66f4\u65e9\u7684 " + Math.min(hiddenCount, CHAT_PAGE_SIZE) +
+        " \u4e2a\u56de\u5408\uff08\u8fd8\u6709 " + hiddenCount + " \u4e2a\uff09");
+      older.addEventListener("click", loadOlder);
+      wrap.insertBefore(older, wrap.firstChild);
+      watchOlderBar();
+    }
+
+    /* Observing the bar rather than listening to scroll: the pane this lives in
+     * changes with the layout (chat, record, narrow), and an intersection is
+     * the same question in all of them. */
+    function watchOlderBar() {
+      if (typeof IntersectionObserver !== "function") { return; }
+      if (observer) { observer.disconnect(); }
+      observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) { if (entry.isIntersecting) { loadOlder(); } });
+      }, { rootMargin: "200px 0px 0px 0px" });
+      observer.observe(older);
+    }
+
+    function loadOlder() {
+      if (loadingOlder || hiddenCount <= 0 || !older) { return; }
+      loadingOlder = true;
+      var label = older.textContent;
+      older.textContent = "\u52a0\u8f7d\u4e2d\u2026";
+      older.disabled = true;
+      // The turns are already in memory; yielding a frame is what lets the
+      // "loading" state be painted before a large page is inserted.
+      window.requestAnimationFrame(function () {
+        var pane = recordPane();
+        var keepFromBottom = pane ? pane.scrollHeight - pane.scrollTop : 0;
+        var batch = Math.min(hiddenCount, CHAT_PAGE_SIZE);
+        var from = hiddenCount - batch;
         var fragment = document.createDocumentFragment();
-        turns.slice(0, hiddenCount).forEach(function (turn) {
+        turns.slice(from, hiddenCount).forEach(function (turn) {
           fragment.appendChild(renderTurn(turn));
         });
         wrap.insertBefore(fragment, wrap.firstChild);
+        hiddenCount = from;
+        loadingOlder = false;
+        paintOlderBar();
+        // Inserting above the viewport must not move what the reader is looking at.
+        if (pane) { pane.scrollTop = pane.scrollHeight - keepFromBottom; }
+        if (older) { older.textContent = label; }
       });
-      wrap.appendChild(older);
     }
+
+    paintOlderBar();
 
     turns.slice(hiddenCount).forEach(function (turn) {
       if (open[turn.id]) {
