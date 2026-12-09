@@ -1086,6 +1086,8 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   // the window between the shell painting and the conversation arriving.
   await page.waitForSelector(".rec-loading", { timeout: 2000 });
   checkEqual("打开会话时先给加载态", await page.locator(".rec-loading").count(), 1);
+  check("加载态给出内容形状（骨架条）", await page.locator(".rec-loading .sk-bar").count() >= 3,
+    String(await page.locator(".rec-loading .sk-bar").count()));
   await page.waitForSelector(".chat .turn", { timeout: 8000 });
   checkEqual("第一页只渲染 40 个回合", await page.locator(".chat .turn").count(), 40);
   const bar = await page.locator(".load-older").innerText();
