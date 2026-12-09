@@ -40,7 +40,7 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 选 | `depends_on` | 前置 Team（完成后本 Team 才执行） |
 | 选 | `lifecycle` | `shared`（默认，一个 FlowSession 一个 TeamSession）/ `isolated`（每任务一个）。**entry 禁止 isolated**；`isolated` 必须同时 `inputs.user_message: true`，否则加载报错 |
 | 选 | `inputs` | 用户消息 + SharedRecord 输入 |
-| 选 | `on_proceed` | Team 以 `proceed` 结束后的固定路由 |
+| 选 | `on_proceed` | Team 以 `proceed` 结束后的路由：固定列表 `[a, b]`，或按 record 的 verdict 选（`from_record` + `routes` + `default`，见下） |
 | 禁 | `coordinator` | 已移除；写了加载报错并给出替代写法 |
 
 ## workspace（Flow / Team / Agent 三级继承）
@@ -79,7 +79,7 @@ workspace:
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 必 | `type` | `agent` / `command` / `webhook` |
+| 必 | `type` | `agent` / `command` / `webhook` / `classify` |
 | 必 | `agent` | （agent）Agent 定义名；引用不存在 → 加载报错 |
 | 必 | `command` | （command）shell 命令，字符串或 `{command, env, args, ...}` |
 | 必 | `webhook` / `url` | （webhook）URL 与方法等 |
@@ -90,8 +90,29 @@ workspace:
 | 选 | `timeout` | command/webhook 的超时；agent call 不看墙钟 |
 | 选 | `command.env` / `command.args` | 注入环境变量 / 位置参数，值支持 `${...}` 模板 |
 | 选 | `command.replay_policy` / `webhook.replay_policy` | `never` / `idempotent` / `allow`；`idempotent` 时 `idempotency_key` **必填** |
+| 必 | `classify.questions` | （classify）1–8 个问题，每个含 `id`、`instructions`、`type`（`noul` / `choice` / `score`）；`choice` 需 `options`，`score` 需 `levels` |
+| 选 | `classify.state_from` | （classify）输入源：留空或 `user_message` = 本轮输入；否则是前序 record 名 |
+| 选 | `classify.verdict_from` | （classify）多个问题**必填**：哪个问题的答案作为 `verdict`（Route 只匹配单值） |
+| 选 | `classify.model` | （classify）`type: decision` 的能力模型名；留空 = 目录里第一个 |
+| 选 | `classify.noul_threshold` | （classify）P(yes) 折算 `yes`/`no` 的阈值，默认 0.5 |
+| 必 | `output.record` | （classify）生成 verdict 的 record 名，必须与 `on_proceed.from_record` 一致 |
 
 调度：无依赖的 call 自动并行；有依赖的等依赖完成；依赖多个时先读声明的 record。
+
+### 按 record 的 verdict 路由（`on_proceed`）
+
+```yaml
+on_proceed:
+  from_record: Judgement      # 读该 record 的 Data["verdict"]
+  routes:
+    "yes": [coding]
+    "no":  [answer]
+  default: [answer]           # 必填：未命中的 verdict 去哪
+```
+
+- 同名 record 取**最新**一个（循环里只认最新判定）；没有 record 或未命中 → `default`。
+- `from_record` 不能与固定 `teams` 并存；`routes`/`default` 里的 team 必须是本 flow 的绑定，否则加载报错。
+- 任何往 record 写 `verdict` 的 call 都能驱动它，不限于 `classify`。
 
 ### 把上游记录传进 command（`${records.*}`）
 
