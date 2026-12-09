@@ -2248,7 +2248,11 @@ func (r *Runtime) finishTurn(
 		// reply and origin are hoisted to the top level because a caller
 		// relaying the answer of an unattended turn reads them without
 		// decoding the turn record.
-		"reply":  replyPayloadField(replyForCaller, result.Turn.Intermediate),
+		// A turn that stopped to ask has no answer: its reply is the Tool's own
+		// confirmation, and publishing that reads as the assistant repeating a
+		// system line. The question travels in pending_input instead.
+		"reply": replyPayloadField(replyForCaller,
+			result.Turn.Intermediate || awaiting == types.AwaitingUser),
 		"origin": result.Turn.Origin,
 		// origin says how the turn was woken (a mailbox message), not who
 		// wrote the text. Consumers attributing a message to its producer

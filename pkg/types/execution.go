@@ -186,20 +186,24 @@ type CallRequest struct {
 // changes Go code — so there is no reason for the wire format to inherit Go's
 // naming. `callResultWireFields` in execution_json_test.go pins the set.
 type CallResult struct {
-	Status          TurnStatus            `json:"status"`
-	Reply           string                `json:"reply"`
-	CallTurnID      string                `json:"call_turn_id"`
-	AgentID         string                `json:"agent_id"`
-	Records         []SharedRecord        `json:"records"`
-	Next            *Route                `json:"next"`
-	Usage           TokenUsage            `json:"usage"`
-	Requests        []ModelRequestStats   `json:"requests"`
-	WorkspaceOps    []WorkspaceOperation  `json:"workspace_ops"`
-	ToolCalls       int                   `json:"tool_calls"`
-	Error           string                `json:"error"`
-	CheckpointID    string                `json:"checkpoint_id"`
-	Checkpoint      *AgentCheckpoint      `json:"checkpoint"`
-	TaskID          string                `json:"task_id"`
+	Status       TurnStatus           `json:"status"`
+	Reply        string               `json:"reply"`
+	CallTurnID   string               `json:"call_turn_id"`
+	AgentID      string               `json:"agent_id"`
+	Records      []SharedRecord       `json:"records"`
+	Next         *Route               `json:"next"`
+	Usage        TokenUsage           `json:"usage"`
+	Requests     []ModelRequestStats  `json:"requests"`
+	WorkspaceOps []WorkspaceOperation `json:"workspace_ops"`
+	ToolCalls    int                  `json:"tool_calls"`
+	Error        string               `json:"error"`
+	CheckpointID string               `json:"checkpoint_id"`
+	Checkpoint   *AgentCheckpoint     `json:"checkpoint"`
+	TaskID       string               `json:"task_id"`
+	// PendingInput mirrors PendingApproval: a turn can stop for a person in two
+	// ways, and both must survive into the event payload. Without it a reader has
+	// to dig into Checkpoint — a resumable-internals shape — to find the question.
+	PendingInput    *AgentPendingInput    `json:"pending_input,omitempty"`
 	PendingApproval *AgentPendingApproval `json:"pending_approval"`
 	Approval        *HITLResponse         `json:"approval"`
 }

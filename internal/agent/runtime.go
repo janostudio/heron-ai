@@ -2354,7 +2354,12 @@ func hookPayload(agent types.AgentConfig, req types.AgentRequest, round int, cal
 
 func toolResultContent(result *types.ToolResult) string {
 	content := result.Content
-	if len(result.Metadata) > 0 {
+	// A result that carries PendingInput has already expressed its request in a
+	// structured channel: the UI renders it as a form and the checkpoint keeps it
+	// for resume. Flattening the same payload into the text hands the model a JSON
+	// blob to paste into its reply, and the user then sees that instead of the
+	// question.
+	if len(result.Metadata) > 0 && result.PendingInput == nil {
 		metadata, err := json.Marshal(result.Metadata)
 		if err == nil {
 			if content != "" {
