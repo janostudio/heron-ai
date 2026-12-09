@@ -586,9 +586,12 @@
     // A link that names a file opens that file. The panel is chrome, so it is
     // opened after the page it sits beside, not by it.
     var wantedPreview = previewURLParam();
+    var wantedDir = new URLSearchParams(location.search).get("files") || "";
     if (wantedPreview) {
       openPreview({ kind: "file", path: wantedPreview, name: previewBaseName(wantedPreview) },
         { focus: false });
+    } else if (wantedDir) {
+      openPreviewBrowser(wantedDir);
     }
     if (sessionID) {
       renderRecord(sessionID);
@@ -957,14 +960,13 @@
     return parent || root;
   }
 
-  function openPreviewBrowser() {
+  function openPreviewBrowser(initialDir) {
     var panel = previewPanel();
     if (!panel) { return; }
     previewState.target = null;
     previewState.opener = document.activeElement;
     panel.hidden = false;
     setPreviewWidth(previewWidth());
-    syncPreviewURL("");
     apiFetch("/api/preview/roots").then(function (response) {
       return response.ok ? response.json() : { roots: [] };
     }).then(function (data) {
@@ -975,7 +977,7 @@
       // remembered place must not strand the reader in one of them.
       var root = roots[0] || { name: "workspace", path: "." };
       previewState.root = root;
-      var dir = place && place.root === root.path && place.dir ? place.dir : root.path;
+      var dir = initialDir || (place && place.root === root.path && place.dir ? place.dir : root.path);
       loadPreviewDir(dir);
     }).catch(function (error) {
       clear(panel);
@@ -995,6 +997,7 @@
     var list = el("div", { class: "p-list" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
     body.appendChild(list);
     panel.appendChild(body);
+    syncPreviewURL("", dir);
     apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
@@ -1008,6 +1011,13 @@
       if (previewState.root) { rememberPreviewPlace(previewState.root.path, data.path || dir); }
       previewState.dir = data.path || dir;
     }).catch(function (error) {
+      var root = previewState.root ? previewState.root.path : ".";
+      if (dir !== root) {
+        // A remembered or link-supplied directory can go stale; the root is the
+        // one place a browse is guaranteed to land.
+        loadPreviewDir(root);
+        return;
+      }
       clear(list);
       list.appendChild(el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
     });
@@ -1147,7 +1157,7 @@
     panel.appendChild(previewBody(target));
     panel.hidden = false;
     setPreviewWidth(previewWidth());
-    syncPreviewURL(target.path);
+    syncPreviewURL(target.path, "");
     // Focus moves in only when a person opened the panel. A link that arrives
     // with ?preview= must not pull the caret out of the transcript.
     if (!options || options.focus !== false) {
@@ -1162,7 +1172,7 @@
     previewState.target = null;
     panel.hidden = true;
     clear(panel);
-    syncPreviewURL("");
+    syncPreviewURL("", "");
     if (previewState.opener && document.contains(previewState.opener)) {
       previewState.opener.focus();
     }
@@ -1177,9 +1187,14 @@
     return new URLSearchParams(location.search).get("preview") || "";
   }
 
-  function syncPreviewURL(path) {
+  /* Two parameters, not one: a file and a directory are different places to
+   * come back to. With a single parameter, browsing away from a file left its
+   * path in the address, so a refresh reopened the file the reader had already
+   * left instead of the directory they were looking at. */
+  function syncPreviewURL(path, dir) {
     var url = new URL(location.href);
     if (path) { url.searchParams.set("preview", path); } else { url.searchParams.delete("preview"); }
+    if (dir) { url.searchParams.set("files", dir); } else { url.searchParams.delete("files"); }
     history.replaceState(null, "", url.pathname + url.search);
   }
 
@@ -2878,7 +2893,7 @@
     var panelToggle = el("button", { type: "button", class: "top-action",
       title: "\u5728\u53f3\u4fa7\u6253\u5f00\u6587\u4ef6\u9762\u677f" },
       icon("file", true), "\u6587\u4ef6");
-    panelToggle.addEventListener("click", openPreviewBrowser);
+    panelToggle.addEventListener("click", function () { openPreviewBrowser(); });
     top.appendChild(panelToggle);
     app.appendChild(top);
 
