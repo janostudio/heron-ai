@@ -115,6 +115,15 @@ body { overflow: hidden; }
 .scroll-bottom .chev { width: 0; height: 0;
   border-left: 5px solid transparent; border-right: 5px solid transparent;
   border-top: 6px solid var(--faint); }
+/* Loading a session: a spinner in the place the conversation will appear, so an
+   empty pane never has to mean both "nothing yet" and "not here yet". */
+.rec-loading { display: flex; align-items: center; gap: 10px; padding: 28px 2px;
+  font-size: var(--fs-sm); color: var(--text-2); }
+.spinner { width: 14px; height: 14px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid var(--border-strong); border-top-color: var(--accent);
+  animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 .welcome { padding: 18vh 0 0; text-align: center; }
 .welcome h1 { font-size: 20px; margin: 0 0 6px; }
 .turn-usage { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
