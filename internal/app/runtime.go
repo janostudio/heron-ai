@@ -199,6 +199,11 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	if imageTool := tool.NewImageTool(workspaceService, buildOpts.capabilities, definitions.Image); imageTool != nil {
 		toolRegistry.Register(imageTool)
 	}
+	// Judge is opt-in the same way: the section has to enable it and the catalog
+	// has to have offered a decision model.
+	if judgeTool := tool.NewJudgeTool(buildOpts.capabilities, definitions.Judge); judgeTool != nil {
+		toolRegistry.Register(judgeTool)
+	}
 	// One store shared by the pair: TodoWrite and TodoRead must see the same
 	// list, or the model writes a plan it can never read back.
 	todoStore := tool.NewTodoStore()

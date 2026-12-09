@@ -249,6 +249,36 @@ the path rather than the bytes: the agent can already read an image file, and
 keeping the picture out of the transcript keeps the context small. An existing
 file is never overwritten — a second generation lands next to the first.
 
+### tools.judge
+
+Registers the `Judge` tool: the agent can ask a decision model a few typed
+questions about a state and get back a value it can branch on.
+
+```json
+{
+  "tools": {
+    "judge": {
+      "enabled": true,
+      "model": "jev-1.14",
+      "noul_threshold": 0.5,
+      "timeout_ms": 30000
+    }
+  }
+}
+```
+
+- **Off unless `enabled` is true**, and the agent still has to list `Judge` in
+  `tools.builtin`.
+- `model` names a catalog entry with `type: decision`. Empty means the first one.
+- `noul_threshold` turns P(yes) into `yes`/`no` — a caller branches on a string,
+  and the raw probability stays in the answer's confidence.
+- Question types are the ones the decision API defines: `noul` (yes/no),
+  `choice` (one of the labels you give), `score` (a rubric level).
+
+This tool answers "what should I do next in this turn". It cannot change which
+Team runs next: a tool result only comes back to the model. Routing on a
+judgement is `on_proceed.from_record` — see `flow.md`.
+
 ### tools.repl
 
 The `REPL` tool lets a model orchestrate several synchronous tool calls in

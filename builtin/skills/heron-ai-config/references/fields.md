@@ -326,7 +326,7 @@ Provider 的 `source/fetched/kept` 与各过滤原因；`HERON_MODEL_DISCOVERY=o
 | `knowledge` | `summary_model`（空 = 默认模型） |
 | `web` | `provider` / `api_key` / `fetch.provider` |
 | `mcp` | `name` / `transport`(`stdio`\|`http`) / `command`+`args` / `url`+`headers` / `env` |
-| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关）、`image.*`（默认关；开启后注册 `Image` 工具，需目录里有 `type: image` 的模型） |
+| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关）、`image.*`（默认关；开启后注册 `Image` 工具，需目录里有 `type: image` 的模型）、`judge.*`（默认关；开启后注册 `Judge` 工具，需目录里有 `type: decision` 的模型） |
 | `permissions` | `bash` / `write` / `websearch` / `webfetch`，各取 `allow`\|`ask`\|`deny`（缺省 `allow`）。全局权限，本运行时所有 Flow / Agent 继承；字段名即工具名，`REPL` 无单独配置，程序内按步暂停 |
 | `env` | 注入子进程的环境变量；**每个值按路径解析**（相对工作区根），非路径值会被拼成路径，只适合放路径锚点 |
 | `agents` | **按 agent 名覆盖 `AGENT.md`**：`"*"` 是全体基线，具名条目在其后覆盖。字段级合并（对象递归、数组整体替换、`null` 删除该键）；`model` / `tools` / `skills` / `rules` / `knowledge` / `loop` / `context` / `budget` / `completion` / `hitl` / `hooks` / `workspace` 都可覆盖。写成不存在的 agent 名直接报错，`name` 不许改 |

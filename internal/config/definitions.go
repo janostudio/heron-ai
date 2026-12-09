@@ -120,6 +120,7 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		Knowledge: l.LoadKnowledgeSettings(),
 		Web:       l.LoadWebSettings(),
 		Image:     l.LoadImageToolSettings(),
+		Judge:     l.LoadJudgeToolSettings(),
 		Workspace: workspace,
 		Env:       l.LoadGlobalEnv(),
 		Script:    l.LoadScriptSettings(),
