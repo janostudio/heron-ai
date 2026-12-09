@@ -2,7 +2,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -88,10 +87,12 @@ func (t *AskUserQuestionTool) Execute(ctx context.Context, params map[string]any
 	if len(fields) > 0 {
 		payload["fields"] = fields
 	}
-	data, _ := json.Marshal(payload)
+	// The model reads Content, and handing it the request as JSON invites it to
+	// paste that JSON into the reply the user sees. The request itself travels in
+	// PendingInput (checkpoint + UI); Content only has to confirm the pause.
 	return &types.ToolResult{
 		Success:      true,
-		Content:      string(data),
+		Content:      "question sent to the user; this turn is paused until they answer",
 		Metadata:     payload,
 		PendingInput: pending,
 	}, nil

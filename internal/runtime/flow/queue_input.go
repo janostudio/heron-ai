@@ -39,6 +39,12 @@ func contextBlocksOf(payload map[string]any) []types.ContextBlock {
 // fail outright while a first one was still running its follow-up turns.
 const mailboxKindUser = "user"
 
+// How long a drain waits for the turn that woke it to finish unwinding.
+const (
+	drainWaitInterval = 100 * time.Millisecond
+	drainWaitAttempts = 20
+)
+
 // userInputQueuedReply is what the caller shows the user when their message was
 // stored rather than executed.
 const userInputQueuedReply = "已收到，当前任务完成后继续处理。"
@@ -105,7 +111,33 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 	for {
 		next, session, ok := r.pendingUserInput(ctx, sessionID)
 		if !ok {
-			return
+			// Two reasons to be here: nothing is queued, or the session's stored
+			// state has not reached idle yet — the end event is written before the
+			// turn's status is folded back into the session, and this goroutine
+			// starts in that window. Only the second is worth waiting for: nobody
+			// else calls this function, so returning now strands the message.
+			if !r.hasPendingUserInput(ctx, sessionID) {
+				return
+			}
+			for attempt := 0; attempt < drainWaitAttempts; attempt++ {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(drainWaitInterval):
+				}
+				if next, session, ok = r.pendingUserInput(ctx, sessionID); ok {
+					break
+				}
+				if !r.hasPendingUserInput(ctx, sessionID) {
+					return
+				}
+			}
+			if !ok {
+				logging.Warn("queued user input still blocked after waiting", map[string]any{
+					"flow_session_id": sessionID,
+				})
+				return
+			}
 		}
 		claimed, err := r.claimMessage(ctx, session, next)
 		if err != nil {

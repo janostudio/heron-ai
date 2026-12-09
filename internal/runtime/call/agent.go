@@ -113,6 +113,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, req types.CallRequest) (typ
 		Next:            result.Next,
 		Checkpoint:      result.Checkpoint,
 		TaskID:          result.TaskID,
+		PendingInput:    result.PendingInput,
 		PendingApproval: result.PendingApproval,
 		Approval:        result.Approval,
 	}

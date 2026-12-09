@@ -327,3 +327,51 @@ func TestProjectFactsWithoutCacheUsageReportsZero(t *testing.T) {
 	require.Zero(t, view.CacheMissTokens)
 	require.Equal(t, 1200, view.InputTokens)
 }
+
+// A turn stops for a person in two ways: a question and an approval. Both are
+// answers the page must offer, and both stop being answers once the session
+// moves on.
+func TestPendingRequestSurvivesUntilTheNextMove(t *testing.T) {
+	events := []storage.SessionEvent{
+		{EventHeader: types.EventHeader{Seq: 1, Type: "session.turn.started"}},
+		{EventHeader: types.EventHeader{Seq: 2, Type: "session.agent_turn.idle"}, Payload: map[string]any{
+			"call_result": map[string]any{
+				"status":     "waiting_input",
+				"checkpoint": map[string]any{"pending_input": map[string]any{"question": "which repo?"}},
+			},
+		}},
+		{EventHeader: types.EventHeader{Seq: 3, Type: "session.approval.requested"}, Payload: map[string]any{
+			"approval": map[string]any{"request_id": "req-1", "tool_name": "Bash"},
+		}},
+	}
+
+	if got := pendingInput(events); got == nil || got["question"] != "which repo?" {
+		t.Fatalf("pendingInput = %v, want the question from the checkpoint", got)
+	}
+	approval := pendingApproval(events)
+	if approval == nil || approval["request_id"] != "req-1" {
+		t.Fatalf("pendingApproval = %v, want req-1", approval)
+	}
+
+	// The field on the result wins when the session was recorded with it.
+	withField := append([]storage.SessionEvent{}, events...)
+	withField[1].Payload = map[string]any{
+		"call_result": map[string]any{
+			"status":        "waiting_input",
+			"pending_input": map[string]any{"question": "from the field"},
+		},
+	}
+	if got := pendingInput(withField); got == nil || got["question"] != "from the field" {
+		t.Fatalf("pendingInput = %v, want the field value", got)
+	}
+
+	resolved := append(events, storage.SessionEvent{EventHeader: types.EventHeader{Seq: 4, Type: "session.approval.resolved"}})
+	if got := pendingApproval(resolved); got != nil {
+		t.Fatalf("pendingApproval after resolve = %v, want nil", got)
+	}
+
+	moved := append(events, storage.SessionEvent{EventHeader: types.EventHeader{Seq: 5, Type: "session.turn.started"}})
+	if got := pendingInput(moved); got != nil {
+		t.Fatalf("pendingInput after a new turn = %v, want nil", got)
+	}
+}
