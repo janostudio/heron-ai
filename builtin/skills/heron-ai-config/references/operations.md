@@ -12,7 +12,8 @@ go build -o bin/heron ./cmd/server/
 bash <skill>/scripts/build.sh [输出路径]     # 自动定位仓库根，可用 HERON_REPO 指定
 ```
 
-npm 包只装二进制，**不含** `builtin/skills/`；要看内置 skill 得用源码。
+npm 包的主包带 `builtin/skills/`，装完位于 `$(npm root -g)/@qinghuangniao/heron-ai/builtin/skills/`；
+项目里软链过去即可复用，不必 clone 仓库，做法见该目录的 README。
 
 ## Key
 
