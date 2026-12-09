@@ -122,10 +122,10 @@ code, .mono { font-family: var(--mono); font-size: .92em; }
 .wf-missing > summary::before,
 .side-toggle .chev,
 .scroll-bottom .chev {
-  content: ""; width: 11px; height: 11px; flex: 0 0 11px; align-self: center;
+  content: ""; width: 13px; height: 13px; flex: 0 0 13px; align-self: center;
   background: currentColor;
-  -webkit-mask: var(--icon-chevron) center / 11px 11px no-repeat;
-  mask: var(--icon-chevron) center / 11px 11px no-repeat;
+  -webkit-mask: var(--icon-chevron) center / 13px 13px no-repeat;
+  mask: var(--icon-chevron) center / 13px 13px no-repeat;
   transition: transform var(--t-fast) var(--ease); }
 .tool[open] > summary::before,
 .tool-group[open] > summary::before,
@@ -435,12 +435,17 @@ body { overflow: hidden; }
 .app > .modes { width: 100%; max-width: 46rem; margin-left: auto; margin-right: auto; }
 /* Floating "jump to newest": only while there is something below the fold, so
    it does not sit on top of the last message when the reader is already there. */
+/* Floating over content, so it has to be visible against whatever is under it:
+   a theme-coloured surface disappeared on dark themes, where the page and its
+   tables are all near-black. Solid accent is the one thing that never blends. */
 .scroll-bottom { position: absolute; right: 20px; bottom: 148px; z-index: 6;
-  width: 34px; height: 34px; padding: 0; cursor: pointer;
+  width: 36px; height: 36px; padding: 0; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  border: 1px solid var(--border-strong); border-radius: 50%;
-  background: var(--bg); box-shadow: var(--shadow-pop); }
-.scroll-bottom:hover { background: var(--bg-subtle); }
+  border: 0; border-radius: 50%;
+  color: var(--accent-ink); background: var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .3), 0 0 0 1px rgba(0, 0, 0, .08); }
+.scroll-bottom:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
+.scroll-bottom:active { transform: translateY(1px); }
 .scroll-bottom.hidden { display: none; }
 .welcome { padding: 18vh 0 0; text-align: center; }
 .welcome h1 { font-size: var(--fs-display); margin: 0 0 6px; letter-spacing: -.02em; }
