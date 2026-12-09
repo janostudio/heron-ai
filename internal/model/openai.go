@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,11 @@ type OpenAIProvider struct {
 	modelName string
 	profile   types.ModelProfile
 	media     types.MediaResolver
+	// fallbackSession is sent when the caller did not mark a conversation.
+	// Gateways that route per conversation answer 400 when the header is
+	// missing, and a caller that legitimately has no session (a one-off
+	// summarizer) must still be served.
+	fallbackSession string
 }
 
 func NewOpenAIProvider(apiKey, baseURL, modelName string) *OpenAIProvider {
@@ -52,11 +59,12 @@ func NewOpenAIProviderWithProfile(apiKey, baseURL, modelName string, profile typ
 		profile.APIKey = apiKey
 	}
 	return &OpenAIProvider{
-		client:    defaultModelClient,
-		apiKey:    apiKey,
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		modelName: modelName,
-		profile:   profile,
+		client:          defaultModelClient,
+		apiKey:          apiKey,
+		baseURL:         strings.TrimRight(baseURL, "/"),
+		modelName:       modelName,
+		profile:         profile,
+		fallbackSession: newFallbackSessionID(),
 	}
 }
 
@@ -360,6 +368,40 @@ func (p *OpenAIProvider) buildRequest(
 	return req, nil
 }
 
+// applyRoutingHeaders identifies the caller and the conversation.
+//
+// Some OpenAI-compatible gateways route per conversation: they need a stable id
+// so a follow-up lands on the machine that holds its prompt cache, and they refuse
+// the request outright when it is absent — "MissingSessionID: Request is missing
+// x-opencode-session". The id comes from the context, which the turn loop marks
+// with the session; a caller without one falls back to this provider's own stable
+// id rather than sending nothing.
+func (p *OpenAIProvider) applyRoutingHeaders(httpReq *http.Request, ctx context.Context) {
+	httpReq.Header.Set("User-Agent", modelUserAgent)
+	session := types.ModelSessionFromContext(ctx)
+	if session == "" {
+		session = p.fallbackSession
+	}
+	if session != "" {
+		httpReq.Header.Set("x-opencode-session", session)
+		httpReq.Header.Set("x-session-id", session)
+	}
+}
+
+// modelUserAgent names this client. Gateways that watch for abuse ask clients to
+// identify themselves instead of arriving as a bare HTTP library.
+const modelUserAgent = "heron-ai-engine/1.0"
+
+// newFallbackSessionID is stable for the life of the process, not per request:
+// a fresh id per call would defeat the routing it exists to enable.
+func newFallbackSessionID() string {
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ""
+	}
+	return "heron-" + hex.EncodeToString(raw[:])
+}
+
 func (p *OpenAIProvider) post(ctx context.Context, effective types.ModelConfig, req openAIRequest, output *openAIResponse) error {
 	data, err := json.Marshal(req)
 	if err != nil {
@@ -382,6 +424,7 @@ func (p *OpenAIProvider) post(ctx context.Context, effective types.ModelConfig, 
 	if apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	p.applyRoutingHeaders(httpReq, ctx)
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
@@ -450,6 +493,7 @@ func (p *OpenAIProvider) postStream(ctx context.Context, effective types.ModelCo
 	if apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	p.applyRoutingHeaders(httpReq, ctx)
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
