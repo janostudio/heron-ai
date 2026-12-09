@@ -87,6 +87,44 @@ include / exclude        → include / exclude
 - **开了 discovery 就不要手写这两个字段**：目录里的 `api` family 会决定 protocol 与 base_url，手写反而容易写错一半。
 - 手写时按**模型**填，不按厂商填：把 Claude 模型指到 `/openai/v1` 会 404。
 
+## 自定义请求头：网关的额外要求
+
+有些网关要求自己的头——来源站点、租户、按会话路由的 id。写在 `headers` 里，**不用改代码**：
+
+```json
+{
+  "providers": [
+    {
+      "name": "gw",
+      "base_url": "https://api.example.com/v1",
+      "api_key": "${GW_KEY}",
+      "headers": { "HTTP-Referer": "https://example.com", "X-Title": "my-agent" }
+    }
+  ],
+  "models": [
+    {
+      "name": "model-a",
+      "provider_ref": "gw",
+      "headers": { "x-session-affinity": "{{session_id}}" }
+    }
+  ]
+}
+```
+
+| 写法 | 含义 |
+|---|---|
+| `providers[].headers` | 该 provider 下所有模型都带，被 profile 同名键覆盖 |
+| `models[].headers` | 只对该模型生效；与模板**按键合并**，profile 胜 |
+| `{{session_id}}` | 当前会话 id（同一会话稳定，用于按会话路由/缓存） |
+| `{{api_key}}` | 该模型解析后的 key |
+| `{{model}}` | 实际发送的模型名 |
+
+规则：
+
+- 这里只写**网关额外要的**东西。`Authorization`、`Content-Type`、`anthropic-version` 由协议适配器负责，别重复写。
+- 想换掉协议默认（例如 key 走 `api-key` 头而不是 `Authorization`），**显式覆盖**即可：`{"api-key": "{{api_key}}", "Authorization": ""}`。
+- 头名大小写不敏感；值不做除上述三个占位符外的任何替换。
+
 ## 换模型：三种场景
 
 ### 1. 全局默认

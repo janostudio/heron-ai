@@ -425,6 +425,7 @@ func (p *OpenAIProvider) post(ctx context.Context, effective types.ModelConfig, 
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	p.applyRoutingHeaders(httpReq, ctx)
+	applyProfileHeaders(httpReq, p.profile, apiKey, req.Model, types.ModelSessionFromContext(ctx))
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
@@ -494,6 +495,7 @@ func (p *OpenAIProvider) postStream(ctx context.Context, effective types.ModelCo
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	p.applyRoutingHeaders(httpReq, ctx)
+	applyProfileHeaders(httpReq, p.profile, apiKey, req.Model, types.ModelSessionFromContext(ctx))
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
