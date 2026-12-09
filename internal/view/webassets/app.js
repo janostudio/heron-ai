@@ -3597,10 +3597,21 @@
       });
   }
 
+  /* A skeleton rather than a spinner: the shape of what is coming is known — a
+   * question, then an answer — and blocking out that shape tells the reader more
+   * than a turning circle, which only says "wait". The bars breathe in place so
+   * the pane looks busy without anything moving across the page. */
   function recordLoading() {
+    function bar(width, extra) {
+      return el("div", { class: "sk-bar" + (extra ? " " + extra : ""), style: "width:" + width });
+    }
     return el("div", { class: "rec-loading", role: "status", "aria-live": "polite" },
-      el("span", { class: "spinner", "aria-hidden": "true" }),
-      el("span", null, "\u8bfb\u53d6\u4f1a\u8bdd\u2026"));
+      el("div", { class: "sk-bubble ask" }, bar("42%")),
+      el("div", { class: "sk-bubble reply" },
+        bar("70%"), bar("88%"), bar("54%")),
+      el("div", { class: "sk-caption" },
+        el("span", { class: "spinner", "aria-hidden": "true" }),
+        el("span", null, "\u8bfb\u53d6\u4f1a\u8bdd\u2026")));
   }
 
   function paintRecord(sessionID, record, topology) {
