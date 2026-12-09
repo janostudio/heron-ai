@@ -373,6 +373,29 @@
    * A bare URL is the last alternative because models paste links with no
    * markdown around them at all, and a link the reader cannot click is a link
    * they have to retype. */
+  /* A path the model wrote is the ordinary way into the preview panel. Only a
+   * string that names a file qualifies — a slash plus an extension — because a
+   * code span that is a flag, a command or a function name must stay text. */
+  var PREVIEW_PATH = /^[\w@.][\w@./-]*\.[a-z0-9]{1,5}$/i;
+
+  function previewableCode(value) {
+    var path = String(value || "").trim();
+    if (path.indexOf("/") < 0 || /\s/.test(path) || !PREVIEW_PATH.test(path)) {
+      return el("code", null, value);
+    }
+    var node = el("code", { class: "path-link", role: "button", tabindex: "0",
+      title: "\u5728\u53f3\u4fa7\u6253\u5f00 " + path }, value);
+    node.addEventListener("click", function () {
+      openPreview({ kind: "file", path: path, name: previewBaseName(path) });
+    });
+    node.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") { return; }
+      event.preventDefault();
+      node.click();
+    });
+    return node;
+  }
+
   function inlineNodes(source) {
     var fragment = document.createDocumentFragment();
     var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
@@ -382,7 +405,7 @@
       if (match.index > last) { fragment.appendChild(text(source.slice(last, match.index))); }
       last = match.index + match[0].length;
       if (match[1]) {
-        fragment.appendChild(el("code", null, match[1].slice(1, -1)));
+        fragment.appendChild(previewableCode(match[1].slice(1, -1)));
       } else if (match[2] || match[3]) {
         fragment.appendChild(el("strong", null, inlineNodes(match[2] ? match[2].slice(2, -2) : match[3].slice(2, -2))));
       } else if (match[4]) {
@@ -751,6 +774,135 @@
     });
   }
 
+  /* ---------- preview panel: the shell's third column ---------- */
+  /* Opened by a target rather than by a route, so switching views leaves it
+   * alone: only #app is repainted. This stage renders the chrome — header, drag
+   * handle, empty state — and no viewer. Content arrives with the read protocol
+   * (meta / slice / raw) in the next step. */
+  var PREVIEW_WIDTH_KEY = "heron.preview.width";
+  var previewState = { target: null, opener: null };
+
+  function previewPanel() { return document.getElementById("preview"); }
+
+  function previewWidth() {
+    try {
+      var saved = parseInt(window.localStorage.getItem(PREVIEW_WIDTH_KEY) || "", 10);
+      if (saved > 0) { return saved; }
+    } catch (error) { /* storage disabled */ }
+    return 392;
+  }
+
+  function setPreviewWidth(px) {
+    var clamped = Math.max(320, Math.min(px, Math.round(window.innerWidth * 0.7)));
+    document.documentElement.style.setProperty("--preview-w", clamped + "px");
+    try { window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(clamped)); } catch (error) { /* ignore */ }
+  }
+
+  function previewBaseName(path) {
+    var parts = String(path || "").split("/").filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : String(path || "");
+  }
+
+  function previewAction(name, label, onClick, extra) {
+    var button = el("button", { type: "button", class: "iconbtn" + (extra ? " " + extra : ""),
+      title: label, "aria-label": label }, icon(name, true));
+    if (onClick) { button.addEventListener("click", onClick); } else { button.disabled = true; }
+    return button;
+  }
+
+  function previewHead(target) {
+    /* copyText() writes "已复制" into its button when given one, which would
+     * erase an icon-only control. The feedback here is the label in the title
+     * plus a colour flash, so the mark survives the copy. */
+    var copyButton = previewAction("copy", "\u590d\u5236\u8def\u5f84", function () {
+      copyText(target.path);
+      copyButton.classList.add("is-copied");
+      copyButton.title = "\u5df2\u590d\u5236";
+      setTimeout(function () {
+        copyButton.classList.remove("is-copied");
+        copyButton.title = "\u590d\u5236\u8def\u5f84";
+      }, 1200);
+    });
+    return el("div", { class: "p-head" },
+      icon(target.kind === "image" ? "image" : "file"),
+      el("div", { class: "p-titles" },
+        el("span", { class: "fname", title: target.name || target.path },
+          target.name || previewBaseName(target.path)),
+        el("span", { class: "fpath", title: target.path }, target.path)),
+      el("div", { class: "p-actions" },
+        copyButton,
+        previewAction("refresh", "\u5237\u65b0\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
+        previewAction("download", "\u4e0b\u8f7d\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
+        previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", closePreview, "p-close")));
+  }
+
+  function previewBody(target) {
+    return el("div", { class: "p-body" },
+      el("div", { class: "p-empty" },
+        icon("file"),
+        el("div", { class: "h" }, "\u67e5\u770b\u5668\u5c1a\u672a\u63a5\u5165"),
+        el("div", { class: "d" },
+          "\u8fd9\u4e00\u6b65\u53ea\u9a8c\u8bc1\u9762\u677f\u5934\u90e8\u4e0e\u5206\u680f\uff1b\u5185\u5bb9\u8bfb\u53d6\u6309\u8bbe\u8ba1\u6587\u6863 \u00a74.3 \u7684\u4e09\u6b21\u8bf7\u6c42\u63a5\u3002"),
+        el("code", null, target.path)));
+  }
+
+  function previewHandle() {
+    var grip = el("div", { class: "grip", role: "separator", "aria-orientation": "vertical",
+      "aria-label": "\u8c03\u6574\u9762\u677f\u5bbd\u5ea6", tabindex: "0" });
+    grip.addEventListener("pointerdown", function (event) {
+      event.preventDefault();
+      var startX = event.clientX;
+      var startWidth = previewPanel().getBoundingClientRect().width;
+      function move(moveEvent) { setPreviewWidth(startWidth + (startX - moveEvent.clientX)); }
+      function up() {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      }
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    grip.addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") { return; }
+      event.preventDefault();
+      setPreviewWidth(previewPanel().getBoundingClientRect().width +
+        (event.key === "ArrowLeft" ? 16 : -16));
+    });
+    return grip;
+  }
+
+  function openPreview(target) {
+    var panel = previewPanel();
+    if (!panel || !target || !target.path) { return; }
+    previewState.target = target;
+    previewState.opener = document.activeElement;
+    clear(panel);
+    panel.appendChild(previewHandle());
+    panel.appendChild(previewHead(target));
+    panel.appendChild(previewBody(target));
+    panel.hidden = false;
+    setPreviewWidth(previewWidth());
+    var close = panel.querySelector(".p-close");
+    if (close) { close.focus(); }
+  }
+
+  function closePreview() {
+    var panel = previewPanel();
+    if (!panel || panel.hidden) { return; }
+    previewState.target = null;
+    panel.hidden = true;
+    clear(panel);
+    if (previewState.opener && document.contains(previewState.opener)) {
+      previewState.opener.focus();
+    }
+    previewState.opener = null;
+  }
+
+  // Esc closes the panel from anywhere: it covers the window on a narrow screen,
+  // and a control that traps the reader without a key to leave is a trap.
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && previewState.target) { closePreview(); }
+  });
+
   function renderSidebarFoot() {
     var version = el("span", { class: "ver hidden" });
     if (serveVersion) {
@@ -831,7 +983,9 @@
     // The name is the page's anchor and takes the full width; the two controls
     // that act on the list below share the next row.
     sidebar.appendChild(el("div", { class: "side-brand" },
-      el("a", { class: "side-title", href: "/", "data-link": "1" }, "heron-ai")));
+      el("a", { class: "side-title", href: "/", "data-link": "1" },
+        el("span", { class: "wm" }, "heron"),
+        el("span", { class: "wm-tail" }, "-ai"))));
     sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), search));
     var rows = el("div", { class: "rows side-rows" });
     sidebar.appendChild(rows);
@@ -4285,13 +4439,31 @@
     return json.slice(0, 120);
   }
 
+  /* A file a tool touched is one click from being read. The row is a <details>,
+   * so the click is stopped here: opening the preview must not also fold the
+   * call the reader is looking at. */
+  function toolOpenButton(call) {
+    var path = String((call.arguments || {}).file_path || "").trim();
+    if (!path) { return null; }
+    var button = el("button", { type: "button", class: "tool-open",
+      title: "\u5728\u53f3\u4fa7\u6253\u5f00", "aria-label": "\u5728\u53f3\u4fa7\u6253\u5f00 " + path },
+      icon("external", true));
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPreview({ kind: "file", path: path, name: previewBaseName(path) });
+    });
+    return button;
+  }
+
   function buildTool(call) {
     var args = call.arguments || {};
     return el("details", { class: "tool" },
       el("summary", null,
         el("span", { class: "name" }, call.tool_name || "tool"),
         el("span", { class: "arg" }, toolSummary(call.tool_name, args)),
-        el("span", { class: "state" }, "\u8fdb\u884c\u4e2d")),
+        el("span", { class: "state" }, "\u8fdb\u884c\u4e2d"),
+        toolOpenButton(call)),
       el("div", { class: "tool-body" },
         Object.keys(args).length ? el("pre", { class: "args" }, JSON.stringify(args, null, 2)) : null,
         el("pre", { class: "out" }, "")));
