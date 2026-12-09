@@ -2,6 +2,7 @@ package view
 
 import (
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -33,6 +34,36 @@ type previewView struct {
 	Binary bool `json:"binary,omitempty"`
 }
 
+// previewDeniedNames are files a workspace read may open but a page must not:
+// credential material that a screenshot, a shared link or a shoulder would leak.
+// The list is about names, not content, and it is deliberately short — everything
+// else the file tools may read stays readable, because a panel that hides files
+// silently is worse than one that refuses with a reason.
+var previewDeniedNames = map[string]bool{
+	".credentials": true,
+	".env":         true,
+	".netrc":       true,
+	".npmrc":       true,
+	"id_rsa":       true,
+	"id_ed25519":   true,
+	"id_ecdsa":     true,
+}
+
+func previewDenied(path string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(path)))
+	if previewDeniedNames[base] {
+		return true
+	}
+	if strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	switch filepath.Ext(base) {
+	case ".pem", ".key", ".p12", ".pfx":
+		return true
+	}
+	return false
+}
+
 // SetWorkspace wires the backend the preview panel reads through. Without one
 // the panel answers 503 instead of opening files on its own: resolution,
 // read roots and symlink rules belong to the workspace, and a second opinion
@@ -53,6 +84,10 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSpace(r.URL.Query().Get("path"))
 	if path == "" {
 		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	if previewDenied(path) {
+		http.Error(w, "this file is not readable here", http.StatusForbidden)
 		return
 	}
 	start := atoiDefault(r.URL.Query().Get("line_start"), 1)

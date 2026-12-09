@@ -303,6 +303,11 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// One window of one file for the preview panel. Reads through the workspace
 	// backend, so it can open exactly what a file tool could open.
 	mux.HandleFunc("GET /api/preview", handler.HandlePreview)
+	// The panel starts from a place it can walk, not from a path the reader has
+	// to remember: the workspace root plus whatever read roots this deployment
+	// already granted the file tools.
+	mux.HandleFunc("GET /api/preview/roots", handler.HandlePreviewRoots)
+	mux.HandleFunc("GET /api/preview/list", handler.HandlePreviewList)
 	// The page. Everything unmatched falls here and resolves inside the embed
 	// FS, so a traversal attempt can only 404.
 	mux.HandleFunc("/", handler.HandleWebStatic)

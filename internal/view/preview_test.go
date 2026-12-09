@@ -108,3 +108,82 @@ func TestPreviewWithoutWorkspaceIsUnavailable(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code,
 		"a handler with no backend must say so rather than open files itself")
 }
+
+func previewListCall(t *testing.T, h *Handler, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.HandlePreviewList(rec, httptest.NewRequest(http.MethodGet, "/api/preview/list?"+query, nil))
+	return rec
+}
+
+// The panel cannot ask a reader to remember a tree, so it lists one: directories
+// before files, and the same path spelling the read path accepts back.
+func TestPreviewListNamesOneDirectory(t *testing.T) {
+	h := previewTestHandler(t)
+
+	rec := previewListCall(t, h, "path=docs")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body previewListView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, "docs", body.Path)
+	require.Len(t, body.Entries, 1)
+	require.Equal(t, "note.md", body.Entries[0].Name)
+	require.False(t, body.Entries[0].Dir)
+}
+
+func TestPreviewListPutsDirectoriesFirst(t *testing.T) {
+	root := t.TempDir() // this test owns its tree, so the layout is unambiguous
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "zeta"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "alpha.txt"), []byte("x"), 0o644))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	listing := &Handler{}
+	listing.SetWorkspace(ws)
+
+	rec := previewListCall(t, listing, "path=.")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body previewListView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Entries, 2)
+	// alpha.txt and zeta/: the directory sorts first even though "alpha"
+	// precedes it alphabetically.
+	require.True(t, body.Entries[0].Dir, "a directory must sort before files")
+	require.Equal(t, "zeta", body.Entries[0].Name)
+}
+
+func TestPreviewListRefusesOutsideTheWorkspace(t *testing.T) {
+	h := previewTestHandler(t)
+	rec := previewListCall(t, h, "path=../../etc")
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestPreviewRootsAlwaysNamesTheWorkspace(t *testing.T) {
+	h := previewTestHandler(t)
+	roots := h.previewRoots()
+	require.NotEmpty(t, roots)
+	require.Equal(t, ".", roots[0].Path)
+}
+
+// A workspace read may open a credential file; a page that renders it can end up
+// in a screenshot. The refusal is by name and it is explicit, not silent.
+func TestPreviewRefusesCredentialFiles(t *testing.T) {
+	h := previewTestHandler(t)
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".credentials"), []byte("GITHUB_TOKEN=x"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "server.pem"), []byte("-----BEGIN"), 0o600))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	guard := &Handler{}
+	guard.SetWorkspace(ws)
+
+	for _, name := range []string{".credentials", "server.pem"} {
+		rec := previewCall(t, guard, "path="+name)
+		require.Equal(t, http.StatusForbidden, rec.Code, name+" must not be rendered in the page")
+	}
+
+	listing := previewListCall(t, guard, "path=.")
+	require.Equal(t, http.StatusOK, listing.Code)
+	require.NotContains(t, listing.Body.String(), ".credentials")
+	require.NotContains(t, listing.Body.String(), "server.pem")
+	_ = h
+}

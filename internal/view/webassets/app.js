@@ -832,12 +832,15 @@
       }, 1200);
     } : null);
     return el("div", { class: "p-head" },
-      icon(target.kind === "image" ? "image" : "file"),
+      icon(target.kind === "folder" ? "folder" : (target.kind === "image" ? "image" : "file")),
       el("div", { class: "p-titles" },
         el("span", { class: "fname", title: path || "\u672a\u6253\u5f00\u6587\u4ef6" },
           target.name || (path ? previewBaseName(path) : "\u672a\u6253\u5f00\u6587\u4ef6")),
         path ? el("span", { class: "fpath", title: path }, path) : null),
       el("div", { class: "p-actions" },
+        previewState.root ? previewAction("folder", "\u56de\u5230\u76ee\u5f55", function () {
+          loadPreviewDir(previewState.dir || previewState.root.path);
+        }) : null,
         copyButton,
         previewAction("refresh", "\u5237\u65b0\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
         previewAction("download", "\u4e0b\u8f7d\uff08\u67e5\u770b\u5668\u672a\u63a5\u5165\uff09"),
@@ -856,44 +859,139 @@
   /* The panel with nothing open. A transcript may never mention a path — a
    * question, an error, an approval — and the reader still wants to look at a
    * file. This is where a path can be named without one. */
-  function openPreviewEmpty() {
+  /* The panel walks a tree instead of asking for a path: nobody remembers the
+   * shape of a directory they have not seen, and a typed path is a guess the
+   * reader has to verify by failing. */
+  var PREVIEW_PLACE_KEY = "heron.preview.place";
+
+  function previewPlace() {
+    try {
+      return JSON.parse(window.localStorage.getItem(PREVIEW_PLACE_KEY) || "null");
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function rememberPreviewPlace(root, dir) {
+    try {
+      window.localStorage.setItem(PREVIEW_PLACE_KEY,
+        JSON.stringify({ root: root || ".", dir: dir || "." }));
+    } catch (error) { /* storage disabled */ }
+  }
+
+  function previewDirName(dir) {
+    var value = String(dir || "");
+    // The workspace root is spelled "." in every request; as a title it reads
+    // like a placeholder, so the root's own name stands in for it.
+    if (value === "." || value === "" || value === "/") {
+      return (previewState.root && previewState.root.name) || "/";
+    }
+    var parts = value.split("/").filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "/";
+  }
+
+  function previewJoin(dir, name) {
+    if (/^\//.test(dir)) { return dir.replace(/\/+$/, "") + "/" + name; }
+    if (dir === "." || dir === "") { return name; }
+    return dir.replace(/\/+$/, "") + "/" + name;
+  }
+
+  function previewParent(dir) {
+    var root = previewState.root ? previewState.root.path : ".";
+    if (dir === root) { return root; }
+    var trimmed = String(dir).replace(/\/+$/, "");
+    var cut = trimmed.lastIndexOf("/");
+    if (cut <= 0) { return root; }
+    var parent = trimmed.slice(0, cut);
+    return parent || root;
+  }
+
+  function openPreviewBrowser() {
     var panel = previewPanel();
     if (!panel) { return; }
     previewState.target = null;
     previewState.opener = document.activeElement;
-    clear(panel);
-    panel.appendChild(previewHandle());
-    panel.appendChild(previewHead({ kind: "file", name: "", path: "" }));
-    panel.appendChild(previewBodyEmpty());
     panel.hidden = false;
     setPreviewWidth(previewWidth());
     syncPreviewURL("");
-    var input = panel.querySelector(".p-input");
-    if (input) { input.focus(); }
+    apiFetch("/api/preview/roots").then(function (response) {
+      return response.ok ? response.json() : { roots: [] };
+    }).then(function (data) {
+      var roots = (data && data.roots) || [];
+      var place = previewPlace();
+      var root = null;
+      roots.forEach(function (item) {
+        if (place && place.root === item.path) { root = item; }
+      });
+      if (!root) { root = roots[0] || { name: "workspace", path: "." }; }
+      previewState.root = root;
+      var dir = place && place.root === root.path && place.dir ? place.dir : root.path;
+      loadPreviewDir(dir);
+    }).catch(function (error) {
+      clear(panel);
+      panel.appendChild(previewHandle());
+      panel.appendChild(previewHead({ kind: "file", name: "", path: "" }));
+      panel.appendChild(el("div", { class: "p-body" },
+        el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\u76ee\u5f55\uff1a" + (error.message || error))));
+    });
   }
 
-  function previewBodyEmpty() {
-    var input = el("input", { type: "text", class: "p-input", spellcheck: "false",
-      placeholder: "\u76f8\u5bf9\u5de5\u4f5c\u533a\u7684\u8def\u5f84\uff0c\u5982 README.md" });
-    var open = el("button", { type: "button", class: "p-open" }, "\u6253\u5f00");
-    function submit() {
-      var value = input.value.trim();
-      if (!value) { return; }
-      openPreview({ kind: "file", path: value, name: previewBaseName(value) });
-    }
-    open.addEventListener("click", submit);
-    input.addEventListener("keydown", function (event) {
-      if (event.key !== "Enter") { return; }
-      event.preventDefault();
-      submit();
+  function loadPreviewDir(dir) {
+    var panel = previewPanel();
+    clear(panel);
+    panel.appendChild(previewHandle());
+    panel.appendChild(previewHead({ kind: "folder", name: previewDirName(dir), path: dir }));
+    var body = el("div", { class: "p-body" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    panel.appendChild(body);
+    apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      return response.json();
+    }).then(function (data) {
+      clear(body);
+      body.appendChild(previewDirList(data));
+      if (previewState.root) { rememberPreviewPlace(previewState.root.path, data.path || dir); }
+      previewState.dir = data.path || dir;
+    }).catch(function (error) {
+      clear(body);
+      body.appendChild(el("div", { class: "p-error" }, "\u65e0\u6cd5\u8bfb\u53d6\uff1a" + (error.message || error)));
     });
-    return el("div", { class: "p-body" },
-      el("div", { class: "p-empty" },
-        icon("file"),
-        el("div", { class: "h" }, "\u6253\u5f00\u4e00\u4e2a\u6587\u4ef6"),
-        el("div", { class: "d" },
-          "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u5728\u6b63\u6587\u91cc\u70b9\u8def\u5f84\u3002\u8fd9\u91cc\u586b\u76f8\u5bf9\u5de5\u4f5c\u533a\u7684\u8def\u5f84\u3002"),
-        el("div", { class: "p-openrow" }, input, open)));
+  }
+
+  function previewDirList(data) {
+    var dir = data.path || ".";
+    var list = el("div", { class: "p-list" });
+    var root = previewState.root ? previewState.root.path : ".";
+    if (dir !== root && dir !== ".") {
+      var up = el("button", { type: "button", class: "p-row p-up" },
+        icon("back", true), el("span", { class: "nm" }, "\u4e0a\u4e00\u7ea7"));
+      up.addEventListener("click", function () { loadPreviewDir(previewParent(dir)); });
+      list.appendChild(up);
+    }
+    var entries = data.entries || [];
+    if (!entries.length) {
+      list.appendChild(el("div", { class: "p-loading" }, "\uff08\u7a7a\u76ee\u5f55\uff09"));
+      return list;
+    }
+    entries.forEach(function (entry) {
+      var row = el("button", { type: "button", class: "p-row" + (entry.dir ? " dir" : "") },
+        icon(entry.dir ? "folder" : "file", true),
+        el("span", { class: "nm" }, entry.name),
+        entry.dir ? null : el("span", { class: "sz" }, humanSize(entry.size)));
+      row.addEventListener("click", function () {
+        var child = previewJoin(dir, entry.name);
+        if (entry.dir) {
+          loadPreviewDir(child);
+          return;
+        }
+        openPreview({ kind: "file", path: child, name: entry.name });
+      });
+      list.appendChild(row);
+    });
+    return list;
   }
 
   function loadPreviewInto(body, target, lineStart) {
@@ -2730,7 +2828,7 @@
     var panelToggle = el("button", { type: "button", class: "top-action",
       title: "\u5728\u53f3\u4fa7\u6253\u5f00\u6587\u4ef6\u9762\u677f" },
       icon("file", true), "\u6587\u4ef6");
-    panelToggle.addEventListener("click", openPreviewEmpty);
+    panelToggle.addEventListener("click", openPreviewBrowser);
     top.appendChild(panelToggle);
     app.appendChild(top);
 
