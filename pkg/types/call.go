@@ -236,6 +236,7 @@ func (c *Call) UnmarshalYAML(node *yaml.Node) error {
 		VerdictFrom    string             `yaml:"verdict_from"`
 		NoulThreshold  float64            `yaml:"noul_threshold"`
 		Questions      []ClassifyQuestion `yaml:"questions"`
+		ClassifyModel  string             `yaml:"model"`
 		URL            string             `yaml:"url"`
 		Method         string             `yaml:"method"`
 		Headers        map[string]string  `yaml:"headers"`
@@ -302,6 +303,7 @@ func (c *Call) UnmarshalYAML(node *yaml.Node) error {
 				VerdictFrom:   raw.VerdictFrom,
 				NoulThreshold: raw.NoulThreshold,
 				Questions:     raw.Questions,
+				Model:         raw.ClassifyModel,
 			}
 		}
 		classify = &spec
