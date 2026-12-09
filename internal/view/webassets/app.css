@@ -210,11 +210,20 @@ body { overflow: hidden; }
 .side-rows .row { padding: 6px 8px; border-radius: var(--r-ctl); }
 .side-rows .row.active { background: var(--bg-subtle); box-shadow: inset 2px 0 0 var(--accent); }
 .side-rows .row.active .title { font-weight: 600; }
-.side-foot { flex: 0 0 auto; padding-top: 8px; border-top: 1px solid var(--border); }
-.side-foot-link { display: flex; align-items: center; gap: 8px; padding: 6px 8px;
-  border-radius: var(--r-ctl); font-size: var(--fs-md); color: var(--text-2); }
+/* Footer: one row, the same height and rhythm as a session row, with the build
+   at the far end so the row reads as chrome rather than as an orphan label. */
+.side-foot { flex: 0 0 auto; padding-top: var(--s2); border-top: 1px solid var(--border); }
+.side-foot-link { display: flex; align-items: center; gap: 8px;
+  height: 30px; padding: 0 8px; border-radius: var(--r-ctl);
+  font-size: var(--fs-md); color: var(--text-2); text-decoration: none;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.side-foot-link .i { color: var(--text-3); transition: color var(--t-fast) var(--ease); }
 .side-foot-link:hover { background: var(--bg-subtle); color: var(--text); text-decoration: none; }
+.side-foot-link:hover .i { color: var(--text-2); }
 .side-foot-link.active { background: var(--bg-subtle); color: var(--text); font-weight: 550; }
+.side-foot-link.active .i { color: var(--accent); }
+.side-foot .ver { margin-left: auto; font-family: var(--mono); font-size: 10px;
+  color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* The collapse control sits on the sidebar's edge, half way down. It is a child
    of the shell, not of the sidebar, so it is still there once the sidebar is
    gone — the only way back, which is why it is 28x28 and not a 14px sliver. */

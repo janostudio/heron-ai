@@ -732,9 +732,36 @@
 
   /* The configuration entry sits at the bottom, away from the list it does not
    * act on: it opens the server's own settings, not a session. */
+  /* The build this page was served from, asked for once and kept. A source
+   * build reports dev/unknown, which would make a working page look like an
+   * unconfigured install, so only a named build earns the row. */
+  var serveVersion = "";
+  function loadServeVersion(slot) {
+    apiFetch("/api/health").then(function (response) {
+      return response.ok ? response.json() : null;
+    }).then(function (body) {
+      var version = String((body && body.version) || "").trim();
+      var lowered = version.toLowerCase();
+      if (!version || lowered === "dev" || lowered === "unknown") { return; }
+      serveVersion = "v" + version;
+      slot.textContent = serveVersion;
+      slot.classList.remove("hidden");
+    }).catch(function () {
+      // The footer is worth nothing when the answer does not arrive.
+    });
+  }
+
   function renderSidebarFoot() {
+    var version = el("span", { class: "ver hidden" });
+    if (serveVersion) {
+      version.textContent = serveVersion;
+      version.classList.remove("hidden");
+    } else {
+      loadServeVersion(version);
+    }
     return el("div", { class: "side-foot" },
-      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" }, "\u914d\u7f6e"));
+      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
+        icon("settings", true), "\u914d\u7f6e", version));
   }
 
   /* The entry's own highlight, kept apart from renderSidebarFoot so switching
