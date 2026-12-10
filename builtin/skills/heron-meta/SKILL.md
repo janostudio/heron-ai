@@ -29,7 +29,9 @@ scripts:
 1. **事件**：`Record` 工具（本会话 turn / team_turn / agent_turn / 工具失败 / record）。
 2. **日志**：`Logs` 工具（按天；事件流里没有的传输错误、重试、压缩、预算判定）。
 3. **生效配置**：`Config` 工具（运行时快照，含 `settings.json` 覆盖与引擎注入）。
-4. **文件**：`Read`/`Grep` 直接看 `.agents/**`，用于看未被覆盖的原值与注释。
+4. **文件**：`Read`/`Grep` 能看 `.agents/flows/**` 与工作区里的其它文件（未被覆盖的原值、注释）；
+   但 `.agents/agents/**`、`.agents/teams/**`、`.agents/data/**` 对文件工具是**关闭的**
+   （只放行你自己的 `knowledge/`）——要看 agent/team 定义只能用 `Config`。
 
 对不上时以事件为准，其次日志，最后文件。
 
