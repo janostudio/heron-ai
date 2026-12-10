@@ -16,6 +16,9 @@ const maxAgentModelPayload = 4 << 10
 type agentModelUpdate struct {
 	Agent string `json:"agent"`
 	Model string `json:"model"`
+	// Reasoning is the effort level to record under model.reasoning.effort.
+	// Empty leaves the file as it is; "off" removes the block.
+	Reasoning string `json:"reasoning,omitempty"`
 }
 
 // HandleAgentModelUpdate switches one Agent to another registered model.
@@ -54,8 +57,9 @@ func (h *Handler) HandleAgentModelUpdate(w http.ResponseWriter, r *http.Request)
 	}
 
 	result, err := h.writer.SetAgentModel(r.Context(), definitions.SetAgentModelRequest{
-		Agent: agent,
-		Model: model,
+		Agent:  agent,
+		Model:  model,
+		Effort: strings.TrimSpace(update.Reasoning),
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -63,10 +67,11 @@ func (h *Handler) HandleAgentModelUpdate(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, map[string]any{
-		"updated": true,
-		"agent":   agent,
-		"model":   model,
-		"files":   result.Files,
+		"updated":   true,
+		"agent":     agent,
+		"model":     model,
+		"reasoning": strings.TrimSpace(update.Reasoning),
+		"files":     result.Files,
 	})
 }
 
@@ -96,6 +101,7 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "model is required", http.StatusBadRequest)
 		return
 	}
+	effort := strings.TrimSpace(update.Reasoning)
 	if len(h.modelPool) > 0 && !containsString(h.modelPool, model) {
 		http.Error(w, "model "+model+" is not registered in models.json", http.StatusBadRequest)
 		return
@@ -111,7 +117,14 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "models.json is not valid JSON: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if existing, _ := document["model"].(string); existing == model {
+	if effort != "" {
+		if offEffortValue(effort) {
+			delete(document, "reasoning")
+		} else {
+			document["reasoning"] = map[string]any{"effort": effort}
+		}
+	}
+	if existing, _ := document["model"].(string); existing == model && effort == "" {
 		// Re-encoding an unchanged file would only reorder its keys: a save that
 		// changes nothing must not produce a diff.
 		writeJSON(w, map[string]any{"updated": true, "model": model, "restart_required": true,
@@ -138,4 +151,14 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 		"restart_required": true,
 		"files":            []string{modelsConfigPath},
 	})
+}
+
+// offEffortValue reports the spelling that means "no reasoning" on the default
+// model: the page sends it for the option that turns the feature off.
+func offEffortValue(effort string) bool {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "off", "none", "default":
+		return true
+	}
+	return false
 }

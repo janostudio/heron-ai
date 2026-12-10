@@ -24,6 +24,33 @@
     window.scrollTo(0, document.body.scrollHeight);
   }
 
+  /* A conversation that is still running is read in two ways: at the bottom,
+   * where new content should follow, and up in the history, where it must not.
+   * `chatFollow` is the reader's answer, and a scroll is the only thing that
+   * changes it — appending a message never does. */
+  var chatFollow = true;
+  var CHAT_FOLLOW_SLACK = 80;
+
+  function chatAtBottom(pane) {
+    if (!pane) { return true; }
+    return pane.scrollHeight - pane.scrollTop - pane.clientHeight <= CHAT_FOLLOW_SLACK;
+  }
+
+  /* Called after appending to the transcript. While the reader is up in the
+   * history this is a no-op: pulling them to the bottom is what makes reading a
+   * running turn impossible. */
+  function followChat() {
+    if (!chatFollow) {
+      // Say that something arrived, without moving the page: the reader is the
+      // one who decides when to come back down.
+      var jump = document.querySelector(".scroll-bottom");
+      if (jump) { jump.classList.add("has-new"); }
+      return false;
+    }
+    scrollRecordToBottom();
+    return true;
+  }
+
   function setRecordView(inRecord) {
     app.className = inRecord ? "app record-view" : "app";
   }
@@ -2208,6 +2235,16 @@
         drafts["agent:" + control.getAttribute("data-agent-model")] = control.value;
       }
     });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-default-effort]"), function (control) {
+      var before = control.getAttribute("data-before") || "";
+      if (control.value !== before) { drafts["effort:default"] = control.value; }
+    });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-agent-effort]"), function (control) {
+      var before = control.getAttribute("data-before") || "";
+      if (control.value !== before) {
+        drafts["effort:" + control.getAttribute("data-agent-effort")] = control.value;
+      }
+    });
     configState.drafts = drafts;
   }
 
@@ -2472,8 +2509,11 @@
 
     var defaultControl = container.querySelector("[data-default-model]");
     var defaultModel = null;
+    var defaultEffort = null;
     if (defaultControl && defaultControl.value !== defaultControl.getAttribute("data-before")) {
       defaultModel = defaultControl.value;
+      var effortControl = container.querySelector("[data-default-effort]");
+      if (effortControl) { defaultEffort = effortControl.value; }
     }
 
     // Agent model switches are definition edits, not settings: they travel to a
@@ -2481,7 +2521,13 @@
     Array.prototype.forEach.call(container.querySelectorAll("[data-agent-model]"), function (control) {
       var before = control.getAttribute("data-before") || "";
       if (control.value === before) { return; }
-      agentUpdates.push({ agent: control.getAttribute("data-agent-model"), model: control.value });
+      var name = control.getAttribute("data-agent-model");
+      var effort = container.querySelector('[data-agent-effort="' + name + '"]');
+      var update = { agent: name, model: control.value };
+      // "跟随文件" sends nothing: a model switch must not also rewrite how hard
+      // the agent thinks.
+      if (effort && effort.value) { update.reasoning = effort.value; }
+      agentUpdates.push(update);
     });
 
     // Opt-in tool models are settings fields with a nested path, so they use the
@@ -2550,7 +2596,9 @@
         return apiFetch("/api/models/default", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: defaultModel })
+          body: JSON.stringify(defaultEffort
+            ? { model: defaultModel, reasoning: defaultEffort }
+            : { model: defaultModel })
         }).then(function (response) {
           if (!response.ok) {
             return response.text().then(function (text) {
@@ -2928,7 +2976,10 @@
     if (current && available.indexOf(current) === -1) { available.push(current); }
     available.sort();
 
-    return modelCombo({ "data-default-model": "1", "data-before": current }, current, available);
+    var effort = effortOf(model);
+    return el("div", { class: "model-cell" },
+      modelCombo({ "data-default-model": "1", "data-before": current }, current, available),
+      effortSelect({ "data-default-effort": "1", "data-before": effort }, effort, "effort:default"));
   }
 
   function modelCard(config) {
@@ -3490,6 +3541,36 @@
     return origins;
   }
 
+  /* Thinking effort is a property of the model call, not of the text it returns:
+   * the same model answers differently at low and high, and until now the page
+   * only let a reader pick the model. "跟随默认" leaves whatever the file says;
+   * the other options write model.reasoning.effort. */
+  var EFFORT_OPTIONS = [
+    { value: "", label: "\u601d\u8003\uff1a\u8ddf\u968f\u6587\u4ef6" },
+    { value: "low", label: "\u601d\u8003\uff1a\u4f4e" },
+    { value: "medium", label: "\u601d\u8003\uff1a\u4e2d" },
+    { value: "high", label: "\u601d\u8003\uff1a\u9ad8" },
+    { value: "off", label: "\u601d\u8003\uff1a\u5173\u95ed" }
+  ];
+
+  function effortOf(holder) {
+    var reasoning = (holder || {}).reasoning || {};
+    if (reasoning.effort) { return String(reasoning.effort); }
+    if (String(reasoning.type || "").toLowerCase() === "none") { return "off"; }
+    return "";
+  }
+
+  function effortSelect(attrs, current, draftKey) {
+    var draft = draftKey ? draftValue(draftKey) : undefined;
+    var selected = draft === undefined ? current : draft;
+    var select = el("select", Object.assign({ class: "config-input effort-select" }, attrs),
+      EFFORT_OPTIONS.map(function (option) {
+        return el("option", { value: option.value }, option.label);
+      }));
+    select.value = selected || "";
+    return select;
+  }
+
   function agentModelSelect(agent, config) {
     var current = (agent.model || {}).model || "";
     var draft = draftValue("agent:" + agent.name);
@@ -3515,7 +3596,12 @@
     } else {
       groups.push({ label: "", names: written });
     }
-    return modelCombo({ "data-agent-model": agent.name, "data-before": current }, selected, available, groups);
+    return el("div", { class: "model-cell" },
+      modelCombo({ "data-agent-model": agent.name, "data-before": current }, selected, available, groups),
+      effortSelect({
+        "data-agent-effort": agent.name,
+        "data-before": effortOf(agent.model)
+      }, effortOf(agent.model), "effort:" + agent.name));
   }
 
   /* flattenInto collects (key, value) pairs: nested objects become dotted paths so
@@ -3889,12 +3975,20 @@
      * the bottom. The button is the way back after scrolling up into history. */
     var jump = el("button", { type: "button", class: "scroll-bottom", title: "\u5230\u4f1a\u8bdd\u5e95\u90e8" },
       el("span", { class: "chev" }));
-    jump.addEventListener("click", function () { scrollRecordToBottom(); });
+    jump.addEventListener("click", function () {
+      chatFollow = true;
+      jump.classList.remove("has-new");
+      scrollRecordToBottom();
+    });
     function syncJump() {
       var distance = body.scrollHeight - body.scrollTop - body.clientHeight;
       jump.classList.toggle("hidden", distance < 160);
     }
-    body.addEventListener("scroll", syncJump);
+    body.addEventListener("scroll", function () {
+      chatFollow = chatAtBottom(body);
+      if (chatFollow) { jump.classList.remove("has-new"); }
+      syncJump();
+    });
     app.appendChild(jump);
 
     if (currentMode === "chat" || scrollToBottom) {
@@ -4350,6 +4444,7 @@
       pending = [];
       refreshChips();
       setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002");
+      chatFollow = true;
       scrollRecordToBottom();
 
       /* 202 means accepted, not done. The body says *where* it was accepted:
@@ -4955,7 +5050,7 @@
           applyRunEvent(event);
           refreshRunView();
         }
-        scrollRecordToBottom();
+        followChat();
         return;
       }
       var view = turnFor(id);
@@ -4968,7 +5063,7 @@
       }
       applyRunEvent(event);
       refreshRunView();
-      scrollRecordToBottom();
+      followChat();
     }
 
     function connect() {

@@ -931,11 +931,18 @@ await run("sidebar: layout, collapse, config", async () => {
     groups.length === 2 && groups.join(" ").includes("目录发现"), JSON.stringify(groups));
   await page.keyboard.press("Escape");
   await pickModel(page, '[data-agent-model="planner"]', "model-b");
+  // Thinking effort is part of the same decision: the page offers it next to the
+  // model, and a level the reader picked travels with the model change.
+  await page.selectOption('[data-agent-effort="planner"]', "high");
   await page.click('[data-config-action="save"]');
   await page.waitForFunction(() => !document.querySelector('[data-config-action="save"]'), { timeout: 5000 });
   checkEqual("agent 模型改动写到定义接口", state.agentModelUpdates.length, 1);
-  checkEqual("提交的是该 agent 与新模型",
-    JSON.stringify(state.agentModelUpdates[0]), JSON.stringify({ agent: "planner", model: "model-b" }));
+  checkEqual("提交的是该 agent、新模型与思考档位",
+    JSON.stringify(state.agentModelUpdates[0]),
+    JSON.stringify({ agent: "planner", model: "model-b", reasoning: "high" }));
+  // A model switch on its own must not carry an effort: the file keeps what it
+  // said, which is what the empty value means on this page.
+  checkEqual("跟随文件时不提交 reasoning", state.agentModelUpdates.length, 1);
 
   await page.locator(".config-tab", { hasText: "Team" }).click();
   await page.waitForSelector(".config-card h2:has-text('team desk')", { timeout: 3000 });

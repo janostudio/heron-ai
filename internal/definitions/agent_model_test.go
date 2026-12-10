@@ -109,3 +109,77 @@ func TestSetAgentModelLeavesFormattingAlone(t *testing.T) {
 	require.Len(t, changed, 1, "only the model line changes")
 	require.Equal(t, "  model: claude-sonnet-5", afterLines[changed[0]])
 }
+
+// Effort is what the reader picks instead of a bare model name: the same model
+// answers differently at low and high, and the file has to carry the choice.
+func TestSetAgentModelWritesReasoningEffort(t *testing.T) {
+	f := newFixture(t)
+	writer := NewWriter(f.store)
+
+	_, err := writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "claude-sonnet-5", Effort: "high",
+	})
+	require.NoError(t, err)
+
+	file := f.read(t, "agents/assistant/AGENT.md")
+	require.Contains(t, file, "model: claude-sonnet-5")
+	require.Contains(t, file, "reasoning:")
+	require.Contains(t, file, "effort: high")
+	require.Equal(t, "high", f.store.Snapshot().Agents["assistant"].Model.Reasoning.Effort,
+		"the change must be live, not just on disk")
+}
+
+func TestSetAgentModelReplacesExistingEffort(t *testing.T) {
+	f := newFixture(t)
+	writer := NewWriter(f.store)
+
+	_, err := writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "claude-sonnet-5", Effort: "low",
+	})
+	require.NoError(t, err)
+	_, err = writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "claude-sonnet-5", Effort: "medium",
+	})
+	require.NoError(t, err)
+
+	file := f.read(t, "agents/assistant/AGENT.md")
+	require.Equal(t, 1, strings.Count(file, "effort:"), "one effort line, not two: %s", file)
+	require.Contains(t, file, "effort: medium")
+}
+
+func TestSetAgentModelOffRemovesEffort(t *testing.T) {
+	f := newFixture(t)
+	writer := NewWriter(f.store)
+
+	_, err := writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "claude-sonnet-5", Effort: "high",
+	})
+	require.NoError(t, err)
+	_, err = writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "claude-sonnet-5", Effort: "off",
+	})
+	require.NoError(t, err)
+
+	file := f.read(t, "agents/assistant/AGENT.md")
+	require.NotContains(t, file, "effort:")
+	require.NotContains(t, file, "reasoning:")
+	require.Nil(t, f.store.Snapshot().Agents["assistant"].Model.Reasoning)
+}
+
+// An empty effort means "leave the file alone": switching a model must not
+// change how hard the agent thinks.
+func TestSetAgentModelWithoutEffortKeepsTheFile(t *testing.T) {
+	f := newFixture(t)
+	writer := NewWriter(f.store)
+
+	_, err := writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "claude-sonnet-5", Effort: "high",
+	})
+	require.NoError(t, err)
+	_, err = writer.SetAgentModel(context.Background(), SetAgentModelRequest{
+		Agent: "assistant", Model: "gpt-5", Effort: "",
+	})
+	require.NoError(t, err)
+
+	require.Contains(t, f.read(t, "agents/assistant/AGENT.md"), "effort: high")
+}
