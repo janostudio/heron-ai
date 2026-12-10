@@ -36,6 +36,8 @@ type Handler struct {
 	// identified from the outside: two restarts look identical, and a rollback
 	// that silently kept the new binary looks like a rollback that worked.
 	build BuildInfo
+	// feedback throttles reports: a retry loop must not become an issue queue.
+	feedback feedbackThrottle
 	// streamHeartbeat overrides the followed-stream heartbeat interval. Zero
 	// means the package default; tests set a small value rather than waiting
 	// fifteen seconds to observe one frame.
@@ -811,6 +813,8 @@ func (h *Handler) runInput(ctx context.Context, sessionID string, in types.UserI
 	return h.runtime.HandleInput(ctx, sessionID, in.Text)
 }
 
+// feedback state lives with the handler: one report per window, and the rest of
+// the window is answered with the issue that already exists.
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)

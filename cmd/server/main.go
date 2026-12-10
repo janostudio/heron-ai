@@ -313,6 +313,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 	mux.HandleFunc("POST /api/agents/model", handler.HandleAgentModelUpdate)
 	mux.HandleFunc("POST /api/models/default", handler.HandleDefaultModelUpdate)
 	mux.HandleFunc("POST /api/sessions/title", handler.HandleSessionTitle)
+	mux.HandleFunc("POST /api/feedback", handler.HandleFeedback)
 	mux.HandleFunc("GET /api/config", handler.HandleConfig)
 	mux.HandleFunc("PATCH /api/config", handler.HandleConfigUpdate)
 	// Readiness for an embedding client: it starts sending work only after the

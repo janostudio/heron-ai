@@ -8,6 +8,7 @@ tools:
   - Bash
 scripts:
   - scripts/inspect.sh
+  - scripts/report.sh
 ---
 
 # 三件事：搭、看、调
@@ -21,6 +22,7 @@ scripts:
 | 搭一套能跑的（新建 / 改造结构） | `references/compose.md` | 最小配置 + 校验通过 + 一轮真实输入 |
 | 看一轮为什么这样走 | `references/analyze.md` | 定位到一层 + 一个键的建议 |
 | 调多轮之后的稳定/成本 | `references/tune.md` | 指标 + 假设排序 + 单键实验 |
+| 用的人遇到问题要反馈 | `references/report.md` | 一份能复现的报告 + 提交后的链接（或交给用户的文本） |
 
 判断不了就问一句。**用户只说"看看"时不落盘。**
 
