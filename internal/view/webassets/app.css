@@ -744,8 +744,9 @@ body.turn-active .live-pill { display: inline-flex; }
    remember what blue means. */
 .row-state { margin-left: 6px; }
 /* 来源标签：与状态标签同排但更弱，避免和"执行中/等待确认"抢注意力。 */
-.row-source { margin-left: 6px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--line);
-  color: var(--text-3); font-size: var(--fs-xs); }
+/* 来源标签只有两个字，横向收窄一点；与状态标签同一行时靠边框区分"属性"与"状态"。 */
+.row-source { margin-left: 6px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line);
+  color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; white-space: nowrap; }
 .row-state.running { color: var(--accent); }
 .row-state.waiting { color: var(--warn); }
 .row .dot.active { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
