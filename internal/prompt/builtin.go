@@ -16,6 +16,7 @@ var BuiltinTemplates = map[string]string{
 	"knowledge-query":       knowledgeQueryTemplate,
 	"perspective-isolation": perspectiveIsolationTemplate,
 	"output-format":         outputFormatTemplate,
+	"file-references":       fileReferencesTemplate,
 }
 
 // GetTemplate returns a template by name
@@ -188,6 +189,12 @@ func (p *PromptRenderer) BuildSystemPrompt(agent types.AgentConfig, rctx RenderC
 			parts = append(parts, renderContextBlock(block))
 		}
 	}
+
+	// How to point a reader at a file. Unconditional: every Agent writes replies,
+	// and a path in backticks is text while a markdown link is a door. Without
+	// this the convention existed only in the web page's renderer, so a model had
+	// no way to know that [label](path) opens the panel beside the conversation.
+	parts = append(parts, GetTemplate("file-references"))
 
 	// Tool usage instructions
 	if len(agent.Tools.Builtin) > 0 {
@@ -446,3 +453,13 @@ func structuredOutputContract(schema *types.StructuredOutput) string {
 		"Inside string fields, use `\\n` to separate points, steps, or paragraphs — newlines in string values are valid JSON and make long replies readable; do not collapse everything onto one line.\n" +
 		"The runtime will reject prose, Markdown, YAML, and empty responses."
 }
+
+// fileReferencesTemplate is the one convention a reply has to follow for the
+// reader to reach the files it talks about. Kept short: it rides every turn.
+const fileReferencesTemplate = `## Referring to files
+
+Your reply is rendered as Markdown in a web page beside a file panel.
+- A path in backticks is text. Nothing happens when the reader clicks it.
+- ` + "`[label](path/to/file)`" + ` opens that file in the panel; ` + "`![alt](path/to/image.png)`" + ` shows the image in the reply and opens it full size when clicked. Use these when the reader should look at a file.
+- Write paths the way a Tool sees them: relative to the workspace root (e.g. ` + "`.agents/data/report.md`" + `), or absolute. A leading ` + "`./`" + ` means the workspace root, not the directory you wrote to last.
+- Do not put a path in backticks and in a link in the same breath; the link already shows the path.`

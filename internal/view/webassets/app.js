@@ -468,7 +468,7 @@
 
   function inlineTextNodes(source) {
     var fragment = document.createDocumentFragment();
-    var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
+    var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\(([^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
     var last = 0;
     var match;
     while ((match = pattern.exec(source)) !== null) {
@@ -497,9 +497,32 @@
   }
 
   /* An outbound link leaves the viewer: it is not a route of this page, so it
-   * carries no data-link and the router never sees its clicks. */
+   * carries no data-link and the router never sees its clicks.
+   *
+   * A path, though, is not outbound. `[plan](docs/plan.md)` names a file in the
+   * workspace, and a new tab for it would arrive at a page that does not exist —
+   * the same reason an image goes through the preview API. Both open the panel
+   * beside the conversation, which is what the prompt tells the model they do. */
   function anchor(href, label) {
+    if (workspacePath(href)) {
+      var link = el("a", { href: "#", class: "md-file-link", title: "\u5728\u5de5\u4f5c\u533a\u4e2d\u6253\u5f00\uff1a" + href }, label);
+      link.addEventListener("click", function (event) {
+        event.preventDefault();
+        openPreview({ path: href });
+      });
+      return link;
+    }
     return el("a", { href: href, target: "_blank", rel: "noopener noreferrer" }, label);
+  }
+
+  /* True for a workspace path, false for anything the browser or this page owns:
+   * schemes, fragments, and the routes of this app. Relative paths are workspace
+   * paths by definition. */
+  function workspacePath(href) {
+    if (!href) { return false; }
+    if (/^(https?:|mailto:|tel:|data:|#)/i.test(href)) { return false; }
+    if (href.charAt(0) !== "/") { return true; }
+    return !/^\/(s|config|api)(\/|$)/.test(href);
   }
 
   /* A URL ends where the sentence does: "see https://x/a." must not carry the
