@@ -28,7 +28,13 @@ type TopologyTeam struct {
 	Lifecycle string `json:"lifecycle"`
 	// Builtin marks a binding the engine added for a definition it ships, so a
 	// graph view can separate it from what this workspace declared.
-	Builtin     bool           `json:"builtin,omitempty"`
+	Builtin bool `json:"builtin,omitempty"`
+	// Reachable reports whether this binding can be reached from the entry Team
+	// by following can_activate and on_proceed. A binding nobody can reach is an
+	// entrance a person addresses by name (the built-in meta Team is one): it
+	// belongs in the list of names "@" accepts, not in a picture of how work
+	// flows.
+	Reachable   bool           `json:"reachable"`
 	CanActivate []string       `json:"can_activate,omitempty"`
 	Calls       []TopologyCall `json:"calls"`
 

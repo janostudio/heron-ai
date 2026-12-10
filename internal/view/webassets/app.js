@@ -4062,7 +4062,10 @@
       teamNamesRequest = apiFetch("/api/config")
         .then(function (response) { return response.ok ? response.json() : null; })
         .then(function (config) {
-          var bindings = (config && config.teams) || [];
+          /* The names "@" accepts are the Flow's binding names, which live under
+           * flow.teams — config.teams lists Team definitions, whose ids are a
+           * different word for the same thing and not what the runtime resolves. */
+          var bindings = ((config && config.flow) || {}).teams || [];
           teamNames = bindings.map(function (team) { return team.name; }).filter(Boolean);
           return teamNames;
         })
@@ -5915,13 +5918,14 @@
       liveCalls[agent.team + "\u0000" + agent.call] = agent;
     });
 
-    if (!topologyState || !(topologyState.teams || []).length) {
+    var visible = visibleTopologyTeams();
+    if (!visible.length) {
       return { configured: false, teams: runState.teams, agents: runState.agents };
     }
 
     var teams = [];
     var agents = [];
-    (topologyState.teams || []).forEach(function (team) {
+    visible.forEach(function (team) {
       var live = liveTeams[team.name];
       var status = team.status || "never";
       if (live && live.status === "running") { status = "running"; }
@@ -6235,6 +6239,16 @@
    * The timeline and the tree are built from events, so anything that has not
    * run is simply absent — the reader then cannot tell "not configured" from
    * "not reached". These rows make the difference visible. */
+  /* visibleTopologyTeams keeps the bindings a person can reach by letting the
+   * Flow run. A binding nothing routes to is an entrance — reachable only by
+   * naming it with "@" — so it has no place in a picture of where work goes.
+   * Servers before the reachable flag are treated as "everything is reachable",
+   * which is what they meant. */
+  function visibleTopologyTeams() {
+    var teams = (topologyState && topologyState.teams) || [];
+    return teams.filter(function (team) { return team.reachable !== false; });
+  }
+
   function spanTeamName(span) {
     var label = span.label || "";
     if (label.indexOf("team ") === 0) { return label.slice(5).trim(); }
@@ -6243,7 +6257,8 @@
   }
 
   function missingTopologyRows() {
-    if (!topologyState || !(topologyState.teams || []).length) { return []; }
+    var visible = visibleTopologyTeams();
+    if (!visible.length) { return []; }
     var spans = collectSpans((currentRecord && currentRecord.events) || []);
     var seenTeams = {};
     spans.forEach(function (span) {
@@ -6251,7 +6266,7 @@
       if (name) { seenTeams[name] = true; }
     });
     var rows = [];
-    topologyState.teams.forEach(function (team) {
+    visible.forEach(function (team) {
       if (seenTeams[team.name]) { return; }
       rows.push({ label: "team " + team.name, team: team.name });
       (team.calls || []).forEach(function (call) {

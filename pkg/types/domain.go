@@ -375,7 +375,7 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 		if err := binding.OnProceed.ValidateRouting(context); err != nil {
 			return err
 		}
-		for _, target := range routeTargets(*binding.OnProceed) {
+		for _, target := range binding.OnProceed.Targets() {
 			if userOnly[target] {
 				return fmt.Errorf("%s: routes to user_only team %q; a person-started Team cannot be routed to", context, target)
 			}
@@ -396,13 +396,17 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 	return nil
 }
 
-// routeTargets lists every Team a route can name, in the three shapes a route
+// Targets lists every Team this route can name, in the three shapes a route
 // supports: one fixed list, record-driven branches, and their default.
-func routeTargets(route Route) []string {
-	targets := make([]string, 0, len(route.Teams)+len(route.Default))
-	targets = append(targets, route.Teams...)
-	targets = append(targets, route.Default...)
-	for _, teamList := range route.Routes {
+//
+// It exists so "where can this Flow go" has one answer: validation uses it to
+// refuse an unreachable target, and the graph view uses it to decide which
+// bindings belong to the Flow at all.
+func (r Route) Targets() []string {
+	targets := make([]string, 0, len(r.Teams)+len(r.Default))
+	targets = append(targets, r.Teams...)
+	targets = append(targets, r.Default...)
+	for _, teamList := range r.Routes {
 		targets = append(targets, teamList...)
 	}
 	return targets
