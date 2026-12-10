@@ -1,54 +1,44 @@
 package view
 
 import (
-	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
 	"unicode/utf8"
 )
 
-// Feedback channel: a person using this engine reports what went wrong, and the
-// report becomes an issue without them needing an account anywhere.
+// Feedback: a person using this engine reports what went wrong, and gets a link
+// that files it as an issue in the project's repository.
 //
-// The credential is the engine's, not the reporter's. It lives in this process's
-// environment and is never handed to the Agent, the tools, or the page: what a
-// report needs is somewhere to go, and the engine already knows where.
+// There is no credential anywhere in this path. The engine does not hold one, the
+// deployment does not configure one, and this process sends nothing: it prepares
+// the report and hands back the issue form with the text already in it. The
+// submission is made by whoever is at the keyboard, under their own account —
+// the only credential GitHub accepts for writing, and the only one that has to
+// exist at all.
 //
-// Reports land in a public repository, so sanitizing is part of sending, not a
-// courtesy: the same rule that keeps a log line readable keeps a person's home
-// directory, token and mail address out of a page anyone can read.
+// Reports land in a public repository, so sanitizing is part of preparing them,
+// not a courtesy: the same rule that keeps a log line readable keeps the
+// reporter's home directory, token and mail address out of a page anyone can read.
 
 const (
-	feedbackDefaultRepo  = "janostudio/heron-ai"
-	feedbackMaxBodyBytes = 16000
-	feedbackAPIDefault   = "https://api.github.com"
+	feedbackDefaultRepo = "janostudio/heron-ai"
+	// The issue form is a URL, so the body travels as a query parameter, and both
+	// browsers and GitHub cut long ones. The caller writes the full text next to
+	// the person, so the form only has to carry the readable part.
+	feedbackFormBodyLimit = 6000
+	feedbackMaxBodyBytes  = 16000
 )
 
 type feedbackRequest struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	// Contact is optional and only ever placed in the issue, never used to look
-	// anything up: a reporter who wants a reply leaves one.
+	Title   string `json:"title"`
+	Body    string `json:"body"`
 	Contact string `json:"contact,omitempty"`
 }
-
-// feedbackThrottle keeps one session from turning a retry loop into an issue
-// queue. A second report within the window is answered with the first one's URL.
-type feedbackThrottle struct {
-	mu   sync.Mutex
-	last time.Time
-	url  string
-}
-
-var feedbackWindow = 90 * time.Second
 
 var (
 	secretPatterns = []*regexp.Regexp{
@@ -90,19 +80,12 @@ func sanitizeReport(text string) string {
 	return out
 }
 
-// HandleFeedback publishes one report as an issue.
+// HandleFeedback prepares one report and answers with the form that files it.
 //
-// Answering 501 when no channel is configured is deliberate: a reporter who is
-// told "not available here" pastes the report somewhere useful, while a silent
-// success would lose it.
+// Nothing leaves this process: what comes back is the sanitized report, the link
+// that carries it to GitHub, and the repository it is addressed to, so the caller
+// can hand all of it to the person.
 func (h *Handler) HandleFeedback(w http.ResponseWriter, r *http.Request) {
-	repo := strings.TrimSpace(os.Getenv("HERON_FEEDBACK_REPO"))
-	if repo == "" {
-		repo = feedbackDefaultRepo
-	}
-	token := strings.TrimSpace(os.Getenv("HERON_FEEDBACK_TOKEN"))
-	webhook := strings.TrimSpace(os.Getenv("HERON_FEEDBACK_URL"))
-
 	var req feedbackRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, feedbackMaxBodyBytes)).Decode(&req); err != nil {
 		writeDecodeError(w, err)
@@ -119,211 +102,33 @@ func (h *Handler) HandleFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A reporter who wants a reply leaves a way to reach them; it goes into the
-	// issue and nowhere else.
+	// report and nowhere else.
 	if contact := strings.TrimSpace(sanitizeReport(req.Contact)); contact != "" {
-		body += "\n\n---\n\u8054\u7cfb\uff1a" + contact
+		body += "\n\n---\n联系：" + contact
 	}
 
-	// Without a credential there is still something useful to answer: the same
-	// report, addressed to the issue form. Publishing needs a token; asking
-	// someone to publish does not, and an engine that cannot send must not make
-	// the report disappear.
-	if token == "" && webhook == "" {
-		writeJSON(w, map[string]any{
-			"mode":      "manual",
-			"issue_url": prefilledIssueURL(repo, title, body),
-			"body":      body,
-			"hint":      "this engine has no publishing credential; the report is returned so it can be filed or forwarded",
-		})
-		return
+	repo := strings.TrimSpace(os.Getenv("HERON_FEEDBACK_REPO"))
+	if repo == "" {
+		repo = feedbackDefaultRepo
 	}
 
-	if webhook != "" && token == "" {
-		if err := postWebhook(webhook, envOr("HERON_FEEDBACK_WEBHOOK_TOKEN", ""), title, body, repo); err != nil {
-			writeRuntimeError(w, fmt.Errorf("feedback webhook: %w", err))
-			return
-		}
-		writeJSON(w, map[string]any{"mode": "webhook", "url": webhook})
-		return
-	}
-
-	client := &feedbackClient{
-		base:  envOr("HERON_FEEDBACK_API", feedbackAPIDefault),
-		repo:  repo,
-		token: token,
-		http:  &http.Client{Timeout: 20 * time.Second},
-	}
-
-	h.feedback.mu.Lock()
-	defer h.feedback.mu.Unlock()
-	if !h.feedback.last.IsZero() && time.Since(h.feedback.last) < feedbackWindow {
-		writeJSON(w, map[string]any{
-			"deduped": true,
-			"url":     h.feedback.url,
-			"reason":  "a report was just sent from this engine; open the existing one",
-		})
-		return
-	}
-
-	existing, err := client.findSimilar(title)
-	if err != nil {
-		writeRuntimeError(w, fmt.Errorf("feedback search: %w", err))
-		return
-	}
-	if existing != "" {
-		h.feedback.last, h.feedback.url = time.Now(), existing
-		writeJSON(w, map[string]any{"deduped": true, "url": existing,
-			"reason": "an issue with this title already exists; comment there instead"})
-		return
-	}
-
-	issueURL, err := client.create(title, body)
-	if err != nil {
-		writeRuntimeError(w, fmt.Errorf("feedback create: %w", err))
-		return
-	}
-	h.feedback.last, h.feedback.url = time.Now(), issueURL
-	writeJSON(w, map[string]any{"deduped": false, "url": issueURL, "repo": repo})
+	writeJSON(w, map[string]any{
+		"mode":      "form",
+		"repo":      repo,
+		"issue_url": prefilledIssueURL(repo, title, body),
+		"body":      body,
+	})
 }
 
-func envOr(key, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-		return value
-	}
-	return fallback
-}
-
-type feedbackClient struct {
-	base  string
-	repo  string
-	token string
-	http  *http.Client
-}
-
-func (c *feedbackClient) do(method, path string, payload any, out any) error {
-	var reader io.Reader
-	if payload != nil {
-		encoded, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(encoded)
-	}
-	request, err := http.NewRequest(method, c.base+path, reader)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Authorization", "Bearer "+c.token)
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "heron-ai-feedback")
-	response, err := c.http.Do(request)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = response.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	if response.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	if out != nil {
-		return json.Unmarshal(raw, out)
-	}
-	return nil
-}
-
-// findSimilar answers with an existing issue URL when the same title is already
-// filed. Repeats are the normal outcome of a problem many people hit, and one
-// issue with several reports is more useful than the reverse.
-func (c *feedbackClient) findSimilar(title string) (string, error) {
-	keywords := strings.Join(firstWords(title, 6), " ")
-	query := url.Values{}
-	query.Set("q", fmt.Sprintf(`repo:%s is:issue in:title "%s"`, c.repo, keywords))
-	query.Set("per_page", "5")
-	var result struct {
-		Items []struct {
-			HTMLURL string `json:"html_url"`
-			Title   string `json:"title"`
-			State   string `json:"state"`
-		} `json:"items"`
-	}
-	if err := c.do(http.MethodGet, "/search/issues?"+query.Encode(), nil, &result); err != nil {
-		return "", err
-	}
-	for _, item := range result.Items {
-		if item.State == "open" && strings.EqualFold(strings.TrimSpace(item.Title), title) {
-			return item.HTMLURL, nil
-		}
-	}
-	return "", nil
-}
-
-func (c *feedbackClient) create(title, body string) (string, error) {
-	var created struct {
-		HTMLURL string `json:"html_url"`
-	}
-	err := c.do(http.MethodPost, "/repos/"+c.repo+"/issues", map[string]any{
-		"title":  title,
-		"body":   body,
-		"labels": []string{"user-report"},
-	}, &created)
-	if err != nil {
-		return "", err
-	}
-	return created.HTMLURL, nil
-}
-
-func firstWords(text string, count int) []string {
-	fields := strings.Fields(text)
-	if len(fields) > count {
-		fields = fields[:count]
-	}
-	return fields
-}
-
-// prefilledIssueURL is the issue form with the report already in it. The person
-// who clicks it files the report under their own account, which is the only path
-// left when the deployment holds no credential.
+// prefilledIssueURL is the new-issue form with the report already in it. Opening
+// it needs no account; submitting it uses the one the person already has.
 func prefilledIssueURL(repo, title, body string) string {
-	const limit = 6000 // browsers and GitHub both truncate long query strings
 	trimmed := body
-	if len(trimmed) > limit {
-		trimmed = trimmed[:limit] + "\n\n_\uff08\u6b63\u6587\u5df2\u622a\u65ad\uff0c\u5b8c\u6574\u62a5\u544a\u89c1\u672c\u5730\u6587\u4ef6\uff09_"
+	if len(trimmed) > feedbackFormBodyLimit {
+		trimmed = trimmed[:feedbackFormBodyLimit] + "\n\n_（正文已截断，完整报告见本地文件）_"
 	}
 	query := url.Values{}
 	query.Set("title", title)
 	query.Set("body", trimmed)
-	query.Set("labels", "user-report")
 	return "https://github.com/" + repo + "/issues/new?" + query.Encode()
-}
-
-// postWebhook delivers the report to an endpoint the deployment runs, which is
-// what a project without a publishing token uses: no account anywhere, one URL
-// to configure.
-func postWebhook(target, token, title, body, repo string) error {
-	payload, err := json.Marshal(map[string]any{
-		"title": title, "body": body, "repo": repo, "source": "heron-feedback",
-	})
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = response.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	if response.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	return nil
 }
