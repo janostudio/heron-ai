@@ -413,6 +413,9 @@ function apiRouter(options = {}) {
      * from one drawn out of what the page opened with. */
     if (url.pathname === "/api/sessions/fs_refresh/record") {
       state.recordRequests.push(url.search || "(no query)");
+      // A little latency so "three tab switches ask once" is a statement about
+      // request sharing rather than about three clicks landing in one tick.
+      await new Promise((resolve) => setTimeout(resolve, 120));
       const seen = state.recordRequests.length;
       const events = files.single.events.slice();
       for (let i = 1; i < seen; i += 1) {
@@ -467,7 +470,7 @@ function apiRouter(options = {}) {
      * in one place. */
     if (url.pathname === "/api/sessions/fs_long/record") {
       state.recordRequests.push(url.search || "(no query)");
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      await new Promise((resolve) => setTimeout(resolve, 900));
       const template = files.single.events;
       const events = [];
       for (let turn = 1; turn <= 60; turn += 1) {
@@ -1093,7 +1096,7 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`, { waitUntil: "domcontentloaded" });
 
-  // The record answer is delayed by 350ms, so the placeholder is observable in
+  // The record answer is delayed by 900ms, so the placeholder is observable in
   // the window between the shell painting and the conversation arriving.
   await page.waitForSelector(".rec-loading", { timeout: 2000 });
   checkEqual("打开会话时先给加载态", await page.locator(".rec-loading").count(), 1);
@@ -1844,7 +1847,11 @@ await run("overview: kpi lives in its own tab", async () => {
   const turnsCell = await page.locator(".kpi div").first().innerText();
   check("回合只数用户回合", turnsCell.startsWith("回合\n1"), turnsCell.replace(/\n/g, " "));
   check("执行轮作为副标注", turnsCell.includes("+2 执行轮"), turnsCell.replace(/\n/g, " "));
-  check("概览仍列出 token 与模型", text.includes("Token") && text.includes("demo-model"));
+  // The summary answers what the turn headers do not: cost and where the time went.
+  check("概览列出 token", text.includes("Token"));
+  check("概览给出总耗时", text.includes("总耗时"), text.replace(/\n/g, " "));
+  check("概览列出最慢工具调用", text.includes("最慢工具调用"), text.replace(/\n/g, " "));
+  check("模型不再重复出现在概览", !text.includes("demo-model"), text.replace(/\n/g, " "));
 
   // The strip indexes the session's events and stays clickable from here.
   checkEqual("概览里有一根时间条", await page.locator(".timeline").count(), 1);

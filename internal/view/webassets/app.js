@@ -3840,7 +3840,7 @@
       // a whole: it sat above every view before, taking height from the
       // transcript on all of them. Here it sits next to the numbers it indexes.
       body.appendChild(timeline(currentRecord));
-      body.appendChild(kpiStrip(currentRecord.facts));
+      body.appendChild(kpiStrip(currentRecord));
       return;
     }
     if (mode === "run") {
@@ -3864,74 +3864,151 @@
   }
 
   /* ---------- kpi ---------- */
-  function kpiStrip(facts) {
-    facts = facts || {};
+  /* Session totals, minus what every turn header already shows.
+   *
+   * 模型 and 缓存命中 used to be listed here too, but each turn's header carries
+   * both — repeating them in the summary made the summary look like a stat sheet
+   * nobody needed. What is left is what the headers do not answer: how long the
+   * session took, and which calls it spent that time in.
+   */
+  function kpiStrip(record) {
+    var facts = record.facts || {};
+    var events = record.events || [];
+    var span = sessionSpan(events);
+    var slowest = slowestCalls(events, 3);
+
+    var tools = String(facts.tool_calls || 0);
+    if (facts.tool_failures) { tools += " \u00b7 " + facts.tool_failures + " \u5931\u8d25"; }
+
     var items = [
-      // 用户回合，不是 flow turn 的总数：一次用户消息会让引擎再跑出内部回合
-      // （派给下游 team 的那一轮、工具结果回来后的续跑），把它们算进“回合”会让
-      // 一句提问看起来像四句。
-      ["回合", facts.turns || 0, "", facts.internal_turns || 0],
-      // 回合下面挂的是执行轮：派给下游 team 的那一轮，以及工具结果回来后的续跑
-      ["Team \u8f6e\u6b21", facts.team_turns || 0],
-      ["Call", facts.calls || 0],
-      ["\u5de5\u5177\u8c03\u7528", (facts.tool_calls || 0) + (facts.tool_failures ? " \u00b7 " + facts.tool_failures + " \u5931\u8d25" : "")],
-      ["Token 入 / 出", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
-      ["缓存命中", cacheKpi(facts)],
-      ["模型", (facts.models || []).join(", ") || "\u2014", "v-model"]
+      // User turns, not flow turns: one question makes the engine run extra
+      // internal turns (a dispatch, a continuation after a tool), and counting
+      // those made a single question look like four.
+      ["\u56de\u5408", String(facts.turns || 0), facts.internal_turns ? "+" + facts.internal_turns + " \u6267\u884c\u8f6e" : ""],
+      ["\u5de5\u5177\u8c03\u7528", tools],
+      ["\u603b\u8017\u65f6", span || "\u2014"],
+      ["Token \u5165 / \u51fa", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
+      ["\u6700\u6162\u5de5\u5177\u8c03\u7528", slowest.length
+        ? slowest.map(function (call) { return call.name + " " + call.took; }).join(" \u00b7 ")
+        : "\u2014"]
     ];
     var strip = el("div", { class: "kpi" });
     items.forEach(function (item) {
       strip.appendChild(el("div", null,
         el("div", { class: "k" }, item[0]),
-        el("div", { class: "v" + (item[2] ? " " + item[2] : "") },
+        el("div", { class: "v" },
           String(item[1]),
-          item[3] ? el("span", {
-            class: "v-note",
-            title: "本次会话的内部回合：派给下游 team 的那一轮，以及工具结果回来后的续跑"
-          }, " +" + item[3] + " 执行轮") : null)));
+          item[2] ? el("span", { class: "v-note",
+            title: "\u672c\u6b21\u4f1a\u8bdd\u7684\u5185\u90e8\u56de\u5408\uff1a\u6d3e\u7ed9\u4e0b\u6e38 team \u7684\u90a3\u4e00\u8f6e\uff0c\u4ee5\u53ca\u5de5\u5177\u7ed3\u679c\u56de\u6765\u540e\u7684\u7eed\u8dd1" },
+            " " + item[2]) : null)));
     });
     return strip;
+  }
+
+  function sessionSpan(events) {
+    if (!events.length) { return ""; }
+    var first = Date.parse((events[0] || {}).created_at || "");
+    var last = Date.parse((events[events.length - 1] || {}).created_at || "");
+    if (isNaN(first) || isNaN(last) || last < first) { return ""; }
+    return elapsed((events[0] || {}).created_at || "", (events[events.length - 1] || {}).created_at || "");
+  }
+
+  /* The three calls that ate the session. Paired by tool_call_id: a call that
+   * never completed has no duration and is not guessed at. */
+  function slowestCalls(events, limit) {
+    var started = {};
+    var calls = [];
+    events.forEach(function (event) {
+      var payload = event.payload || {};
+      if (event.type === "session.tool_call.started") {
+        started[payload.tool_call_id] = { at: event.created_at || "", name: payload.tool_name || "tool" };
+        return;
+      }
+      if (event.type !== "session.tool_call.completed" && event.type !== "session.tool_call.failed") { return; }
+      var from = started[payload.tool_call_id];
+      if (!from) { return; }
+      var took = elapsed(from.at, event.created_at || "");
+      if (took) { calls.push({ name: from.name, took: took, ms: Date.parse(event.created_at || "") - Date.parse(from.at) }); }
+    });
+    calls.sort(function (a, b) { return b.ms - a.ms; });
+    return calls.slice(0, limit);
   }
 
   /* ---------- timeline ---------- */
   /* The event strip: what the session is made of, in order.
    *
-   * Clicking a segment used to jump to 原始, which left two tabs looking selected
-   * and took the reader somewhere else entirely. The detail belongs where the
-   * question was asked, so a click opens the event underneath the strip; 原始 is
-   * still one click away for the full table.
+   * One row was not enough to navigate by: a 130-event session squeezed into
+   * 736px gives each event about five pixels — you can click, but you cannot aim.
+   * The strip is one row per user turn, and a segment's width is the time it
+   * covered rather than an equal share, so a four-second tool call is visibly
+   * wider than a millisecond event and the wide stretches are the waits.
+   *
+   * Clicking a segment opens the event in place (see eventDetail); that panel
+   * links to 原始 for the full table.
    */
   function timeline(record) {
     var events = record.events || [];
     var wrap = el("div", { class: "timeline" });
-    var bar = el("div", { class: "bar" });
     var detail = el("div", { class: "event-detail-slot" });
     var selected = null;
 
-    events.forEach(function (event) {
-      var segment = el("i", {
+    function segmentFor(event, span) {
+      var node = el("i", {
         class: eventClass(event),
-        style: "flex:1",
-        title: "#" + event.seq + " " + event.type
+        style: "flex:" + span,
+        title: "#" + event.seq + " " + event.type + "  " + clock(event.created_at || "")
       });
-      segment.addEventListener("click", function () {
+      node.addEventListener("click", function () {
         if (selected) { selected.classList.remove("sel"); }
-        selected = segment;
-        segment.classList.add("sel");
+        selected = node;
+        node.classList.add("sel");
         clear(detail);
         detail.appendChild(eventDetail(record, event));
       });
-      bar.appendChild(segment);
+      return node;
+    }
+
+    // One row per question: a long session becomes something to scan, not a
+    // hairline of indistinguishable pixels.
+    var lanes = [];
+    events.forEach(function (event) {
+      if (event.type === "session.turn.started" || lanes.length === 0) {
+        lanes.push({ events: [] });
+      }
+      lanes[lanes.length - 1].events.push(event);
     });
 
-    wrap.appendChild(bar);
+    lanes.forEach(function (lane, index) {
+      var first = lane.events[0];
+      var last = lane.events[lane.events.length - 1];
+      var row = el("div", { class: "lane" },
+        el("span", { class: "lane-name" }, "\u56de\u5408 " + (index + 1)));
+      var bar = el("div", { class: "bar" });
+      lane.events.forEach(function (event, position) {
+        // Width from the gap to the next event: what this one occupied in time.
+        var next = lane.events[position + 1];
+        var from = Date.parse(event.created_at || "");
+        var to = next ? Date.parse(next.created_at || "") : NaN;
+        var span = (!isNaN(from) && !isNaN(to) && to > from) ? Math.max(1, Math.round((to - from) / 100)) : 1;
+        bar.appendChild(segmentFor(event, span));
+      });
+      row.appendChild(bar);
+      row.appendChild(el("span", { class: "lane-span" }, elapsed(first.created_at || "", last.created_at || "")));
+      wrap.appendChild(row);
+    });
+
+    var counts = {};
+    events.forEach(function (event) {
+      var key = eventClass(event);
+      counts[key] = (counts[key] || 0) + 1;
+    });
     wrap.appendChild(el("div", { class: "legend" },
-      legendItem("mm-user", "\u7528\u6237"),
-      legendItem("mm-step", "\u6b65\u9aa4"),
-      legendItem("mm-tool", "\u5de5\u5177"),
-      legendItem("mm-compact", "\u538b\u7f29"),
-      legendItem("mm-error", "\u9519\u8bef"),
-      legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5")));
+      legendItem("mm-user", "\u7528\u6237", counts["mm-user"]),
+      legendItem("mm-step", "\u6b65\u9aa4", counts["mm-step"]),
+      legendItem("mm-tool", "\u5de5\u5177", counts["mm-tool"]),
+      legendItem("mm-compact", "\u538b\u7f29", counts["mm-compact"]),
+      legendItem("mm-error", "\u9519\u8bef", counts["mm-error"]),
+      legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5", counts["mm-wakeup"])));
     wrap.appendChild(detail);
     return wrap;
   }
@@ -3956,38 +4033,9 @@
       el("pre", null, JSON.stringify(payload, null, 2)));
   }
 
-  /* ---------- kpi ---------- */
-  function kpiStrip(facts) {
-    facts = facts || {};
-    var items = [
-      // 用户回合，不是 flow turn 的总数：一次用户消息会让引擎再跑出内部回合
-      // （派给下游 team 的那一轮、工具结果回来后的续跑），把它们算进“回合”会让
-      // 一句提问看起来像四句。
-      ["回合", facts.turns || 0, "", facts.internal_turns || 0],
-      // 回合下面挂的是执行轮：派给下游 team 的那一轮，以及工具结果回来后的续跑
-      ["Team \u8f6e\u6b21", facts.team_turns || 0],
-      ["Call", facts.calls || 0],
-      ["\u5de5\u5177\u8c03\u7528", (facts.tool_calls || 0) + (facts.tool_failures ? " \u00b7 " + facts.tool_failures + " \u5931\u8d25" : "")],
-      ["Token 入 / 出", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
-      ["缓存命中", cacheKpi(facts)],
-      ["模型", (facts.models || []).join(", ") || "\u2014", "v-model"]
-    ];
-    var strip = el("div", { class: "kpi" });
-    items.forEach(function (item) {
-      strip.appendChild(el("div", null,
-        el("div", { class: "k" }, item[0]),
-        el("div", { class: "v" + (item[2] ? " " + item[2] : "") },
-          String(item[1]),
-          item[3] ? el("span", {
-            class: "v-note",
-            title: "本次会话的内部回合：派给下游 team 的那一轮，以及工具结果回来后的续跑"
-          }, " +" + item[3] + " 执行轮") : null)));
-    });
-    return strip;
-  }
-
-  function legendItem(cls, label) {
-    return el("span", null, el("b", { class: cls }), label);
+  function legendItem(cls, label, count) {
+    var text = typeof count === "number" ? label + " \u00b7 " + count : label;
+    return el("span", null, el("b", { class: cls }), text);
   }
 
   /* ---------- composer ---------- */
