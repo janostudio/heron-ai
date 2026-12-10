@@ -676,20 +676,7 @@ body { overflow: hidden; }
 /* The conversation is titled by the prompt that started it: one line, the rest
    in the tooltip. It takes the free width, so the back link keeps its place at
    the far right instead of being pushed around by a long question. */
-.top h1/* Rename sits next to the title, quiet until wanted: double-clicking the title
-   also works, but nothing on screen says so. */
-.session-rename { margin-left: 8px; padding: 1px 8px; font-size: var(--fs-xs); cursor: pointer;
-  color: var(--text-3); background: transparent; border: 1px solid var(--border);
-  border-radius: var(--r-ctl); opacity: 0; transition: opacity .12s ease; }
-.top:hover .session-rename { opacity: 1; }
-.session-rename:hover { color: var(--text); border-color: var(--border-strong); }
-/* A renamed title is edited where it is read: same size, same place, no dialog. */
-.title-input { font: inherit; color: inherit; background: var(--bg-sunken);
-  border: 1px solid var(--accent); border-radius: var(--r-ctl); padding: 0 6px;
-  width: 100%; max-width: 520px; outline: none; }
-.row .title-input { font-size: inherit; padding: 0 4px; }
-.title-error { margin-left: 8px; font-size: var(--fs-xs); color: var(--danger); }
-.session-title { flex: 1 1 0; min-width: 0; white-space: nowrap;
+.top h1.session-title { flex: 1 1 0; min-width: 0; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
 .top .spacer { flex: 1; }
 .crumb { color: var(--text-3); font-size: var(--fs-md); }

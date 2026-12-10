@@ -139,19 +139,12 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 		}
 		switch event.Type {
 		case types.EventFlowSessionCreated, types.EventFlowSessionUpdated:
-			// payload.session carries the session's own updated_at and, once someone
-			// renamed the conversation, its title.
+			// payload.session carries the session's own updated_at.
 			var wrapper struct {
 				Session types.FlowSession `json:"session"`
 			}
-			if json.Unmarshal(event.Payload, &wrapper) == nil {
-				if !wrapper.Session.UpdatedAt.IsZero() {
-					sessionUpdatedAt = wrapper.Session.UpdatedAt
-				}
-				if title := strings.TrimSpace(wrapper.Session.Title); title != "" {
-					session.Title = truncateTitle(title)
-					titleSet = true
-				}
+			if json.Unmarshal(event.Payload, &wrapper) == nil && !wrapper.Session.UpdatedAt.IsZero() {
+				sessionUpdatedAt = wrapper.Session.UpdatedAt
 			}
 		case types.EventFlowTurnStarted:
 			// The row shows how many times the user spoke. A dispatch to a

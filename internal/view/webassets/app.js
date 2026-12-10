@@ -854,24 +854,15 @@
   };
 
   function sessionRow(session, activeID) {
-    var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
+    var title = session.title || "(\u672a\u547d\u540d)";
     var state = session.state || "done";
     var meta = el("div", { class: "meta" },
       session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " tok \u00b7 " + relativeTime(session.updated_at));
     if (SESSION_STATE_LABELS[state]) {
       meta.appendChild(el("span", { class: "row-state " + state }, SESSION_STATE_LABELS[state]));
     }
-    var titleNode = el("div", { class: "title", title: session.title ? session.title : "" }, title);
-    titleNode.addEventListener("dblclick", function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      startTitleEdit(titleNode, session.id, session.title || "", function (value) {
-        session.title = value;
-        titleNode.setAttribute("title", value);
-      });
-    });
     var main = el("span", { class: "row-main" },
-      titleNode,
+      el("div", { class: "title", title: session.title ? session.title : "" }, title),
       meta);
     return el("a", {
       class: "row" + (session.id === activeID ? " active" : ""),
@@ -882,25 +873,6 @@
     },
       el("span", { class: "dot " + state, title: SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f" }),
       main);
-  }
-
-  /* The sidebar row is the other place the name appears. Renaming in the header
-   * updates it in place instead of refetching the list: the list is a derived
-   * view, and one rename does not justify a request. */
-  /* The list is fetched separately from the record, so a rename can land before
-   * the rows exist: the new name is remembered and applied when they arrive. */
-  var renamedTitles = {};
-
-  function syncSidebarTitle(sessionID, title) {
-    if (!title) { return; }
-    renamedTitles[sessionID] = title;
-    if (!sidebar) { return; }
-    var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
-    if (!row) { return; }
-    var node = row.querySelector(".title");
-    if (!node) { return; }
-    node.textContent = title;
-    node.setAttribute("title", title);
   }
 
   function applySidebarFilter(rows, keyword) {
@@ -3818,18 +3790,6 @@
    * the sidebar already names the workspace, and the id is in the address bar. */
   function sessionHeading(record) {
     var events = (record && record.events) || [];
-    // A name someone typed wins over the one derived from the first message, and
-    // the last one wins over earlier ones: renaming twice must keep the second.
-    var named = "";
-    for (var index = 0; index < events.length; index += 1) {
-      var named_event = events[index];
-      if (named_event.type !== "session.updated" && named_event.type !== "session.created") { continue; }
-      var namedPayload = (named_event.payload && named_event.payload.session) || {};
-      var candidate = String(namedPayload.title || "").trim();
-      if (candidate) { named = candidate; }
-    }
-    if (named) { return named; }
-
     for (var index = 0; index < events.length; index++) {
       if (events[index].type !== "session.turn.started") { continue; }
       var payload = events[index].payload || {};
@@ -4020,53 +3980,6 @@
         el("span", null, "\u8bfb\u53d6\u4f1a\u8bdd\u2026")));
   }
 
-  /* Renaming is an edit of one word, not a dialog: the title turns into an input
-   * in place, Enter saves, Escape gives up. The name is stored as an event, so
-   * the sidebar and the header read it back from the record instead of from a
-   * value the page has to keep in sync. */
-  function startTitleEdit(host, sessionID, current, onSaved) {
-    if (host.querySelector(".title-input")) { return; }
-    var input = el("input", { class: "title-input", type: "text", value: current,
-      maxlength: "120", spellcheck: "false" });
-    var done = false;
-    function finish(save) {
-      if (done) { return; }
-      done = true;
-      var value = input.value.trim();
-      if (!save || value === current) {
-        host.textContent = current;
-        return;
-      }
-      host.textContent = value || current;
-      apiFetch("/api/sessions/title", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: sessionID, title: value })
-      }).then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (text) {
-            throw new Error((text || "").trim() || ("HTTP " + response.status));
-          });
-        }
-        if (onSaved) { onSaved(value); }
-      }).catch(function (error) {
-        host.textContent = current;
-        var note = el("span", { class: "title-error" }, "\u91cd\u547d\u540d\u5931\u8d25\uff1a" + (error.message || error));
-        host.appendChild(note);
-        setTimeout(function () { if (note.parentNode) { note.remove(); } }, 4000);
-      });
-    }
-    input.addEventListener("keydown", function (event) {
-      if (event.key === "Enter") { event.preventDefault(); finish(true); }
-      if (event.key === "Escape") { event.preventDefault(); finish(false); }
-    });
-    input.addEventListener("blur", function () { finish(true); });
-    host.textContent = "";
-    host.appendChild(input);
-    input.focus();
-    input.select();
-  }
-
   function paintRecord(sessionID, record, topology) {
     activeSessionID = sessionID;
     currentRecord = record;
@@ -4080,18 +3993,8 @@
     var heading = sessionHeading(record);
     clear(app);
     setRecordView(true);
-    var titleNode = el("h1", { class: "session-title", title: heading }, heading);
-    function beginRename() {
-      startTitleEdit(titleNode, sessionID, sessionHeading(record), function (value) {
-        titleNode.title = value;
-        syncSidebarTitle(sessionID, value);
-      });
-    }
-    titleNode.addEventListener("dblclick", beginRename);
-    var rename = el("button", { type: "button", class: "session-rename", title: "\u91cd\u547d\u540d" },
-      "\u91cd\u547d\u540d");
-    rename.addEventListener("click", beginRename);
-    var top = el("div", { class: "top" }, titleNode, rename);
+    var top = el("div", { class: "top" },
+      el("h1", { class: "session-title", title: heading }, heading));
     if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }
     /* Session totals sit in the header because they answer the question the
      * reader brings to a long conversation ("how much did this cost") without
