@@ -335,6 +335,16 @@ func (r *Runtime) CreateSession(ctx context.Context, flowID string) (types.FlowS
 // nothing: the first turn is a separate step, whether it comes immediately
 // (Start) or after the user types into the page.
 func (r *Runtime) createSession(ctx context.Context, flowID string) (types.FlowSession, error) {
+	return r.createSessionWithSource(ctx, flowID, "", "")
+}
+
+// CreateSessionWithSource 额外记录会话来源：调用方知道自己在什么入口上，
+// 列表需要这个信息区别人跟谁的对话。
+func (r *Runtime) CreateSessionWithSource(ctx context.Context, flowID, source, sourceRef string) (types.FlowSession, error) {
+	return r.createSessionWithSource(ctx, flowID, source, sourceRef)
+}
+
+func (r *Runtime) createSessionWithSource(ctx context.Context, flowID, source, sourceRef string) (types.FlowSession, error) {
 	now := time.Now().UTC()
 	session := types.FlowSession{
 		ID:        newID("fs"),
@@ -342,6 +352,8 @@ func (r *Runtime) createSession(ctx context.Context, flowID string) (types.FlowS
 		Status:    types.SessionCreated,
 		CreatedAt: now,
 		UpdatedAt: now,
+		Source:    source,
+		SourceRef: sourceRef,
 	}
 	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{

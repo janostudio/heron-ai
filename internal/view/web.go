@@ -42,6 +42,10 @@ type sessionRow struct {
 	Tokens    int64     `json:"tokens"`
 	State     string    `json:"state"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Source 说明这条会话由谁创建（"im:wecom:<instance>" 等），SourceRef 是
+	// 来源侧的会话标识。两者都为空时不渲染标签。
+	Source    string `json:"source,omitempty"`
+	SourceRef string `json:"source_ref,omitempty"`
 }
 
 // HandleSessionList returns the session index.
@@ -76,6 +80,8 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			Tokens:    session.Tokens,
 			State:     string(state),
 			UpdatedAt: session.UpdatedAt,
+			Source:    session.Source,
+			SourceRef: session.SourceRef,
 		})
 	}
 	writeJSON(w, map[string]any{"sessions": rows})

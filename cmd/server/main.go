@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,7 @@ func main() {
 	serverURL := flag.String("server", "", "HTTP Heron server URL for stream-json client mode")
 	port := flag.String("port", "", "HTTP server port (default: 8080)")
 	serve := flag.Bool("serve", false, "Start HTTP server mode")
+	imPlatform := flag.String("im", "", "Run the IM transport: \"all\" for every instance in settings.json, or a platform name")
 	exitWithParent := flag.Bool("exit-with-parent", false,
 		"Exit when the process that started this server exits; use it when a supervisor that may be killed starts the server")
 	serveHost := flag.String("host", "", "HTTP server bind host (default: 127.0.0.1)")
@@ -129,6 +131,16 @@ func main() {
 		return
 	}
 
+	// 配置文件补上 flow 与 exit-with-parent：这两项在同一工作区是稳定的，
+	// 每次启动都重复一遍 flag 只会带来遗漏。命令行仍然优先。
+	settingsSrv := config.NewConfigLoader(".").LoadServerSettings()
+	if strings.TrimSpace(*flow) == "" && settingsSrv.Flow != "" {
+		*flow = settingsSrv.Flow
+	}
+	if !*exitWithParent && settingsSrv.ExitWithParent {
+		*exitWithParent = true
+	}
+
 	flowPath := resolveFlowPath(*flow)
 	overrides := cliOverrides{model: *modelOverride, logLevel: *logLevel, maxRounds: *maxRounds}
 	if *jsonRPC {
@@ -141,8 +153,19 @@ func main() {
 		return
 	}
 
+	// --serve 与 --im 可以共存：同一份 runtime 既对外提供 HTTP，也接 IM。
+	// --im 单独出现时只跑 IM，不监听端口。
 	if *serve {
-		startServer(flowPath, serveBindAddress(*serveHost), *port, serveAuthToken(*authToken), *exitWithParent, overrides)
+		// 监听参数优先取命令行，其次 settings.json 的 server 段，最后才是内置默认。
+		// IM 不看 flag：配置里写了就会挂上，命令行只用于按平台筛选。
+		host := firstNonEmpty(*serveHost, settingsSrv.Host)
+		port := firstNonEmpty(*port, portString(settingsSrv.Port))
+		token := firstNonEmpty(*authToken, settingsSrv.Token)
+		startServer(flowPath, serveBindAddress(host), port, serveAuthToken(token), *exitWithParent, *imPlatform, overrides)
+		return
+	}
+	if strings.TrimSpace(*imPlatform) != "" {
+		startIM(flowPath, *imPlatform, overrides)
 		return
 	}
 	if flowPath == "" {
@@ -229,7 +252,7 @@ func resolveFlowPath(flowPath string) string {
 	return ""
 }
 
-func startServer(flowPath, host, port, token string, exitWithParent bool, o cliOverrides) {
+func startServer(flowPath, host, port, token string, exitWithParent bool, imPlatform string, o cliOverrides) {
 	// Before anything can fail: a serve that dies during load used to leave one
 	// line on stderr and nothing in .agents/data/logs, so "it never came up" and
 	// "it was never started" looked the same afterwards.
@@ -373,7 +396,19 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 		Handler:           view.WithAccessLog(api),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// IM 与 HTTP 共用同一个 runtime：会话、事件流与审批都是同一份状态。
+	// 是否挂载由 settings.json 决定，不看 flag：配置里写了 im 就应该生效，
+	// --im 只用于按平台筛选。没配 im 时 startIMWithBundle 返回 nil。
+	imEngine, imErr := startIMWithBundle(bundle, flowPath, imPlatform)
+	if imErr != nil {
+		failServe(bootLogger, "im-start", map[string]any{"platform": imPlatform}, imErr)
+	}
+
 	newServeLifecycle(server, bundle).run(exitWithParent)
+
+	if imEngine != nil {
+		imEngine.Stop()
+	}
 }
 
 // shutdownAndExit closes the runtime before exiting.
@@ -382,6 +417,23 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 // transport=stdio is a child process: without this close it outlives heron and
 // keeps running with no owner. Every exit path that owns a bundle goes through
 // here rather than calling os.Exit directly.
+// firstNonEmpty 返回第一个非空值，用于命令行 > 配置 > 默认的优先级。
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func portString(port int) string {
+	if port <= 0 {
+		return ""
+	}
+	return strconv.Itoa(port)
+}
+
 func shutdownAndExit(bundle *app.RuntimeBundle, code int) {
 	if bundle != nil {
 		if err := bundle.Close(); err != nil {

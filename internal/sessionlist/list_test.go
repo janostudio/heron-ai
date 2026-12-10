@@ -229,3 +229,39 @@ func TestListSortsByUpdatedAtDescending(t *testing.T) {
 	require.Len(t, sessions, 3)
 	assert.Equal(t, []string{"new", "mid", "old"}, []string{sessions[0].ID, sessions[1].ID, sessions[2].ID})
 }
+
+// 来源信息随 session.created 事件落盘，列表要能读出来：页面靠它区别人在
+// 什么入口发起的对话，以及与平台侧会话的对应关系。
+func TestListExposesSessionSource(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_test_session", []string{
+		`{"seq":1,"type":"session.created","flow_session_id":"fs_test_session",` +
+			`"created_at":"2026-01-01T00:00:00Z","payload":{"session":{` +
+			`"id":"fs_test_session","flow_id":"default","status":"created",` +
+			`"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",` +
+			`"source":"im:wecom:a9479f3c","source_ref":"oc_chat|user:u1"}}}`,
+	}, nil)
+
+	sessions, err := List(storage.NewFileStore(root), SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, "im:wecom:a9479f3c", sessions[0].Source)
+	assert.Equal(t, "oc_chat|user:u1", sessions[0].SourceRef)
+}
+
+// 没有来源的会话（CLI / 页面创建、或旧数据）保持为空，页面据此不渲染标签。
+func TestListWithoutSource(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_plain_session", []string{
+		`{"seq":1,"type":"session.created","flow_session_id":"fs_plain_session",` +
+			`"created_at":"2026-01-01T00:00:00Z","payload":{"session":{` +
+			`"id":"fs_plain_session","flow_id":"default","status":"created",` +
+			`"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}}}`,
+	}, nil)
+
+	sessions, err := List(storage.NewFileStore(root), SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Empty(t, sessions[0].Source)
+	assert.Empty(t, sessions[0].SourceRef)
+}

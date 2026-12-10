@@ -550,6 +550,13 @@ type FlowRuntime interface {
 	Status(ctx context.Context, sessionID string) (FlowSession, error)
 }
 
+// SessionCreatorWithSource is an optional extension of SessionCreator: it also
+// records where the session came from, so a list can tell an IM conversation
+// apart from one opened in the page.
+type SessionCreatorWithSource interface {
+	CreateSessionWithSource(ctx context.Context, flowID, source, sourceRef string) (FlowSession, error)
+}
+
 // SessionCreator is implemented by a runtime that can open an empty session.
 //
 // "New session" and "start the first turn" are two steps for a person: they open
