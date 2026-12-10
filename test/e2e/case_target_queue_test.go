@@ -9,16 +9,17 @@ import (
 	"time"
 )
 
-// A message aimed at a Team while another turn is running waits in the mailbox
-// and then runs at that Team. It is not steered into the running Agent loop: the
-// Team being asked about must not be the one answering.
+// A message aimed at a Team whose dependency is being produced by the running
+// turn is accepted, not refused: the mailbox exists for exactly this. It waits,
+// is not steered into the running Agent loop, and then runs at the Team it named
+// once that dependency has published.
 func TestTargetQueuedWhileBusyRunsAtNamedTeam(t *testing.T) {
 	judge(t, "I-TARGET-5", "queue")
 
 	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-TARGET-5", fixture: "target"})
 	e.Mock.script(
 		step{match: []string{"You are the front desk"}, text: "plan ready", delay: 1500 * time.Millisecond},
-		step{match: []string{"You are the entrance"}, text: "entrance answered", repeat: true},
+		step{match: []string{"You are the worker"}, text: "work done", repeat: true},
 	)
 
 	created, status, err := e.do(http.MethodPost, "/api/sessions", map[string]any{})
@@ -35,7 +36,7 @@ func TestTargetQueuedWhileBusyRunsAtNamedTeam(t *testing.T) {
 	waitForTeamTurn(t, e.Root, session.Session.ID, "desk", 5*time.Second)
 
 	body, queuedStatus, err := e.do(http.MethodPost, "/api/sessions/"+session.Session.ID+"/events",
-		map[string]any{"input": "@entrance why did it stop"})
+		map[string]any{"input": "@work why did it stop"})
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
@@ -58,11 +59,11 @@ func TestTargetQueuedWhileBusyRunsAtNamedTeam(t *testing.T) {
 	}
 
 	// The queued message runs when the first turn ends — a second turn, at work.
-	waitForTeamTurn(t, e.Root, session.Session.ID, "entrance", 15*time.Second)
+	waitForTeamTurn(t, e.Root, session.Session.ID, "work", 15*time.Second)
 
 	turns := teamTurns(t, e.Root, session.Session.ID)
-	if len(turns) < 2 || turns[0] != "desk" || turns[1] != "entrance" {
-		t.Fatalf("team turns %v, want the queued turn to run at entrance after desk", turns)
+	if len(turns) < 2 || turns[0] != "desk" || turns[1] != "work" {
+		t.Fatalf("team turns %v, want the queued turn to run at work after desk published its plan", turns)
 	}
 }
 

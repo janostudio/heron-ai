@@ -46,7 +46,7 @@ func newTargetRuntime(t *testing.T) (*Runtime, *types.Definitions) {
 func TestResolveTargetTeamRejectsUnknownName(t *testing.T) {
 	rt, _ := newTargetRuntime(t)
 
-	_, err := rt.resolveTargetTeam(context.Background(), types.FlowSession{ID: "fs-target"}, "nope")
+	_, err := rt.resolveTargetName("nope")
 
 	require.ErrorIs(t, err, ErrUnknownTargetTeam)
 	require.Contains(t, err.Error(), "default", "the error must list the names that do exist")
@@ -57,7 +57,7 @@ func TestResolveTargetTeamRejectsUnknownName(t *testing.T) {
 func TestResolveTargetTeamDefaultsToEntry(t *testing.T) {
 	rt, defs := newTargetRuntime(t)
 
-	target, err := rt.resolveTargetTeam(context.Background(), types.FlowSession{ID: "fs-target"}, "")
+	target, err := rt.resolveTargetName("")
 
 	require.NoError(t, err)
 	require.Equal(t, defs.Flow.EntryTeamID, target)
@@ -75,7 +75,7 @@ func TestResolveTargetTeamRejectsUnmetDependency(t *testing.T) {
 		Output: types.OutputSpec{Record: "Plan"},
 	}
 
-	_, err := rt.resolveTargetTeam(context.Background(), types.FlowSession{ID: "fs-target"}, "verify")
+	err := rt.checkTargetDependencies(context.Background(), types.FlowSession{ID: "fs-target"}, "verify")
 
 	var dependencyErr *TargetDependencyError
 	require.ErrorAs(t, err, &dependencyErr)
@@ -89,10 +89,9 @@ func TestResolveTargetTeamAllowsDependencyWithoutRecord(t *testing.T) {
 	rt, _ := newTargetRuntime(t)
 
 	// "default-team" publishes no record, so the dependency cannot be checked.
-	target, err := rt.resolveTargetTeam(context.Background(), types.FlowSession{ID: "fs-target"}, "verify")
+	err := rt.checkTargetDependencies(context.Background(), types.FlowSession{ID: "fs-target"}, "verify")
 
 	require.NoError(t, err)
-	require.Equal(t, "verify", target)
 }
 
 // A user_only Team is an entrance: the Team tool must not be able to reach it,
@@ -201,12 +200,43 @@ func TestSteerableOnlyForEntryOrUntargeted(t *testing.T) {
 }
 
 // A message that waited in the mailbox must still start where it was aimed: the
-// drain path reads the target back out of the payload, and an aimed message keeps
-// the same exemption from the in-turn dependency gate that the immediate path has.
+// drain path reads the target back out of the payload instead of falling back to
+// the entry Team.
 func TestQueuedTargetRunsAtNamedTeam(t *testing.T) {
 	defs := testDefinitions()
-	// "verify" depends on "default"; give the dependency something to publish so
-	// the gate has a name to look for (it is deliberately absent from the session).
+	// A binding with no dependency: this test is about where the message starts,
+	// not about when it may start.
+	defs.Flow.Teams["solo"] = types.FlowTeamBinding{
+		ID: "solo", TeamID: "solo-team", Inputs: types.InputSpec{UserMessage: true},
+	}
+	defs.Teams["solo-team"] = types.Team{
+		ID:    "solo-team",
+		Calls: map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
+	}
+	recorder := &targetRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(defs, recorder, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-queued-target", types.SessionIdle)
+
+	_, _, err := rt.enqueueUserInput(context.Background(), session, types.UserInput{
+		Text: "@solo check the last turn",
+		Team: "solo",
+	})
+	require.NoError(t, err)
+
+	rt.drainQueuedInput(context.Background(), session.ID)
+
+	require.Equal(t, []string{"solo"}, recorder.recorded(),
+		"the queued message must run at the Team it named, not at the entry")
+}
+
+// A message may be accepted while its dependency is still working; that is what
+// the mailbox is for. If the dependency never produces, the message must not run
+// a Team that is certain to fail: it is retired with the reason on it, so the
+// person can see why instead of guessing at a silent drop.
+func TestQueuedTargetWithUnmetDependencyIsRetired(t *testing.T) {
+	defs := testDefinitions()
+	// "verify" depends on "default", whose Plan is never published in this session.
 	defs.Teams["default-team"] = types.Team{
 		ID:     "default-team",
 		Calls:  map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
@@ -219,16 +249,21 @@ func TestQueuedTargetRunsAtNamedTeam(t *testing.T) {
 	recorder := &targetRecordingTeamRuntime{}
 	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
 	rt := newTestRuntime(defs, recorder, writer, nil)
-	session := seedMailboxSession(t, rt, "fs-queued-target", types.SessionIdle)
+	session := seedMailboxSession(t, rt, "fs-queued-stale", types.SessionIdle)
 
-	_, _, err := rt.enqueueUserInput(context.Background(), session, types.UserInput{
+	msg, _, err := rt.enqueueUserInput(context.Background(), session, types.UserInput{
 		Text: "@verify check the last turn",
 		Team: "verify",
 	})
-	require.NoError(t, err)
+	require.NoError(t, err, "accepting the message must not depend on what the dependency will do")
 
 	rt.drainQueuedInput(context.Background(), session.ID)
 
-	require.Equal(t, []string{"verify"}, recorder.recorded(),
-		"the queued message must run at the Team it named, not at the entry")
+	require.Empty(t, recorder.recorded(), "a Team whose dependency never produced must not run")
+	box, err := rt.loadMailbox(context.Background(), session.ID)
+	require.NoError(t, err)
+	retired := box[msg.MessageID]
+	require.Equal(t, types.MailboxDead, retired.Status)
+	require.Contains(t, retired.Payload["dead_reason"], "Plan",
+		"the retirement reason must name the missing record")
 }

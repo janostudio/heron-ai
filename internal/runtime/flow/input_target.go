@@ -52,7 +52,7 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 		return types.FlowTurnResult{}, err
 	}
 	in = targetFromText(in)
-	target, err := r.resolveTargetTeam(ctx, session, in.Team)
+	target, err := r.resolveTargetName(in.Team)
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
@@ -63,9 +63,18 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	// turns inside it, so a healthy turn read as an unfinished execution and the
 	// second message was refused instead of queued.
 	if session.Status == types.SessionRunning && r.isTurnRunning(sessionID) {
+		// Queued, not judged. The mailbox exists for messages that arrive while a
+		// turn is running, and whether this Team's dependency will have produced by
+		// the time the message is served is a fact about the future: asking now
+		// refuses exactly the case the mailbox was built for.
 		return r.queueUserInput(ctx, session, in)
 	}
 	if err := r.checkNewTurnAllowed(ctx, session); err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	// Nothing is queued on this path: the turn starts inside this call, so a
+	// target that cannot start has to be refused here, while the caller waits.
+	if err := r.checkTargetDependencies(ctx, session, target); err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	persisted, err := r.persistContextBlocks(ctx, in.Blocks)
@@ -81,7 +90,7 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 		return types.FlowTurnResult{}, err
 	}
 	in = targetFromText(in)
-	target, err := r.resolveTargetTeam(ctx, session, in.Team)
+	target, err := r.resolveTargetName(in.Team)
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
@@ -125,28 +134,42 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	return queued, nil
 }
 
-// resolveTargetTeam returns the Flow-local binding the turn should start at.
+// resolveTargetName maps the requested name onto a Flow-local binding.
 //
 // Empty means the entry Team, which is what every caller did before a message
-// could name one. The checks here are the whole reason a target is a parameter
-// and not free text: an unknown name, or a Team whose dependency has produced
-// nothing yet, has to fail before a turn starts rather than inside it.
-func (r *Runtime) resolveTargetTeam(ctx context.Context, session types.FlowSession, name string) (string, error) {
+// could name one. Only the name is judged here: it is the part a retry cannot
+// fix, and the part that holds regardless of when the message actually runs.
+func (r *Runtime) resolveTargetName(name string) (string, error) {
 	defs := r.definitions.Snapshot()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return entryTarget(defs), nil
 	}
-	binding, ok := defs.Flow.Teams[name]
-	if !ok {
+	if _, ok := defs.Flow.Teams[name]; !ok {
 		return "", fmt.Errorf("%w: %q; available: %s", ErrUnknownTargetTeam, name, strings.Join(boundTargets(defs), ", "))
 	}
-	if len(binding.DependsOn) == 0 {
-		return name, nil
+	return name, nil
+}
+
+// checkTargetDependencies reports whether a Team's depends_on has published what
+// it needs in this session.
+//
+// It runs when a turn is about to start, never when a message is accepted: a
+// dependency that is still working is a wait, not a refusal, and the mailbox is
+// where waits live.
+func (r *Runtime) checkTargetDependencies(ctx context.Context, session types.FlowSession, name string) error {
+	defs := r.definitions.Snapshot()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	binding, ok := defs.Flow.Teams[name]
+	if !ok || len(binding.DependsOn) == 0 {
+		return nil
 	}
 	records, err := r.loadHistoricalFlowRecords(ctx, session.ID)
 	if err != nil {
-		return "", err
+		return err
 	}
 	produced := make(map[string]bool, len(records))
 	for _, record := range records {
@@ -169,10 +192,10 @@ func (r *Runtime) resolveTargetTeam(ctx context.Context, session types.FlowSessi
 			continue
 		}
 		if !produced[record] {
-			return "", &TargetDependencyError{Team: name, Missing: record}
+			return &TargetDependencyError{Team: name, Missing: record}
 		}
 	}
-	return name, nil
+	return nil
 }
 
 // steerable reports whether a message may be handed to the turn that is running.

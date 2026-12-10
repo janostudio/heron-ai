@@ -168,6 +168,21 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 		if !aimed {
 			target = defs.Flow.EntryTeamID
 		}
+		// The message waited in the mailbox precisely because the dependency might
+		// still be producing. Now that its turn is due, the answer is known. If it
+		// never produced what it promised, running the Team would fail where the
+		// person cannot see why: retire the message with the reason on it instead,
+		// and let the ones behind it run.
+		if err := r.checkTargetDependencies(ctx, session, target); err != nil {
+			if _, deadErr := r.markMessageDead(ctx, session, claimed, err.Error()); deadErr != nil {
+				logging.Error("retire undeliverable queued input", map[string]any{
+					"flow_session_id": sessionID,
+					"message_id":      claimed.MessageID,
+					"error":           deadErr.Error(),
+				})
+			}
+			continue
+		}
 		if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
 			[]activation{{teamID: target, force: aimed}},
 			turnOriginUser, time.Now().UTC(), nil, nil); err != nil {
