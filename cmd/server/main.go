@@ -23,11 +23,14 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/adrg/frontmatter"
+	"github.com/heron-ai/heron-engine/builtin"
 	"github.com/heron-ai/heron-engine/internal/app"
 	"github.com/heron-ai/heron-engine/internal/config"
 	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
+	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/skillsync"
 	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/model"
 	"github.com/heron-ai/heron-engine/internal/sessionlist"
@@ -262,6 +265,10 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 		failServe(bootLogger, "no-flow", map[string]any{"host": host, "port": port},
 			fmt.Errorf("--serve requires a new-format Flow config; pass --flow .agents/flows/default.yml"))
 	}
+	// Built-in skills before the runtime reads them: the copy in the workspace is
+	// where they are loaded from, and an engine that upgraded without updating
+	// them documents behaviour it no longer has.
+	syncBuiltinSkills(bootLogger)
 	// Exposure is decided before the runtime is built: a refused bind must
 	// not leave a half-started engine behind.
 	if err := validateServeExposure(host, token); err != nil {
@@ -2225,4 +2232,43 @@ func resolveAPIKey(configured, fallback string) string {
 		return configured
 	}
 	return fallback
+}
+
+// syncBuiltinSkills refreshes the workspace's copy of the built-in skills.
+//
+// It runs at start-up because that is the only moment the engine knows which
+// version it is: a skill that lags behind the binary gives advice that no longer
+// applies, and nobody notices until someone follows it. HERON_SKIP_SKILL_SYNC=1
+// turns it off for a deployment that manages the tree itself.
+func syncBuiltinSkills(logger *logging.RotatingLogger) {
+	if strings.TrimSpace(os.Getenv("HERON_SKIP_SKILL_SYNC")) == "1" {
+		return
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	source, err := builtin.Skills()
+	if err != nil {
+		return
+	}
+	result, err := skillsync.SyncWith(cwd, source, version,
+		strings.EqualFold(strings.TrimSpace(os.Getenv("HERON_SKILL_SYNC")), "force"))
+	if err != nil {
+		if logger != nil {
+			logger.Warn("builtin skill sync failed", map[string]any{"error": err.Error()})
+		}
+		return
+	}
+	if !result.Changed() {
+		return
+	}
+	if logger != nil {
+		logger.Info("builtin skills synced", map[string]any{
+			"version": version,
+			"added":   result.Added,
+			"updated": result.Updated,
+			"skipped": result.Skipped,
+		})
+	}
 }

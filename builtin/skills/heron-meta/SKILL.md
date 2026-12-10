@@ -1,11 +1,16 @@
 ---
 name: heron-meta
 description: "搭、看、调这套引擎的编排：从需求写出最小可跑配置，按证据定位一轮为什么这样走，持续给出可验证的优化建议。当需要新建或改造 agent/team/flow、解释某次运行的结果、或对多轮运行做优化评估时使用"
+# The Agent's own tool list is what grants tools; this one says which of them the
+# workflow depends on, so a deployment that trims an Agent notices what breaks.
 tools:
   - Read
   - Grep
   - Glob
   - Bash
+  - Config
+  - Record
+  - Logs
 scripts:
   - scripts/inspect.sh
   - scripts/report.sh
