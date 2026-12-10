@@ -51,6 +51,9 @@ type settingsSchema struct {
 	Permissions types.PermissionsConfig `json:"permissions"`
 	Env         map[string]string       `json:"env"`
 	MCP         []types.MCPServerConfig `json:"mcp"`
+	// IM 是一项一个 bot 实例的数组，键本身固定，值由各平台构造函数校验。
+	IM     []types.IMConfig  `json:"im"`
+	Server types.ServerConfig `json:"server"`
 	// Agents holds per-agent overrides keyed by agent name. The keys are the
 	// user's own data; the values are AgentConfig patches and are checked
 	// against that schema.
