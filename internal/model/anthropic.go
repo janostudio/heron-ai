@@ -333,10 +333,10 @@ func (p *AnthropicProvider) post(ctx context.Context, effective types.ModelConfi
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		if isTimeoutError(err) {
-			logging.Warn("model request timeout", map[string]any{
+			logging.Warn("model request timeout", withTrace(ctx, map[string]any{
 				"model": req.Model,
 				"error": err.Error(),
-			})
+			}))
 			return types.NewProviderTimeoutError(err)
 		}
 		return types.NewProviderNetworkError(err)
@@ -345,10 +345,10 @@ func (p *AnthropicProvider) post(ctx context.Context, effective types.ModelConfi
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		if isTimeoutError(err) {
-			logging.Warn("model response read timeout", map[string]any{
+			logging.Warn("model response read timeout", withTrace(ctx, map[string]any{
 				"model": req.Model,
 				"error": err.Error(),
-			})
+			}))
 			return types.NewProviderTimeoutError(err)
 		}
 		return types.NewProviderNetworkError(err)

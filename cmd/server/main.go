@@ -357,8 +357,11 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// connection that a write deadline would cut mid-stream. The header
 	// timeout is enough to keep a stalled handshake from holding a slot.
 	server := &http.Server{
-		Addr:              net.JoinHostPort(host, port),
-		Handler:           api,
+		Addr: net.JoinHostPort(host, port),
+		// One line per request, and a panic boundary: the handlers log nothing
+		// themselves, so without this a refused or failed request leaves no
+		// trace at all.
+		Handler:           view.WithAccessLog(api),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	newServeLifecycle(server, bundle).run(exitWithParent)

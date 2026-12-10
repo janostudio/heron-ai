@@ -889,15 +889,17 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			modelRetries++
 			delay := modelRetryDelay(modelRetries, chatErr)
 			fields := map[string]any{
-				"call_id":     req.CallID,
-				"agent_id":    req.AgentID,
-				"team_id":     req.TeamID,
-				"round":       round,
-				"retry":       modelRetries,
-				"model":       modelConfig.Model,
-				"duration_ms": callDuration.Milliseconds(),
-				"wait_ms":     delay.Milliseconds(),
-				"error":       chatErr.Error(),
+				"flow_session_id": req.FlowSessionID,
+				"flow_turn_id":    req.FlowTurnID,
+				"call_id":         req.CallID,
+				"agent_id":        req.AgentID,
+				"team_id":         req.TeamID,
+				"round":           round,
+				"retry":           modelRetries,
+				"model":           modelConfig.Model,
+				"duration_ms":     callDuration.Milliseconds(),
+				"wait_ms":         delay.Milliseconds(),
+				"error":           chatErr.Error(),
 			}
 			addProviderErrorFields(fields, chatErr)
 			logging.Warn("model call failed, retrying", fields)
@@ -908,14 +910,16 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}
 		if chatErr != nil {
 			fields := map[string]any{
-				"call_id":     req.CallID,
-				"agent_id":    req.AgentID,
-				"team_id":     req.TeamID,
-				"round":       round,
-				"model":       modelConfig.Model,
-				"attempts":    modelRetries + 1,
-				"duration_ms": callDuration.Milliseconds(),
-				"error":       chatErr.Error(),
+				"flow_session_id": req.FlowSessionID,
+				"flow_turn_id":    req.FlowTurnID,
+				"call_id":         req.CallID,
+				"agent_id":        req.AgentID,
+				"team_id":         req.TeamID,
+				"round":           round,
+				"model":           modelConfig.Model,
+				"attempts":        modelRetries + 1,
+				"duration_ms":     callDuration.Milliseconds(),
+				"error":           chatErr.Error(),
 			}
 			addProviderErrorFields(fields, chatErr)
 			logging.ErrorUnlessCancelled(chatErr, "model chat failed", fields)
@@ -2008,12 +2012,14 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 		result, err := t.toolExecutor.Execute(ctx, call.Name, call.Arguments)
 		if err != nil {
 			logging.Error("tool execution failed", map[string]any{
-				"call_id":   req.CallID,
-				"agent_id":  req.AgentID,
-				"team_id":   req.TeamID,
-				"round":     round,
-				"tool_name": call.Name,
-				"error":     err.Error(),
+				"flow_session_id": req.FlowSessionID,
+				"flow_turn_id":    req.FlowTurnID,
+				"call_id":         req.CallID,
+				"agent_id":        req.AgentID,
+				"team_id":         req.TeamID,
+				"round":           round,
+				"tool_name":       call.Name,
+				"error":           err.Error(),
 			})
 			result = &types.ToolResult{Success: false, Error: err.Error()}
 		}

@@ -430,10 +430,10 @@ func (p *OpenAIProvider) post(ctx context.Context, effective types.ModelConfig, 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		if isTimeoutError(err) {
-			logging.Warn("model request timeout", map[string]any{
+			logging.Warn("model request timeout", withTrace(ctx, map[string]any{
 				"model": req.Model,
 				"error": err.Error(),
-			})
+			}))
 			return types.NewProviderTimeoutError(err)
 		}
 		return types.NewProviderNetworkError(err)
@@ -442,10 +442,10 @@ func (p *OpenAIProvider) post(ctx context.Context, effective types.ModelConfig, 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		if isTimeoutError(err) {
-			logging.Warn("model response read timeout", map[string]any{
+			logging.Warn("model response read timeout", withTrace(ctx, map[string]any{
 				"model": req.Model,
 				"error": err.Error(),
-			})
+			}))
 			return types.NewProviderTimeoutError(err)
 		}
 		return types.NewProviderNetworkError(err)
@@ -455,10 +455,10 @@ func (p *OpenAIProvider) post(ctx context.Context, effective types.ModelConfig, 
 		if json.Unmarshal(body, &apiErr) == nil && apiErr.Error.Message != "" {
 			pe := classifyRejection(resp.StatusCode, apiErr.Error.Type, errorCodeString(apiErr.Error.Code), body, resp.Header)
 			pe.Message = apiErr.Error.Type + ": " + apiErr.Error.Message
-			logRejectedRequest("model request rejected", resp.StatusCode, req, body)
+			logRejectedRequest(ctx, "model request rejected", resp.StatusCode, req, body)
 			return pe
 		}
-		logRejectedRequest("model request rejected", resp.StatusCode, req, body)
+		logRejectedRequest(ctx, "model request rejected", resp.StatusCode, req, body)
 		return classifyRejection(resp.StatusCode, "", "", body, resp.Header)
 	}
 	if err := json.Unmarshal(body, output); err != nil {
@@ -515,10 +515,10 @@ func (p *OpenAIProvider) postStream(ctx context.Context, effective types.ModelCo
 		if json.Unmarshal(body, &apiErr) == nil && apiErr.Error.Message != "" {
 			pe := classifyRejection(resp.StatusCode, apiErr.Error.Type, errorCodeString(apiErr.Error.Code), body, resp.Header)
 			pe.Message = apiErr.Error.Type + ": " + apiErr.Error.Message
-			logRejectedRequest("model request rejected", resp.StatusCode, req, body)
+			logRejectedRequest(ctx, "model request rejected", resp.StatusCode, req, body)
 			return nil, pe
 		}
-		logRejectedRequest("model request rejected", resp.StatusCode, req, body)
+		logRejectedRequest(ctx, "model request rejected", resp.StatusCode, req, body)
 		return nil, classifyRejection(resp.StatusCode, "", "", body, resp.Header)
 	}
 
@@ -795,7 +795,7 @@ func convertOpenAIResponse(resp openAIResponse) *types.ChatResponse {
 // tool result answered. That pinpoints a call with no result, a result with no
 // call, a duplicate id, or a misordering — all of which make a strict provider
 // reject the request. Content is deliberately excluded.
-func logRejectedRequest(msg string, status int, req openAIRequest, respBody []byte) {
+func logRejectedRequest(ctx context.Context, msg string, status int, req openAIRequest, respBody []byte) {
 	descriptions := make([]string, 0, len(req.Messages))
 	var callIDs, answeredIDs []string
 	for _, m := range req.Messages {
@@ -816,7 +816,7 @@ func logRejectedRequest(msg string, status int, req openAIRequest, respBody []by
 	}
 	unanswered := diffIDs(callIDs, answeredIDs) // calls with no matching result
 	orphaned := diffIDs(answeredIDs, callIDs)   // results with no matching call
-	logging.Warn(msg, map[string]any{
+	logging.Warn(msg, withTrace(ctx, map[string]any{
 		"status":           status,
 		"model":            req.Model,
 		"message_count":    len(req.Messages),
@@ -827,7 +827,7 @@ func logRejectedRequest(msg string, status int, req openAIRequest, respBody []by
 		"orphaned_results": strings.Join(orphaned, ","),
 		"tool_pairing_ok":  len(unanswered) == 0 && len(orphaned) == 0,
 		"response_body":    truncateForLog(string(respBody), 500),
-	})
+	}))
 }
 
 func orNone(s string) string {

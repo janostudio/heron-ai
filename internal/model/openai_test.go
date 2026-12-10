@@ -131,7 +131,7 @@ func TestLogRejectedRequestDoesNotPanic(t *testing.T) {
 		{Role: "tool", ToolCallID: ""}, // orphaned / missing id
 	}}
 	require.NotPanics(t, func() {
-		logRejectedRequest("rejected", 400, req, []byte(`{"error":{"message":"x"}}`))
+		logRejectedRequest(context.Background(), "rejected", 400, req, []byte(`{"error":{"message":"x"}}`))
 	})
 }
 

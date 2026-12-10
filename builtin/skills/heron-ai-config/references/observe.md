@@ -232,3 +232,16 @@ grep '"flow_session_id":"<fs_id>"' .agents/data/logs/*.log
 
 没有 `flow_session_id` 的行用时间窗 + `team_id` / `call_id` 定位。`logging.level=debug`
 才有 `model request usage`。启动期校验失败**不写日志**，只在 stderr。
+
+### 9.1 三类行先看这三个
+
+| 你要回答的问题 | 看哪类行 | 关键字段 |
+|---|---|---|
+| 这个请求进来了吗？耗时？回了什么码？ | `msg="http request"`（4xx 是 `http request refused`，5xx 是 `http request failed`） | `method` `path` `status` `duration_ms` `bytes` `flow_session_id`（能从路径解析时才有） |
+| 模型为什么失败/降级？ | `model request timeout` / `model response read timeout` / `model fallback triggered` / `all fallback models exhausted` | `model` `kind` `status_code` `from_model`→`to_model`，以及 `flow_session_id` / `agent_id` / `team_id` |
+| 结果回来了为什么没动？ | `async dispatch deferred` / `drain team inbox: user message pending` / `wake skipped` / `wake deferred` | `flow_session_id` `message_id` `team_id` |
+
+这三类都在默认 `info` 级出现；`/api/health`、`/metrics`、`/static/**` 压到 `debug`，
+所以 info 里剩下的基本是"有人真的做了这件事"。
+
+查询串**不进日志**（可能带 token 与文件路径）；要按参数找请求，用 `path` + `status` + 时间窗。
