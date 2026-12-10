@@ -801,8 +801,15 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 					requestStats[requestStatIndex].Model = resp.Model
 				}
 				fields := map[string]any{
-					"round":         round,
-					"text":          resp.Text,
+					"round": round,
+					"text":  resp.Text,
+					// What the model thought before it answered. Providers
+					// already parse it (reasoning_content / thinking blocks);
+					// dropping it here is why a turn could show a tool call and
+					// an answer with nothing in between. It is recorded, not
+					// replayed: replay builds the next request from text and
+					// tool calls only.
+					"reasoning":     resp.Reasoning,
 					"tool_calls":    resp.ToolCalls,
 					"usage":         resp.Usage,
 					"finish_reason": resp.FinishReason,

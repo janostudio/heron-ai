@@ -4263,6 +4263,13 @@
 
       if (event.type === "session.agent.model_response") {
         var reply = modelReply(payload);
+        var liveThought = reasoningText(payload);
+        if (liveThought) {
+          view.run.segment();
+          view.body.appendChild(thinkingBlock(liveThought));
+        }
+        // A reasoning model answers with thinking plus a tool call and no text;
+        // returning here would drop the thinking that explains the call.
         if (!reply.body) { return; }
         // The tools that follow this message are what it led to; keeping them
         // out of the fold above is what makes the message readable as a step.
@@ -5266,6 +5273,24 @@
     collected.forEach(function (item) { target.appendChild(item); });
   }
 
+  /* What the model thought before it answered.
+   *
+   * A reasoning model can emit thinking and a tool call with no text at all, so
+   * this cannot hang off the message: it has to be its own block, drawn before
+   * whatever the thought led to. Folded by default — the conclusion is what a
+   * reader wants first — but present, because "why did it run that command" is
+   * the question this answers. */
+  function reasoningText(payload) {
+    var text = (payload && (payload.reasoning || payload.reasoning_content)) || "";
+    return String(text).trim();
+  }
+
+  function thinkingBlock(text) {
+    return el("details", { class: "turn-thinking" },
+      el("summary", null, "\u601d\u8003\u8fc7\u7a0b"),
+      el("div", { class: "turn-thinking-body" }, text));
+  }
+
   function renderTurn(turn) {
     // A dispatch or resume turn has no words of the user in it: labelling it
     // with its id made one question read as four 回合. The id stays in the
@@ -5357,6 +5382,13 @@
       }
       if (event.type === "session.agent.model_response") {
         var view = modelReply(payload);
+        var thought = reasoningText(payload);
+        if (thought) {
+          // Same boundary as a message: the tools above belong to the step that
+          // came before this thought, not to it.
+          run.segment();
+          box.appendChild(thinkingBlock(thought));
+        }
         if (view.body) {
           // Same boundary as the live renderer: a message ends the current tool
           // fold, so the tools below it belong to this message, not the one above.

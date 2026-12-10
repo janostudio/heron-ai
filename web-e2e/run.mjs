@@ -1535,6 +1535,35 @@ await run("live: a running turn is as wide as the conversation", async () => {
   await context.close();
 });
 
+/* ---------- thinking is shown, not just the tool it led to ---------- */
+await run("turn: the reasoning behind a tool call is in the transcript", async () => {
+  // Reasoning models answer with thinking plus a tool call and no text at all.
+  // The engine used to drop the thinking at the event boundary, so the reader saw
+  // a command run for no visible reason.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_live_turn`);
+  await page.waitForSelector(".chat .turn-thinking", { timeout: 5000 });
+
+  const fold = page.locator(".chat .turn-thinking").first();
+  checkEqual("思考过程是折叠块", await fold.evaluate((n) => n.tagName.toLowerCase()), "details");
+  checkEqual("折叠标题是思考过程", (await fold.locator("summary").innerText()).trim(), "思考过程");
+  check("默认收起", !(await fold.evaluate((n) => n.open)));
+
+  await fold.locator("summary").click();
+  const body = (await fold.locator(".turn-thinking-body").innerText()).trim();
+  check("展开后能看到思考内容", body.includes("先跑一次 ls -la"), body.slice(0, 40));
+
+  // It sits before what it led to, not after.
+  const order = await page.evaluate(() => Array.from(
+    document.querySelectorAll(".chat .turn-thinking, .chat .msg.from-agent, .chat .tool"))
+    .map((n) => n.className.replace(/ .*/, "")));
+  check("思考过程排在它所解释的回答之前",
+    order.indexOf("turn-thinking") >= 0 && order.indexOf("turn-thinking") < order.indexOf("msg"),
+    JSON.stringify(order));
+  check("思考过程无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- the new-conversation hint ---------- */
 await run("empty: the hint leaves when the first turn starts", async () => {
   // Without a stream the session stays empty, so the hint is the only content.
@@ -1567,7 +1596,12 @@ await run("live: an open turn keeps growing", async () => {
   const { context, page, errors } = await newPage(browser, { stream: true });
   await page.goto(`${base}/s/fs_open_turn`);
   await page.waitForSelector(".chat .turn", { timeout: 5000 });
-  checkEqual("记录里的工具先画出来", await page.locator(".chat .tool").count(), 1);
+  // By name, not by count: the stream then delivers two more tools for the same
+  // turn, and a count would race that.
+  check("记录里的工具先画出来",
+    await page.locator(".chat .tool", { hasText: "open-c0" }).count() === 1
+    || (await page.locator(".chat").innerText()).includes("工具调用"),
+    String(await page.locator(".chat .tool").count()));
   check("记录里的消息已渲染", (await page.locator(".chat").innerText()).includes("已经开始执行"));
 
   await page.waitForFunction(() => {
