@@ -62,8 +62,11 @@
 
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Dark palette. The theme is resolved before first paint (index.html) into
+   data-theme="light|dark", so "follow the system" and "pinned dark" end up in the
+   same rule instead of a media query duplicated for each.
+   Light is the :root default above. */
+:root[data-theme="dark"] {
     --bg: #0d1117;
     --bg-subtle: #161b22;
     --bg-hover: #1d232b;
@@ -88,8 +91,10 @@
        one step up the background ramp instead. */
     --shadow-pop: none;
     --shadow-frame: none;
-  }
 }
+/* Native controls (scrollbars, form widgets, caret) follow the resolved theme. */
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -211,15 +216,27 @@ summary::-webkit-details-marker { display: none; }
 .hljs-deletion { color: #b3363b; }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 700; }
-@media (prefers-color-scheme: dark) {
-  .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type { color: #c678dd; }
-  .hljs-string, .hljs-regexp, .hljs-addition { color: #9ecb7a; }
-  .hljs-number, .hljs-symbol, .hljs-bullet { color: #e5c07b; }
-  .hljs-title, .hljs-name, .hljs-section, .hljs-function { color: #7cb0ff; }
-  .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable { color: #e5c07b; }
-  .hljs-built_in, .hljs-class .hljs-title { color: #56b6c2; }
-  .hljs-deletion { color: #e06c75; }
-}
+[data-theme="dark"] .hljs-keyword,
+[data-theme="dark"] .hljs-selector-tag,
+[data-theme="dark"] .hljs-literal,
+[data-theme="dark"] .hljs-type { color: #c678dd; }
+[data-theme="dark"] .hljs-string,
+[data-theme="dark"] .hljs-regexp,
+[data-theme="dark"] .hljs-addition { color: #9ecb7a; }
+[data-theme="dark"] .hljs-number,
+[data-theme="dark"] .hljs-symbol,
+[data-theme="dark"] .hljs-bullet { color: #e5c07b; }
+[data-theme="dark"] .hljs-title,
+[data-theme="dark"] .hljs-name,
+[data-theme="dark"] .hljs-section,
+[data-theme="dark"] .hljs-function { color: #7cb0ff; }
+[data-theme="dark"] .hljs-attr,
+[data-theme="dark"] .hljs-attribute,
+[data-theme="dark"] .hljs-variable,
+[data-theme="dark"] .hljs-template-variable { color: #e5c07b; }
+[data-theme="dark"] .hljs-built_in,
+[data-theme="dark"] .hljs-class .hljs-title { color: #56b6c2; }
+[data-theme="dark"] .hljs-deletion { color: #e06c75; }
 /* Images: one at a time, fitted to the panel until the reader asks for 1:1. */
 .p-imgbar { flex: 0 0 34px; display: flex; align-items: center; gap: 8px;
   padding: 0 8px; border-bottom: 1px solid var(--border); }
@@ -944,6 +961,17 @@ tr.hidden { display: none; }
 .combo-opt .tick { flex: 0 0 12px; font-size: var(--fs-xs); }
 .combo-opt .combo-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .combo-empty { padding: 10px 8px; font-size: var(--fs-sm); color: var(--text-2); }
+/* Appearance picker: three states, one of them the default. A segmented control
+   rather than a select, because the choice is one of three and the current one
+   should be readable without opening anything. */
+.theme-seg { display: inline-flex; gap: 2px; padding: 2px;
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--r-ctl); }
+.theme-seg button { appearance: none; border: 0; cursor: pointer;
+  padding: 4px 10px; font: inherit; font-size: var(--fs-sm); color: var(--text-2);
+  background: transparent; border-radius: 5px; }
+.theme-seg button:hover { color: var(--text); }
+.theme-seg button[aria-pressed="true"] { background: var(--bg); color: var(--text);
+  box-shadow: 0 0 0 1px var(--border-strong); }
 .config-select { max-width: 160px; }
 .config-assets { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .config-asset { display: flex; gap: 10px; align-items: baseline; font-size: var(--fs-md); }
@@ -999,10 +1027,8 @@ tr.hidden { display: none; }
   margin: var(--s3) auto 0; padding: 10px 12px 10px 14px;
   background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--r-surface);
   box-shadow: var(--shadow-pop); }
-@media (prefers-color-scheme: dark) {
-  /* No shadow on a dark canvas: an elevated fill does the same job. */
-  .composer { background: var(--bg-subtle); }
-}
+/* No shadow on a dark canvas: an elevated fill does the same job. */
+[data-theme="dark"] .composer { background: var(--bg-subtle); }
 .composer.dragging { border-color: var(--accent); background: var(--accent-soft); }
 /* The global focus ring is drawn on the field itself, and this field has no
    border of its own: the ring landed a few pixels inside the composer's rounded
