@@ -33,7 +33,9 @@ const files = {
   links: JSON.parse(await readFile(path.join(fixtures, "record-links.json"), "utf8")),
   staleStatus: JSON.parse(await readFile(path.join(fixtures, "record-stale-status.json"), "utf8")),
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
+  images: JSON.parse(await readFile(path.join(fixtures, "record-images.json"), "utf8")),
   ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
+
   // Two tool rounds with thinking and no text, then the answer: the shape that
   // used to render as tools-only.
   reasoning: JSON.parse(await readFile(path.join(fixtures, "record-reasoning.json"), "utf8")),
@@ -299,7 +301,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [] };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [] };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -360,6 +362,18 @@ function apiRouter(options = {}) {
         contentType: "application/json",
         body: JSON.stringify({ ready: true, version: "0.0.0-test", commit: "test", sessions_loaded: 8 }),
       });
+    }
+    // One real PNG for a workspace image, 404 for the path the fixture says is
+    // missing. The page has to distinguish "fetched" from "cannot be shown".
+    if (url.pathname === "/api/preview/raw") {
+      state.previewPaths.push(url.searchParams.get("path") || "");
+      if ((url.searchParams.get("path") || "").includes("missing")) {
+        return route.fulfill({ status: 404, body: "not found" });
+      }
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAIAQMAAAD0K1czAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGUExURUdwTAAAAP8P5xQAAAABYktHRAJmC3xkAAAAB3RJTUUH6gsKBQcKAAAAFkl0RVh0Q29tbWVudABidWlsdCBieSB0ZXN0c5nQvS8AAAAUSURBVAjXY2BgYGRgYGBkYGBgAAAJAAH/i6mJAAAAAElFTkSuQmCC",
+        "base64");
+      return route.fulfill({ status: 200, contentType: "image/png", body: png });
     }
     if (url.pathname === "/api/topology") {
       // The graph has to describe the same Flow as the record being viewed, so
@@ -534,7 +548,9 @@ function apiRouter(options = {}) {
         : id === "fs_open_turn" ? files.openTurn
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
+        : id === "fs_images" ? files.images
         : id === "fs_ask" ? files.ask
+
         : id === "fs_links" ? files.links
         : files.single;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
@@ -1701,6 +1717,48 @@ await run("overview: opening an event does not take over the tabs", async () => 
   await context.close();
 });
 
+/* ---------- markdown: inline styles and images ---------- */
+await run("markdown: bold renders, images load from the workspace and are bounded", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_images`);
+  await page.waitForSelector(".chat .md", { timeout: 5000 });
+
+  const lastTurn = page.locator(".chat .turn").last();
+  checkEqual("加粗渲染成 strong", (await lastTurn.locator(".md strong").first().innerText()).trim(), "加粗");
+  checkEqual("斜体渲染成 em", (await lastTurn.locator(".md em").first().innerText()).trim(), "斜体");
+
+  // A workspace path cannot be an <img src>: the token travels in a header, so the
+  // bytes come through apiFetch and become an object URL.
+  await page.waitForSelector(".chat .md-img", { state: "attached", timeout: 5000 });
+  const workspaceImage = await page.evaluate(() => {
+    const img = Array.from(document.querySelectorAll(".chat .md-img"))
+      .find((node) => node.title === "./shot.png");
+    if (!img) { return null; }
+    return { src: img.getAttribute("src"), maxHeight: getComputedStyle(img).maxHeight };
+  });
+  check("工作区图片走预览接口", state.previewPaths.includes("./shot.png"), state.previewPaths.join(" | "));
+  check("工作区图片渲染成 blob", Boolean(workspaceImage) && workspaceImage.src.startsWith("blob:"),
+    workspaceImage ? workspaceImage.src.slice(0, 40) : "missing");
+  checkEqual("图片高度被限制", workspaceImage.maxHeight, "360px");
+
+  // Remote sources are usable as written.
+  const remote = await page.evaluate(() => {
+    const img = Array.from(document.querySelectorAll(".chat .md-img"))
+      .find((node) => node.getAttribute("src") === "https://example.com/remote.png");
+    return Boolean(img);
+  });
+  check("外链图片直连", remote);
+
+  // A path that cannot be served says so instead of leaving a broken icon.
+  await page.waitForSelector(".chat .md-img-error", { state: "attached", timeout: 5000 });
+  const failure = await page.locator(".chat .md-img-error").first().innerText();
+  check("缺失图片给出原因", failure.includes("./missing.png"), failure);
+  // The 404 for ./missing.png is the case under test; the browser logs it anyway.
+  const unexpected = errors.filter((text) => !text.includes("404"));
+  check("图片渲染无意外 console error", unexpected.length === 0, unexpected.join(" | "));
+  await context.close();
+});
+
 /* ---------- sidebar: three states, not two ---------- */
 await run("sidebar: a session says whether it is running, waiting, or at rest", async () => {
   // The list derived "active" from "the last turn has an awaiting value", and
@@ -1726,6 +1784,7 @@ await run("sidebar: a session says whether it is running, waiting, or at rest", 
   checkEqual("等待确认标出文字", byID["fs_ask"].label, "等待确认");
   checkEqual("三种状态三种点", new Set(rows.map((row) => row.dot)).size, 3);
   check("无 console error", errors.length === 0, errors.join(" | "));
+
   await context.close();
 });
 

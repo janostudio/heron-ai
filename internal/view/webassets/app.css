@@ -1192,6 +1192,18 @@ tr.hidden { display: none; }
 
 /* Markdown. The renderer only builds plain elements; all styling lives here. */
 .msg .body.markdown { white-space: normal; }
+/* An image in a reply: bounded, because a screenshot at natural size pushes the
+   conclusion off the screen, and bordered, because a dark screenshot on a dark
+   page has no edge of its own. Clicking it opens the preview panel at full size. */
+.md-figure { margin: 10px 0; }
+.md-img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto;
+  object-fit: contain; border: 1px solid var(--border); border-radius: var(--r-ctl);
+  background: var(--bg-sunken); cursor: zoom-in; }
+.md-figure .md-figcaption { margin-top: 4px; font-size: var(--fs-xs); color: var(--text-3); }
+.md-img-pending { display: inline-block; padding: 8px 10px; font-size: var(--fs-xs);
+  color: var(--text-3); background: var(--bg-subtle); border: 1px dashed var(--border); border-radius: var(--r-ctl); }
+.md-img-error { display: inline-block; padding: 8px 10px; font-size: var(--fs-xs);
+  color: var(--danger); background: var(--danger-bg); border-radius: var(--r-ctl); }
 .md > *:first-child { margin-top: 0; }
 .md > *:last-child { margin-bottom: 0; }
 .md p { margin: 0 0 var(--s2); white-space: pre-wrap; }
