@@ -25,6 +25,7 @@ import (
 	"github.com/heron-ai/heron-engine/internal/app"
 	"github.com/heron-ai/heron-engine/internal/config"
 	"github.com/heron-ai/heron-engine/internal/definitions"
+	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/model"
@@ -229,16 +230,22 @@ func resolveFlowPath(flowPath string) string {
 }
 
 func startServer(flowPath, host, port, token string, exitWithParent bool, o cliOverrides) {
+	// Before anything can fail: a serve that dies during load used to leave one
+	// line on stderr and nothing in .agents/data/logs, so "it never came up" and
+	// "it was never started" looked the same afterwards.
+	bootLogger := installBootstrapLogger(o.logLevel)
+
 	if flowPath == "" {
-		fmt.Fprintln(os.Stderr, "Error: --serve requires a new-format Flow config")
-		os.Exit(1)
+		failServe(bootLogger, "no-flow", map[string]any{"host": host, "port": port},
+			fmt.Errorf("--serve requires a new-format Flow config; pass --flow .agents/flows/default.yml"))
 	}
 	// Exposure is decided before the runtime is built: a refused bind must
 	// not leave a half-started engine behind.
 	if err := validateServeExposure(host, token); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		fmt.Fprintln(os.Stderr, "Pass --auth-token (or HERON_SERVE_TOKEN) to require a bearer token, or keep the default --host 127.0.0.1.")
-		os.Exit(1)
+		failServe(bootLogger, "refused-exposure", map[string]any{
+			"host": host,
+			"hint": "pass --auth-token (or HERON_SERVE_TOKEN) to require a bearer token, or keep the default --host 127.0.0.1",
+		}, err)
 	}
 
 	// Serve is the only shape whose process outlives its turns and whose event
@@ -246,8 +253,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// wake-up tools. Everywhere else the model never sees them.
 	bundle, _, err := buildCurrentRuntime(context.Background(), flowPath, o, app.WithWakeupTools(true))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error building runtime: %v\n", err)
-		os.Exit(1)
+		failServe(bootLogger, "build-runtime", map[string]any{"flow": flowPath}, err)
 	}
 
 	handler := view.NewRuntimeHandlerWithSessionsAndTasks(
@@ -293,6 +299,9 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// derived counts. Reading history must not touch live turn state, so it
 	// serves from the file store rather than through the runtime.
 	mux.HandleFunc("GET /api/sessions/{id}/record", handler.HandleRecord)
+	// The same events, paired into spans: where the time went, without asking a
+	// client to derive it from a flat sequence.
+	mux.HandleFunc("GET /api/sessions/{id}/trace", handler.HandleTrace)
 	// Asynchronous input: 202 now, the turn's events on the session stream.
 	// The page holds that stream already; the synchronous entry points remain
 	// for callers that do not.
@@ -356,8 +365,11 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// connection that a write deadline would cut mid-stream. The header
 	// timeout is enough to keep a stalled handshake from holding a slot.
 	server := &http.Server{
-		Addr:              net.JoinHostPort(host, port),
-		Handler:           api,
+		Addr: net.JoinHostPort(host, port),
+		// One line per request, and a panic boundary: the handlers log nothing
+		// themselves, so without this a refused or failed request leaves no
+		// trace at all.
+		Handler:           view.WithAccessLog(api),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	newServeLifecycle(server, bundle).run(exitWithParent)
@@ -386,7 +398,8 @@ func runPrompt(flowPath, sessionID, prompt string, o cliOverrides) {
 		os.Exit(1)
 	}
 
-	result, err := executeFlowTurn(ctx, bundle.Flow, bundle.Definitions.Flow.ID, sessionID, prompt)
+	promptTarget, _, _ := flowtarget.Cut(prompt)
+	result, err := executeFlowTurn(ctx, bundle.Flow, bundle.Definitions.Flow.ID, sessionID, prompt, promptTarget)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error running FlowTurn: %v\n", err)
 		shutdownAndExit(bundle, 1)
@@ -1089,6 +1102,7 @@ func runTUIWithSession(flowPath string, o cliOverrides, sessionID string) {
 		len(bundle.Definitions.Flow.Teams),
 		runner,
 	)
+	model.SetTeams(flowTeamNames(bundle.Definitions))
 	model.SetSessionID(sessionID)
 	// Load persisted input history so ↑/↓ reach earlier inputs across restarts,
 	// not just the ones typed in this process.
@@ -1246,6 +1260,47 @@ func (r *sessionFlowRunner) Run(ctx context.Context, input string) (*view.FlowRe
 	}
 	r.sessionID = result.Session.ID
 	return r.projectTurn(result)
+}
+
+// RunTarget starts the turn at a named Team. A targeted message needs a session
+// to be aimed inside, so an empty one is created first; Start has no way to say
+// where the turn should begin.
+func (r *sessionFlowRunner) RunTarget(ctx context.Context, target, input string) (*view.FlowResult, error) {
+	targeted, ok := r.runtime.(types.TargetedFlowRuntime)
+	if !ok {
+		return nil, fmt.Errorf("this runtime cannot start a turn at team %q", target)
+	}
+	if r.sessionID == "" {
+		creator, ok := r.runtime.(types.SessionCreator)
+		if !ok {
+			return nil, fmt.Errorf("this runtime cannot open a session for team %q", target)
+		}
+		session, err := creator.CreateSession(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		r.sessionID = session.ID
+	}
+	result, err := targeted.HandleUserInput(ctx, r.sessionID, types.UserInput{Text: input, Team: target})
+	if err != nil {
+		return nil, err
+	}
+	r.sessionID = result.Session.ID
+	return r.projectTurn(result)
+}
+
+// flowTeamNames lists the Flow's bindings in a stable order so the terminal can
+// offer them and reject a name before a turn starts.
+func flowTeamNames(defs *types.Definitions) []string {
+	if defs == nil {
+		return nil
+	}
+	names := make([]string, 0, len(defs.Flow.Teams))
+	for name := range defs.Flow.Teams {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // projectTurn maps a FlowTurnResult onto the view's display model, shared by
@@ -1406,6 +1461,23 @@ func modelProfileNames(provider *model.ProviderRouter) []string {
 // checkConfigOnly loads the same definitions the runtime loads and prints the
 // resolved lifecycle of every Team binding. Exit code 0 means the configuration
 // is valid; 1 prints the loader's error.
+// printBuiltinSkillWarnings names built-in Agents whose Skills this workspace
+// does not provide. The load still succeeds — the engine owes the workspace no
+// files — but the Agent runs with less than it declares, and silence there looks
+// like the Skill was never meant to be used.
+func printBuiltinSkillWarnings(defs *types.Definitions) {
+	missing := config.BuiltinAgentsMissingSkills(defs)
+	names := make([]string, 0, len(missing))
+	for name := range missing {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Printf("warning: builtin agent %q declares skill(s) %s that this workspace does not provide; install them under .agents/skills (a symlink is fine)\n",
+			name, strings.Join(missing[name], ", "))
+	}
+}
+
 func checkConfigOnly(flowPath string) int {
 	loader := config.NewConfigLoader(".")
 	defs, err := loader.LoadDefinitions(context.Background(), config.DefinitionsLoadRequest{
@@ -1427,12 +1499,19 @@ func checkConfigOnly(flowPath string) int {
 		if lifecycle.IsIsolated() {
 			isolated++
 		}
-		fmt.Printf("%-12s team=%-12s lifecycle=%s\n", name, binding.TeamID, lifecycle)
+		origin := ""
+		if binding.Builtin {
+			// Say where a binding came from: a Team nobody declared in this
+			// workspace would otherwise look like a typo in the flow file.
+			origin = "  (builtin)"
+		}
+		fmt.Printf("%-12s team=%-12s lifecycle=%s%s\n", name, binding.TeamID, lifecycle, origin)
 	}
 	fmt.Printf("flow %s: %d bindings ok (%d isolated)\n", defs.Flow.ID, len(names), isolated)
 	printConditionalRules(defs)
 	printAgentOverrides()
 	printToolSurfaceWarnings(defs)
+	printBuiltinSkillWarnings(defs)
 	printUnknownSettingsWarnings()
 	// The permission posture is validated here: this mode exists to refuse a
 	// deployment that would behave differently than its author thinks, and a

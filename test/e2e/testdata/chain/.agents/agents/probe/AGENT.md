@@ -11,7 +11,6 @@ tools:
     - Read
 loop:
   max_rounds: 6
-  timeout: 60s
 ---
 
 你按收到的子任务核对并给出一句结论。不要派发，也不要复述任务说明。

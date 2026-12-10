@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -63,25 +65,31 @@ const userInputSteeredReply = "已插入当前轮次：下一个决策前会带�
 // image the user pasted while the previous answer was still being produced — and
 // storing only the text would drop them silently: the queued turn would run
 // against a message the user never sent.
-func (r *Runtime) queueUserInput(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock) (types.FlowTurnResult, error) {
-	_, result, err := r.enqueueUserInput(ctx, session, input, blocks)
+func (r *Runtime) queueUserInput(ctx context.Context, session types.FlowSession, in types.UserInput) (types.FlowTurnResult, error) {
+	_, result, err := r.enqueueUserInput(ctx, session, in)
 	return result, err
 }
 
 // enqueueUserInput is queueUserInput with the stored message handed back, so the
 // caller can also push it into a running turn's inbox (see steerUserInput).
-func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock) (types.MailboxMessage, types.FlowTurnResult, error) {
+func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSession, in types.UserInput) (types.MailboxMessage, types.FlowTurnResult, error) {
 	defs := r.definitions.Snapshot()
-	entry := defs.Flow.EntryTeamID
-	if entry == "" {
+	target := strings.TrimSpace(in.Team)
+	if target == "" {
+		target = defs.Flow.EntryTeamID
+	}
+	if target == "" {
 		return types.MailboxMessage{}, types.FlowTurnResult{}, fmt.Errorf("flow has no entry team; cannot queue input")
 	}
-	payload := map[string]any{"input": input}
-	if len(blocks) > 0 {
-		payload["context_blocks"] = blocks
+	// The stored message keeps the text as typed and carries the target beside
+	// it. A later drain has no other way to know where the message was aimed:
+	// the prefix is stripped before the Team reads it.
+	payload := map[string]any{"input": in.Text, "target_team": target}
+	if len(in.Blocks) > 0 {
+		payload["context_blocks"] = in.Blocks
 	}
 	msg, err := r.enqueueMessage(ctx, session, types.FlowTurn{},
-		types.MailboxAddress{TeamID: entry},
+		types.MailboxAddress{TeamID: target},
 		mailboxKindUser,
 		payload,
 	)
@@ -150,8 +158,33 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 		}
 		input, _ := claimed.Payload["input"].(string)
 		blocks := contextBlocksOf(claimed.Payload)
-		if _, err := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, input, blocks,
-			[]activation{{teamID: r.definitions.Snapshot().Flow.EntryTeamID}},
+		defs := r.definitions.Snapshot()
+		target, _ := claimed.Payload["target_team"].(string)
+		// An aimed message carries force for the same reason the immediate path
+		// does: the in-turn dependency gate only sees what finished inside this
+		// turn, while "@name" is asking to continue from a step that a previous
+		// turn prepared. Waiting in the mailbox does not change what it means.
+		aimed := strings.TrimSpace(target) != ""
+		if !aimed {
+			target = defs.Flow.EntryTeamID
+		}
+		// The message waited in the mailbox precisely because the dependency might
+		// still be producing. Now that its turn is due, the answer is known. If it
+		// never produced what it promised, running the Team would fail where the
+		// person cannot see why: retire the message with the reason on it instead,
+		// and let the ones behind it run.
+		if err := r.checkTargetDependencies(ctx, session, target); err != nil {
+			if _, deadErr := r.markMessageDead(ctx, session, claimed, err.Error()); deadErr != nil {
+				logging.Error("retire undeliverable queued input", map[string]any{
+					"flow_session_id": sessionID,
+					"message_id":      claimed.MessageID,
+					"error":           deadErr.Error(),
+				})
+			}
+			continue
+		}
+		if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
+			[]activation{{teamID: target, force: aimed}},
 			turnOriginUser, time.Now().UTC(), nil, nil); err != nil {
 			logging.Error("run queued user input", map[string]any{
 				"flow_session_id": sessionID,

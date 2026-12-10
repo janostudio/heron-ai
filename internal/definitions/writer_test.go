@@ -396,7 +396,7 @@ func TestCreateTeamBindsPeerWithoutCoordinatorFlag(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.Len(t, f.store.Snapshot().Flow.Teams, 2)
+	require.Len(t, f.store.Snapshot().Flow.Teams, 2+builtinBindings(f.store.Snapshot().Flow))
 	require.Contains(t, f.store.Snapshot().Teams, "second_team")
 }
 
@@ -471,7 +471,7 @@ calls:
 	after := snapshotTree(t, f.root)
 	require.Equal(t, before, after, "the tree must be byte-identical after a failed apply")
 	requireNoStagingDir(t, f.root)
-	require.Len(t, f.store.Snapshot().Flow.Teams, 1)
+	require.Len(t, f.store.Snapshot().Flow.Teams, 1+builtinBindings(f.store.Snapshot().Flow))
 }
 
 func TestApplyCommitOrderWritesReferencedFirst(t *testing.T) {
@@ -495,7 +495,7 @@ func TestApplyCommitOrderWritesReferencedFirst(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, f.exists("teams/partial_team.yml"))
 	require.False(t, f.exists("flows/default.yml.tmp"))
-	require.Len(t, f.store.Snapshot().Flow.Teams, 1)
+	require.Len(t, f.store.Snapshot().Flow.Teams, 1+builtinBindings(f.store.Snapshot().Flow))
 	requireNoStagingDir(t, f.root)
 
 	// The ordering guarantee itself: the referenced definitions rank before the
@@ -952,4 +952,16 @@ func TestApplyPreservesRuntimeLimitsAcrossReload(t *testing.T) {
 		"a Define call must not reset runtime limits; writer loader is anchored wrong")
 	require.Equal(t, 7, after.Limits.MaxTeamTurns,
 		"a Define call must not reset runtime limits; writer loader is anchored wrong")
+}
+
+// builtinBindings counts the Flow bindings the engine ships, so the counts
+// above stay about the fixture and not about what the engine carries.
+func builtinBindings(flow types.Flow) int {
+	count := 0
+	for _, binding := range flow.Teams {
+		if binding.Builtin {
+			count++
+		}
+	}
+	return count
 }

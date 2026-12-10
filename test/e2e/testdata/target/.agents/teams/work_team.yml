@@ -1,0 +1,10 @@
+id: work_team
+goal: Do the dependent step.
+calls:
+  work:
+    type: agent
+    agent: work
+    responsibility: Read the plan and answer.
+    inputs:
+      flow_records:
+        - Plan

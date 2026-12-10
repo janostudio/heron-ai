@@ -44,6 +44,8 @@ func (r *Runtime) Topology(ctx context.Context, sessionID string) (types.FlowTop
 		Entry:  defs.Flow.EntryTeamID,
 	}
 
+	reachable := reachableBindings(defs.Flow)
+
 	names := make([]string, 0, len(defs.Flow.Teams))
 	for name := range defs.Flow.Teams {
 		names = append(names, name)
@@ -57,9 +59,11 @@ func (r *Runtime) Topology(ctx context.Context, sessionID string) (types.FlowTop
 		team := types.TopologyTeam{
 			Name:        name,
 			TeamID:      binding.TeamID,
+			Reachable:   reachable[name],
 			Goal:        definition.Goal,
 			Entry:       name == defs.Flow.EntryTeamID,
 			Lifecycle:   string(binding.EffectiveLifecycle()),
+			Builtin:     binding.Builtin,
 			CanActivate: binding.CanActivate,
 			Calls:       topologyCalls(definition),
 			Status:      topologyStatusNever,
@@ -146,4 +150,44 @@ func topologyCalls(team types.Team) []types.TopologyCall {
 		})
 	}
 	return calls
+}
+
+// reachableBindings walks the Flow from its entry Team along both kinds of edge
+// — can_activate and on_proceed — and returns the bindings a person can reach by
+// letting the Flow run.
+//
+// A binding outside that set is an entrance, not a step: it is startable only by
+// naming it. Keeping the answer here rather than in each surface means the graph,
+// the team list and any future reader agree on which nodes belong to the picture.
+func reachableBindings(flow types.Flow) map[string]bool {
+	reachable := make(map[string]bool, len(flow.Teams))
+	entry := flow.EntryTeamID
+	if _, ok := flow.Teams[entry]; !ok {
+		return reachable
+	}
+	reachable[entry] = true
+	queue := []string{entry}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		binding, ok := flow.Teams[current]
+		if !ok {
+			continue
+		}
+		targets := append([]string(nil), binding.CanActivate...)
+		if binding.OnProceed != nil {
+			targets = append(targets, binding.OnProceed.Targets()...)
+		}
+		for _, target := range targets {
+			if reachable[target] {
+				continue
+			}
+			if _, bound := flow.Teams[target]; !bound {
+				continue
+			}
+			reachable[target] = true
+			queue = append(queue, target)
+		}
+	}
+	return reachable
 }

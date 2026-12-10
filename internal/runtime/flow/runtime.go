@@ -312,7 +312,7 @@ func (r *Runtime) Start(ctx context.Context, req types.StartFlowRequest) (types.
 	if createErr != nil {
 		return types.FlowTurnResult{}, createErr
 	}
-	return r.runTurnWithContext(ctx, session, req.Input, blocks)
+	return r.runTurnWithContext(ctx, session, req.Input, blocks, "")
 }
 
 // CreateSession opens a session with no turn in it.
@@ -360,30 +360,7 @@ func (r *Runtime) HandleInput(ctx context.Context, sessionID string, input strin
 }
 
 func (r *Runtime) HandleInputWithContext(ctx context.Context, sessionID, input string, blocks []types.ContextBlock) (types.FlowTurnResult, error) {
-	done := trackTurn()
-	defer done()
-
-	session, err := r.loadSession(ctx, sessionID)
-	if err != nil {
-		return types.FlowTurnResult{}, err
-	}
-	// A turn of this process is running: this is the queueing case, and it has to
-	// be decided before the recovery check. That check reads the event log, where
-	// "running right now" and "died mid-flight" look identical except for the
-	// live index — and the index covers the flow turn, not the team and call
-	// turns inside it, so a healthy turn read as an unfinished execution and the
-	// second message was refused instead of queued.
-	if session.Status == types.SessionRunning && r.isTurnRunning(sessionID) {
-		return r.queueUserInput(ctx, session, input, blocks)
-	}
-	if err := r.checkNewTurnAllowed(ctx, session); err != nil {
-		return types.FlowTurnResult{}, err
-	}
-	persisted, err := r.persistContextBlocks(ctx, blocks)
-	if err != nil {
-		return types.FlowTurnResult{}, err
-	}
-	return r.runTurnWithContext(ctx, session, input, persisted)
+	return r.handleUserInput(ctx, sessionID, types.UserInput{Text: input, Blocks: blocks})
 }
 
 // SubmitInput accepts a message and returns before the turn runs. It is the
@@ -397,42 +374,7 @@ func (r *Runtime) HandleInputWithContext(ctx context.Context, sessionID, input s
 // when it finds the session busy, which is what keeps a queued message from
 // being handled two different ways depending on how it arrived.
 func (r *Runtime) SubmitInput(ctx context.Context, sessionID, input string, blocks []types.ContextBlock) (types.FlowTurnResult, error) {
-	session, err := r.loadSession(ctx, sessionID)
-	if err != nil {
-		return types.FlowTurnResult{}, err
-	}
-	busy := session.Status == types.SessionRunning && r.isTurnRunning(sessionID)
-	if !busy {
-		if err := r.checkNewTurnAllowed(ctx, session); err != nil {
-			return types.FlowTurnResult{}, err
-		}
-	}
-	blocks = withInputBlock(input, blocks)
-	message, queued, err := r.enqueueUserInput(ctx, session, input, blocks)
-	if err != nil {
-		return types.FlowTurnResult{}, err
-	}
-	if !busy {
-		// Detached from the caller's context on purpose: the acceptance has
-		// already been written, so cancelling the HTTP request must not cancel
-		// the turn it just accepted.
-		go r.drainQueuedInput(context.Background(), sessionID)
-		return queued, nil
-	}
-	// The turn is running: hand the message to it. This is the case that used to
-	// make the user wait behind work they may have just invalidated — the turn
-	// reads it before its next model round instead of finishing first.
-	if r.steerUserInput(sessionID, message, blocks) {
-		queued.Steered = true
-		queued.Reply = userInputSteeredReply
-		return queued, nil
-	}
-	// The turn ended between the busy check and the hand-off. Nobody else will
-	// drain this message: the idle branch above is the only other starter, and it
-	// was skipped because the session looked busy. Starting the drain here keeps
-	// the message from waiting for the user's next one.
-	go r.drainQueuedInput(context.Background(), sessionID)
-	return queued, nil
+	return r.submitUserInput(ctx, sessionID, types.UserInput{Text: input, Blocks: blocks})
 }
 
 // checkNewTurnAllowed rejects the states where accepting another message would
@@ -504,7 +446,7 @@ func (r *Runtime) ResumeWithContext(ctx context.Context, sessionID, input string
 		return types.FlowTurnResult{}, fmt.Errorf("flow session %q is waiting for approval; approval resume is not configured", session.ID)
 	}
 	if session.Status == types.SessionRunning && r.isTurnRunning(sessionID) {
-		return r.queueUserInput(ctx, session, input, blocks)
+		return r.queueUserInput(ctx, session, types.UserInput{Text: input, Blocks: blocks})
 	}
 	if session.Status != types.SessionIdle &&
 		session.Status != types.SessionWaitingTool {
@@ -573,7 +515,7 @@ func (r *Runtime) ResumeWithContext(ctx context.Context, sessionID, input string
 		}}, turnOriginResume, time.Time{}, nil, nil)
 	}
 	if !ok {
-		return r.runTurnWithContext(ctx, session, input, persistedBlocks)
+		return r.runTurnWithContext(ctx, session, input, persistedBlocks, "")
 	}
 	return r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, input, persistedBlocks, []activation{{
 		teamID:             pending.TeamID,
@@ -920,10 +862,20 @@ func (r *Runtime) Status(ctx context.Context, sessionID string) (types.FlowSessi
 // runTurnWithActivationsAndContext, which is where the snapshot is taken, so
 // the tree is read exactly once per turn and every routing decision inside
 // that turn comes from the same generation.
-func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock) (types.FlowTurnResult, error) {
+func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock, target string) (types.FlowTurnResult, error) {
 	defs := r.definitions.Snapshot()
+	if strings.TrimSpace(target) == "" {
+		return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{
+			{teamID: defs.Flow.EntryTeamID},
+		})
+	}
+	// An explicitly named Team carries force. The in-turn gate judges depends_on
+	// by what finished inside *this* turn, which cannot see a dependency that ran
+	// in an earlier one; the caller already answered that question against the
+	// session's records before the turn started, so re-asking it here would refuse
+	// exactly the case "@name" exists for: continue from this step.
 	return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{
-		{teamID: defs.Flow.EntryTeamID},
+		{teamID: target, force: true},
 	})
 }
 

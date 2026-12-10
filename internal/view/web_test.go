@@ -375,3 +375,52 @@ func TestPendingRequestSurvivesUntilTheNextMove(t *testing.T) {
 		t.Fatalf("pendingInput after a new turn = %v, want nil", got)
 	}
 }
+
+// The trace endpoint is the server's own pairing of the same events: a client that
+// asked for it must get spans with parents and durations, not another event list.
+func TestTraceReturnsSpansForASession(t *testing.T) {
+	handler, sessionID := newWebFixture(t)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{id}/trace", handler.HandleTrace)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/"+sessionID+"/trace", nil))
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var payload struct {
+		SessionID string `json:"session_id"`
+		Spans     []struct {
+			ID       string `json:"id"`
+			ParentID string `json:"parent_id"`
+			Kind     string `json:"kind"`
+			Status   string `json:"status"`
+		} `json:"spans"`
+		Totals struct {
+			WallMS    int64 `json:"wall_ms"`
+			ModelMS   int64 `json:"model_ms"`
+			ToolMS    int64 `json:"tool_ms"`
+			ToolCalls int   `json:"tool_calls"`
+		} `json:"totals"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+
+	require.Equal(t, sessionID, payload.SessionID)
+	require.NotEmpty(t, payload.Spans)
+
+	kinds := make(map[string]bool)
+	for _, span := range payload.Spans {
+		kinds[span.Kind] = true
+	}
+	require.True(t, kinds["flow_turn"], "the trace must contain the turn it measured")
+}
+
+func TestTraceUnknownSessionIs404(t *testing.T) {
+	handler, _ := newWebFixture(t)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{id}/trace", handler.HandleTrace)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_missing/trace", nil))
+
+	require.Equal(t, http.StatusNotFound, recorder.Code)
+}

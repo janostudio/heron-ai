@@ -251,7 +251,7 @@ func TestExecuteFlowTurnRejectsWaitingApprovalSession(t *testing.T) {
 	stub := &jsonRPCFlowRuntimeStub{
 		status: types.FlowSession{ID: "fs-1", Status: types.SessionWaitingApproval},
 	}
-	_, err := executeFlowTurn(context.Background(), stub, "test-flow", "fs-1", "continue")
+	_, err := executeFlowTurn(context.Background(), stub, "test-flow", "fs-1", "continue", "")
 	require.ErrorIs(t, err, errTurnBlockedByApproval)
 	require.Equal(t, 0, stub.handleCalls)
 	require.Equal(t, 0, stub.resumeCalls)

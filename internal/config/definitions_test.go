@@ -81,8 +81,8 @@ You coordinate the request.
 	require.NotNil(t, definitions)
 	require.Equal(t, "code-fix", definitions.Flow.ID)
 	require.Equal(t, "default-team", definitions.Flow.Teams["default"].TeamID)
-	require.Len(t, definitions.Teams, 2)
-	require.Len(t, definitions.Agents, 1)
+	require.Len(t, definitions.Teams, 2+countBuiltinTeams(definitions))
+	require.Len(t, definitions.Agents, 1+countBuiltinAgents(definitions))
 	require.Equal(t, types.CallCommand, definitions.Teams["verify-team"].Calls["unit_test"].Type)
 	require.Equal(t, types.CallWebhook, definitions.Teams["verify-team"].Calls["notify"].Type)
 }
@@ -614,4 +614,27 @@ func TestResolveWorkspace(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, got)
 	})
+}
+
+// countBuiltinTeams and countBuiltinAgents keep the counts above about the tree
+// under test: the engine ships definitions of its own, and adding one must not
+// read as a change to this fixture.
+func countBuiltinTeams(definitions *types.Definitions) int {
+	count := 0
+	for _, team := range definitions.Teams {
+		if team.Source == "builtin" {
+			count++
+		}
+	}
+	return count
+}
+
+func countBuiltinAgents(definitions *types.Definitions) int {
+	count := 0
+	for _, agent := range definitions.Agents {
+		if agent.Source == "builtin" {
+			count++
+		}
+	}
+	return count
 }

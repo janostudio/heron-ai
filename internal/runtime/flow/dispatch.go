@@ -42,7 +42,7 @@ func (r *Runtime) launchAsyncDispatch(session types.FlowSession, causeTurnID, ta
 		// The silent path: the Team is mid-round, so the message stays
 		// pending and drainTeamInbox picks it up when that round ends.
 		// Without this line a backlog looks like a lost message.
-		logging.Debug("async dispatch deferred: team already running", map[string]any{
+		logging.Info("async dispatch deferred: team already running", map[string]any{
 			"flow_session_id": session.ID,
 			"message_id":      msg.MessageID,
 			"team_id":         targetTeam,
@@ -134,7 +134,7 @@ func (r *Runtime) drainTeamInbox(ctx context.Context, session types.FlowSession,
 	// A person's follow-up outranks starting more work: leave the work message
 	// pending and let the user turn run first. It comes back here afterwards.
 	if r.hasPendingUserInput(ctx, session.ID) {
-		logging.Debug("drain team inbox: user message pending, deferring work", map[string]any{
+		logging.Info("drain team inbox: user message pending, deferring work", map[string]any{
 			"flow_session_id": session.ID,
 			"team_id":         teamID,
 		})
@@ -337,7 +337,7 @@ func (r *Runtime) wakeIfIdleAttempt(ctx context.Context, sessionID string, attem
 	default:
 		// Failed / cancelled / interrupted / completed are terminal or
 		// externally controlled; do not wake.
-		logging.Debug("wake skipped: session not idle", map[string]any{
+		logging.Info("wake skipped: session not idle", map[string]any{
 			"flow_session_id": sessionID,
 			"session_status":  string(session.Status),
 		})
@@ -371,7 +371,7 @@ func (r *Runtime) scheduleWakeRetry(sessionID string, attempt int) {
 	r.dispatchMu.Unlock()
 
 	delay := interval
-	logging.Debug("wake deferred: session running", map[string]any{
+	logging.Info("wake deferred: session running", map[string]any{
 		"flow_session_id": sessionID,
 		"attempt":         attempt,
 		"retry_in_ms":     delay.Milliseconds(),

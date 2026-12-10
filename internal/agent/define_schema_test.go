@@ -121,6 +121,46 @@ func TestBuildToolSchemasDefineMatchesToolParameters(t *testing.T) {
 		schema.Description, "the tool description must be mirrored verbatim")
 }
 
+// The read-only pair duplicates the same contract, so it gets the same guard:
+// a parameter added to the tool and missed here would be a field the model is
+// never offered.
+func TestConfigAndRecordSchemasMatchToolParameters(t *testing.T) {
+	store := types.NewDefinitionStore(&types.Definitions{}, "", "")
+	cases := []struct {
+		name   string
+		tool   interface{ Parameters() map[string]any }
+		params map[string]any
+	}{
+		{name: ConfigToolName, tool: NewConfigTool(store), params: NewConfigTool(store).Parameters()},
+		{name: RecordToolName, tool: NewRecordTool(nil), params: NewRecordTool(nil).Parameters()},
+		{name: LogsToolName, tool: NewLogsTool(nil), params: NewLogsTool(nil).Parameters()},
+	}
+	for _, test := range cases {
+		schemas := (&TurnLoop{}).buildToolSchemas(types.AgentConfig{
+			Tools: types.ToolConfig{Builtin: []string{test.name}},
+		})
+		require.Len(t, schemas, 1, "one schema for %s", test.name)
+		schema := schemas[0]
+		require.Len(t, schema.Properties, len(test.params),
+			"%s: the schema must declare exactly the parameters the tool declares", test.name)
+		for name, raw := range test.params {
+			declared, ok := raw.(map[string]any)
+			require.True(t, ok, "%s: parameter %q must be a map", test.name, name)
+			property, ok := schema.Properties[name]
+			require.True(t, ok, "%s: parameter %q is declared by the tool but missing from builtinSchemas", test.name, name)
+			if want, _ := declared["type"].(string); want != "" {
+				assert.Equal(t, want, property.Type, "%s: type mismatch for %q", test.name, name)
+			}
+			if want, _ := declared["description"].(string); want != "" {
+				assert.Equal(t, want, property.Description, "%s: description mismatch for %q", test.name, name)
+			}
+			if want, ok := declared["enum"].([]string); ok {
+				assert.Equal(t, want, property.Enum, "%s: enum mismatch for %q", test.name, name)
+			}
+		}
+	}
+}
+
 // TestDefineToolSerialExecutionIsModelVisibleClass pins the classification the
 // parallel-safe scheduler reads. It is asserted here (not only in
 // define_tool_test.go) because the schema map is where the registry-facing
@@ -138,4 +178,24 @@ func TestDefineToolSerialExecutionIsModelVisibleClass(t *testing.T) {
 	tool := NewDefineTool(&fakeDefinitionWriter{}, types.NewDefinitionStore(&types.Definitions{}, "", ""))
 	assert.Equal(t, types.ToolSerial, tool.Execution().Class,
 		"two concurrent Define calls would interleave one flow file's read-modify-write")
+}
+
+// The same silent half applies to the read-only pair: an Agent that can see
+// Config and Record in its tool list must also be told about them, and only this
+// map makes that true.
+func TestBuildToolSchemasIncludesConfigAndRecord(t *testing.T) {
+	loop := &TurnLoop{}
+
+	schemas := loop.buildToolSchemas(types.AgentConfig{
+		Tools: types.ToolConfig{Builtin: []string{"Config", "Record"}},
+	})
+
+	names := map[string]types.JSONSchema{}
+	for _, schema := range schemas {
+		names[schema.Name] = schema
+	}
+	require.Contains(t, names, "Config")
+	require.Contains(t, names, "Record")
+	require.Contains(t, names["Config"].Properties, "section")
+	require.Contains(t, names["Record"].Properties, "layer")
 }

@@ -199,6 +199,7 @@ func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, r
 	// issued it. Tagging here rather than at each emit site keeps the eight call
 	// sites from drifting: a new tool event gets the fields for free.
 	payload = tagScriptEvent(ctx, payload)
+	payload = tagSpanEvent(req, round, eventType, payload)
 	// A failed tool call is the single most common cause of "the turn did
 	// something wrong" reports, and the event stream already records it. The
 	// process log needs it too: an operator reads the log first, and finding
@@ -209,6 +210,7 @@ func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, r
 			"flow_turn_id":    req.FlowTurnID,
 			"team_id":         req.TeamID,
 			"call_id":         req.CallID,
+			"span_id":         payload["span_id"],
 			"tool_name":       payload["tool_name"],
 			"tool_call_id":    payload["tool_call_id"],
 			"error":           payload["error"],
@@ -803,6 +805,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				fields := map[string]any{
 					"round": round,
 					"text":  resp.Text,
+					// The round's own timing. Without it the largest slice of a turn
+					// — the model call — is the only one a reader cannot measure:
+					// start and end are both absent, so a waterfall has a hole where
+					// the time actually went.
+					"started_at":  callStarted.UTC(),
+					"duration_ms": callDuration.Milliseconds(),
 					// What the model thought before it answered. Providers
 					// already parse it (reasoning_content / thinking blocks);
 					// dropping it here is why a turn could show a tool call and
@@ -889,17 +897,20 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			modelRetries++
 			delay := modelRetryDelay(modelRetries, chatErr)
 			fields := map[string]any{
-				"call_id":     req.CallID,
-				"agent_id":    req.AgentID,
-				"team_id":     req.TeamID,
-				"round":       round,
-				"retry":       modelRetries,
-				"model":       modelConfig.Model,
-				"duration_ms": callDuration.Milliseconds(),
-				"wait_ms":     delay.Milliseconds(),
-				"error":       chatErr.Error(),
+				"flow_session_id": req.FlowSessionID,
+				"flow_turn_id":    req.FlowTurnID,
+				"call_id":         req.CallID,
+				"agent_id":        req.AgentID,
+				"team_id":         req.TeamID,
+				"round":           round,
+				"retry":           modelRetries,
+				"model":           modelConfig.Model,
+				"duration_ms":     callDuration.Milliseconds(),
+				"wait_ms":         delay.Milliseconds(),
+				"error":           chatErr.Error(),
 			}
 			addProviderErrorFields(fields, chatErr)
+			fields["span_id"] = modelSpanID(req, round)
 			logging.Warn("model call failed, retrying", fields)
 			if retryErr := sleepModelRetry(ctx, delay); retryErr != nil {
 				chatErr = retryErr
@@ -908,16 +919,19 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}
 		if chatErr != nil {
 			fields := map[string]any{
-				"call_id":     req.CallID,
-				"agent_id":    req.AgentID,
-				"team_id":     req.TeamID,
-				"round":       round,
-				"model":       modelConfig.Model,
-				"attempts":    modelRetries + 1,
-				"duration_ms": callDuration.Milliseconds(),
-				"error":       chatErr.Error(),
+				"flow_session_id": req.FlowSessionID,
+				"flow_turn_id":    req.FlowTurnID,
+				"call_id":         req.CallID,
+				"agent_id":        req.AgentID,
+				"team_id":         req.TeamID,
+				"round":           round,
+				"model":           modelConfig.Model,
+				"attempts":        modelRetries + 1,
+				"duration_ms":     callDuration.Milliseconds(),
+				"error":           chatErr.Error(),
 			}
 			addProviderErrorFields(fields, chatErr)
+			fields["span_id"] = modelSpanID(req, round)
 			logging.ErrorUnlessCancelled(chatErr, "model chat failed", fields)
 			t.emitErrorHook(ctx, agent, req, round, chatErr)
 			return nil, fmt.Errorf("llm chat: %w", chatErr)
@@ -948,6 +962,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		// At debug the only record of it in a shipped deployment is nothing.
 		logging.Info("model request usage", map[string]any{
 			"flow_session_id":             req.FlowSessionID,
+			"span_id":                     modelSpanID(req, round),
 			"flow_turn_id":                req.FlowTurnID,
 			"team_id":                     req.TeamID,
 			"call_id":                     req.CallID,
@@ -2008,12 +2023,15 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 		result, err := t.toolExecutor.Execute(ctx, call.Name, call.Arguments)
 		if err != nil {
 			logging.Error("tool execution failed", map[string]any{
-				"call_id":   req.CallID,
-				"agent_id":  req.AgentID,
-				"team_id":   req.TeamID,
-				"round":     round,
-				"tool_name": call.Name,
-				"error":     err.Error(),
+				"flow_session_id": req.FlowSessionID,
+				"flow_turn_id":    req.FlowTurnID,
+				"call_id":         req.CallID,
+				"agent_id":        req.AgentID,
+				"team_id":         req.TeamID,
+				"round":           round,
+				"span_id":         toolSpanID(req, call.ID),
+				"tool_name":       call.Name,
+				"error":           err.Error(),
 			})
 			result = &types.ToolResult{Success: false, Error: err.Error()}
 		}
@@ -2161,6 +2179,16 @@ func (t *TurnLoop) toolDecision(ctx context.Context, agent types.AgentConfig, re
 			return ToolDeny, "Tool requires approval but Agent HITL is disabled", nil
 		}
 		return decision, reason, nil
+	}
+	// An Agent can be told to stop at specific tools. This is the only switch
+	// that works for a tool whose own answer is "routine": Define is routine in
+	// general and consequential for one Agent, and the tool cannot tell which
+	// Agent is calling it.
+	if toolRequiresHumanAnswer(agent.HITL, call.Name) {
+		if agent.HITL == nil || !agent.HITL.Enabled {
+			return ToolDeny, fmt.Sprintf("%s is listed in hitl.require but this Agent has hitl disabled, so it cannot be approved", call.Name), nil
+		}
+		return ToolRequireApproval, fmt.Sprintf("%s is listed in hitl.require", call.Name), nil
 	}
 	if aware, ok := t.toolExecutor.(ApprovalAwareToolExecutor); ok {
 		required, approvalErr := aware.NeedsApproval(call.Name, call.Arguments)
@@ -3066,6 +3094,68 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		// restated rather than derived because Parameters() builds a generic
 		// map[string]any while this map is typed; the guard test asserts the
 		// two agree on the parts that matter (names, required set, enums).
+		"Config": {
+			Name: "Config", Type: "object",
+			Description: "Read the configuration this runtime is currently serving: the Flow graph (entry, bindings, " +
+				"can_activate edges), each Team's calls and inputs, and each Agent's system prompt, model and tools. " +
+				"Sections are optional; asking for none returns the Flow graph only, because that is the smallest " +
+				"answer that still explains where a turn can go. This is the published snapshot, not the files on " +
+				"disk: overrides from settings.json and bindings added by the engine are already applied.",
+			Properties: map[string]types.JSONProperty{
+				"section": {Type: "string", Enum: []string{"flow", "teams", "agents", "models", "all"},
+					Description: "Which section to return. flow = the graph and its edges; teams = call definitions and inputs; " +
+						"agents = system prompt text, model and tools; models = the registry overview without credentials; " +
+						"all = every section in one response. Default flow."},
+				"name": {Type: "string",
+					Description: "Optional binding or Agent name. When set, only that entry is returned for teams/agents."},
+			},
+		},
+		"Record": {
+			Name: "Record", Type: "object",
+			Description: "Read what already happened in this conversation: the ordered event timeline " +
+				"(turn start/end, team turns with their next action, agent turns, tool calls) and the " +
+				"Flow-scope records that were published. Use it to answer \"why did the last turn stop " +
+				"where it did\" before changing any configuration. It reads the session the caller is " +
+				"part of; another session id is refused.",
+			Properties: map[string]types.JSONProperty{
+				"layer": {Type: "string", Enum: []string{"all", "flow", "team", "agent", "trace"},
+					Description: "Which layer to report. flow = turn and team-turn events (where the work went); " +
+						"team = agent turns and command turns (who ran); agent = model responses and tool calls " +
+						"(what was tried); trace = the same events paired into spans with durations, which is how " +
+						"you answer where the time went; all = every layer. Default all."},
+				"limit": {Type: "integer",
+					Description: "How many of the most recent events to return. Default 40, maximum 200."},
+				"session_id": {Type: "string",
+					Description: "Optional; must be the current session when set. Present so a client that already has the id can pass it, not so another session can be read."},
+			},
+		},
+		"Logs": {
+			Name: "Logs", Type: "object",
+			Description: "Read the engine's own log for one day and filter it: by level, by this conversation's " +
+				"session id, or by a substring. The log carries what the event stream does not — transport " +
+				"errors, retries, compaction, budget checks — so it is where a failure that never became a " +
+				"turn event shows up. Defaults to the current session; scope=all widens it to every session " +
+				"in this workspace, which is what a periodic review wants.",
+			Properties: map[string]types.JSONProperty{
+				"date": {Type: "string",
+					Description: "Day to read as YYYY-MM-DD. Default: today. Logs are split by day, not by session."},
+				"scope": {Type: "string", Enum: []string{"session", "all"},
+					Description: "session = only lines carrying this conversation's flow_session_id (the default); " +
+						"all = every session in this workspace, for a periodic review."},
+				"session_id": {Type: "string",
+					Description: "Optional; must be the current session when set. Present so a caller that already has the id can pass it."},
+				"level": {Type: "string", Enum: []string{"debug", "info", "warn", "error"},
+					Description: "Minimum level to include. Default info: debug lines exist only when the workspace asked for debug logging."},
+				"span_id": {Type: "string",
+					Description: "Only lines written inside this span. A span id is what Record(layer=trace) and " +
+						"GET /api/sessions/{id}/trace report as a span's id, so this is how one line of a log is tied " +
+						"to the unit of work it happened in."},
+				"contains": {Type: "string",
+					Description: "Only lines whose raw text contains this substring, case-insensitive."},
+				"limit": {Type: "integer",
+					Description: "How many of the most recent matching lines to return. Default 100, maximum 500."},
+			},
+		},
 		"Define": {
 			Name: "Define", Type: "object",
 			Description: "Create or update this engine's Agent and Team definitions from a spec. " +
@@ -3266,4 +3356,17 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		}
 	}
 	return schemas
+}
+
+// toolRequiresHumanAnswer reports whether a tool is listed in hitl.require.
+func toolRequiresHumanAnswer(hitl *types.HITLConfig, tool string) bool {
+	if hitl == nil {
+		return false
+	}
+	for _, name := range hitl.Require {
+		if name == tool {
+			return true
+		}
+	}
+	return false
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/sessionlist"
 	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/internal/trace"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -195,6 +196,36 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 
 	response := buildRecordResponse(facts, afterSeq, limit)
 	writeJSON(w, response)
+}
+
+// HandleTrace serves one session's span tree.
+//
+// The events already contain every identity and (since model rounds carry their own
+// duration) every measurement; what they do not contain is the pairing. Doing that
+// pairing once, here, is what lets the page, the Record tool and a curl agree on
+// where the time went, instead of each client deriving its own answer.
+func (h *Handler) HandleTrace(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if strings.TrimSpace(sessionID) == "" {
+		http.Error(w, "session id is required", http.StatusBadRequest)
+		return
+	}
+	if h.files == nil {
+		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	facts, err := eval.NewObserver(eval.NewFileFactSource(h.files)).Observe(r.Context(), sessionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(facts.Events) == 0 {
+		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+		return
+	}
+
+	writeJSON(w, trace.Build(sessionID, facts.Events))
 }
 
 // buildRecordResponse turns observations into the page's shape. Split out so a

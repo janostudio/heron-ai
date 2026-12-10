@@ -85,6 +85,9 @@ type jsonRPCTurnParams struct {
 	// arrives in a later FlowTurn that no other caller is subscribed to, so
 	// without this flag that answer has nowhere to go.
 	FollowAsync bool `json:"follow_async,omitempty"`
+	// Team names the Flow binding this turn should start at. Empty keeps the
+	// historical entry-Team behaviour.
+	Team string `json:"team,omitempty"`
 }
 
 type jsonRPCTurnResult struct {
@@ -288,7 +291,7 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 	}
 
 	pump := s.startTurnPump(ctx, params.SessionID)
-	result, err := executeFlowTurn(ctx, s.runtime, s.flowID, params.SessionID, params.Input)
+	result, err := executeFlowTurn(ctx, s.runtime, s.flowID, params.SessionID, params.Input, params.Team)
 	if pump == nil && s.sessions != nil && params.SessionID == "" && result.Session.ID != "" {
 		// A brand-new session has no id until Start returns, so there was no
 		// subscription window to stream from: replay the turn's events as one
@@ -519,18 +522,44 @@ func executeApproval(
 	return approval.ResumeApproval(ctx, params.SessionID, params.ApprovalID, *params.Approved, params.Reason)
 }
 
+// errTeamTargetUnsupported is returned when a caller names a Team but the
+// runtime in this build cannot start a turn there.
+var errTeamTargetUnsupported = errors.New("runtime does not support starting a turn at a named team")
+
 func executeFlowTurn(
 	ctx context.Context,
 	runtime types.FlowRuntime,
 	flowID string,
 	sessionID string,
 	input string,
+	team string,
 ) (types.FlowTurnResult, error) {
-	if sessionID == "" {
+	if sessionID == "" && strings.TrimSpace(team) == "" {
 		return runtime.Start(ctx, types.StartFlowRequest{
 			FlowID: flowID,
 			Input:  input,
 		})
+	}
+	if strings.TrimSpace(team) != "" {
+		targeted, ok := runtime.(types.TargetedFlowRuntime)
+		if !ok {
+			return types.FlowTurnResult{}, errTeamTargetUnsupported
+		}
+		if sessionID == "" {
+			creator, ok := runtime.(types.SessionCreator)
+			if !ok {
+				return types.FlowTurnResult{}, errTeamTargetUnsupported
+			}
+			session, createErr := creator.CreateSession(ctx, flowID)
+			if createErr != nil {
+				return types.FlowTurnResult{}, createErr
+			}
+			sessionID = session.ID
+		}
+		// Resume is not used here on purpose: it replays whatever was interrupted
+		// or falls back to the entry Team, and a message that names a Team is
+		// asking for that Team.
+		return targeted.HandleUserInput(ctx, sessionID, types.UserInput{Text: input, Team: team})
 	}
 
 	session, err := runtime.Status(ctx, sessionID)

@@ -554,6 +554,12 @@ func (w *Writer) planFlowBinding(cur *types.Definitions, spec map[string]any) ([
 		Teams:       make(map[string]types.FlowTeamBinding, len(cur.Flow.Teams)+1),
 	}
 	for name, existing := range cur.Flow.Teams {
+		if existing.Builtin {
+			// The engine re-adds its own bindings on every load. Writing one back
+			// would put a Team the workspace never declared into its flow file,
+			// and the next read would then treat it as a declaration.
+			continue
+		}
 		flow.Teams[name] = existing
 	}
 	flow.Teams[key] = binding

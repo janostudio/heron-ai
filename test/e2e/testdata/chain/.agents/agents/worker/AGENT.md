@@ -12,7 +12,6 @@ tools:
     - Read
 loop:
   max_rounds: 6
-  timeout: 60s
 ---
 
 你按收到的任务说明执行。需要单独核对某一点时，调用 Team 工具把子任务派给 probe

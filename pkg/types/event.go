@@ -56,8 +56,15 @@ const (
 	// The mailbox's own delivered event follows it; this one carries the text so
 	// a reader can see what the model was told, and when.
 	EventUserInputInjected = "session.user_input.injected"
-	EventRecoveryRequested = "session.recovery.requested"
-	EventRecoveryCompleted = "session.recovery.completed"
+
+	// EventDefinitionPublished records that a definition was written and
+	// published from inside a turn. It lives on the session because that is
+	// where a reader looks for "what changed under me", and the definition tree
+	// itself has no event stream: without this, a change made through Define
+	// leaves no trace anyone can find after the fact.
+	EventDefinitionPublished = "session.definition.published"
+	EventRecoveryRequested   = "session.recovery.requested"
+	EventRecoveryCompleted   = "session.recovery.completed"
 
 	// Mailbox events (also recorded in flow.jsonl).
 	EventMailboxMessageEnqueued  = "session.mailbox.message.enqueued"

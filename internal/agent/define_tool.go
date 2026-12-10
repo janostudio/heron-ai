@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/heron-ai/heron-engine/internal/definitions"
+	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -37,6 +39,10 @@ type DefineTool struct {
 	// holding it lets the nil-guard fail loudly instead of writing files into a
 	// tree nothing will read.
 	store *types.DefinitionStore
+
+	// sessions records the publish event. It is optional: a tool built for a
+	// test with no session to write to still applies the change.
+	sessions storage.SessionWriter
 }
 
 // DefinitionWriter is the slice of internal/definitions.Writer the tool needs.
@@ -53,6 +59,11 @@ type DefinitionWriter interface {
 // resulting definitions are published into.
 func NewDefineTool(writer DefinitionWriter, store *types.DefinitionStore) *DefineTool {
 	return &DefineTool{writer: writer, store: store}
+}
+
+// SetSessionWriter wires the session the publish event is written to.
+func (t *DefineTool) SetSessionWriter(writer storage.SessionWriter) {
+	t.sessions = writer
 }
 
 func (t *DefineTool) Name() string { return "Define" }
@@ -169,6 +180,7 @@ func (t *DefineTool) Execute(ctx context.Context, params map[string]any) (*types
 		return &types.ToolResult{Success: false, Error: "definition writer returned no result"}, nil
 	}
 
+	t.recordPublish(ctx, action, mode, result)
 	return t.report(action, mode, result)
 }
 
@@ -298,4 +310,42 @@ func defineSpecParam(params map[string]any) (map[string]any, error) {
 func stringParam(params map[string]any, name string) string {
 	value, _ := params[name].(string)
 	return value
+}
+
+// recordPublish writes the audit event for a change that already landed.
+//
+// Failures are logged, never returned: the definitions are on disk and live by
+// this point, and reporting a failed audit write as a failed change would teach
+// the model to retry a change that already happened.
+func (t *DefineTool) recordPublish(ctx context.Context, action string, mode definitions.Mode, result *definitions.ApplyResult) {
+	if t.sessions == nil || result == nil {
+		return
+	}
+	scope, ok := types.ToolScopeFromContext(ctx)
+	if !ok || strings.TrimSpace(scope.FlowSessionID) == "" {
+		return
+	}
+	event := storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventDefinitionPublished,
+			FlowSessionID: scope.FlowSessionID,
+			TeamID:        scope.TeamID,
+		},
+		Payload: map[string]any{
+			"action":         action,
+			"mode":           string(mode),
+			"files":          result.Files,
+			"created_agents": result.CreatedAgents,
+			"updated_agents": result.UpdatedAgents,
+			"bound_to_flow":  result.BoundToFlow,
+			"reloaded":       result.Reloaded,
+			"agent":          scope.AgentID,
+		},
+	}
+	if _, err := t.sessions.Append(ctx, scope.FlowSessionID, storage.LayerFlow, event); err != nil {
+		logging.Warn("record definition publish event", map[string]any{
+			"flow_session_id": scope.FlowSessionID,
+			"error":           err.Error(),
+		})
+	}
 }

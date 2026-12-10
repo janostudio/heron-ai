@@ -32,7 +32,7 @@ func TestSimpleQAExampleUsesNewRuntimeConfiguration(t *testing.T) {
 
 	require.Equal(t, "default", definitions.Flow.ID)
 	require.Equal(t, "default", definitions.Flow.EntryTeamID)
-	require.Len(t, definitions.Flow.Teams, 1)
+	require.Len(t, definitions.Flow.Teams, 1+builtinBindings(definitions))
 
 	team := definitions.Teams["qa_team"]
 	require.Equal(t, "qa_team", team.ID)
@@ -76,7 +76,7 @@ func TestBlogWriterExampleUsesTeamRoutingAndSharedRecords(t *testing.T) {
 
 	require.Equal(t, "blog_writer_flow", definitions.Flow.ID)
 	require.Equal(t, "research", definitions.Flow.EntryTeamID)
-	require.Len(t, definitions.Flow.Teams, 3)
+	require.Len(t, definitions.Flow.Teams, 3+builtinBindings(definitions))
 	require.Equal(t, []string{"writing"}, definitions.Flow.Teams["research"].OnProceed.Teams)
 	require.Equal(t, []string{"review"}, definitions.Flow.Teams["writing"].OnProceed.Teams)
 	// Session lifecycle is no longer configurable: the terminal team has no
@@ -100,7 +100,7 @@ func TestBlogWriterExampleUsesTeamRoutingAndSharedRecords(t *testing.T) {
 	require.Equal(t, "editor", review.Calls["review_blog"].AgentID)
 	require.Equal(t, "FinalBlog", review.Calls["review_blog"].Output.Record)
 
-	require.Len(t, definitions.Agents, 4)
+	require.Len(t, definitions.Agents, 4+builtinAgents(definitions))
 	for _, name := range []string{"researcher", "planner", "writer", "editor"} {
 		agent, ok := definitions.Agents[name]
 		require.True(t, ok, "agent %s should exist", name)
@@ -116,7 +116,7 @@ func TestNovelRPExampleUsesEntryActivationAndParallelLanes(t *testing.T) {
 
 	require.Equal(t, "novel_story", definitions.Flow.ID)
 	require.Equal(t, "lobby", definitions.Flow.EntryTeamID)
-	require.Len(t, definitions.Flow.Teams, 3)
+	require.Len(t, definitions.Flow.Teams, 3+builtinBindings(definitions))
 
 	// lobby is the entry and may activate perform.
 	lobby := definitions.Flow.Teams["lobby"]
@@ -156,10 +156,35 @@ func TestNovelRPExampleUsesEntryActivationAndParallelLanes(t *testing.T) {
 	require.Equal(t, "narrator", weaveTeam.Calls["narrate"].AgentID)
 	require.Equal(t, "StoryTurn", weaveTeam.Output.Record)
 
-	require.Len(t, definitions.Agents, 3)
+	require.Len(t, definitions.Agents, 3+builtinAgents(definitions))
 	for _, name := range []string{"director", "role-actor", "narrator"} {
 		agent, ok := definitions.Agents[name]
 		require.True(t, ok, "agent %s should exist", name)
 		require.NotEmpty(t, agent.Body)
 	}
+}
+
+// builtinBindings counts the Flow bindings the engine added for definitions it
+// ships. Count assertions name it so they stay about the example rather than
+// about how many Teams the engine happens to carry.
+func builtinBindings(definitions *types.Definitions) int {
+	count := 0
+	for _, binding := range definitions.Flow.Teams {
+		if binding.Builtin {
+			count++
+		}
+	}
+	return count
+}
+
+// builtinAgents counts the Agents the engine ships, for the same reason as
+// builtinBindings: these assertions are about the example's own tree.
+func builtinAgents(definitions *types.Definitions) int {
+	count := 0
+	for _, agent := range definitions.Agents {
+		if agent.Source == "builtin" {
+			count++
+		}
+	}
+	return count
 }

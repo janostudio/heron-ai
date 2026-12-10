@@ -118,8 +118,8 @@ func TestLoadDefinitionsWithoutScopesUnchanged(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Contains(t, defs.Teams, "local_team")
-	require.Len(t, defs.Teams, 1)
-	require.Len(t, defs.Agents, 1)
+	require.Len(t, defs.Teams, 1+countBuiltinTeams(defs))
+	require.Len(t, defs.Agents, 1+countBuiltinAgents(defs))
 }
 
 func TestScopeTeamLoadsWithItsOwnAssets(t *testing.T) {

@@ -220,6 +220,28 @@ FT=$(jq -r 'select(.type=="session.agent.model_response")|.flow_turn_id' $S/agen
 jq -r --arg ft "$FT" 'select(.type=="session.turn.started" and .payload.turn.id==$ft)|"\(.payload.turn.origin)\t\(.payload.turn.input)"' $S/flow.jsonl
 ```
 
+## 8.5 时间花在哪：用 span 看，不要自己配对
+
+一轮的耗时由若干执行单元组成，事件是扁平的，配对留给服务端做：
+
+```bash
+curl -s "$BASE/api/sessions/<fs_id>/trace" -H "Authorization: Bearer $TOKEN"
+# 或让 Agent 自己读
+Record(layer="trace")
+```
+
+`kind` 五档：`flow_turn` → `team_turn` → `agent_turn` → `model_round` / `tool_call`，
+每行带 `parent_id`、`duration_ms`、`status`、`timing`。`totals` 直接给
+`wall_ms / model_ms / tool_ms / orchestration_ms`。
+
+两个读法：
+
+- **慢**：先看 `totals.model_ms` 占比。模型占大头 → 换模型或减上下文；`tool_ms` 占大头
+  → 看是哪类工具（`tool_call` 的 `detail`）；两者都不大但 `wall_ms` 高 → `orchestration_ms`，
+  也就是调度、压缩、审批等待。
+- **断了**：`status=failed` 的 span 与 `detail.error`；`timing=unknown` 说明这条记录没有
+  可用的起止（老版本事件或没回答的回合），不要当成"瞬间完成"。
+
 ## 9. 执行日志
 
 `logs/<YYYY-MM-DD>.log`：JSON 行，固定 `ts` / `level` / `msg`，其余键由调用方附带
@@ -232,3 +254,49 @@ grep '"flow_session_id":"<fs_id>"' .agents/data/logs/*.log
 
 没有 `flow_session_id` 的行用时间窗 + `team_id` / `call_id` 定位。`logging.level=debug`
 才有 `model request usage`。启动期校验失败**不写日志**，只在 stderr。
+
+### 9.1 三类行先看这三个
+
+| 你要回答的问题 | 看哪类行 | 关键字段 |
+|---|---|---|
+| 这个请求进来了吗？耗时？回了什么码？ | `msg="http request"`（4xx 是 `http request refused`，5xx 是 `http request failed`） | `method` `path` `status` `duration_ms` `bytes` `flow_session_id`（能从路径解析时才有） |
+| 模型为什么失败/降级？ | `model request timeout` / `model response read timeout` / `model fallback triggered` / `all fallback models exhausted` | `model` `kind` `status_code` `from_model`→`to_model`，以及 `flow_session_id` / `agent_id` / `team_id` |
+| 结果回来了为什么没动？ | `async dispatch deferred` / `drain team inbox: user message pending` / `wake skipped` / `wake deferred` | `flow_session_id` `message_id` `team_id` |
+| 这一行属于哪个执行单元？花了多久？ | `model request usage` / `model call failed, retrying` / `tool call failed` / `tool execution failed` | `span_id`（与 `GET /api/sessions/{id}/trace` 里的 `spans[].id` 是同一个值） |
+
+### 9.1.1 span_id：把一行日志钉到一次执行上
+
+叶子单元（模型轮次、工具调用）的事件载荷与相关日志行都带 `span_id`：
+
+- 模型轮次：`<call_turn_id>:round:<n>`
+- 工具调用：`<call_turn_id>:<tool_call_id>`
+- 团队回合/Agent 回合不重复写：它们的 `span_id` 就是事件头里的 `team_turn_id` / `call_turn_id`
+
+于是"这一行是哪次调用"和"这次调用花了多久"可以互查：
+
+```bash
+# 先看这次会话的时间分布
+Record(layer="trace")          # 或 curl /api/sessions/<fs_id>/trace
+
+# 再只看某一个 span 的日志行
+Logs(span_id="<call_turn_id>:round:0")
+```
+
+反过来也成立：从日志里挑一个 `span_id`，拿去 trace 里找同名 span，就能拿到它的
+`duration_ms` / `status` / `parent_id`。两者是同一个字符串，不是两套编号。
+
+这三类都在默认 `info` 级出现；`/api/health`、`/metrics`、`/static/**` 压到 `debug`，
+所以 info 里剩下的基本是"有人真的做了这件事"。
+
+服务起不来时先看日志，而不是先看终端：
+
+| 行 | 含义 |
+|---|---|
+| `serve: failed to start` + `reason=build-runtime` | 定义加载失败（flow/team/agent 校验或 skill 缺失），`error` 里有具体文件与原因 |
+| `serve: failed to start` + `reason=refused-exposure` | 非 loopback 且没 token，`hint` 给出解法 |
+| `serve: failed to listen` + `reason=address-in-use` | 端口被占 |
+| `serve: failed to start` + `reason=no-flow` | 既没 `--flow` 也没找到默认 flow |
+
+启动失败会**同时**写日志与 stderr；`--check-config` 的失败仍只走 stdout/stderr（它不启动服务）。
+
+查询串**不进日志**（可能带 token 与文件路径）；要按参数找请求，用 `path` + `status` + 时间窗。

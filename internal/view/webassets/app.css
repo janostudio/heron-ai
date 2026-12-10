@@ -1110,7 +1110,7 @@ tr.hidden { display: none; }
 /* Composer. A flex item at the end of the column, never scrolled: the transcript
  * above it is the only scrolling region on this page. It is the one floating
  * surface on the page, so it is the one thing allowed a shadow. */
-.composer { position: static; flex: 0 0 auto; width: 100%; max-width: 46rem;
+.composer { position: relative; flex: 0 0 auto; width: 100%; max-width: 46rem;
   margin: var(--s3) auto 0; padding: 10px 12px 10px 14px;
   background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--r-surface);
   box-shadow: var(--shadow-pop); }
@@ -1138,6 +1138,18 @@ tr.hidden { display: none; }
   color: var(--accent-ink); }
 .composer-send:hover { filter: brightness(1.06); }
 .composer-attach:disabled, .composer-send:disabled { opacity: .55; cursor: default; }
+/* Target suggestions pop above the field they complete: the list is a layer, not
+   part of the layout, so opening it must not push the conversation up. */
+.composer-targets { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px);
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; z-index: 5;
+  background: var(--bg); border: 1px solid var(--border-strong);
+  border-radius: var(--r-surface); box-shadow: var(--shadow-pop); }
+[data-theme="dark"] .composer-targets { background: var(--bg-subtle); }
+.composer-targets[hidden] { display: none; }
+.composer-target { padding: 2px 9px; border-radius: var(--r-pill); cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-subtle);
+  font-family: inherit; font-size: var(--fs-xs); color: var(--text-2); }
+.composer-target:hover { border-color: var(--accent); color: var(--text); }
 .composer-hint { font-size: var(--fs-xs); color: var(--text-3); }
 .composer-status { font-size: var(--fs-xs); color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

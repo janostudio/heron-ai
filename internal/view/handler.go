@@ -13,6 +13,7 @@ import (
 
 	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/definitions"
+	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/internal/media"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
@@ -179,6 +180,9 @@ type flowInputRequest struct {
 	Message       string                  `json:"message,omitempty"`
 	Content       json.RawMessage         `json:"content,omitempty"`
 	Attachments   []types.MediaAttachment `json:"attachments,omitempty"`
+	// Team names the Flow binding this turn should start at. Empty keeps the
+	// entry Team, which is what every client did before targets existed.
+	Team string `json:"team,omitempty"`
 }
 
 type approvalRequest struct {
@@ -253,13 +257,24 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		req.Input = contentBlockText(blocks)
 	}
 	var result types.FlowTurnResult
-	if strings.TrimSpace(req.FlowSessionID) != "" {
-		if rich, ok := h.runtime.(types.RichFlowRuntime); ok {
-			result, err = rich.HandleInputWithContext(r.Context(), req.FlowSessionID, req.Input, blocks)
+	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team}
+	switch {
+	case strings.TrimSpace(req.FlowSessionID) != "":
+		result, err = h.runInput(r.Context(), req.FlowSessionID, in)
+	case h.aimsAtTeam(in):
+		// A targeted message needs a session to be aimed inside. Creating one
+		// and then running the turn keeps the target meaningful; Start has no
+		// way to express it.
+		var session types.FlowSession
+		if creator, ok := h.runtime.(types.SessionCreator); ok {
+			session, err = creator.CreateSession(r.Context(), req.FlowID)
 		} else {
-			result, err = h.runtime.HandleInput(r.Context(), req.FlowSessionID, req.Input)
+			err = errTeamTargetUnsupported
 		}
-	} else {
+		if err == nil {
+			result, err = h.runInput(r.Context(), session.ID, in)
+		}
+	default:
 		result, err = h.runtime.Start(r.Context(), types.StartFlowRequest{
 			FlowID: req.FlowID, Input: req.Input, ContextBlocks: blocks,
 		})
@@ -311,12 +326,7 @@ func (h *Handler) HandleTurn(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Input) == "" {
 		req.Input = contentBlockText(blocks)
 	}
-	var result types.FlowTurnResult
-	if rich, ok := h.runtime.(types.RichFlowRuntime); ok {
-		result, err = rich.HandleInputWithContext(r.Context(), sessionID, req.Input, blocks)
-	} else {
-		result, err = h.runtime.HandleInput(r.Context(), sessionID, req.Input)
-	}
+	result, err := h.runInput(r.Context(), sessionID, types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team})
 	if err != nil {
 		writeRuntimeError(w, about("session", sessionID, err))
 		return
@@ -365,7 +375,16 @@ func (h *Handler) HandleSubmitInput(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Input) == "" {
 		req.Input = contentBlockText(blocks)
 	}
-	result, err := submitter.SubmitInput(r.Context(), sessionID, req.Input, blocks)
+	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team}
+	targeted, targetedOK := h.runtime.(types.TargetedFlowRuntime)
+	var result types.FlowTurnResult
+	if targetedOK {
+		result, err = targeted.SubmitUserInput(r.Context(), sessionID, in)
+	} else if strings.TrimSpace(in.Team) != "" {
+		err = errTeamTargetUnsupported
+	} else {
+		result, err = submitter.SubmitInput(r.Context(), sessionID, req.Input, blocks)
+	}
 	if err != nil {
 		writeRuntimeError(w, about("session", sessionID, err))
 		return
@@ -748,6 +767,39 @@ func (h *Handler) HandleApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+// aimsAtTeam reports whether this message addresses a Team, either explicitly or
+// in its text. The text half is why a first message can be aimed at all: Start
+// has no target parameter, so the point where the session is created is also the
+// only point where the two forms have to agree.
+func (h *Handler) aimsAtTeam(in types.UserInput) bool {
+	if strings.TrimSpace(in.Team) != "" {
+		return true
+	}
+	_, _, ok := flowtarget.Cut(in.Text)
+	return ok
+}
+
+// errTeamTargetUnsupported is returned when a client names a Team but the
+// runtime in this build cannot start a turn there. Silently ignoring the field
+// would answer with the entry Team and leave "@name" in the prompt.
+var errTeamTargetUnsupported = errors.New("runtime does not support starting a turn at a named team")
+
+// runInput sends one message to the runtime, preferring the targeted entry
+// point. Every HTTP input path goes through here so the three of them cannot
+// disagree about what a team field means.
+func (h *Handler) runInput(ctx context.Context, sessionID string, in types.UserInput) (types.FlowTurnResult, error) {
+	if targeted, ok := h.runtime.(types.TargetedFlowRuntime); ok {
+		return targeted.HandleUserInput(ctx, sessionID, in)
+	}
+	if strings.TrimSpace(in.Team) != "" {
+		return types.FlowTurnResult{}, errTeamTargetUnsupported
+	}
+	if rich, ok := h.runtime.(types.RichFlowRuntime); ok {
+		return rich.HandleInputWithContext(ctx, sessionID, in.Text, in.Blocks)
+	}
+	return h.runtime.HandleInput(ctx, sessionID, in.Text)
 }
 
 func writeJSON(w http.ResponseWriter, value any) {

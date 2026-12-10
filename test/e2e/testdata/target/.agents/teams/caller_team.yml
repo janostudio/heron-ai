@@ -1,0 +1,9 @@
+id: caller_team
+goal: A team that can hand work to another team.
+calls:
+  dispatch:
+    type: agent
+    agent: caller
+    responsibility: Hand the work to another team.
+    inputs:
+      user_message: true

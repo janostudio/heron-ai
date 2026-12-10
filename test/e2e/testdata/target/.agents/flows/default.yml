@@ -1,0 +1,33 @@
+id: e2e_target
+entry: desk
+
+# Four bindings, each exercising a different rule about addressing a Team by
+# name: a plain collaborator (desk), one with a dependency (work), one that only a
+# person may start (entrance), and a caller that has the Team tool but no declared
+# reach (caller).
+teams:
+  desk:
+    team: desk_team
+    can_activate:
+      - caller
+    inputs:
+      user_message: true
+
+  work:
+    team: work_team
+    depends_on:
+      - desk
+    inputs:
+      user_message: true
+
+  caller:
+    team: caller_team
+    inputs:
+      user_message: true
+
+  # user_only: reachable by a turn a person started, never by the Team tool.
+  entrance:
+    team: entrance_team
+    user_only: true
+    inputs:
+      user_message: true

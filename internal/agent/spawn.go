@@ -55,8 +55,9 @@ type spawnIdentityKey struct{}
 // drifting into disagreement about who is calling.
 func withSpawnIdentity(ctx context.Context, agent types.AgentConfig, req types.AgentRequest) context.Context {
 	ctx = types.WithToolScope(ctx, types.ToolScope{
-		AgentID: agentIDOf(agent, req),
-		TeamID:  req.TeamID,
+		AgentID:       agentIDOf(agent, req),
+		TeamID:        req.TeamID,
+		FlowSessionID: req.FlowSessionID,
 	})
 	return context.WithValue(ctx, spawnIdentityKey{}, &spawnIdentity{agent: agent, req: req})
 }

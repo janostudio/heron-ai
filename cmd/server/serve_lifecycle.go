@@ -173,6 +173,15 @@ func (l *serveLifecycle) watchParentProcess() {
 // in use" is what an operator sees when the previous instance has not finished
 // exiting, and the bare listen error does not say what to do about it.
 func reportListenError(err error) {
+	// The bind is the last thing a serve can fail on, and by now the runtime's
+	// logger is installed: a port clash has to be in the file a restarted service
+	// is diagnosed from, not only on the terminal of whoever started it.
+	fields := map[string]any{"error": err.Error()}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		fields["reason"] = "address-in-use"
+		fields["hint"] = "another server is already listening there; stop it, or pass a different --port"
+	}
+	logging.Error("serve: failed to listen", fields)
 	if errors.Is(err, syscall.EADDRINUSE) {
 		fmt.Fprintf(os.Stderr, "Server error: %v\nAnother heron-ai server is already listening there. Stop it, or pass a different --port.\n", err)
 		return

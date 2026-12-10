@@ -14,7 +14,6 @@ tools:
     - Glob
 loop:
   max_rounds: 6
-  timeout: 60s
 ---
 
 你是面向用户的接待。能直接回答就回答；需要查证或执行时调用 Team 工具把任务派给

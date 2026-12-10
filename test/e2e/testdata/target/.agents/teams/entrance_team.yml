@@ -1,0 +1,9 @@
+id: entrance_team
+goal: Answer questions a person asks directly.
+calls:
+  answer:
+    type: agent
+    agent: entrance
+    responsibility: Answer the person.
+    inputs:
+      user_message: true
