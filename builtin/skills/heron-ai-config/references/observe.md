@@ -128,6 +128,21 @@ jq -r 'select(.type=="session.tool_call.completed") | "\(.payload.tool_name) exi
 一条用户消息会派生多个 turn（派发、结果唤醒、自唤醒各一轮）。按 `origin=user` 取提问，
 按 `reply` 非空且 `intermediate=false` 取答复，中间那些是引擎自己接着跑。
 
+### 5.1 三层的产出物对账
+
+排"产出了但没接上"时，先确认看的是哪一层的产出：
+
+| 层 | 产出字段 | 落盘位置 | 对账对象 |
+|---|---|---|---|
+| flow turn | `payload.reply`、`payload.team`、`payload.deliveries[]` | `flow.jsonl` 的 `session.turn.ended` | 用户实际看到的答复（含独立送达的进度/结果） |
+| team turn | `payload.team_result.reply`、`.records[]`、`.call_results[]` | `flow.jsonl` 的 `session.team_turn.ended` | binding 的 `output.record`、下游 call 的 `inputs` |
+| agent call | `payload.call_result.reply`、`.records[]`、`.tool_calls` | `team.jsonl` 的 `session.agent_turn.completed` | team 的 `calls.<name>.output` |
+| record | `payload.record.name` / `.summary` / `.basis[]` / `.producer` | `flow.jsonl` 的 `session.record.published` + `evidence.jsonl` | 消费侧的 `session.record.consumed`（`consumer_team`） |
+
+- `evidence.jsonl` 是 **Flow 作用域**的 record 副本；子 Team 的产出出现在那里是正常的，不代表它被提升过。
+- `records[]` 是"这次调用发布了什么"，不是"这次调用读到了什么"；读了什么看 `session.record.consumed`。
+- 同一份产出会在三层各出现一次（team 的 records、agent 的 records、record.published），**它们是同一件事的三个视角，不是三份数据**。
+
 ## 6. `round` 与空 `text`
 
 - `payload.round` 在**每个 `agent_turn` 内从 0 重数**。`round=0` 会反复出现，别当成数据重复；
@@ -145,7 +160,18 @@ jq -r 'select(.type=="session.tool_call.completed") | "\(.payload.tool_name) exi
 结构化重试：agent 配了 `structured_output` 但模型没按 schema 输出 → 丢弃该轮文本、追加一条
 `session.agent.feedback`（`raw_text` 是被丢弃的原文）、下一轮重试，最多 1 次。
 
-## 7. Token
+## 7. 消耗：token、工具次数、模型轮次
+
+| 要回答 | 字段 | 在哪 |
+|---|---|---|
+| 这一轮花了多少 token | `call_result.usage` | `team.jsonl` 的 `session.agent_turn.completed` |
+| 调了几次**工具** | `call_result.tool_calls` | 同上（现成计数，不用数事件） |
+| 调了几次**模型** | `len(call_result.requests)` | 同上；一个元素 = 一次模型调用 |
+| 每个 team 花了多少 | `team_result.usage` | `flow.jsonl` 的 `session.team_turn.ended` |
+| 终端那个 `Tokens:` | 各 `team_result.usage.total_tokens` 之和 | 消费方算的，不是落盘字段 |
+
+工具次数**只在** `call_result.tool_calls` 上：执行日志没有逐次工具调用的 `info` 行，只有
+`tool call failed`，所以不要试图从日志里数。
 
 ```text
 requests[].usage  →  call_result.usage  →  team_result.usage  →  终端 Tokens 行（各 team 求和）
@@ -153,10 +179,14 @@ requests[].usage  →  call_result.usage  →  team_result.usage  →  终端 To
 
 - flow 层**没有**聚合好的 usage；终端那个 `Tokens:` 是消费方对 `team_result.usage` 求和的结果。
 - `team_result.usage` 已含本轮所有 call（含插入成合成 call 的子任务）→ **team 层与 call 层只能二选一，相加就是重复计**。
-- 缓存命中量取 `prompt_cache_hit_tokens` 与 `cache_read_input_tokens` 的**较大值**，不能相加。
+- 缓存命中量取 `prompt_cache_hit_tokens` 与 `cache_read_input_tokens` 的**较大值**，不能相加：这是同一个事实的两种命名（OpenAI 兼容 / Anthropic 形状）。
 
 ```bash
 S=.agents/data/sessions/<fs_id>
+
+# 每次 agent_turn：谁、几轮模型、几次工具、多少 token
+jq -r 'select(.type=="session.agent_turn.completed") | .payload.call_result
+  | "\(.agent_id)\t轮次=\(.requests|length)\t工具=\(.tool_calls)\tprompt=\(.usage.prompt_tokens)\tcompletion=\(.usage.completion_tokens)\tcache=\(.usage.cache_read_input_tokens // .usage.prompt_cache_hit_tokens // 0)"' $S/team.jsonl
 
 # 总计（与终端 Tokens 行同口径）
 jq -s '[.[]|select(.type=="session.team_turn.ended")|.payload.team_result.usage.total_tokens]|add' $S/flow.jsonl
@@ -164,20 +194,55 @@ jq -s '[.[]|select(.type=="session.team_turn.ended")|.payload.team_result.usage.
 # 按 team
 jq -r -s '[.[]|select(.type=="session.team_turn.ended")]
   | group_by(.team_id)
-  | .[] | "\(.[0].team_id)\ttotal=\([.[].payload.team_result.usage.total_tokens]|add)"' $S/flow.jsonl
+  | .[] | "\(.[0].team_id)\ttoken=\([.[].payload.team_result.usage.total_tokens]|add)"' $S/flow.jsonl
 
 # 按 agent（粒度在 call 层）
 jq -r -s '[.[]|select(.type=="session.agent_turn.completed")]
   | group_by(.payload.call_result.agent_id)
-  | .[] | "\(.[0].payload.call_result.agent_id)\ttotal=\([.[].payload.call_result.usage.total_tokens]|add)"' $S/team.jsonl
+  | .[] | "\(.[0].payload.call_result.agent_id)\ttoken=\([.[].payload.call_result.usage.total_tokens]|add)\t工具=\([.[].payload.call_result.tool_calls]|add)"' $S/team.jsonl
+```
 
-# 单 agent 逐轮（定位从哪一轮开始膨胀）
-jq -r 'select(.type=="session.agent_turn.completed")
-  | .payload.call_result.requests[] | "prompt=\(.usage.prompt_tokens) completion=\(.usage.completion_tokens)"' $S/team.jsonl
+### 7.1 一次模型调用里放了什么
+
+`requests[]` 不只带 usage，它是"这一轮 prompt 由什么构成"的快照：
+
+| 字段 | 读法 |
+|---|---|
+| `message_count` | 历史消息条数 |
+| `system_chars` / `user_chars` / `assistant_chars` / `tool_message_chars` | 四类内容各占多少字符。**`tool_message_chars` 一路涨**说明上下文是被工具输出吃掉的，先于窗口覆盖处理它 |
+| `tool_schema_count` | 注入了几个工具定义；工具越多 `system_chars` 越胖，而它每轮都付费 |
+| `estimated_prompt_tokens` vs `usage.prompt_tokens` | 发送前估算与实际计费。差得多说明估算没算准（工具 schema、非英文比例），**决策按实际值** |
+| `prompt_hash` / `stable_prefix_hash` / `tool_schema_hash` | 前缀稳定性。两轮之间 `stable_prefix_hash` 变了 → 缓存**必然**失效；`tool_schema_hash` 变了 → 工具集合动过 |
+| `compacted` | 这一轮开始前压过：`message_count` 会突然变小、`prompt_tokens` 随之跳变——不是模型或配置出了问题 |
+| `duration_ms` | 这次模型调用耗时 |
+
+```bash
+# 逐轮：上下文构成 + 估算与实际 + 前缀 hash
+jq -r 'select(.type=="session.agent_turn.completed") | .payload.call_result.requests[]
+  | "r\(.round) system=\(.system_chars) toolmsg=\(.tool_message_chars) schema=\(.tool_schema_count) est=\(.estimated_prompt_tokens) real=\(.usage.prompt_tokens) dur=\(.duration_ms // 0)ms"' $S/team.jsonl
+
+# 前缀为什么每轮都变：看 hash 在哪一轮换的
+jq -r 'select(.type=="session.agent_turn.completed") | .payload.call_result.requests[]
+  | "r\(.round) prefix=\(.stable_prefix_hash // "-") schema=\(.tool_schema_hash // "-") finish=\(.finish_reason // "-")"' $S/team.jsonl
 ```
 
 `prompt ≫ completion` 是常态（每轮重发前序内容）；命中率突然为 0 通常是前缀每轮都在变
-（时间戳、随机 ID、每轮重排的列表）。
+（时间戳、随机 ID、每轮重排的列表），用上面第二条确认。
+
+### 7.2 按一次提问汇总
+
+一条用户消息会派生多个 flow_turn（派发、结果唤醒、自唤醒各一轮）。要"这次提问总共多少"，
+按 `flow_turn_id` 分组，不要按 turn 行数相加：
+
+```bash
+# 每个 flow_turn：token 与 call 数
+jq -s -r 'map(select(.type=="session.team_turn.ended"))
+  | group_by(.flow_turn_id)[]
+  | "\(.[0].flow_turn_id)\ttoken=\([.[].payload.team_result.usage.total_tokens]|add)\tcalls=\([.[].payload.team_result.call_results[]?]|length)"' $S/flow.jsonl
+```
+
+要同时看"这次提问调了几次工具"，把它与上面按 agent 的 `工具=` 相加：工具次数只在
+`call_result` 上，`flow_turn` 层没有现成聚合。
 
 ## 8. ID 串联
 

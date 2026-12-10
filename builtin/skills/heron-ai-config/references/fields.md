@@ -181,6 +181,33 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 - **没有 `Edit`**：改文件用 `Read` → `Write`（整文件覆盖）。
 - **`Config` / `Record` / `Logs` 是三个只读自查工具**：分别读"当前生效的配置快照"、"本会话的事件时间线"、"引擎执行日志"。排查时先让 agent 自己读，比让它猜或让人翻文件快；三者的参数见 `observe.md`。
+
+#### 内置工具速查（选哪个）
+
+| 组 | 工具 | 一句话 |
+|---|---|---|
+| 读 | `Read` / `Grep` / `Glob` | 读文件 / 按内容搜 / 按路径找。`Read` 受 `context.max_tool_output_chars` 截断 |
+| 读 | `CodeNav` | 类型化代码导航：`definition` / `references` / `symbols` / `hover` / `diagnostics`。它调外部 `codels` 命令，没装时返回 `codenav failed: exec: "codels": …`，模型要退回 Read/Grep/Bash |
+| 读 | `Config` / `Record` / `Logs` | 生效配置 / 本会话事件 / 执行日志，见 `observe.md` |
+| 写 | `Write` | 整文件覆盖（没有 `Edit`） |
+| 写 | `Bash` | 宿主 shell，受 `permissions.bash` 与 `restricted_bash_phrases` 约束 |
+| 写 | `REPL` | 代码模式：把只读工具搬进一次程序，见 `tools.md` |
+| 派活 | `Team` / `ListTeams` | 把活交给别的 Team / 列出当前 Flow 能交给谁，见 `handoff.md` |
+| 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
+| 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
+| 改配置 | `Define` | 改 flow / team / agent 定义，受 `hitl` 约束 |
+| 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**落在会话目录，重启不丢** |
+| 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
+| 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上） |
+| 问人 | `AskUserQuestion` | 挂起会话等输入：`options` 单项选择，或 `fields` 批量取值，二者互斥。无人值守时就是"停在这里" |
+| 联网 | `WebSearch` / `WebFetch` | 数据源在 `settings.web`；`duckduckgo` 没有 fetch |
+| 能力 | `Image` / `Judge` / `Speech` | 见 `tools.md` |
+
+三条容易选错的：
+
+- **要活过重启的状态，只有 `State`**；`TodoWrite` 是进程内存，重启后模型会"忘了待办"，而它自己看不出这是重启导致的。
+- **`AskUserQuestion` 不是"随便问一句"**：它把会话挂起（`awaiting=user`），无人值守的常驻服务与 Spawn 出来的子 agent 没有应答方。
+- **`CodeNav` 不给能力保证**：只有装了 `codels` 才有类型化查询，否则调用就失败（引擎不会替它降级），模型得自己换 Read/Grep。给它配上时别当默认手段。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
 - **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写。
@@ -250,6 +277,41 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
 - **`knowledge`**：只注入"可读哪些知识目录"的指路块，不注入条目内容；读法是 `Glob` + `Read`。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。
+
+### ScheduleWakeup / CancelWakeup（自唤醒）
+
+**一次性**定时唤醒，不是 cron：到点触发一次，把 `note` 原样交回那一轮，之后要自己再排下一次。
+
+| 参数 | 说明 |
+|---|---|
+| `when` | 时长（`30m` / `6h` / `2d`）或带时区的 RFC3339 时间 |
+| `note` | 到期要检查什么、发现什么该怎么做；≤ 2000 字符，原样回到未来的那一轮 |
+
+成功时返回一个带 `fire_at` 与 `instruction` 的对象，`instruction` 的字面意思是
+"Registered. End the turn if you have nothing else to do; you will be woken with this note."
+——排完就结束这一轮，不要在原地等。`note` 超长会被拒绝：
+`wake-up note is N characters, over the 2000 limit; shorten it instead of relying on truncation`。
+
+`CancelWakeup` 只收 `wakeup_id`（`ScheduleWakeup` 的返回值）；取消一个已经触发过的唤醒是空操作，不报错。
+
+硬边界全部是**拒绝**而不是排队：
+
+| 限制 | 默认 | 拒绝时 |
+|---|---|---|
+| 最早 | 1 分钟后 | `wake-up must be at least 1m0s from now` |
+| 最远 | 7 天 | `wake-up must be within 168h0m0s` |
+| 同时挂起 | 8 个 / 会话 | `this session already has N pending wake-ups (limit 8); cancel one with CancelWakeup first` |
+| 每天次数 | 20 次 / UTC 日 | `this session already woke up N times today (limit 20)` |
+| 连续链 | 20 次 | `this session reached 20 consecutive wake-ups (limit 20); ask the user how to proceed instead` |
+| 用户刚说过话 | 5 分钟内到期则延后 | 不报错，静默延后（后台检查不打断对话） |
+
+**只在 `--serve` 下真正可用**：其它形态（`--prompt`、TUI、`--json-rpc`）的进程活不过这一轮，
+也没有把到期结果送出去的通道，所以引擎不注册这两个工具。它们的 schema 仍然会出现在请求里，
+调用只会得到 `tool "ScheduleWakeup" not found`——看到这条就说明当前不是常驻模式。
+
+- 记录写在会话事件流（`session.wakeup.*`），进程重启后从事件重放，不会丢。
+- **连续链**按"上次用户发言之后触发了几次"计。链满说明这一轮在自问自答，该转人工而不是再排一次。
+- 派活（`Team` / `Spawn`）完成时本来就会回传，不要用唤醒去轮询它们。
 
 ## SharedRecord（跨层数据契约）
 
@@ -357,6 +419,9 @@ description: "发布前核对版本号、配置项与回滚方案。当需要判
 tools:          # 声明即授予：这些工具对该 skill 的调用生效
   - Read
   - Bash
+allowed-tools: WebSearch, WebFetch   # 同上，逗号分隔的字符串形式（两种写法等价）
+knowledge:      # 该 skill 依赖的知识条目名
+  - release-checklist
 scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动执行
   - scripts/verify.sh
 ---
@@ -364,7 +429,8 @@ scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动�
 ```
 
 - `name` / `description` 必写：system prompt 里每个 skill **只占一行**（名字 + description + `SKILL.md` 路径），正文由模型按需 `Read`。
-- `tools` 是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。
+- `tools` / `allowed-tools` 都是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。前者是数组、后者是逗号分隔的字符串，效果相同。
+- `knowledge` 会被解析但**当前没有消费者**：写它不改变注入内容，知识仍按条目的 `scope` 与目录位置决定谁能读到。
 - `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束）。
 - 正文超过约 500 行就拆到同目录的 `references/`，正文只留纲要与指向。
 
