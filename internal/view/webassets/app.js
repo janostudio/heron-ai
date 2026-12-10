@@ -5997,7 +5997,14 @@
         entry: !!team.entry,
         instances: team.instances || 0,
         runningInstances: team.running_instances || 0,
-        calls: (team.calls || []).map(function (call) { return call.name; }),
+        // Type and agent travel with the call: a team is not a list of agents,
+        // and the outline has to be able to say what it is made of.
+        calls: (team.calls || []).map(function (call) {
+          var liveCall = liveCalls[team.name + "\u0000" + call.name];
+          var callStatus = (team.call_status && team.call_status[call.name]) || "never";
+          if (liveCall && liveCall.status === "running") { callStatus = "running"; }
+          return { name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus };
+        }),
         runningCalls: (team.calls || []).filter(function (call) {
           return (team.call_status && team.call_status[call.name]) === "running";
         }).map(function (call) { return call.name; })
@@ -6145,6 +6152,86 @@
     return svg;
   }
 
+  /* The kinds a team is made of, and what they are called on screen. `type` comes
+   * from the Flow definition, so a team that declares a judge (or anything else)
+   * says so instead of being flattened to "agent". */
+  var RUN_KINDS = { agent: "agent", judge: "judge", tool: "tool" };
+
+  function callKind(call) {
+    var type = String((call && call.type) || "agent").toLowerCase();
+    return type || "agent";
+  }
+
+  function kindLabel(kind) {
+    return RUN_KINDS[kind] || kind;
+  }
+
+  /* "2 agent · 1 judge" — the outline's answer to "who does this team dispatch
+   * to", without drawing every member on the board. */
+  function compositionLabel(calls) {
+    var counts = {};
+    var order = [];
+    (calls || []).forEach(function (call) {
+      var kind = callKind(call);
+      if (!counts[kind]) { counts[kind] = 0; order.push(kind); }
+      counts[kind] += 1;
+    });
+    if (!order.length) { return "没有成员"; }
+    return order.map(function (kind) { return counts[kind] + " " + kindLabel(kind); }).join(" · ");
+  }
+
+  /* Status and legend, on one line: what is running, and what the shapes mean. */
+  function runToolbar(items, runningTeams, runningInstances) {
+    var bar = el("div", { class: "run-toolbar" });
+    var busy = runningTeams.length > 0;
+    bar.appendChild(el("span", { class: "run-status" + (busy ? " live" : "") },
+      busy
+        ? "运行中 " + runningTeams.length + " 个 team" + (runningInstances > runningTeams.length
+            ? " · " + runningInstances + " 个实例" : "")
+        : "空闲"));
+
+    var kinds = {};
+    (items.teams || []).forEach(function (team) {
+      (team.calls || []).forEach(function (call) { kinds[callKind(call)] = true; });
+    });
+    var legend = el("span", { class: "run-legend" },
+      el("span", null, el("b", { class: "run-kind k-team" }), "team"));
+    Object.keys(kinds).sort().forEach(function (kind) {
+      legend.appendChild(el("span", null, el("b", { class: "run-kind k-" + kind }), kindLabel(kind)));
+    });
+    bar.appendChild(legend);
+    return bar;
+  }
+
+  /* What a team is made of, opened from its node. */
+  function showTeamDetail(slot, team) {
+    clear(slot);
+    var rows = (team.calls || []).map(function (call) {
+      var status = call.status || "";
+      return el("tr", null,
+        el("td", null, el("span", { class: "run-kind-tag k-" + callKind(call) }, kindLabel(callKind(call)))),
+        el("td", { class: "call-name" }, call.name),
+        el("td", { class: "call-agent" }, call.agent || "\u2014"),
+        el("td", { class: "call-status" + (status === "running" ? " live" : "") },
+          status === "running" ? "\u8fd0\u884c\u4e2d" : (status === "failed" ? "\u5931\u8d25" : "")));
+    });
+    var close = el("button", { type: "button", class: "run-detail-close", "aria-label": "\u5173\u95ed" }, "\u00d7");
+    close.addEventListener("click", function () { clear(slot); });
+    slot.appendChild(el("div", { class: "run-detail" },
+      el("div", { class: "run-detail-head" },
+        el("span", { class: "run-detail-name" }, team.name),
+        team.lifecycle ? el("span", { class: "run-badge" }, team.lifecycle) : null,
+        team.entry ? el("span", { class: "run-badge run-entry-badge" }, "\u5165\u53e3") : null,
+        el("span", { class: "run-detail-count" }, compositionLabel(team.calls)),
+        close),
+      team.goal ? el("div", { class: "run-detail-goal" }, team.goal) : null,
+      el("table", { class: "run-detail-table" },
+        el("thead", null, el("tr", null,
+          el("th", null, "\u7c7b\u578b"), el("th", null, "call"),
+          el("th", null, "agent"), el("th", null, "\u72b6\u6001"))),
+        el("tbody", null, rows))));
+  }
+
   function renderRunners() {
     var wrap = el("div", { class: "runboard" });
     var items = runnerItems();
@@ -6161,17 +6248,7 @@
     }, 0);
     if (!runningInstances) { runningInstances = runningTeams.length; }
 
-    wrap.appendChild(el("div", { class: "run-summary" },
-      items.configured
-        ? el("span", { class: runningTeams.length ? "run-live" : "muted" },
-            "配置 " + items.teams.length + " 个 team / " + items.agents.length + " 个 agent · " +
-            (runningTeams.length
-              ? "当前 " + runningTeams.length + " 个 team / " + runningInstances + " 个实例在跑"
-              : "当前没有在跑的 team 或 agent"))
-        : el("span", { class: runningTeams.length ? "run-live" : "muted" },
-            runningTeams.length
-              ? "运行中 " + runningTeams.length + " 个 team"
-              : "当前没有在跑的 team 或 agent。")));
+    wrap.appendChild(runToolbar(items, runningTeams, runningInstances));
 
     if (!items.teams.length) {
       wrap.appendChild(el("div", { class: "empty" },
@@ -6190,11 +6267,12 @@
 
     var canvas = el("div", { class: "run-canvas", style: "width:" + layout.width + "px;height:" + layout.height + "px" });
     canvas.appendChild(renderRunEdges(layout));
+    var detail = el("div", { class: "run-detail-slot" });
 
     var enterIndex = 0;
     items.teams.forEach(function (team) {
       var spot = layout.position[team.name];
-      var calls = (team.calls || []).join(" · ");
+      var calls = (team.calls || []).map(function (call) { return call.name; }).join(" · ");
       var running = team.status === "running";
       // The name is the label that matters; entry is drawn as a thicker rail on
       // the left of the node instead of eating the row's width.
@@ -6221,8 +6299,19 @@
         el("div", { class: "run-node-calls" },
           running && team.runningCalls && team.runningCalls.length
             ? "运行中：" + team.runningCalls.join(" · ")
-            : (calls || "无 call")));
+            : compositionLabel(team.calls)));
 
+      // The outline is teams; what a team is made of is one click away. A team
+      // holds agents and judges and whatever else the Flow declares, and drawing
+      // all of it on the board turned the picture into a paragraph.
+      node.setAttribute("role", "button");
+      node.setAttribute("tabindex", "0");
+      node.addEventListener("click", function () { showTeamDetail(detail, team); });
+      node.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter" && event.key !== " ") { return; }
+        event.preventDefault();
+        showTeamDetail(detail, team);
+      });
       canvas.appendChild(node);
     });
 
@@ -6230,6 +6319,7 @@
     // it stays put, and the page itself never gets a horizontal scrollbar.
     var frame = el("div", { class: "run-scroll" }, canvas);
     wrap.appendChild(frame);
+    wrap.appendChild(detail);
     return wrap;
   }
 
