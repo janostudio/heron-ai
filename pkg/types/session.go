@@ -38,6 +38,12 @@ type FlowSession struct {
 	// deliberate act that has to survive it.
 	Title     string    `yaml:"title,omitempty" json:"title,omitempty"`
 	CreatedAt time.Time `yaml:"created_at" json:"created_at"`
+	// Source 记录会话由谁创建，形如 "im:wecom:a9479f3c"；空表示旧会话或
+	// 未标注的入口（CLI / web）。它是展示用的归属信息，不参与执行。
+	Source string `yaml:"source,omitempty" json:"source,omitempty"`
+	// SourceRef 是来源侧自己的会话标识（例如 IM 的 chat_id 与会话边界），
+	// 用来把页面上的会话对回平台里的那段对话。
+	SourceRef string `yaml:"source_ref,omitempty" json:"source_ref,omitempty"`
 	UpdatedAt time.Time `yaml:"updated_at" json:"updated_at"`
 }
 

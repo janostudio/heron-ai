@@ -258,11 +258,17 @@ func (e *Engine) ensureBinding(ctx context.Context, entry Entry, m port.InboundM
 		})
 		_ = e.bindings.Drop(b.Instance, b.Scope)
 	}
-	creator, ok := e.deps.Runtime.(types.SessionCreator)
-	if !ok {
+	source := "im:" + entry.Platform.Name() + ":" + m.Instance
+	var session types.FlowSession
+	var err error
+	if creator, ok := e.deps.Runtime.(types.SessionCreatorWithSource); ok {
+		// scope 就是来源侧的会话标识：群 + 用户 + 话题，能对回平台里那段对话。
+		session, err = creator.CreateSessionWithSource(ctx, e.deps.FlowID, source, scope)
+	} else if creator, ok := e.deps.Runtime.(types.SessionCreator); ok {
+		session, err = creator.CreateSession(ctx, e.deps.FlowID)
+	} else {
 		return Binding{}, fmt.Errorf("im: runtime cannot create a session without running a turn")
 	}
-	session, err := creator.CreateSession(ctx, e.deps.FlowID)
 	if err != nil {
 		return Binding{}, err
 	}

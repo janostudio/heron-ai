@@ -21,6 +21,7 @@ type fakeRuntime struct {
 	submitted []string
 	sessions  map[string]bool
 	failNext  error
+	sources   []string
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -52,6 +53,14 @@ func (r *fakeRuntime) CreateSession(ctx context.Context, flowID string) (types.F
 	id := "fs_test_session"
 	r.sessions[id] = true
 	return types.FlowSession{ID: id}, nil
+}
+
+// CreateSessionWithSource 让引擎记录会话来源：列表靠它区别人在什么入口发起。
+func (r *fakeRuntime) CreateSessionWithSource(ctx context.Context, flowID, source, sourceRef string) (types.FlowSession, error) {
+	r.mu.Lock()
+	r.sources = append(r.sources, source+"|"+sourceRef)
+	r.mu.Unlock()
+	return r.CreateSession(ctx, flowID)
 }
 
 func (r *fakeRuntime) SubmitInput(ctx context.Context, sessionID, input string, blocks []types.ContextBlock) (types.FlowTurnResult, error) {
@@ -349,4 +358,26 @@ func TestEngineRotatesIdleSession(t *testing.T) {
 		defer rt.mu.Unlock()
 		return rt.created >= 2
 	})
+}
+
+// 建会话时带上来源与来源侧会话标识，页面才能把它和平台里的对话对上。
+func TestEngineRecordsSessionSource(t *testing.T) {
+	rt := newFakeRuntime()
+	w := newFakeWriter()
+	fp := testkit.New("fake")
+	_, instance := newTestEngine(t, rt, w, fp, "ou_alice")
+
+	fp.Emit(textInbound(instance, "ou_alice", "oc_chat", "你好", "om_1"))
+	waitFor(t, "session created", func() bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return len(rt.sources) == 1
+	})
+
+	rt.mu.Lock()
+	got := rt.sources[0]
+	rt.mu.Unlock()
+	if got != "im:fake:"+instance+"|oc_chat" {
+		t.Fatalf("source = %q", got)
+	}
 }

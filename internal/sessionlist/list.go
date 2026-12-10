@@ -34,6 +34,10 @@ type Session struct {
 	Turns     int
 	Tokens    int64
 	UpdatedAt time.Time
+	// Source / SourceRef 是会话的归属信息：Source 形如 "im:wecom:a9479f3c"，
+	// SourceRef 是来源侧的会话标识。空表示旧会话或未标注的入口。
+	Source    string
+	SourceRef string
 	// State is what the row has to say about the session: still executing,
 	// waiting for a person, or at rest.
 	//
@@ -147,6 +151,10 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			if json.Unmarshal(event.Payload, &wrapper) == nil {
 				if !wrapper.Session.UpdatedAt.IsZero() {
 					sessionUpdatedAt = wrapper.Session.UpdatedAt
+				}
+				if source := strings.TrimSpace(wrapper.Session.Source); source != "" {
+					session.Source = source
+					session.SourceRef = strings.TrimSpace(wrapper.Session.SourceRef)
 				}
 				if title := strings.TrimSpace(wrapper.Session.Title); title != "" {
 					session.Title = truncateTitle(title)

@@ -853,11 +853,28 @@
     waiting: "\u7b49\u5f85\u786e\u8ba4"
   };
 
+  /* 会话来源标签：引擎只存 "im:wecom:<instance>" 这样的归属串，怎么显示是页面
+   * 的事。悬停给出原始串与来源侧会话 id，排查时能直接对回平台里的那段对话。 */
+  var SOURCE_PLATFORMS = { wecom: "\u4f01\u4e1a\u5fae\u4fe1", feishu: "\u98de\u4e66" };
+
+  function sourceLabel(source) {
+    var parts = String(source || "").split(":");
+    if (parts[0] === "im") {
+      var platform = SOURCE_PLATFORMS[parts[1]] || parts[1] || "";
+      return platform ? "IM \u00b7 " + platform : "IM";
+    }
+    return source;
+  }
+
   function sessionRow(session, activeID) {
     var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
     var state = session.state || "done";
     var meta = el("div", { class: "meta" },
       session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " tok \u00b7 " + relativeTime(session.updated_at));
+    if (session.source) {
+      var sourceTitle = session.source + (session.source_ref ? "\n" + session.source_ref : "");
+      meta.appendChild(el("span", { class: "row-source", title: sourceTitle }, sourceLabel(session.source)));
+    }
     if (SESSION_STATE_LABELS[state]) {
       meta.appendChild(el("span", { class: "row-state " + state }, SESSION_STATE_LABELS[state]));
     }
