@@ -76,6 +76,35 @@ func TestBuildProviderDiscoversModelsWithoutStaticEntries(t *testing.T) {
 	require.False(t, ok, "a model without tool support must not be registered by default")
 }
 
+// TestBuildProviderDiscoveredModelInheritsTemplateHeaders covers the inheritance
+// the provider template is for: a header the whole provider needs reaches the
+// models it discovered, not only the ones declared in models[].
+func TestBuildProviderDiscoveredModelInheritsTemplateHeaders(t *testing.T) {
+	server := catalogServer(t, nil)
+	root := setupMinimalProject(t)
+	writeModelsConfig(t, root, fmt.Sprintf(`{
+	  "model": "gw/model-a",
+	  "providers": [{
+	    "name": "gw",
+	    "protocol": "openai_chat",
+	    "base_url": "%s/v1",
+	    "api_key": "test-key",
+	    "headers": {"x-opencode-session": "{{session_id}}"},
+	    "discovery": {"enabled": true, "models_url": "%s/models", "name_prefix": "gw/"}
+	  }],
+	  "models": []
+	}`, server.URL, server.URL))
+	withChdir(t, root)
+
+	_, provider, err := buildProvider(context.Background(), ".agents/flows/default.yml", "")
+	require.NoError(t, err)
+
+	profile, ok := provider.Profiles()["gw/model-a"]
+	require.True(t, ok, "discovered model must be registered")
+	require.Equal(t, "{{session_id}}", profile.Headers["x-opencode-session"],
+		"a discovered model inherits the template's headers")
+}
+
 // TestBuildProviderStaticEntryPinsDiscoveredModel covers the mixed case: the
 // discovered model supplies what the static entry leaves out, and the static
 // values win where both are set.

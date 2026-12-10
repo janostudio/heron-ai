@@ -28,16 +28,22 @@ type ResponsesProvider struct {
 	profile   types.ModelProfile
 	client    *http.Client
 	media     types.MediaResolver
+	// fallbackSession is sent when the caller did not mark a conversation, for
+	// the same reason the chat provider has one: a gateway that routes per
+	// conversation refuses the request when the id is absent, and a caller
+	// without a session must still be served.
+	fallbackSession string
 }
 
 // NewResponsesProvider builds a provider without a profile: every capability is
 // unknown, which the media path treats as "allowed".
 func NewResponsesProvider(apiKey, baseURL, modelName string) *ResponsesProvider {
 	return &ResponsesProvider{
-		apiKey:    apiKey,
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		modelName: modelName,
-		client:    defaultModelClient,
+		apiKey:          apiKey,
+		baseURL:         strings.TrimRight(baseURL, "/"),
+		modelName:       modelName,
+		client:          defaultModelClient,
+		fallbackSession: newFallbackSessionID(),
 	}
 }
 
@@ -371,6 +377,7 @@ func (p *ResponsesProvider) post(ctx context.Context, effective types.ModelConfi
 	if apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	setRoutingHeaders(httpReq, ctx, p.fallbackSession)
 	applyProfileHeaders(httpReq, p.profile, apiKey, req.Model, types.ModelSessionFromContext(ctx))
 
 	resp, err := p.client.Do(httpReq)

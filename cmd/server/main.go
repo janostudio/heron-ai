@@ -1956,6 +1956,11 @@ func resolveModels(ctx context.Context, modelOverride string) (*ModelsConfig, []
 	// not resolved again: a second pass would turn "template key missing" into
 	// "fall back to another provider's key".
 	merged, _ := model.MergeProfiles(staticProfiles, discovered)
+	// Discovered profiles are built from the catalog alone, so the template's
+	// headers are merged into them here: a header the whole provider needs — a
+	// routing-session id, a tenant id — has to reach the models it discovered,
+	// not only the ones declared in models[].
+	merged = model.ApplyProviderHeaders(merged, models.Providers)
 	if err := enforceDiscoveryPolicy(models.Providers, reports); err != nil {
 		return nil, reports, err
 	}

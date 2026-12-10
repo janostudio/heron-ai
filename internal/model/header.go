@@ -38,6 +38,12 @@ func applyProfileHeaders(req *http.Request, profile types.ModelProfile, apiKey, 
 			continue
 		}
 		value := profile.Headers[name]
+		// A session template with no session would write an empty header over the
+		// routing id the adapter already set, and a gateway that requires the
+		// header reads that as missing. Keep the adapter's value instead.
+		if sessionID == "" && strings.Contains(value, placeholderSession) {
+			continue
+		}
 		value = strings.ReplaceAll(value, placeholderSession, sessionID)
 		value = strings.ReplaceAll(value, placeholderAPIKey, apiKey)
 		value = strings.ReplaceAll(value, placeholderModel, modelName)
