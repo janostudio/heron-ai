@@ -1,0 +1,49 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// A fresh directory becomes something the engine can load, and the skills that
+// explain it arrive with it — a new workspace must not start out of step with
+// the binary that created it.
+func TestInitCreatesAWorkspace(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, runInit([]string{root}, io.Discard))
+
+	for _, rel := range []string{
+		".agents/flows/default.yml",
+		".agents/teams/solo.yml",
+		".agents/agents/solo/AGENT.md",
+		".agents/skills/heron-meta/SKILL.md",
+		".agents/skills/heron-ai-config/SKILL.md",
+	} {
+		require.FileExists(t, filepath.Join(root, rel), rel)
+	}
+	require.FileExists(t, filepath.Join(root, ".agents/skills", ".builtin-skills.json"))
+}
+
+// Running it twice keeps what is there: init is also the repair command.
+func TestInitKeepsExistingFiles(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, runInit([]string{root}, io.Discard))
+
+	agent := filepath.Join(root, ".agents/agents/solo/AGENT.md")
+	require.NoError(t, os.WriteFile(agent, []byte("mine"), 0o644))
+
+	require.NoError(t, runInit([]string{root}, io.Discard))
+	content, err := os.ReadFile(agent)
+	require.NoError(t, err)
+	require.Equal(t, "mine", string(content))
+
+	// --force is the deliberate override.
+	require.NoError(t, runInit([]string{"--force", root}, io.Discard))
+	content, err = os.ReadFile(agent)
+	require.NoError(t, err)
+	require.NotEqual(t, "mine", string(content))
+}

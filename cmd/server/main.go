@@ -59,6 +59,12 @@ func main() {
 		runTeamsCLI(os.Args[2:])
 		return
 	}
+	// init is a definition-management command too: it must run before any Flow
+	// config is resolved, which is exactly the state it is meant to leave behind.
+	if len(os.Args) > 1 && os.Args[1] == "init" {
+		runInitCLI(os.Args[2:])
+		return
+	}
 
 	prompt := flag.String("prompt", "", "Run one FlowTurn and exit")
 	flow := flag.String("flow", "", "Flow config path (default: .agents/flows/default.yml)")
