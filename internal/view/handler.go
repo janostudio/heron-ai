@@ -811,6 +811,8 @@ func (h *Handler) runInput(ctx context.Context, sessionID string, in types.UserI
 	return h.runtime.HandleInput(ctx, sessionID, in.Text)
 }
 
+// feedback state lives with the handler: one report per window, and the rest of
+// the window is answered with the issue that already exists.
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)

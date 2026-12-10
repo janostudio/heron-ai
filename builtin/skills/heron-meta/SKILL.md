@@ -1,13 +1,19 @@
 ---
 name: heron-meta
 description: "搭、看、调这套引擎的编排：从需求写出最小可跑配置，按证据定位一轮为什么这样走，持续给出可验证的优化建议。当需要新建或改造 agent/team/flow、解释某次运行的结果、或对多轮运行做优化评估时使用"
+# The Agent's own tool list is what grants tools; this one says which of them the
+# workflow depends on, so a deployment that trims an Agent notices what breaks.
 tools:
   - Read
   - Grep
   - Glob
   - Bash
+  - Config
+  - Record
+  - Logs
 scripts:
   - scripts/inspect.sh
+  - scripts/report.sh
 ---
 
 # 三件事：搭、看、调
@@ -16,11 +22,12 @@ scripts:
 
 ## 先选模式
 
-| 用户想干的事 | 读这份 | 交什么 |
+| 情形 | 读这份 | 交什么 |
 |---|---|---|
 | 搭一套能跑的（新建 / 改造结构） | `references/compose.md` | 最小配置 + 校验通过 + 一轮真实输入 |
 | 看一轮为什么这样走 | `references/analyze.md` | 定位到一层 + 一个键的建议 |
 | 调多轮之后的稳定/成本 | `references/tune.md` | 指标 + 假设排序 + 单键实验 |
+| 定位到引擎 / 内置技能自身有缺陷（不是配置、用法、环境） | `references/report.md` | 先问用户要不要反馈；同意后给四段报告 + issue 表单链接 |
 
 判断不了就问一句。**用户只说"看看"时不落盘。**
 
