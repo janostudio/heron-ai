@@ -3546,11 +3546,11 @@
    * only let a reader pick the model. "跟随默认" leaves whatever the file says;
    * the other options write model.reasoning.effort. */
   var EFFORT_OPTIONS = [
-    { value: "", label: "\u601d\u8003\uff1a\u8ddf\u968f\u6587\u4ef6" },
-    { value: "low", label: "\u601d\u8003\uff1a\u4f4e" },
-    { value: "medium", label: "\u601d\u8003\uff1a\u4e2d" },
-    { value: "high", label: "\u601d\u8003\uff1a\u9ad8" },
-    { value: "off", label: "\u601d\u8003\uff1a\u5173\u95ed" }
+    { value: "", label: "\u8ddf\u968f\u6587\u4ef6" },
+    { value: "low", label: "\u4f4e" },
+    { value: "medium", label: "\u4e2d" },
+    { value: "high", label: "\u9ad8" },
+    { value: "off", label: "\u5173\u95ed" }
   ];
 
   function effortOf(holder) {
@@ -3568,7 +3568,8 @@
         return el("option", { value: option.value }, option.label);
       }));
     select.value = selected || "";
-    return select;
+    return el("span", { class: "effort-field", title: "\u601d\u8003\u5f3a\u5ea6\uff08model.reasoning.effort\uff09" },
+      el("span", { class: "effort-label" }, "\u601d\u8003"), select);
   }
 
   function agentModelSelect(agent, config) {
@@ -5255,8 +5256,31 @@
 
   /* An approval is the other way a turn stops for a person. The request carries
    * the tool call, so the card shows what would run — not just "waiting". */
+  /* The record the page loaded carries pending_approval, but an approval that
+   * arrives while the page is open only exists as an event. Deriving it from the
+   * events the same way the server does is what lets the card appear without a
+   * reload. */
+  function pendingApprovalOf(record) {
+    if (record && record.pending_approval) { return record.pending_approval; }
+    var events = (record && record.events) || [];
+    var found = null;
+    var at = 0;
+    events.forEach(function (event) {
+      var seq = typeof event.seq === "number" ? event.seq : 0;
+      if (event.type === "session.approval.requested") {
+        var approval = (event.payload && event.payload.approval) || null;
+        if (approval) { found = approval; at = seq; }
+        return;
+      }
+      if (event.type === "session.approval.resolved" || event.type === "session.turn.started") {
+        if (seq >= at) { found = null; }
+      }
+    });
+    return found;
+  }
+
   function approvalCard(record) {
-    var approval = record && record.pending_approval;
+    var approval = pendingApprovalOf(record);
     if (!approval) { return null; }
     var sessionID = (record.session && record.session.id) || currentSessionID();
     if (!sessionID) { return null; }
@@ -5283,10 +5307,17 @@
       approve.disabled = true;
       deny.disabled = true;
       status.textContent = "\u63d0\u4ea4\u4e2d\u2026";
-      apiFetch("/api/approvals", {
+      // The decision belongs to a session: the endpoint takes it from the query
+      // string, and sending it in the body too keeps the two ends agreeing.
+      apiFetch("/api/approvals?session_id=" + encodeURIComponent(sessionID), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ request_id: approval.request_id, approved: approved, channel: "web" })
+        body: JSON.stringify({
+          request_id: approval.request_id,
+          session_id: sessionID,
+          approved: approved,
+          channel: "web"
+        })
       })
         .then(function (response) {
           if (response.ok) { return response.json(); }

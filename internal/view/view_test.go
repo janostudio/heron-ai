@@ -273,6 +273,40 @@ func TestHandler_HandleApprovalResumesFlow(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `"fs-approval"`)
 }
 
+// The session can travel in the body: a client that knows which approval it is
+// deciding also knows the session, and making it repeat that in the query string
+// is how a 400 loses an approval.
+func TestHandler_HandleApprovalAcceptsSessionInBody(t *testing.T) {
+	runtime := &approvalHandlerRuntime{}
+	handler := NewRuntimeHandler(runtime)
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/approvals",
+		strings.NewReader(`{"request_id":"approval-1","session_id":"fs-body","approved":false}`),
+	)
+	rec := httptest.NewRecorder()
+
+	handler.HandleApproval(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"fs-body"`)
+}
+
+func TestHandler_HandleApprovalRequiresASession(t *testing.T) {
+	handler := NewRuntimeHandler(&approvalHandlerRuntime{})
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/approvals",
+		strings.NewReader(`{"request_id":"approval-1","approved":true}`),
+	)
+	rec := httptest.NewRecorder()
+
+	handler.HandleApproval(rec, req)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "session_id is required")
+}
+
 func TestHandler_HandleTaskStreamSendsInitialAndFinalState(t *testing.T) {
 	tasks := &testTaskSubscriber{
 		task: types.ToolTask{ID: "task-stream", Status: types.ToolTaskCompleted, Progress: 1},
