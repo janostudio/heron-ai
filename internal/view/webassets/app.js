@@ -4088,8 +4088,8 @@
       });
     }
     titleNode.addEventListener("dblclick", beginRename);
-    var rename = el("button", { type: "button", class: "session-rename", title: "\u91cd\u547d\u540d" },
-      "\u91cd\u547d\u540d");
+    var rename = el("button", { type: "button", class: "session-rename",
+      title: "\u91cd\u547d\u540d", "aria-label": "\u91cd\u547d\u540d" }, icon("pencil"));
     rename.addEventListener("click", beginRename);
     var top = el("div", { class: "top" }, titleNode, rename);
     if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }

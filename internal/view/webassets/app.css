@@ -678,11 +678,15 @@ body { overflow: hidden; }
    the far right instead of being pushed around by a long question. */
 .top h1/* Rename sits next to the title, quiet until wanted: double-clicking the title
    also works, but nothing on screen says so. */
-.session-rename { margin-left: 8px; padding: 1px 8px; font-size: var(--fs-xs); cursor: pointer;
-  color: var(--text-3); background: transparent; border: 1px solid var(--border);
-  border-radius: var(--r-ctl); opacity: 0; transition: opacity .12s ease; }
-.top:hover .session-rename { opacity: 1; }
-.session-rename:hover { color: var(--text); border-color: var(--border-strong); }
+/* An icon, not a word: a labelled button beside the title competed with it for
+   the same glance. It stays quiet until the reader is looking at the header. */
+.session-rename { margin-left: 4px; width: 24px; height: 24px; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-3); background: transparent; border: 0; border-radius: var(--r-ctl);
+  opacity: 0; transition: opacity .12s ease, color .12s ease, background .12s ease; }
+.top:hover .session-rename, .session-rename:focus-visible { opacity: 1; }
+.session-rename:hover { color: var(--text); background: var(--bg-subtle); }
+.session-rename .i { width: 14px; height: 14px; }
 /* A renamed title is edited where it is read: same size, same place, no dialog. */
 .title-input { font: inherit; color: inherit; background: var(--bg-sunken);
   border: 1px solid var(--accent); border-radius: var(--r-ctl); padding: 0 6px;
