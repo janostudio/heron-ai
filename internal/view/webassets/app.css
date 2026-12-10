@@ -1055,6 +1055,14 @@ tr.hidden { display: none; }
   color: var(--accent-ink); }
 .composer-send:hover { filter: brightness(1.06); }
 .composer-attach:disabled, .composer-send:disabled { opacity: .55; cursor: default; }
+/* Target suggestions sit directly above the field they complete, so the eye does
+   not travel to a separate panel to find them. */
+.composer-targets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.composer-targets[hidden] { display: none; }
+.composer-target { padding: 2px 9px; border-radius: var(--r-pill); cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-subtle);
+  font-family: inherit; font-size: var(--fs-xs); color: var(--text-2); }
+.composer-target:hover { border-color: var(--accent); color: var(--text); }
 .composer-hint { font-size: var(--fs-xs); color: var(--text-3); }
 .composer-status { font-size: var(--fs-xs); color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

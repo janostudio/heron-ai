@@ -11,7 +11,6 @@ tools:
     - Read
 loop:
   max_rounds: 4
-  timeout: 60s
 structured_output:
   type: json
   schema:

@@ -344,6 +344,7 @@ approve   # 响应中途审批门禁（waiting_approval）
 | `params` | object | 是 | 请求参数 |
 | `params.session_id` | string | 否 | 为空表示创建新的 FlowSession（别名 `flow_session_id`） |
 | `params.input` | string | 是 | 本轮用户输入（别名 `message`；两者至少给一个） |
+| `params.team` | string | 否 | 本轮从哪个 Team binding 起跑；不传则用 Flow 的 entry。文本首部的 `@name` 等价，客户端能确定目标时直接传参数即可，不必依赖解析 |
 | `params.follow_async` | bool | 否 | 为 true 时保持订阅到派发出去的后台轮次结束（最长 15 分钟） |
 
 ### 6.1 新建 FlowSession

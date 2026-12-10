@@ -60,6 +60,7 @@ func (r *Runtime) Topology(ctx context.Context, sessionID string) (types.FlowTop
 			Goal:        definition.Goal,
 			Entry:       name == defs.Flow.EntryTeamID,
 			Lifecycle:   string(binding.EffectiveLifecycle()),
+			Builtin:     binding.Builtin,
 			CanActivate: binding.CanActivate,
 			Calls:       topologyCalls(definition),
 			Status:      topologyStatusNever,

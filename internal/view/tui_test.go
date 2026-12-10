@@ -15,11 +15,21 @@ import (
 )
 
 type mockFlowRunner struct {
-	result *FlowResult
-	err    error
+	result     *FlowResult
+	err        error
+	lastTarget string
+	lastInput  string
+}
+
+// RunTarget records the target so a test can assert the "@name" prefix reached
+// the runner instead of the prompt text.
+func (m *mockFlowRunner) RunTarget(ctx context.Context, target, input string) (*FlowResult, error) {
+	m.lastTarget = target
+	return m.Run(ctx, input)
 }
 
 func (m *mockFlowRunner) Run(ctx context.Context, input string) (*FlowResult, error) {
+	m.lastInput = input
 	return m.result, m.err
 }
 

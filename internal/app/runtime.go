@@ -15,6 +15,7 @@ import (
 	"github.com/heron-ai/heron-engine/internal/agentstore"
 	"github.com/heron-ai/heron-engine/internal/config"
 	definitionwriter "github.com/heron-ai/heron-engine/internal/definitions"
+	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/mcp"
@@ -319,7 +320,16 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// builtinSchemas in internal/agent/runtime.go and
 	// TestBuildToolSchemasIncludesDefine, which fails if either half is
 	// missing.
-	toolRegistry.Register(agent.NewDefineTool(definitionwriter.NewWriter(store), store))
+	defineTool := agent.NewDefineTool(definitionwriter.NewWriter(store), store)
+	toolRegistry.Register(defineTool)
+	// Config and Record are the read side of the same story: an Agent that is
+	// asked why a turn went the way it did needs the published tree and the
+	// session's own events, and neither is reachable through the file tools (the
+	// definition tree is filtered by ownership, the event files are off limits to
+	// every caller). Both read the same sources the HTTP endpoints do, so a
+	// report built from them matches what an operator sees.
+	toolRegistry.Register(agent.NewConfigTool(store))
+	toolRegistry.Register(agent.NewRecordTool(eval.NewFileFactSource(files)))
 
 	// REPL (code mode) is opt-in through settings.json tools.repl.
 	// Everything it needs is constructed here rather than inside the tool so the
@@ -495,6 +505,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	}
 	spawnTool.SetTaskRunner(taskRunner)
 	spawnTool.SetSessionWriter(sessionWriter)
+	// The publish event goes on the session the change was made from, which is
+	// the only place a reader would look for "what changed under me".
+	defineTool.SetSessionWriter(sessionWriter)
 	toolRegistry.Register(agent.NewCollectTool(taskRunner))
 	turnLoop.SetCheckpointStore(checkpointStore)
 	turnLoop.SetTranscriptStore(transcriptStore)

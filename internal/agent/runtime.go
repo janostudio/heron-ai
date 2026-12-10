@@ -2162,6 +2162,16 @@ func (t *TurnLoop) toolDecision(ctx context.Context, agent types.AgentConfig, re
 		}
 		return decision, reason, nil
 	}
+	// An Agent can be told to stop at specific tools. This is the only switch
+	// that works for a tool whose own answer is "routine": Define is routine in
+	// general and consequential for one Agent, and the tool cannot tell which
+	// Agent is calling it.
+	if toolRequiresHumanAnswer(agent.HITL, call.Name) {
+		if agent.HITL == nil || !agent.HITL.Enabled {
+			return ToolDeny, fmt.Sprintf("%s is listed in hitl.require but this Agent has hitl disabled, so it cannot be approved", call.Name), nil
+		}
+		return ToolRequireApproval, fmt.Sprintf("%s is listed in hitl.require", call.Name), nil
+	}
 	if aware, ok := t.toolExecutor.(ApprovalAwareToolExecutor); ok {
 		required, approvalErr := aware.NeedsApproval(call.Name, call.Arguments)
 		if approvalErr != nil {
@@ -3066,6 +3076,40 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		// restated rather than derived because Parameters() builds a generic
 		// map[string]any while this map is typed; the guard test asserts the
 		// two agree on the parts that matter (names, required set, enums).
+		"Config": {
+			Name: "Config", Type: "object",
+			Description: "Read the configuration this runtime is currently serving: the Flow graph (entry, bindings, " +
+				"can_activate edges), each Team's calls and inputs, and each Agent's system prompt, model and tools. " +
+				"Sections are optional; asking for none returns the Flow graph only, because that is the smallest " +
+				"answer that still explains where a turn can go. This is the published snapshot, not the files on " +
+				"disk: overrides from settings.json and bindings added by the engine are already applied.",
+			Properties: map[string]types.JSONProperty{
+				"section": {Type: "string", Enum: []string{"flow", "teams", "agents", "models", "all"},
+					Description: "Which section to return. flow = the graph and its edges; teams = call definitions and inputs; " +
+						"agents = system prompt text, model and tools; models = the registry overview without credentials; " +
+						"all = every section in one response. Default flow."},
+				"name": {Type: "string",
+					Description: "Optional binding or Agent name. When set, only that entry is returned for teams/agents."},
+			},
+		},
+		"Record": {
+			Name: "Record", Type: "object",
+			Description: "Read what already happened in this conversation: the ordered event timeline " +
+				"(turn start/end, team turns with their next action, agent turns, tool calls) and the " +
+				"Flow-scope records that were published. Use it to answer \"why did the last turn stop " +
+				"where it did\" before changing any configuration. It reads the session the caller is " +
+				"part of; another session id is refused.",
+			Properties: map[string]types.JSONProperty{
+				"layer": {Type: "string", Enum: []string{"all", "flow", "team", "agent"},
+					Description: "Which layer to report. flow = turn and team-turn events (where the work went); " +
+						"team = agent turns and command turns (who ran); agent = model responses and tool calls " +
+						"(what was tried); all = every layer. Default all."},
+				"limit": {Type: "integer",
+					Description: "How many of the most recent events to return. Default 40, maximum 200."},
+				"session_id": {Type: "string",
+					Description: "Optional; must be the current session when set. Present so a client that already has the id can pass it, not so another session can be read."},
+			},
+		},
 		"Define": {
 			Name: "Define", Type: "object",
 			Description: "Create or update this engine's Agent and Team definitions from a spec. " +
@@ -3266,4 +3310,17 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		}
 	}
 	return schemas
+}
+
+// toolRequiresHumanAnswer reports whether a tool is listed in hitl.require.
+func toolRequiresHumanAnswer(hitl *types.HITLConfig, tool string) bool {
+	if hitl == nil {
+		return false
+	}
+	for _, name := range hitl.Require {
+		if name == tool {
+			return true
+		}
+	}
+	return false
 }

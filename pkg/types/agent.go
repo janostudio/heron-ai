@@ -17,6 +17,9 @@ type AgentConfig struct {
 	Hooks      []HookConfig      `yaml:"hooks,omitempty" json:"hooks,omitempty"`
 	Workspace  *WorkspaceConfig  `yaml:"workspace,omitempty" json:"workspace,omitempty"`
 	Body       string            `yaml:"-" json:"body"`
+	// Source is "builtin" for a definition compiled into the engine and empty
+	// for one loaded from the workspace tree.
+	Source string `yaml:"-" json:"source,omitempty"`
 }
 
 type PersonaConfig struct {
@@ -323,6 +326,11 @@ type StructuredOutput struct {
 type HITLConfig struct {
 	Enabled bool   `yaml:"enabled" json:"enabled"`
 	Timeout string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	// Require names tools that need a human answer before they run, beyond what
+	// the runtime already asks about. It is how an Agent that may edit the
+	// engine's own configuration is made to stop at the change instead of
+	// applying it: the tool itself cannot know who is allowed to skip the gate.
+	Require []string `yaml:"require,omitempty" json:"require,omitempty"`
 }
 
 type HookConfig struct {

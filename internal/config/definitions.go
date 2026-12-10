@@ -51,6 +51,10 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 	if err != nil {
 		return nil, fmt.Errorf("load teams: %w", err)
 	}
+	teams, err = mergeBuiltinTeams(teams)
+	if err != nil {
+		return nil, fmt.Errorf("load builtin teams: %w", err)
+	}
 
 	agents, err := l.loadAgentDefinitions(filepath.Join(configRoot, "agents"))
 	if err != nil {
@@ -61,6 +65,18 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 	if err != nil {
 		return nil, fmt.Errorf("load skills: %w", err)
 	}
+
+	// After skills: a built-in Agent's Skill references are pruned against what
+	// this workspace actually installed.
+	agents, err = mergeBuiltinAgents(agents, skills)
+	if err != nil {
+		return nil, fmt.Errorf("load builtin agents: %w", err)
+	}
+
+	// The binding a person addresses with "@meta" has to exist before validation:
+	// targets are resolved against the Flow's bindings, and a binding that only
+	// appeared at serve time would make --check-config disagree with the runtime.
+	flow = ensureBuiltinBindings(flow, teams)
 
 	rules, err := l.loadRuleDefinitions(filepath.Join(configRoot, "rules"))
 	if err != nil {

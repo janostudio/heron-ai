@@ -3976,8 +3976,15 @@
     var stopButton = el("button", { type: "button", class: "composer-stop" }, "\u505c\u6b62");
     var status = el("span", { class: "composer-status" }, "");
 
+    /* While the input is a bare "@prefix", offer the Team names this Flow binds.
+       The names come from the runtime snapshot, so the list cannot drift from
+       what the engine would accept; picking one just writes the prefix and the
+       person keeps typing the message. */
+    var targetHints = el("div", { class: "composer-targets", hidden: "hidden" });
+
     var box = el("div", { class: "composer" },
       chips,
+      targetHints,
       input,
       el("div", { class: "composer-bar" },
         attachButton,
@@ -4043,6 +4050,55 @@
       input.style.height = Math.min(input.scrollHeight || 0, 180) + "px";
     }
 
+    /* Team names are fetched once and kept: the Flow does not change while the
+     * composer is open, and a request per keystroke would be a lot of chatter for
+     * a list that is almost always the same. */
+    var teamNames = null;
+    var teamNamesRequest = null;
+
+    function loadTeamNames() {
+      if (teamNames) { return Promise.resolve(teamNames); }
+      if (teamNamesRequest) { return teamNamesRequest; }
+      teamNamesRequest = apiFetch("/api/config")
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (config) {
+          var bindings = (config && config.teams) || [];
+          teamNames = bindings.map(function (team) { return team.name; }).filter(Boolean);
+          return teamNames;
+        })
+        .catch(function () { teamNames = []; return teamNames; });
+      return teamNamesRequest;
+    }
+
+    function targetPrefix() {
+      var value = input.value;
+      if (value.charAt(0) !== "@") { return null; }
+      var rest = value.slice(1);
+      if (/\s/.test(rest)) { return null; }
+      return rest;
+    }
+
+    function refreshTargets() {
+      var prefix = targetPrefix();
+      if (prefix === null) { targetHints.hidden = true; clear(targetHints); return; }
+      loadTeamNames().then(function (names) {
+        if (targetPrefix() !== prefix) { return; }  /* the person kept typing */
+        var matches = names.filter(function (name) { return name.indexOf(prefix) === 0; });
+        clear(targetHints);
+        targetHints.hidden = matches.length === 0;
+        matches.forEach(function (name) {
+          var pick = el("button", { type: "button", class: "composer-target" }, "@" + name);
+          pick.addEventListener("click", function () {
+            input.value = "@" + name + " ";
+            targetHints.hidden = true;
+            autosize();
+            input.focus();
+          });
+          targetHints.appendChild(pick);
+        });
+      });
+    }
+
     /* Bumped on every send and on every stop. A POST that answers after the
      * reader already stopped (or started another turn) must not touch the UI. */
     var runToken = 0;
@@ -4058,6 +4114,7 @@
 
       input.value = "";
       autosize();
+      targetHints.hidden = true;
       pending = [];
       refreshChips();
       setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002");
@@ -4140,7 +4197,7 @@
         submit();
       }
     });
-    input.addEventListener("input", autosize);
+    input.addEventListener("input", function () { autosize(); refreshTargets(); });
     sendButton.addEventListener("click", submit);
     stopButton.addEventListener("click", stop);
     attachButton.addEventListener("click", function () { filePicker.click(); });

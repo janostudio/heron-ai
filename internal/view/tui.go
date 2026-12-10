@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -21,6 +22,11 @@ import (
 // FlowRunner is the interface for running flows from the TUI
 type FlowRunner interface {
 	Run(ctx context.Context, input string) (*FlowResult, error)
+	// RunTarget starts the turn at a named Flow binding. It is a separate method
+	// rather than a parameter on Run so a runner that knows nothing about
+	// targets keeps working, and so the TUI has one obvious place to call when
+	// the user typed "@name".
+	RunTarget(ctx context.Context, target, input string) (*FlowResult, error)
 }
 
 // FlowResult is the result returned by the flow runner
@@ -247,6 +253,9 @@ type TUIModel struct {
 	modelName  string
 	agentCount int
 	teamCount  int
+	// teams are the Flow-local binding names, so "@name" can be completed and
+	// checked without asking the runtime mid-turn.
+	teams []string
 
 	viewport viewport.Model
 	textarea textarea.Model
@@ -464,6 +473,15 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
+			// Tab on a half-typed "@name" completes it. The names come from the
+			// Flow, so this is also the answer to "what can I address here" — a
+			// person should not have to guess a binding name or read the YAML.
+			if prefix, candidates := m.targetCandidates(); len(candidates) > 0 {
+				m.textarea.SetValue("@" + candidates[0] + " ")
+				return m, nil
+			} else if prefix != "" {
+				return m, nil
+			}
 
 		case tea.KeyEnter:
 			if m.running {
@@ -513,6 +531,20 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 
+			// "@name" aims this turn at a named Team. Only the first token counts
+			// and only a bound name is accepted; anything else is ordinary text,
+			// which is what keeps addresses and decorators in the body working.
+			target, body, targeted := flowtarget.Cut(input)
+			if targeted && !m.hasTeam(target) {
+				m.addMessage(DisplayMessage{
+					Role:      RoleSystem,
+					Content:   fmt.Sprintf("No Team named %q. Try one of: %s", target, strings.Join(m.teams, ", ")),
+					Timestamp: time.Now(),
+				})
+				m.textarea.SetValue("")
+				return m, nil
+			}
+
 			// Add to history (persisted, so it survives a restart).
 			m.history = appendHistory(m.history, input)
 			m.historyIdx = -1
@@ -528,6 +560,9 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			m.textarea.SetValue("")
 			m.running = true
+			if targeted {
+				return m, tea.Batch(m.spinner.Tick, m.runFlowTarget(target, body))
+			}
 			return m, tea.Batch(m.spinner.Tick, m.runFlow(input))
 		}
 
@@ -737,6 +772,13 @@ func (m *TUIModel) View() string {
 	// Input area
 	input := inputStyle.Render(m.textarea.View())
 
+	// Target hint: while the input is a bare "@prefix", show what can follow it.
+	var targetHint string
+	if prefix, candidates := m.targetCandidates(); prefix != "" && len(candidates) > 0 {
+		targetHint = slashDropdownStyle.Render(fmt.Sprintf("  @%s  →  %s  (Tab to complete)",
+			prefix, strings.Join(candidates, ", ")))
+	}
+
 	// Slash command dropdown
 	var slashDropdown string
 	if m.slashMode {
@@ -762,6 +804,15 @@ func (m *TUIModel) View() string {
 			status,
 			input,
 			slashDropdown,
+		)
+	}
+	if targetHint != "" {
+		return lipgloss.JoinVertical(lipgloss.Top,
+			header,
+			content,
+			status,
+			input,
+			targetHint,
 		)
 	}
 
@@ -1052,6 +1103,7 @@ func (m *TUIModel) handleCommand(input string) commandResult {
   /usage   - Show token usage summary
   /flow    - Show current flow config
   /agents  - List all agents
+  /teams   - List Teams this session can address with @name
   /welcome - Show full welcome banner
 
 Keyboard shortcuts:
@@ -1085,6 +1137,12 @@ Mouse:
 	case "/agents":
 		return commandResult{message: fmt.Sprintf("Agents: %d, Teams: %d", m.agentCount, m.teamCount)}
 
+	case "/teams":
+		if len(m.teams) == 0 {
+			return commandResult{message: "This flow binds no Teams."}
+		}
+		return commandResult{message: "Teams you can address with @name:\n  " + strings.Join(m.teams, "\n  ")}
+
 	case "/welcome":
 		m.showWelcome = true
 		m.clearMessages()
@@ -1109,10 +1167,55 @@ func (m *TUIModel) runFlow(input string) tea.Cmd {
 	}
 }
 
+func (m *TUIModel) runFlowTarget(target, input string) tea.Cmd {
+	return func() tea.Msg {
+		result, err := m.runner.RunTarget(m.ctx, target, input)
+		return flowResultMsg{result: result, err: err}
+	}
+}
+
+// targetCandidates reads the input as a half-typed "@name" and returns the
+// prefix plus the Team names that match it.
+//
+// It only answers while the token is still being typed: once there is a space the
+// person is writing a message, and a hint there would sit on screen through the
+// whole sentence.
+func (m *TUIModel) targetCandidates() (string, []string) {
+	value := strings.TrimSpace(m.textarea.Value())
+	if !strings.HasPrefix(value, "@") || strings.ContainsAny(value, " \n\t") {
+		return "", nil
+	}
+	prefix := value[1:]
+	matches := make([]string, 0, len(m.teams))
+	for _, team := range m.teams {
+		if strings.HasPrefix(team, prefix) {
+			matches = append(matches, team)
+		}
+	}
+	if len(matches) == 0 {
+		return prefix, nil
+	}
+	return prefix, matches
+}
+
+func (m *TUIModel) hasTeam(name string) bool {
+	for _, team := range m.teams {
+		if team == name {
+			return true
+		}
+	}
+	return false
+}
+
 // ===== Public Test Helpers =====
 
 // GetMessages returns the current message list
 func (m *TUIModel) GetMessages() []DisplayMessage { return m.messages }
+
+// SetTeams seeds the addressable Team names. It is set by the entry point
+// rather than passed to the constructor so that building a model in a test
+// stays a two-line affair.
+func (m *TUIModel) SetTeams(teams []string) { m.teams = append([]string(nil), teams...) }
 
 // SetSessionID seeds the session id shown on exit. It is used when the TUI is
 // launched directly into an existing session (heron --list → pick → resume),

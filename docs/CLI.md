@@ -119,7 +119,30 @@ Some combinations are refused at startup rather than resolved silently:
 | `/usage` | Show token usage |
 | `/flow` | Show flow config |
 | `/agents` | List agents |
+| `/teams` | List the Teams this Flow binds, i.e. the names `@` can address |
 | `/welcome` | Redraw the welcome banner |
+
+### Aiming a turn at a Team
+
+A message whose first token is `@name` starts the turn at that Team instead of
+the Flow's entry Team:
+
+```text
+@review why did the last turn stop                 # TUI, --prompt, HTTP, JSON-RPC
+```
+
+- Only the first token counts, and only a name bound in the current Flow is
+  accepted. Anything else is ordinary text, so an address like `foo@example.com`
+  in the body is left alone.
+- An unknown name is refused with the list of names that do exist — it is not
+  quietly sent to the entry Team.
+- The prefix is addressing, not content: the Team reads the message without it.
+- `@` chooses where a turn **starts**; it does not isolate it. The Team's own
+  `on_proceed` still applies, so `@review` on a Team that routes onward means
+  "continue from review", not "run review alone".
+- A Team whose `depends_on` has not produced anything in this session cannot be
+  started: the refusal names the missing record and nothing runs.
+- Typing `@` in the TUI lists the matches; Tab completes the name.
 
 ### Keyboard Shortcuts
 

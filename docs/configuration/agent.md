@@ -448,6 +448,7 @@ Agent keeps its current behaviour.
 |-------|------|-------------|
 | `enabled` | boolean | Enable human-in-the-loop |
 | `timeout` | string | Approval timeout |
+| `require` | list of tool names | Tools that always need a human answer, beyond what the runtime already asks about. A tool listed here parks the turn as `waiting_approval` even when its own answer would be "routine" — this is how one Agent can treat `Define` as consequential while every other Agent keeps it unattended. Requires `enabled: true`; with HITL off the call is denied instead of silently running |
 
 Approval is a durable checkpoint, not a blocking read from a terminal: the turn
 ends as `waiting_approval`, the pending approval carries the tool, the reason and

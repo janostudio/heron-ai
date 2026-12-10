@@ -170,6 +170,14 @@ Content-Type: application/json
 ```
 SubmitInput(ctx, sessionID, input, blocks):
   1. 复用 HandleInput 的前置校验（waiting_approval / interrupted / waiting_tool / 有 running team 都拒绝）
+
+**用 `team` 指定起跑 Team**：`POST /api/run`、`/api/sessions/turn`、
+`/api/sessions/{id}/events` 的请求体都接受可选字段 `team`，值为当前 Flow 的
+binding 名；留空仍从 entry 起跑。文本首部的 `@name` 是同一个意思（服务端解析，
+客户端不必自己解析）。三种情况都是 400：名字没有对应 binding（body 会列出可用的
+名字）、目标 `depends_on` 的 Team 在本会话还没有产出（body 会点出缺哪个 record）、
+构建里没有支持目标的运行时。`team` 只改"这一轮从哪开始"，不改变该 Team 自己的
+`on_proceed`。
   2. queueUserInput(...)         —— 入队，返回 Queued
   3. 若会话空闲 → go drainQueuedInput(ctx, sessionID)   —— 主动排空
      若会话忙   → steerUserInput(...)                    —— 交给正在跑的回合

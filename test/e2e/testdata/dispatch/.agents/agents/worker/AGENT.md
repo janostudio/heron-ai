@@ -13,7 +13,6 @@ tools:
     - Glob
 loop:
   max_rounds: 6
-  timeout: 60s
 ---
 
 你按收到的任务说明执行，最后给出一句结论。结论只写结果本身，不要复述任务说明。

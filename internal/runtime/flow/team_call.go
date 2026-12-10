@@ -45,6 +45,17 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			Error:  fmt.Sprintf("team %q is not configured in flow", spec.TeamID),
 		}, nil
 	}
+	// A user_only binding is an entrance, not a collaborator: the Team tool is
+	// how one Team hands work to another, and an entrance that answers questions
+	// about the Flow itself must not be reachable that way. The check lives here
+	// rather than in the tool schema because a model can still write a name the
+	// schema never offered.
+	if binding.UserOnly {
+		return types.TeamCallOutcome{
+			Status: "failed",
+			Error:  fmt.Sprintf("team %q only accepts a turn started by a person; the Team tool cannot reach it", spec.TeamID),
+		}, nil
+	}
 	lifecycle := binding.EffectiveLifecycle()
 	seq := 0
 	plan := taskDispatch{}

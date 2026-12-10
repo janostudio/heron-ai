@@ -1,0 +1,15 @@
+id: desk_team
+goal: Produce the plan that the dependent team waits for.
+calls:
+  plan:
+    type: agent
+    agent: desk
+    responsibility: Answer the person and publish a plan record.
+    inputs:
+      user_message: true
+    output:
+      record: Plan
+output:
+  from: plan
+  record: Plan
+  scope: flow

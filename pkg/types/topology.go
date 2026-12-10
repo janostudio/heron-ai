@@ -22,10 +22,13 @@ type TopologyTeam struct {
 	// stream carries in team_session.team_id.
 	Name string `json:"name"`
 	// TeamID is the reusable definition under .agents/teams/.
-	TeamID      string         `json:"team_id"`
-	Goal        string         `json:"goal,omitempty"`
-	Entry       bool           `json:"entry"`
-	Lifecycle   string         `json:"lifecycle"`
+	TeamID    string `json:"team_id"`
+	Goal      string `json:"goal,omitempty"`
+	Entry     bool   `json:"entry"`
+	Lifecycle string `json:"lifecycle"`
+	// Builtin marks a binding the engine added for a definition it ships, so a
+	// graph view can separate it from what this workspace declared.
+	Builtin     bool           `json:"builtin,omitempty"`
 	CanActivate []string       `json:"can_activate,omitempty"`
 	Calls       []TopologyCall `json:"calls"`
 

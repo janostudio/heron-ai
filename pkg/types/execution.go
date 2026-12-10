@@ -588,7 +588,30 @@ type RichFlowRuntime interface {
 // connection that carries no data until the turn ends is the same request
 // twice, and the second copy is the one an intermediary kills.
 type AsyncFlowRuntime interface {
-	SubmitInput(ctx context.Context, sessionID, input string, blocks []ContextBlock) (FlowTurnResult, error)
+	SubmitInput(ctx context.Context, sessionID string, input string, blocks []ContextBlock) (FlowTurnResult, error)
+}
+
+// UserInput is one message from a person, optionally aimed at a Team.
+//
+// Team names the Flow-local binding the turn should start at. Empty keeps the
+// historical behaviour — the Flow's entry Team. The field is separate from Text
+// because the "@name" prefix is only one way to fill it: a client that knows the
+// Team can set it directly and never make the engine parse prose.
+type UserInput struct {
+	Text   string
+	Blocks []ContextBlock
+	Team   string
+}
+
+// TargetedFlowRuntime is implemented by a runtime that can start a turn at a
+// named Team instead of the Flow's entry.
+//
+// It is an optional interface rather than two more methods on RichFlowRuntime /
+// AsyncFlowRuntime: transports detect it and fall back to the string entry points
+// when it is absent, so a stub runtime in a test keeps compiling.
+type TargetedFlowRuntime interface {
+	HandleUserInput(ctx context.Context, sessionID string, in UserInput) (FlowTurnResult, error)
+	SubmitUserInput(ctx context.Context, sessionID string, in UserInput) (FlowTurnResult, error)
 }
 
 type ApprovalFlowRuntime interface {

@@ -1,0 +1,10 @@
+id: meta
+goal: 回答关于当前 Flow 自身配置与最近一轮执行的问题，并给出可验证的最小改动。
+
+calls:
+  inspect:
+    type: agent
+    agent: meta
+    responsibility: 按固定顺序观测定义与执行事实，定位到具体一层，给出结论与一处可回滚的改动。
+    inputs:
+      user_message: true

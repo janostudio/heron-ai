@@ -37,6 +37,12 @@ type ToolScope struct {
 	// TeamID is the id of the team the call is executing under, empty when
 	// the agent runs outside a team.
 	TeamID string
+	// FlowSessionID names the session this turn belongs to. A tool that reads
+	// session data uses it to stay inside the session it is part of: without it
+	// the tool would have to take an id from the model, and "read some other
+	// session's transcript" is not a permission the model should be able to ask
+	// for by naming one.
+	FlowSessionID string
 }
 
 // toolScopeKey is the single context key carrying a ToolScope. It is an

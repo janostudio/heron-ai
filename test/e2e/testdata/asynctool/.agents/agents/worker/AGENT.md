@@ -14,7 +14,6 @@ tools:
     - Spawn
 loop:
   max_rounds: 6
-  timeout: 60s
   # 声明为异步的工具不走「本轮等结果」：调用后立刻把回合交回去，任务在后台跑，
   # 会话停在 waiting_tool，直到任务完成再被唤醒。这是 waiting_tool 的唯一入口。
   async_tools:

@@ -46,6 +46,15 @@ type FlowTeamBinding struct {
 	Lifecycle TeamLifecycleMode `yaml:"lifecycle,omitempty" json:"lifecycle,omitempty"`
 	Inputs    InputSpec         `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	OnProceed *Route            `yaml:"on_proceed,omitempty" json:"on_proceed,omitempty"`
+	// UserOnly restricts this binding to turns a person started. A Team that
+	// answers a question about the Flow itself must not be reachable by another
+	// Team's Team tool, or a model could dispatch to it on its own; reachability
+	// is otherwise decided by can_activate, and an empty can_activate currently
+	// means "unrestricted".
+	UserOnly bool `yaml:"user_only,omitempty" json:"user_only,omitempty"`
+	// Builtin marks a binding the engine added for a definition it ships, so a
+	// surface that lists bindings can say where this one came from.
+	Builtin bool `yaml:"-" json:"builtin,omitempty"`
 }
 
 // EffectiveLifecycle returns the binding's lifecycle, defaulting to shared.
@@ -79,7 +88,10 @@ func (b *FlowTeamBinding) UnmarshalYAML(node *yaml.Node) error {
 // Team is the V1 Team definition. A Team directly coordinates Calls. Each
 // Call targets an Agent, Shell Command, or Webhook.
 type Team struct {
-	ID        string           `yaml:"id" json:"id"`
+	ID string `yaml:"id" json:"id"`
+	// Source is "builtin" for a definition compiled into the engine and empty
+	// for one loaded from the workspace tree.
+	Source    string           `yaml:"-" json:"source,omitempty"`
 	Calls     map[string]Call  `yaml:"calls,omitempty" json:"calls,omitempty"`
 	Inputs    InputSpec        `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Output    OutputSpec       `yaml:"output,omitempty" json:"output,omitempty"`
@@ -325,6 +337,26 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 		return err
 	}
 
+	// A user_only binding is an entrance: only a turn a person started may run
+	// it. Routing must therefore never name one — an edge would make it reachable
+	// without a person, which is the property the flag exists to guarantee.
+	userOnly := make(map[string]bool, len(f.Teams))
+	for name, binding := range f.Teams {
+		if binding.UserOnly {
+			userOnly[name] = true
+		}
+	}
+	if entry := strings.TrimSpace(f.EntryTeamID); entry != "" && userOnly[entry] {
+		return fmt.Errorf("flow %q: entry team %q is declared user_only, which the entry already implies; drop the flag", f.ID, entry)
+	}
+	for name, binding := range f.Teams {
+		for _, target := range binding.CanActivate {
+			if userOnly[target] {
+				return fmt.Errorf("flow %q: team %q lists user_only team %q in can_activate; a person-started Team cannot be dispatched to", f.ID, name, target)
+			}
+		}
+	}
+
 	for flowTeamName, binding := range f.Teams {
 		if strings.TrimSpace(binding.TeamID) == "" {
 			return fmt.Errorf("flow %q: team %q definition reference is required", f.ID, flowTeamName)
@@ -343,6 +375,11 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 		if err := binding.OnProceed.ValidateRouting(context); err != nil {
 			return err
 		}
+		for _, target := range routeTargets(*binding.OnProceed) {
+			if userOnly[target] {
+				return fmt.Errorf("%s: routes to user_only team %q; a person-started Team cannot be routed to", context, target)
+			}
+		}
 		// Every destination a record-driven route can name has to be a binding in
 		// this Flow. A verdict pointing at a Team that does not exist would only
 		// fail once that branch was taken, which may be the branch nobody tests.
@@ -357,6 +394,18 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 		}
 	}
 	return nil
+}
+
+// routeTargets lists every Team a route can name, in the three shapes a route
+// supports: one fixed list, record-driven branches, and their default.
+func routeTargets(route Route) []string {
+	targets := make([]string, 0, len(route.Teams)+len(route.Default))
+	targets = append(targets, route.Teams...)
+	targets = append(targets, route.Default...)
+	for _, teamList := range route.Routes {
+		targets = append(targets, teamList...)
+	}
+	return targets
 }
 
 // mapsValues flattens a verdict-to-teams map for the routing checks above.
