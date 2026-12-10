@@ -3993,6 +3993,21 @@
     showMode(body, currentMode);
   }
 
+  /* The header counters are computed from the record when the page loads. A
+   * turn in flight adds events that snapshot predates, so without this the four
+   * numbers stood still until a reload. */
+  var headerStats = null;
+
+  function bumpHeaderStat(key, delta) {
+    if (!headerStats || !delta) { return; }
+    headerStats.values[key] = (headerStats.values[key] || 0) + delta;
+    var node = headerStats.nodes[key];
+    if (!node) { return; }
+    var value = headerStats.values[key];
+    node.querySelector("b").textContent =
+      key === "input" || key === "output" ? tokenCount(value) : String(value);
+  }
+
   function renderRecord(sessionID) {
     clear(app);
     // The sidebar is the way back to the list: a second link in the header was
@@ -4118,13 +4133,29 @@
      * switching to 概览. They are reads of facts the record already carries. */
     var facts = record.facts || {};
     var stats = el("div", { class: "stats" });
-    function statItem(label, value) {
-      return el("span", { class: "stat" }, label, el("b", null, value));
+    /* Four counters always present, including at zero: a turn in flight adds
+     * events the record snapshot predates, and a counter with no node could not
+     * be updated in place. */
+    var statNodes = {};
+    function statItem(key, label, value) {
+      var node = el("span", { class: "stat", "data-stat": key }, label, el("b", null, value));
+      statNodes[key] = node;
+      return node;
     }
-    if (facts.turns) { stats.appendChild(statItem("\u56de\u5408", String(facts.turns))); }
-    if (facts.input_tokens) { stats.appendChild(statItem("\u8f93\u5165", tokenCount(facts.input_tokens))); }
-    if (facts.output_tokens) { stats.appendChild(statItem("\u8f93\u51fa", tokenCount(facts.output_tokens))); }
-    if (facts.tool_calls) { stats.appendChild(statItem("\u5de5\u5177", String(facts.tool_calls))); }
+    stats.appendChild(statItem("turns", "\u56de\u5408", String(facts.turns || 0)));
+    stats.appendChild(statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)));
+    stats.appendChild(statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)));
+    stats.appendChild(statItem("tools", "\u5de5\u5177", String(facts.tool_calls || 0)));
+    headerStats = {
+      root: stats,
+      nodes: statNodes,
+      values: {
+        turns: facts.turns || 0,
+        input: facts.input_tokens || 0,
+        output: facts.output_tokens || 0,
+        tools: facts.tool_calls || 0
+      }
+    };
     // Painted by CSS off body.turn-active: the stream owns that class, so the
     // indicator cannot disagree with the turn it describes.
     //
@@ -5201,6 +5232,18 @@
     function onEvent(event) {
       if (!event || !event.type) { return; }
       retry = 1000;
+      /* The header totals are frozen at the record snapshot; fold in what the
+       * stream adds from here on, same sources the snapshot is computed from. */
+      if (event.type === "session.turn.started") {
+        var startedOrigin = ((event.payload || {}).turn || {}).origin || "user";
+        if (startedOrigin === "" || startedOrigin === "user") { bumpHeaderStat("turns", 1); }
+      } else if (event.type === "session.agent.model_response") {
+        var liveUsage = (event.payload || {}).usage || {};
+        bumpHeaderStat("input", liveUsage.prompt_tokens || 0);
+        bumpHeaderStat("output", liveUsage.completion_tokens || 0);
+      } else if (event.type === "session.tool_call.started") {
+        bumpHeaderStat("tools", 1);
+      }
       if (typeof event.seq === "number" && event.seq > lastSeq) { lastSeq = event.seq; }
       /* Keep the loaded record in step: switching mode re-renders from it, and
        * resuming the stream uses its last seq. */

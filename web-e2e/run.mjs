@@ -748,6 +748,27 @@ await run("new session", async () => {
   await context.close();
 });
 
+/* ---------- header counters follow the live stream ---------- */
+await run("header: counters follow the stream, not just the record", async () => {
+  // The four numbers come from the record snapshot. A turn that is still
+  // running adds events the snapshot predates, and they used to sit still.
+  streamServed = false;
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  await page.goto(`${base}/s/fs_created_from_ui`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+
+  const counter = (key) => page.locator(`.stat[data-stat="${key}"] b`).innerText();
+  checkEqual("空会话从 0 开始", (await counter("tools")).trim(), "0");
+
+  await page.waitForSelector(".turn.live", { timeout: 8000 });
+  await page.waitForFunction(() => document.querySelectorAll(".turn.live").length === 0, null, { timeout: 8000 });
+
+  check("回合计数跟着流增加", Number((await counter("turns")).trim()) > 0, await counter("turns"));
+  check("工具计数跟着流增加", Number((await counter("tools")).trim()) > 0, await counter("tools"));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- 4. sidebar search ---------- */
 await run("sidebar search", async () => {
   const { context, page, errors } = await newPage(browser, {});
