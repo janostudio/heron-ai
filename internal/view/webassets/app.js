@@ -2530,6 +2530,73 @@
     return parts.slice(-2).join("/");
   }
 
+  /* Theme: three choices, one of which is "no choice".
+   *
+   * The preference is per browser, not per workspace: it lives in localStorage
+   * and never in settings.json, because it describes this screen rather than the
+   * deployment. index.html resolves it before the first paint; this keeps it
+   * resolved while the page is open. */
+  var THEME_KEY = "heron.theme";
+  var THEME_CHOICES = [
+    { key: "system", label: "\u8ddf\u968f\u7cfb\u7edf" },
+    { key: "light", label: "\u6d45\u8272" },
+    { key: "dark", label: "\u6df1\u8272" }
+  ];
+
+  function themePreference() {
+    try {
+      var stored = localStorage.getItem(THEME_KEY);
+      if (stored === "light" || stored === "dark" || stored === "system") { return stored; }
+    } catch (error) { /* storage disabled: follow the system for this session */ }
+    return "system";
+  }
+
+  function prefersDark() {
+    return Boolean(window.matchMedia) && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function applyTheme(preference) {
+    var dark = preference === "dark" || (preference === "system" && prefersDark());
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  }
+
+  function setTheme(preference) {
+    try { localStorage.setItem(THEME_KEY, preference); } catch (error) { /* storage disabled */ }
+    applyTheme(preference);
+  }
+
+  // "Follow the system" has to keep following it after the page is open.
+  function watchSystemTheme() {
+    if (!window.matchMedia) { return; }
+    var query = window.matchMedia("(prefers-color-scheme: dark)");
+    var onChange = function () { if (themePreference() === "system") { applyTheme("system"); } };
+    if (query.addEventListener) { query.addEventListener("change", onChange); }
+    else if (query.addListener) { query.addListener(onChange); }
+  }
+
+  function appearanceCard() {
+    var current = themePreference();
+    var group = el("div", { class: "theme-seg", role: "group", "aria-label": "\u4e3b\u9898" });
+    THEME_CHOICES.forEach(function (choice) {
+      var button = el("button", {
+        type: "button",
+        "aria-pressed": choice.key === current ? "true" : "false"
+      }, choice.label);
+      button.addEventListener("click", function () {
+        setTheme(choice.key);
+        Array.prototype.forEach.call(group.querySelectorAll("button"), function (node) {
+          node.setAttribute("aria-pressed", node === button ? "true" : "false");
+        });
+      });
+      group.appendChild(button);
+    });
+    return configCard("\u5916\u89c2", configRows([[
+      "\u4e3b\u9898",
+      group,
+      "\u4ec5\u4fdd\u5b58\u5728\u8fd9\u4e2a\u6d4f\u89c8\u5668\uff1b\u4e0d\u5199\u5165 settings.json"
+    ]]));
+  }
+
   var CONFIG_TABS = [
     { key: "global", label: "\u5168\u5c40" },
     { key: "team", label: "Team" },
@@ -3087,6 +3154,10 @@
   }
 
   function paintGlobalTab(container, config) {
+    // Appearance first: the one thing on this page that belongs to the reader
+    // rather than to the workspace.
+    container.appendChild(appearanceCard());
+
     var runRows = [["\u5de5\u4f5c\u76ee\u5f55", workdirLabel(config.workdir)]];
     var build = buildLabel(config.version, config.commit);
     if (build) { runRows.push(["\u6784\u5efa", build]); }
@@ -6474,6 +6545,8 @@
     return wrap;
   }
 
+  applyTheme(themePreference());
+  watchSystemTheme();
   renderSidebarToggle();
   applyPreviewFont(previewFontSize());
   route();

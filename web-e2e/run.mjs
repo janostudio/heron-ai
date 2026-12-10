@@ -123,7 +123,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   let file = null;
-  if (url.pathname === "/" || url.pathname.startsWith("/s/")) {
+  if (url.pathname === "/" || url.pathname === "/config" || url.pathname.startsWith("/s/")) {
     file = "index.html";
   } else if (url.pathname.startsWith("/static/")) {
     file = url.pathname.slice("/static/".length);
@@ -583,7 +583,7 @@ function apiRouter(options = {}) {
 }
 
 async function newPage(browser, options = {}) {
-  const context = await browser.newContext();
+  const context = await browser.newContext(options.colorScheme ? { colorScheme: options.colorScheme } : {});
   const router = apiRouter(options);
   await context.route("**/api/**", router.handler);
   if (options.token) {
@@ -1562,6 +1562,56 @@ await run("turn: the reasoning behind a tool call is in the transcript", async (
     JSON.stringify(order));
   check("思考过程无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
+});
+
+/* ---------- appearance ---------- */
+
+await run("theme: follows the system by default, and remembers a choice", async () => {
+  const readTheme = (page) => page.evaluate(() => ({
+    attr: document.documentElement.getAttribute("data-theme"),
+    bg: getComputedStyle(document.body).backgroundColor,
+  }));
+
+  // No stored choice: the system decides, both ways.
+  const darkSystem = await newPage(browser, { colorScheme: "dark", token: "e2e-token" });
+  await darkSystem.page.goto(`${base}/s/fs_single_agent`);
+  await darkSystem.page.waitForSelector(".composer", { timeout: 5000 });
+  const darkDefault = await readTheme(darkSystem.page);
+  checkEqual("深色系统下默认深色", darkDefault.attr, "dark");
+  check("深色下背景是深色", darkDefault.bg === "rgb(13, 17, 23)", darkDefault.bg);
+  await darkSystem.context.close();
+
+  const lightSystem = await newPage(browser, { colorScheme: "light", token: "e2e-token" });
+  await lightSystem.page.goto(`${base}/s/fs_single_agent`);
+  await lightSystem.page.waitForSelector(".composer", { timeout: 5000 });
+  const lightDefault = await readTheme(lightSystem.page);
+  checkEqual("浅色系统下默认浅色", lightDefault.attr, "light");
+  check("浅色下背景是浅色", lightDefault.bg === "rgb(255, 255, 255)", lightDefault.bg);
+  await lightSystem.context.close();
+
+  // A pinned choice outranks the system and survives a reload.
+  const pinned = await newPage(browser, { colorScheme: "dark", token: "e2e-token" });
+  await pinned.page.goto(`${base}/config`);
+  await pinned.page.waitForSelector(".theme-seg", { timeout: 5000 });
+  checkEqual("外观卡片在全局页顶部", await pinned.page.locator(".config-card h2").first().innerText(), "外观");
+  await pinned.page.click('.theme-seg button:has-text("浅色")');
+  const chosen = await readTheme(pinned.page);
+  checkEqual("选浅色后立即生效（系统是深色）", chosen.attr, "light");
+  checkEqual("选中态落在浅色上",
+    await pinned.page.locator('.theme-seg button[aria-pressed="true"]').innerText(), "浅色");
+
+  await pinned.page.reload();
+  await pinned.page.waitForSelector(".theme-seg", { timeout: 5000 });
+  const afterReload = await readTheme(pinned.page);
+  checkEqual("刷新后仍是浅色", afterReload.attr, "light");
+  checkEqual("刷新后选中态仍在浅色",
+    await pinned.page.locator('.theme-seg button[aria-pressed="true"]').innerText(), "浅色");
+
+  // Choosing "follow the system" again hands the decision back.
+  await pinned.page.click('.theme-seg button:has-text("跟随系统")');
+  const backToSystem = await readTheme(pinned.page);
+  checkEqual("切回跟随系统后按系统解析", backToSystem.attr, "dark");
+  await pinned.context.close();
 });
 
 /* ---------- the new-conversation hint ---------- */
