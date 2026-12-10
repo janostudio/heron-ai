@@ -34,6 +34,7 @@ const files = {
   staleStatus: JSON.parse(await readFile(path.join(fixtures, "record-stale-status.json"), "utf8")),
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
   images: JSON.parse(await readFile(path.join(fixtures, "record-images.json"), "utf8")),
+  titled: JSON.parse(await readFile(path.join(fixtures, "record-titled.json"), "utf8")),
   ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
 
   // Two tool rounds with thinking and no text, then the answer: the shape that
@@ -303,7 +304,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [] };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [] };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -367,6 +368,10 @@ function apiRouter(options = {}) {
     }
     // One real PNG for a workspace image, 404 for the path the fixture says is
     // missing. The page has to distinguish "fetched" from "cannot be shown".
+    if (url.pathname === "/api/sessions/title") {
+      state.titleUpdates.push(JSON.parse(request.postData() || "{}"));
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ updated: true }) });
+    }
     if (url.pathname === "/api/preview") {
       state.previewPaths.push(url.searchParams.get("path") || "");
       return route.fulfill({
@@ -566,6 +571,7 @@ function apiRouter(options = {}) {
         : id === "fs_open_turn" ? files.openTurn
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
+        : id === "fs_titled" ? files.titled
         : id === "fs_images" ? files.images
         : id === "fs_ask" ? files.ask
 
@@ -1831,6 +1837,32 @@ await run("sidebar: a session says whether it is running, waiting, or at rest", 
   checkEqual("三种状态三种点", new Set(rows.map((row) => row.dot)).size, 3);
   check("无 console error", errors.length === 0, errors.join(" | "));
 
+  await context.close();
+});
+
+/* ---------- renaming a conversation ---------- */
+await run("sessions: a conversation can be renamed, and keeps the name", async () => {
+  // The name was always derived from the first message. A rename is a deliberate
+  // act, so it is stored as an event the list and the header both read.
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_titled`);
+  await page.waitForSelector(".session-title", { timeout: 5000 });
+  checkEqual("已命名的会话显示这个名字", (await page.locator(".session-title").innerText()).trim(), "发布前检查清单");
+
+  // Renaming happens where the title is read.
+  const title = page.locator(".session-title").first();
+  await title.dblclick();
+  const input = page.locator(".session-title .title-input");
+  await input.waitFor({ timeout: 3000 });
+  await input.fill("发布前检查 · 已改名");
+  await input.press("Enter");
+  await page.waitForTimeout(400);
+
+  checkEqual("重命名写到会话接口",
+    JSON.stringify(state.titleUpdates[0]),
+    JSON.stringify({ session_id: "fs_titled", title: "发布前检查 · 已改名" }));
+  checkEqual("标题就地更新", (await page.locator(".session-title").innerText()).trim(), "发布前检查 · 已改名");
+  check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 

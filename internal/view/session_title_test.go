@@ -1,0 +1,86 @@
+package view
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+func newTitleHandler(t *testing.T) (*Handler, storage.SessionWriter) {
+	t.Helper()
+	files := storage.NewFileStore(t.TempDir())
+	writer := storage.NewJSONLSessionWriter(files)
+	if _, err := writer.Append(context.Background(), "fs-title", storage.LayerFlow, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventFlowSessionCreated, FlowSessionID: "fs-title"},
+		Payload: map[string]any{"session": map[string]any{
+			"id": "fs-title", "flow_id": "default", "status": "idle",
+			"created_at": "2026-11-01T00:00:00Z",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return NewRuntimeHandlerWithSessions(&handlerFlowRuntime{}, writer), writer
+}
+
+// A rename is an event: the title rides the session's own history, so replay and
+// the list see it without a second store to keep in step.
+func TestHandleSessionTitleAppendsTheName(t *testing.T) {
+	handler, writer := newTitleHandler(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/title",
+		strings.NewReader(`{"session_id":"fs-title","title":"  发布前检查  "}`))
+	rec := httptest.NewRecorder()
+
+	handler.HandleSessionTitle(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"title":"发布前检查"`, "the response echoes what was stored")
+
+	replay, err := writer.Replay(context.Background(), "fs-title")
+	require.NoError(t, err)
+	last := replay.Events[len(replay.Events)-1]
+	require.Equal(t, types.EventFlowSessionUpdated, last.Type)
+	session, _ := last.Payload["session"].(map[string]any)
+	require.Equal(t, "发布前检查", session["title"], "the name is trimmed before it is stored")
+	require.Equal(t, "default", session["flow_id"], "the rename carries the session forward")
+	require.Equal(t, "idle", session["status"])
+}
+
+func TestHandleSessionTitleRejectsLongNames(t *testing.T) {
+	handler, _ := newTitleHandler(t)
+	long, _ := json.Marshal(map[string]any{"session_id": "fs-title", "title": strings.Repeat("长", 200)})
+	rec := httptest.NewRecorder()
+
+	handler.HandleSessionTitle(rec, httptest.NewRequest(http.MethodPost, "/api/sessions/title", strings.NewReader(string(long))))
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "120")
+}
+
+func TestHandleSessionTitleNeedsASession(t *testing.T) {
+	handler, _ := newTitleHandler(t)
+	rec := httptest.NewRecorder()
+
+	handler.HandleSessionTitle(rec, httptest.NewRequest(http.MethodPost, "/api/sessions/title",
+		strings.NewReader(`{"title":"x"}`)))
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "session_id is required")
+}
+
+func TestHandleSessionTitleUnknownSessionIs404(t *testing.T) {
+	handler, _ := newTitleHandler(t)
+	rec := httptest.NewRecorder()
+
+	handler.HandleSessionTitle(rec, httptest.NewRequest(http.MethodPost, "/api/sessions/title",
+		strings.NewReader(`{"session_id":"fs-missing","title":"x"}`)))
+
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
