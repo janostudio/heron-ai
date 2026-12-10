@@ -213,7 +213,7 @@ jq -r -s '[.[]|select(.type=="session.agent_turn.completed")]
 | `tool_schema_count` | 注入了几个工具定义；工具越多 `system_chars` 越胖，而它每轮都付费 |
 | `estimated_prompt_tokens` vs `usage.prompt_tokens` | 发送前估算与实际计费。差得多说明估算没算准（工具 schema、非英文比例），**决策按实际值** |
 | `prompt_hash` / `stable_prefix_hash` / `tool_schema_hash` | 前缀稳定性。两轮之间 `stable_prefix_hash` 变了 → 缓存**必然**失效；`tool_schema_hash` 变了 → 工具集合动过 |
-| `compacted` | 这一轮开始前压过 |
+| `compacted` | 这一轮开始前压过：`message_count` 会突然变小、`prompt_tokens` 随之跳变——不是模型或配置出了问题 |
 | `duration_ms` | 这次模型调用耗时 |
 
 ```bash
