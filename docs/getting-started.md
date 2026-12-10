@@ -203,6 +203,47 @@ heron --prompt "继续，把刚才的结论整理成三条" --session fs_xxxx
 一个 FlowSession 是永久可续的：正常结束、失败、等待输入都只是本轮的状态，不会让会话
 变成死会话。
 
+## 9. 配不明白时：问引擎自己
+
+引擎自带一个入口 Team `meta`：不产出业务结果，只回答"这套配置哪里和它的意图不一致、
+该改哪一个键"。它带三件东西——`Config`（生效配置）、`Record`（本会话事件）、`Logs`
+（执行日志）三个只读工具，以及两个内置 skill（配置知识 + 工作流）。
+
+把它设成入口，要**显式声明绑定**：
+
+```yaml
+# .agents/flows/default.yml
+id: default
+entry: meta
+teams:
+  meta:                      # 必须自己写这一条：引擎补的那份带 user_only，作入口会报错
+    team: meta
+    inputs:
+      user_message: true
+  solo:                      # 其余 team 照旧
+    team: solo
+    inputs:
+      user_message: true
+```
+
+只写 `entry: meta` 而不声明绑定，会得到
+`entry team "meta" is declared user_only, which the entry already implies; drop the flag`
+——那句 "drop the flag" 指的是引擎补的绑定，不是你写的配置。
+
+它能做三类事，都可以直接问：
+
+| 你说 | 它交什么 |
+|---|---|
+| "帮我做一个审 PR 的 agent" | 最小可跑配置，`--check-config` 通过，跑一轮真实输入 |
+| "刚才为什么没进 review" | 定位到入口 / 路由 / 输入 / 执行 / 表达中的一层，给一个键的建议 |
+| "跑了几天，怎么更省" | 指标 + 假设排序 + 单键实验方案 + 回滚方式 |
+
+两个边界先知道：**改配置会停在人工确认**（`Define` / `Write` 在 `hitl.require` 里），这是
+设计不是故障；它不改自己的定义，不碰 `models.json` 的凭据与 `settings.json` 的 `permissions`。
+
+只想知道"某个字段是什么"就不用找它，直接读
+[`builtin/skills/heron-ai-config`](../builtin/skills/heron-ai-config/SKILL.md)。
+
 ## 常见错误
 
 | 现象 | 原因 | 处理 |
@@ -212,4 +253,5 @@ heron --prompt "继续，把刚才的结论整理成三条" --session fs_xxxx
 | `model "xxx" not found in models.json` | `model` / Agent 的 `model.model` 与条目的 `name` 不一致 | 对齐 `name` |
 | `API key for default model "xxx" is not set` | `${VAR}` 指向的环境变量为空，且没有其他 key 来源 | `export` 该变量，或直接写 key |
 | `config invalid: ...` | `--check-config` 报的定义错误 | 按报错里的 agent / team / record 名逐项对齐 |
+| `entry team "meta" is declared user_only, which the entry already implies` | 把内置 `meta` 设成 `entry`，但没自己声明绑定：引擎补的那份带 `user_only` | 显式写 `teams.meta` 绑定（第 9 步的例子） |
 | 想看执行日志但终端里没有 | 日志只写文件，不进终端 | 打开 `.agents/data/logs/YYYY-MM-DD.log`；需要更详细就设 `logging.level: debug` |
