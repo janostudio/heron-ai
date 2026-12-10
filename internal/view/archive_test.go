@@ -1,0 +1,78 @@
+package view
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/heron-ai/heron-engine/internal/sessionlist"
+	"github.com/heron-ai/heron-engine/internal/storage"
+)
+
+func newArchiveFixture(t *testing.T) (*Handler, storage.FileStore, string) {
+	t.Helper()
+	dir := t.TempDir()
+	files := storage.NewFileStore(dir)
+	sessionDir := sessionlist.SessionsDir + "/fs_test_session"
+	require.NoError(t, files.Write(sessionDir+"/flow.jsonl", []byte("{\"type\":\"session.created\"}\n")))
+	handler := &Handler{}
+	handler.SetFileStore(files)
+	return handler, files, sessionDir
+}
+
+func archiveRequest(t *testing.T, handler *Handler, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/archive", strings.NewReader(body))
+	handler.HandleArchive(recorder, request)
+	return recorder
+}
+
+func TestHandleArchiveWritesAndRemovesMarker(t *testing.T) {
+	handler, files, dir := newArchiveFixture(t)
+
+	recorder := archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":true}`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.True(t, files.Exists(dir+"/"+sessionlist.ArchiveMarker))
+
+	recorder = archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":false}`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.False(t, files.Exists(dir+"/"+sessionlist.ArchiveMarker))
+}
+
+// The id becomes a path segment, so a traversal attempt has to be rejected
+// before the marker path is built.
+func TestHandleArchiveRejectsUnsafeID(t *testing.T) {
+	handler, files, _ := newArchiveFixture(t)
+
+	for _, id := range []string{"../escape", "fs_test/../other", "", "fs test"} {
+		recorder := archiveRequest(t, handler, `{"session_id":"`+id+`","archived":true}`)
+		require.Equal(t, http.StatusBadRequest, recorder.Code, "id %q must be rejected", id)
+	}
+	require.False(t, files.Exists("../escape"))
+}
+
+func TestHandleArchiveRequiresExistingSession(t *testing.T) {
+	handler, _, _ := newArchiveFixture(t)
+
+	recorder := archiveRequest(t, handler, `{"session_id":"fs_missing","archived":true}`)
+	require.Equal(t, http.StatusNotFound, recorder.Code)
+}
+
+func TestHandleArchiveRejectsGet(t *testing.T) {
+	handler, _, _ := newArchiveFixture(t)
+
+	recorder := httptest.NewRecorder()
+	handler.HandleArchive(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/archive", nil))
+	require.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+}
+
+func TestHandleArchiveWithoutStore(t *testing.T) {
+	handler := &Handler{}
+
+	recorder := archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":true}`)
+	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+}

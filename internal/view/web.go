@@ -46,6 +46,7 @@ type sessionRow struct {
 	// 来源侧的会话标识。两者都为空时不渲染标签。
 	Source    string `json:"source,omitempty"`
 	SourceRef string `json:"source_ref,omitempty"`
+	Archived  bool   `json:"archived,omitempty"`
 }
 
 // HandleSessionList returns the session index.
@@ -82,9 +83,59 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			UpdatedAt: session.UpdatedAt,
 			Source:    session.Source,
 			SourceRef: session.SourceRef,
+			Archived:  session.Archived,
 		})
 	}
 	writeJSON(w, map[string]any{"sessions": rows})
+}
+
+// sessionIDPattern is the shape the engine mints for a FlowSession id. It is
+// enforced where an id becomes a path segment: the marker path is built from
+// the request, and "../" in an id would address a directory outside the tree.
+var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// HandleArchive serves POST /api/sessions/archive with {"session_id",
+// "archived"}. Archiving writes a marker beside the transcript rather than an
+// event: the session is unchanged and stays readable by URL, the page just
+// stops listing it. Un-archiving removes the marker.
+func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if h.files == nil {
+		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id"`
+		Archived  bool   `json:"archived"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	id := strings.TrimSpace(req.SessionID)
+	if !sessionIDPattern.MatchString(id) {
+		http.Error(w, "invalid session id", http.StatusBadRequest)
+		return
+	}
+	dir := sessionlist.SessionsDir + "/" + id
+	if !h.files.Exists(dir + "/flow.jsonl") {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+	marker := dir + "/" + sessionlist.ArchiveMarker
+	if req.Archived {
+		if err := h.files.Write(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n")); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else if err := h.files.Delete(marker); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"session_id": id, "archived": req.Archived})
 }
 
 // eventView is one event as the page reads it.

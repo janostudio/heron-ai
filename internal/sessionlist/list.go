@@ -27,6 +27,11 @@ const SessionsDir = ".agents/data/sessions"
 // TitleMaxRunes bounds the display title taken from the first user input.
 const TitleMaxRunes = 60
 
+// ArchiveMarker is the file whose presence marks a session as archived. A
+// marker rather than an event keeps the transcript untouched and makes the
+// state trivially reversible.
+const ArchiveMarker = "archived"
+
 // Session is one row of the list.
 type Session struct {
 	ID        string
@@ -47,6 +52,10 @@ type Session struct {
 	// "awaiting is set" as active — but every turn ends with an awaiting value
 	// ("user" is the ordinary one), so every session read as active forever.
 	State SessionState
+	// Archived keeps a session out of the main list without deleting anything:
+	// the marker sits beside the transcript, and the page can still open the
+	// session by URL.
+	Archived bool
 }
 
 // SessionState is the three states a list row distinguishes.
@@ -213,6 +222,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	session.State = sessionStateOf(lastTurnEvent, lastTurnAwaiting, questionPending)
 
 	session.Tokens = sumTeamTokens(fs, dir+"/team.jsonl")
+	session.Archived = fs.Exists(dir + "/" + ArchiveMarker)
 	return session, true
 }
 
