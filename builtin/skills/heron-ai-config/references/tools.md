@@ -1,12 +1,16 @@
-# 工具：Image 与 Judge
+# 可选能力工具：Image、Judge、Speech
 
-两个工具默认都**不存在**。它们要同时满足三件事才会被注册，缺一件模型就看不到它：
+三个工具默认都**不存在**，写入配置才被注册。前两个要同时满足三件事，缺一件
+模型就看不到它：
 
 | 条件 | 检查方式 |
 |---|---|
 | `settings.json` 的 `tools.<name>.enabled: true` | 文件里有没有这一段 |
 | 目录里有对应类型的模型（`type: image` / `type: decision`） | `--check-config` 的 `image tool` / `judge tool` 一行 |
 | agent 的 `tools.builtin` 里列了 `Image` / `Judge` | 该 agent 的 AGENT.md；**写错工具名不报错**，只是模型看不见 |
+
+`Speech` 走另一条路：它的 TTS 服务不会出现在 provider 的模型列表里，所以不需要
+目录条目，而是把 `base_url` / `api_key` / `model` 直接写在 `tools.speech`。
 
 三种输出要分清：
 
@@ -15,6 +19,15 @@
 | 没有这一行 | `tools.<name>.enabled` 没开（默认就是没开） |
 | `image tool: disabled (…)` | 开了，但目录里没有对应 `type` 的模型 |
 | `image tool: enabled (model X)` | 注册就绪；agent 的 `tools.builtin` 里还要列 `Image` / `Judge` |
+| `speech tool: disabled (…model is empty)` | 少了 `model`（它没有默认值）或 `base_url` |
+
+派活类工具（`Team` / `Spawn` / `Collect` / `ListTeams` / `TeamSession`）不在这里，
+见 `handoff.md`。
+
+> **这三个键会被误报成未知设置**：`--check-config` 会打印
+> `warning: unknown setting "tools.image"`（`judge` / `speech` 同理），因为它的未知键
+> 清单只登记了 `tools.repl` 与 `tools.restricted_bash_phrases`。配置是生效的——以紧跟着
+> 的那行 `image tool: …` / `judge tool: …` / `speech tool: …` 为准，忽略这条警告。
 
 ## Image：生成或编辑一张图
 
@@ -103,8 +116,46 @@
 - **计费按输入 token 算**（判定模型的计费方式），别把整份日志塞进去。
 - 它**不会**因为资料不足而拒绝回答。资料不足时它会给出一个低置信度的结论——所以置信度值得看。
 
-## 两者的共同点
+## Speech：把文本变成音频文件
+
+### 什么时候用
+
+需要一个**能播放的音频产物**（配音、提示音、语音回复），并希望它落在工作区里。
+
+模型自己听不到音频，所以这个工具交付的是"文件存在且多大"，不是"念得对不对"。
+
+### 参数
+
+| 参数 | 说明 |
+|---|---|
+| `text` | 必填。要合成的文本 |
+| `voice` | 音色。`openai` 是名字（`alloy` / `nova` …），`elevenlabs` 是 voice id；留空用 `tools.speech.voice` |
+| `format` | `mp3` / `wav` / `opus` 等；留空用 `tools.speech.format` |
+| `speed` | 0.25–4.0；留空用服务商默认。**`elevenlabs` 没有这个字段**，传了也不会发 |
+| `output_path` | 保存路径（相对工作区）；留空写 `.agents/data/media/speech-<时间戳>.<format>` |
+
+### 它返回什么
+
+**一个路径，不是音频字节**：
+
+```
+已生成语音（openai，mp3，96 KB）：.agents/data/media/speech-20260101-120000.mp3
+```
+
+metadata 带 `provider` / `model` / `voice` / `format` / `bytes` / `path`。
+
+### 坑
+
+- **不覆盖同名文件**：给固定 `output_path` 再生成一次，得到 `x-2.mp3`。
+- **超时默认 60 秒**（`tools.speech.timeout_ms`）。长文本要么切段，要么抬超时。
+- **`elevenlabs` 必须有 voice id**：`tools.speech.voice` 或调用时传，否则报
+  `elevenlabs 需要一个 voice id`。它的输出格式是查询参数，不是请求体字段。
+- **`speed` / `instructions` 只有 openai 形状有**：换 provider 后这两个值被忽略。
+- **每次调用都计费**，护栏同样是 `budget.max_tool_calls`。
+
+## 三者的共同点
 
 - 都是**可选能力**，默认关闭；写入配置才存在。
-- 都需要模型目录里对应类型的模型（`Image` 要 `type: image`，`Judge` 要 `type: decision`）。
+- `Image` / `Judge` 需要模型目录里对应类型的模型（`type: image` / `type: decision`）；
+  `Speech` 自带 endpoint，不进目录。
 - 都**不能**改变下一个执行者是谁。

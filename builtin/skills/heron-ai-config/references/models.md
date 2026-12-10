@@ -21,6 +21,32 @@
 
 `model` 是**默认模型**：没有在 AGENT.md 里声明 model 的 agent 用它。
 
+## models[] 的字段
+
+最小配置只用到五个，其余按需：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `name` | 是 | 引用名：agent 的 `model.model`、`--model`、`classify.model` 都用它，不是 `id` |
+| `id` | 否 | 发给网关的模型名（wire 的 `model` 字段）；空则退回 `name` |
+| `protocol` | 是 | `openai_chat` / `anthropic_messages` / `openai_responses` |
+| `base_url` / `api_key` | 是 | 端点与凭据；`api_key` 支持 `${ENV_VAR}`；用 `provider_ref` 时可省 |
+| `provider_ref` | 否 | 继承 `providers[]` 模板的 `base_url` / `api_key` / `protocol` / `headers`；逐字段继承，profile 赢 |
+| `maxInputTokens` | **建议写** | 上下文容量。`context.max_input_tokens` 不写时就用它当容量；缺了预算与压缩线算不出来 |
+| `maxOutputTokens` | 否 | 单次输出上限 |
+| `stream` | 否 | 网关只接受流式调用时开；引擎会把 SSE 聚合成一条响应 |
+| `temperature` / `top_p` / `top_k` / `repetition_penalty` | 否 | **不写就不发给网关**，不是"用默认值" |
+| `supportsToolCall` / `supportsStructuredOutput` / `supportsTemperature` / `supportsTopP` / `supportsTopK` / `supportsRepetitionPenalty` / `supportsImages` / `supportsAudio` / `supportsVideo` / `supportsDocuments` / `supportsReasoning` | 否 | 能力标记；显式 `false` 让引擎不去发、不去用 |
+| `reasoning` / `onlyReasoning` / `reasoning_efforts` | 否 | 推理档位；`reasoning_efforts` 空 = 未声明，选择器给一档通用值 |
+| `fallback` | 否 | 可重试错误（限流 / 5xx / 超时 / 网络）时按顺序换下一个模型。日志里对应 `model fallback triggered` 与 `all fallback models exhausted` |
+| `cooldown_seconds` | 否 | 失败模型被当作被动 fallback 跳过多久，默认 600 |
+| `headers` / `models_url` | 否 | 网关自定义请求头 / 发现端点（见下一节） |
+
+两条容易误判的：
+
+- **采样参数"不写"与"写默认值"是两件事**：不写 = 请求里没有这个键，网关用自己的；写 `temperature: 0.7` = 每次都发。
+- **`fallback` 只对可重试错误生效**：参数错、模型名错这类 4xx 不会切模型，切了也一样错。
+
 ## 加一个网关：用目录发现
 
 手写 30 个模型不现实，让引擎去读网关的 `/models`：

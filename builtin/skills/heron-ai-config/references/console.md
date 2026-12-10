@@ -63,4 +63,4 @@ Agent Tab → 编辑 → 该 agent 卡片的模型下拉。下拉按来源分成
 
 - **凭据原文**：只显示"已配置/未配置"。
 - **team 定义的编辑**：team 目前只读。改 team 用文件或 Define 工具，页面明说这一点。
-- **没注册的工具**：`Image` / `Judge` 未启用时不会出现在任何地方；先看 `--check-config` 的那两行。
+- **没注册的工具**：`Image` / `Judge` / `Speech` 未启用时不会出现在任何地方；先看 `--check-config` 的对应一行。
