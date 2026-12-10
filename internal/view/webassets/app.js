@@ -3804,20 +3804,30 @@
       "aria-selected": pressed ? "true" : "false"
     }, label);
     button.addEventListener("click", function () {
-      Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (other) {
-        other.setAttribute("aria-selected", other === button ? "true" : "false");
-      });
-      showMode(document.getElementById("record-body"), mode);
       // Switching views must show the view's beginning: keeping the previous
       // scroll offset lands the new view half-way through (or past its end).
-      var pane = recordPane();
-      if (pane) { pane.scrollTop = 0; }
+      selectMode(mode);
       // The view is drawn from what the page already has, then the open session
       // is re-read and the view redrawn from the answer: the tab switch is what
       // makes a turn finished elsewhere visible, without reloading the page.
       refreshRecord(recordSessionID(currentRecord));
     });
     return button;
+  }
+
+  /* One way to change view.
+   *
+   * There used to be two: the tab handler set aria-selected and reset scroll, the
+   * timeline's jump set aria-pressed and did neither, so a jump left 概览 looking
+   * selected while 原始 was on screen.
+   */
+  function selectMode(mode) {
+    Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (button) {
+      button.setAttribute("aria-selected", button.getAttribute("data-mode") === mode ? "true" : "false");
+    });
+    showMode(document.getElementById("record-body"), mode);
+    var pane = recordPane();
+    if (pane) { pane.scrollTop = 0; }
   }
 
   function showMode(body, mode) {
@@ -3829,7 +3839,7 @@
       // The strip is navigation, not a statistic, but it is about the session as
       // a whole: it sat above every view before, taking height from the
       // transcript on all of them. Here it sits next to the numbers it indexes.
-      body.appendChild(timeline(currentRecord.events));
+      body.appendChild(timeline(currentRecord));
       body.appendChild(kpiStrip(currentRecord.facts));
       return;
     }
@@ -3884,9 +3894,20 @@
   }
 
   /* ---------- timeline ---------- */
-  function timeline(events) {
+  /* The event strip: what the session is made of, in order.
+   *
+   * Clicking a segment used to jump to 原始, which left two tabs looking selected
+   * and took the reader somewhere else entirely. The detail belongs where the
+   * question was asked, so a click opens the event underneath the strip; 原始 is
+   * still one click away for the full table.
+   */
+  function timeline(record) {
+    var events = record.events || [];
     var wrap = el("div", { class: "timeline" });
     var bar = el("div", { class: "bar" });
+    var detail = el("div", { class: "event-detail-slot" });
+    var selected = null;
+
     events.forEach(function (event) {
       var segment = el("i", {
         class: eventClass(event),
@@ -3894,16 +3915,15 @@
         title: "#" + event.seq + " " + event.type
       });
       segment.addEventListener("click", function () {
-        var body = document.getElementById("record-body");
-        Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (other) {
-          other.setAttribute("aria-pressed", other.getAttribute("data-mode") === "raw" ? "true" : "false");
-        });
-        showMode(body, "raw");
-        var row = document.getElementById("ev-" + event.seq);
-        if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
+        if (selected) { selected.classList.remove("sel"); }
+        selected = segment;
+        segment.classList.add("sel");
+        clear(detail);
+        detail.appendChild(eventDetail(record, event));
       });
       bar.appendChild(segment);
     });
+
     wrap.appendChild(bar);
     wrap.appendChild(el("div", { class: "legend" },
       legendItem("mm-user", "\u7528\u6237"),
@@ -3912,7 +3932,58 @@
       legendItem("mm-compact", "\u538b\u7f29"),
       legendItem("mm-error", "\u9519\u8bef"),
       legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5")));
+    wrap.appendChild(detail);
     return wrap;
+  }
+
+  /* One event, shown in place: the same four fields 原始 lists, without the
+   * table's filter and without leaving the summary. */
+  function eventDetail(record, event) {
+    var payload = event.payload || {};
+    var link = el("button", { type: "button", class: "event-detail-link" },
+      "\u5728\u300c\u539f\u59cb\u300d\u4e2d\u67e5\u770b");
+    link.addEventListener("click", function () {
+      selectMode("raw");
+      var row = document.getElementById("ev-" + event.seq);
+      if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
+    });
+    return el("div", { class: "event-detail" },
+      el("div", { class: "event-detail-head" },
+        el("span", { class: "seq" }, "#" + event.seq),
+        el("span", { class: "type" }, event.type),
+        el("span", { class: "when" }, clock(event.created_at || "")),
+        link),
+      el("pre", null, JSON.stringify(payload, null, 2)));
+  }
+
+  /* ---------- kpi ---------- */
+  function kpiStrip(facts) {
+    facts = facts || {};
+    var items = [
+      // 用户回合，不是 flow turn 的总数：一次用户消息会让引擎再跑出内部回合
+      // （派给下游 team 的那一轮、工具结果回来后的续跑），把它们算进“回合”会让
+      // 一句提问看起来像四句。
+      ["回合", facts.turns || 0, "", facts.internal_turns || 0],
+      // 回合下面挂的是执行轮：派给下游 team 的那一轮，以及工具结果回来后的续跑
+      ["Team \u8f6e\u6b21", facts.team_turns || 0],
+      ["Call", facts.calls || 0],
+      ["\u5de5\u5177\u8c03\u7528", (facts.tool_calls || 0) + (facts.tool_failures ? " \u00b7 " + facts.tool_failures + " \u5931\u8d25" : "")],
+      ["Token 入 / 出", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
+      ["缓存命中", cacheKpi(facts)],
+      ["模型", (facts.models || []).join(", ") || "\u2014", "v-model"]
+    ];
+    var strip = el("div", { class: "kpi" });
+    items.forEach(function (item) {
+      strip.appendChild(el("div", null,
+        el("div", { class: "k" }, item[0]),
+        el("div", { class: "v" + (item[2] ? " " + item[2] : "") },
+          String(item[1]),
+          item[3] ? el("span", {
+            class: "v-note",
+            title: "本次会话的内部回合：派给下游 team 的那一轮，以及工具结果回来后的续跑"
+          }, " +" + item[3] + " 执行轮") : null)));
+    });
+    return strip;
   }
 
   function legendItem(cls, label) {

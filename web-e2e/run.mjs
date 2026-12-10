@@ -1581,6 +1581,37 @@ await run("turn: thinking and tools fold into one 思考过程 block", async () 
   await context.close();
 });
 
+/* ---------- 概览 and 原始 are not coupled ---------- */
+await run("overview: opening an event does not take over the tabs", async () => {
+  // The timeline used to switch to 原始 by setting aria-pressed while the tab bar
+  // reads aria-selected, so two tabs looked active and the summary was gone.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".seg button[data-mode='overview']", { timeout: 5000 });
+  await page.click(".seg button[data-mode='overview']");
+  await page.waitForSelector(".timeline .bar i", { timeout: 5000 });
+
+  const selected = () => page.evaluate(() => Array.from(
+    document.querySelectorAll(".seg button[aria-selected='true']")).map((b) => b.getAttribute("data-mode")));
+  checkEqual("概览只有一个激活的 tab", (await selected()).join(","), "overview");
+
+  await page.locator(".timeline .bar i").nth(3).click();
+  await page.waitForSelector(".event-detail", { timeout: 3000 });
+  checkEqual("点事件后仍然只有一个激活的 tab", (await selected()).join(","), "overview");
+  check("事件详情就地展开", await page.locator(".event-detail").isVisible());
+  check("概览内容还在", await page.locator(".kpi").isVisible());
+
+  const detail = await page.locator(".event-detail").innerText();
+  check("详情给出序号与类型", /#\d+/.test(detail) && detail.includes("session."), detail.slice(0, 60));
+
+  await page.click(".event-detail-link");
+  await page.waitForSelector(".raw-view", { timeout: 5000 });
+  checkEqual("跳到原始后只有一个激活的 tab", (await selected()).join(","), "raw");
+  check("原始视图列出事件", await page.locator(".raw-view tbody tr").count() > 0);
+  check("概览与原始无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- appearance ---------- */
 
 await run("theme: follows the system by default, and remembers a choice", async () => {
@@ -1819,9 +1850,12 @@ await run("overview: kpi lives in its own tab", async () => {
   checkEqual("概览里有一根时间条", await page.locator(".timeline").count(), 1);
   const legend = await page.locator(".timeline .legend").innerText();
   check("时间条带图例", legend.includes("用户") && legend.includes("工具"), legend.replace(/\n/g, " "));
+  // A segment opens the event in place: the summary answers its own question
+  // instead of handing the reader to another tab.
   await page.locator(".timeline .bar i").first().click();
-  await page.waitForSelector("#ev-1", { timeout: 3000 });
-  check("点时间条跳到原始事件", await page.locator("#ev-1").count() === 1);
+  await page.waitForSelector(".event-detail", { timeout: 3000 });
+  check("点时间条就地展开事件", await page.locator(".event-detail").count() === 1);
+  checkEqual("点时间条不切换视图", await page.locator(".kpi").count(), 1);
 
   await page.click('.seg button[data-mode="tree"]');
   await page.waitForTimeout(250);
