@@ -54,3 +54,53 @@ func TestPendingUserInputServesWhenIdle(t *testing.T) {
 	require.True(t, ok, "an idle session with a queued message must be served")
 	require.Equal(t, "hello", msg.Payload["input"])
 }
+
+// A turn that ended cancelled or failed leaves the session in a terminal state,
+// and nothing moves it back to idle. The queued message must be served from
+// there: refusing it means the next message the user sends is accepted into the
+// mailbox and then never runs.
+func TestPendingUserInputServesAfterTerminalTurn(t *testing.T) {
+	ctx := context.Background()
+	fileStore := storage.NewFileStore(t.TempDir())
+	runtime := newTestRuntime(testDefinitions(), &fakeTeamRuntime{}, storage.NewJSONLSessionWriter(fileStore), nil)
+
+	for _, status := range []types.SessionStatus{
+		types.SessionCancelled,
+		types.SessionFailed,
+		types.SessionCompleted,
+		types.SessionInterrupted,
+	} {
+		session := seedMailboxSession(t, runtime, newID("fs"), status)
+		_, err := runtime.enqueueMessage(ctx, session, types.FlowTurn{ID: newID("ft")},
+			types.MailboxAddress{TeamID: "default"}, mailboxKindUser,
+			map[string]any{"input": "hello"})
+		require.NoError(t, err)
+
+		msg, _, ok := runtime.pendingUserInput(ctx, session.ID)
+		require.True(t, ok, "%s: a terminal session must still serve its queued turn", status)
+		require.Equal(t, "hello", msg.Payload["input"])
+	}
+}
+
+// Cancelling writes the status before the turn unwinds, so a terminal status
+// alone does not prove the session is free. The live turn holds the queue until
+// it clears; only then does the stored message start.
+func TestPendingUserInputWaitsForLiveTurnToUnwind(t *testing.T) {
+	ctx := context.Background()
+	fileStore := storage.NewFileStore(t.TempDir())
+	runtime := newTestRuntime(testDefinitions(), &fakeTeamRuntime{}, storage.NewJSONLSessionWriter(fileStore), nil)
+
+	session := seedMailboxSession(t, runtime, newID("fs"), types.SessionCancelled)
+	_, err := runtime.enqueueMessage(ctx, session, types.FlowTurn{ID: newID("ft")},
+		types.MailboxAddress{TeamID: "default"}, mailboxKindUser,
+		map[string]any{"input": "hello"})
+	require.NoError(t, err)
+
+	_, clear := runtime.markTurnRunning(ctx, session.ID)
+	_, _, ok := runtime.pendingUserInput(ctx, session.ID)
+	require.False(t, ok, "a live turn must hold the queue even when the status is already terminal")
+
+	clear()
+	_, _, ok = runtime.pendingUserInput(ctx, session.ID)
+	require.True(t, ok, "the queue resumes once the turn has unwound")
+}

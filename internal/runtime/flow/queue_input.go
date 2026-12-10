@@ -119,11 +119,12 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 	for {
 		next, session, ok := r.pendingUserInput(ctx, sessionID)
 		if !ok {
-			// Two reasons to be here: nothing is queued, or the session's stored
-			// state has not reached idle yet — the end event is written before the
-			// turn's status is folded back into the session, and this goroutine
-			// starts in that window. Only the second is worth waiting for: nobody
-			// else calls this function, so returning now strands the message.
+			// Two reasons to be here: nothing is queued, or the session's
+			// stored state has not reached a runnable one yet — the end event
+			// is written before the turn's status is folded back into the
+			// session, and this goroutine starts in that window. Only the
+			// second is worth waiting for: nobody else calls this function, so
+			// returning now strands the message.
 			if !r.hasPendingUserInput(ctx, sessionID) {
 				return
 			}
@@ -211,17 +212,28 @@ func (r *Runtime) hasPendingUserInput(ctx context.Context, sessionID string) boo
 	return false
 }
 
-// pendingUserInput returns the oldest stored user message, if the session is
-// idle enough to run it.
+// pendingUserInput returns the oldest stored user message, if nothing is in
+// flight to hold it back.
 func (r *Runtime) pendingUserInput(ctx context.Context, sessionID string) (types.MailboxMessage, types.FlowSession, bool) {
 	session, err := r.loadSession(ctx, sessionID)
 	if err != nil {
 		return types.MailboxMessage{}, types.FlowSession{}, false
 	}
+	// A live turn of this process holds the queue regardless of what the stored
+	// status says: cancelling writes the status before the turn unwinds, so the
+	// two disagree for as long as the cancellation takes to reach the model call.
+	if r.isTurnRunning(sessionID) {
+		return types.MailboxMessage{}, types.FlowSession{}, false
+	}
+	// Only a session with something in flight refuses the queued turn. Every
+	// other status means nothing is running: idle and created have no turn yet,
+	// and cancelled / failed / completed / interrupted are terminal states a
+	// session never leaves on its own — a message queued behind one of those is
+	// served here or never.
 	switch session.Status {
-	case types.SessionIdle, types.SessionCreated:
-	default:
-		// Still running: the current turn will call us again when it ends.
+	case types.SessionRunning, types.SessionWaitingTool, types.SessionWaitingApproval:
+		// Still running, or parked on work this drain cannot collect: the
+		// current turn calls us again when it ends.
 		return types.MailboxMessage{}, types.FlowSession{}, false
 	}
 	box, err := r.loadMailbox(ctx, sessionID)
