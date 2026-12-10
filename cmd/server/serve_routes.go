@@ -36,6 +36,8 @@ var routeMethods = map[string][]string{
 	// change and answers POST only.
 	"/api/agents/model":   {http.MethodPost},
 	"/api/models/default": {http.MethodPost},
+	// Renaming a conversation appends an event, so it is a state change too.
+	"/api/sessions/title": {http.MethodPost},
 
 	// Read-only views.
 	"/api/status":          {http.MethodGet},
