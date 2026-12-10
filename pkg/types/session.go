@@ -30,11 +30,15 @@ const (
 // FlowSession is the persistent conversation and orchestration context for a
 // Flow. It is recoverable from session.jsonl.
 type FlowSession struct {
-	ID        string        `yaml:"id" json:"id"`
-	FlowID    string        `yaml:"flow_id" json:"flow_id"`
-	Status    SessionStatus `yaml:"status" json:"status"`
-	CreatedAt time.Time     `yaml:"created_at" json:"created_at"`
-	UpdatedAt time.Time     `yaml:"updated_at" json:"updated_at"`
+	ID     string        `yaml:"id" json:"id"`
+	FlowID string        `yaml:"flow_id" json:"flow_id"`
+	Status SessionStatus `yaml:"status" json:"status"`
+	// Title is the name a person gave this conversation. Empty means "derive one
+	// from the first message": the list has always shown that, and a rename is a
+	// deliberate act that has to survive it.
+	Title     string    `yaml:"title,omitempty" json:"title,omitempty"`
+	CreatedAt time.Time `yaml:"created_at" json:"created_at"`
+	UpdatedAt time.Time `yaml:"updated_at" json:"updated_at"`
 }
 
 // TeamLifecycleMode is the lifetime shape of a TeamSession.
