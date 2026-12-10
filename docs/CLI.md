@@ -16,6 +16,12 @@ heron --json-rpc --flow .agents/flows/default.yml
 # HTTP server mode
 heron --serve --port 8080 --flow .agents/flows/default.yml
 
+# IM transport only (no HTTP port): every instance in settings.json
+heron --im all --flow .agents/flows/default.yml
+
+# HTTP and IM together; --im narrows the server to one platform
+heron --serve --im wecom --flow .agents/flows/default.yml
+
 # Resume a waiting FlowSession
 heron --prompt "Continue..." --session <flow_session_id> --flow .agents/flows/default.yml
 
@@ -67,10 +73,11 @@ heron --version
 | `--check-config` | bool | false | Load flow/team/agent definitions and validate the `permissions` section, print each Team binding's lifecycle, exit 0 on valid. |
 | `--json-rpc` | bool | false | Long-lived JSON-RPC 2.0 over stdin/stdout. |
 | `--serve` | bool | false | Start HTTP server mode. |
-| `--host` | string | `127.0.0.1` | Bind address for `--serve`. |
-| `--port` | string | `8080` | Port for `--serve`; resolved as flag → `$PORT` → `8080`. |
-| `--auth-token` | string | `$HERON_SERVE_TOKEN` | Bearer token required by `--serve`. |
-| `--exit-with-parent` | bool | false | `--serve` only: exit when the parent process goes away (use it when a supervisor started you). |
+| `--host` | string | `127.0.0.1` | Bind address for `--serve`; resolved as flag → `settings.server.host` → `127.0.0.1`. |
+| `--port` | string | `8080` | Port for `--serve`; resolved as flag → `settings.server.port` → `$PORT` → `8080`. |
+| `--auth-token` | string | `$HERON_SERVE_TOKEN` | Bearer token required by `--serve`; resolved as flag → `settings.server.token` → `$HERON_SERVE_TOKEN`. |
+| `--exit-with-parent` | bool | false | `--serve` only: exit when the parent process goes away (use it when a supervisor started you). Also settable as `settings.server.exit_with_parent`. |
+| `--im` | string | empty | Run the IM transport: `all` starts every instance in `settings.json`, or pass a platform name (`wecom`, `feishu`). Composes with `--serve`. |
 | `--input-format` | string | empty | Machine input format; only `stream-json`. |
 | `--output-format` | string | empty | Machine output format; only `stream-json`. |
 | `--server` | string | empty | HTTP Heron server URL for `stream-json` client mode. |
@@ -85,6 +92,14 @@ Some combinations are refused at startup rather than resolved silently:
   and `--server`.
 
 `--host`, `--port` and `--auth-token` are only meaningful with `--serve`.
+
+`--im` selects IM instances, it does not enable them: a `--serve` start always
+connects whatever `settings.json`'s `im` section lists, and `--im wecom` narrows
+that to one platform. Without `--serve`, `--im` runs IM on its own and binds no
+port. See [configuration/settings.md](./configuration/settings.md#im).
+
+Mode selection is by precedence, not by error: `--json-rpc` → `--serve` (with an
+optional `--im`) → `--im` alone → `--prompt` → `--approve` / `--deny` → TUI.
 
 ## TUI Mode
 

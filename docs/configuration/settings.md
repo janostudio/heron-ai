@@ -12,21 +12,73 @@ model registry (endpoints and keys), `settings.json` is engine behavior.
 
 | Section | Read by | Effect |
 |---------|---------|--------|
+| `server` | `ConfigLoader.LoadServerSettings` | Listen address, bearer token, default flow, parent-exit behaviour |
 | `logging` | `ConfigLoader.LoadLoggingSettings` | Execution log level, destination, rotation |
 | `runtime` | `ConfigLoader.LoadRuntimeLimits` | Safety backstops on orchestration loops |
 | `knowledge` | `ConfigLoader.LoadKnowledgeSettings` | Which model summarizes learned knowledge |
 | `web` | `ConfigLoader.LoadWebSettings` | Data source for the `WebSearch` / `WebFetch` tools |
 | `mcp` | `ConfigLoader.LoadMCPServers` | MCP servers connected at startup |
-| `tools` | `LoadToolPolicyPhrases`, `LoadScriptSettings` | Extra Bash policy phrases, `REPL` tool (`tools.repl`) |
+| `tools` | `LoadToolPolicyPhrases`, `LoadScriptSettings`, `LoadImageToolSettings`, `LoadJudgeToolSettings`, `LoadSpeechToolSettings` | Extra Bash policy phrases, and the four optional sub-sections (`repl`, `image`, `judge`, `speech`) |
 | `permissions` | `ConfigLoader.LoadPermissions` | Global posture: what a run on this machine may do without a human |
 | `agents` | `ConfigLoader.LoadAgentOverrides` | Per-agent overrides of the model, tools and every other agent field |
 | `env` | `ConfigLoader.LoadGlobalEnv` | Env vars injected into every subprocess |
+| `im` | `ConfigLoader.LoadIMSettings`, `ValidateIMSettings` | IM bot instances served by `--im` |
 
 Sections that are **not** read by any code path are listed in
 [Inert sections](#inert-sections). Writing one does not fail, but it is not
 silent either: every key no section reads is reported at startup and by
 `heron --check-config`, together with the closest accepted name when the key
 looks like a typo. See [Unknown keys](#unknown-keys).
+
+## server
+
+```json
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "token": "${HERON_SERVE_TOKEN}",
+    "flow": ".agents/flows/default.yml",
+    "exit_with_parent": true
+  }
+}
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `host` | string | `127.0.0.1` | Bind address for `--serve`. Overridden by `--host`. |
+| `port` | integer | `8080` | Port for `--serve`. Overridden by `--port`. |
+| `token` | string | empty | Bearer token the API requires; `${ENV_VAR}` is expanded at load time. |
+| `flow` | string | empty | Flow config used when `--flow` is absent. |
+| `exit_with_parent` | boolean | `false` | Exit when the process that started the server exits. Same as `--exit-with-parent`. |
+
+The section exists so a workspace's listen parameters are stated once instead of
+repeated on every command line; a flag still wins for a one-off change.
+Resolution order per value:
+
+| Value | Chain |
+|-------|-------|
+| host | `--host` → `server.host` → `127.0.0.1` |
+| port | `--port` → `server.port` → `$PORT` → `8080` |
+| token | `--auth-token` → `server.token` → `$HERON_SERVE_TOKEN` |
+| flow | `--flow` → `server.flow` → `.agents/flows/default.yml` (then `.yaml`) |
+
+Two consequences worth knowing:
+
+- **Exposure needs a token.** Binding a non-loopback interface without one
+  refuses to start:
+  `refusing to serve on a non-loopback interface without --auth-token`. The
+  message names the flag, but a token from this section satisfies it just as
+  well — the requirement is "a token exists", not "the flag was passed".
+- **Keep long-lived tokens out of the file.** `${HERON_SERVE_TOKEN}` expands to
+  the empty string when the variable is unset, and an empty token means "no
+  token", not "the previous one". Use the expansion only where the variable is
+  guaranteed to be present.
+
+`exit_with_parent` is for supervisors: without it, a killed supervisor leaves an
+orphan server holding the port.
+
+See [CLI.md](../CLI.md) for what the running server exposes.
 
 ## logging
 
@@ -531,6 +583,97 @@ the process environment instead.
 
 Explicitly configured values win over the process's existing environment.
 
+## im
+
+IM bot instances. One entry is one bot. **Writing the section is what turns the
+transport on**: any `heron --serve` start reads it and connects every instance,
+so an entry added for a later experiment starts answering as soon as the server
+is restarted. `--im` selects rather than enables — `--im all` is the same as the
+default, and `--im wecom` narrows a server to one platform.
+
+Running `--im` **without** `--serve` is the other mode: it serves IM only and
+binds no port. Both modes share one runtime, so HTTP and IM see the same
+sessions.
+
+```json
+{
+  "im": [
+    {
+      "platform": "wecom",
+      "credentials": {
+        "bot_id": "${WECOM_BOT_ID}",
+        "bot_secret": "${WECOM_BOT_SECRET}"
+      },
+      "allow": ["zhangsan", "chat_id_1"]
+    },
+    {
+      "platform": "feishu",
+      "credentials": {
+        "app_id": "${FEISHU_APP_ID}",
+        "app_secret": "${FEISHU_APP_SECRET}"
+      },
+      "allow": ["*"],
+      "show_thinking": false
+    }
+  ]
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `platform` | string | yes | `wecom` or `feishu`. A platform this binary does not ship is refused at startup. |
+| `credentials` | object | yes | Per platform: `wecom` needs `bot_id` and `bot_secret`; `feishu` needs `app_id` and `app_secret`. Every value is `${ENV_VAR}`-expanded at load time. |
+| `allow` | array | yes | Who may talk to the bot: a user id **or** a chat id, matched case-insensitively; `"*"` admits everyone. |
+| `show_thinking` | boolean | no | Whether progress narration is forwarded to the chat. Absent means `true`. |
+
+`allow` looks like an optional whitelist and is not one — an empty list admits
+nobody, so it is rejected at load time instead of silently producing a bot that
+never answers:
+
+```text
+im[0]: allow is required (an empty list would admit nobody, and is rejected rather than silently ignored)
+```
+
+The rest of the validation is equally explicit. All of it runs when `--im`
+starts, and every message names the offending entry by index:
+
+| Message | Cause |
+|---------|-------|
+| `im[0]: platform is required` | entry without a platform |
+| `im[1]: unknown platform "slack" (available: feishu, wecom)` | a name this build does not compile in |
+| `im[0]: credentials are required` | empty `credentials` |
+| `im[1]: duplicates im[0] (same platform and credentials); one bot may only appear once` | the same bot listed twice |
+
+The check runs on every start that loads the section — `--serve` included, since
+that is where the instances actually get connected. A section that fails it stops
+the server, after the listener is up but before any turn is served:
+
+```text
+Heron AI FlowRuntime server listening on 127.0.0.1:8080
+Error: im[0]: allow is required (an empty list would admit nobody, and is rejected rather than silently ignored)
+```
+
+An **absent or empty** `im` section is the benign case: `--serve` starts without
+IM and without complaint, while `--im all` on the same file fails with
+`No IM instance selected (available platforms: feishu, wecom)` — the names in that
+line are exactly the platforms the binary ships.
+
+At startup each selected instance writes one line to the execution log, so
+"did my bot come up" is answerable without the terminal:
+
+```json
+{"msg":"im: instance active","platform":"wecom","instance":"wecom:xxxxxxxx","allow_entries":1,"level":"info"}
+```
+
+The instance id is derived from the platform plus its credentials — the same
+value the duplicate check compares — and `allow_entries` is how many whitelist
+entries the bot loaded, which is the fastest way to notice an `allow` that is
+technically valid but empty of the ids you meant.
+
+Credentials are the one thing that never comes from the process environment
+directly: they live here, with `${ENV_VAR}` doing the substitution, so a bot
+token is not duplicated into `env` where every subprocess would inherit it.
+
 ## Unknown keys
 
 Any key that no section reads is reported, not rejected:
@@ -556,6 +699,12 @@ already collects.
 - Reporting is not failure: a settings file written for a newer build still
   starts. It is only a statement that the key has no reader.
 
+One known false positive: `tools.image`, `tools.judge` and `tools.speech` are
+read by their own loaders but are not declared in the schema the reporter walks,
+so `--check-config` prints `unknown setting "tools.image"` for a section that
+works. Trust the `image tool:` / `judge tool:` / `speech tool:` line that
+follows it — that one comes from the loader.
+
 ## Inert sections
 
 These sections appear in older configurations. No code path reads them, and
@@ -570,6 +719,7 @@ here". `configs/settings.json` in this repository contains none of them.
 | `agent.max_parallel`, `agent.tracing`, `agent.default_loop` | Not read | Per-agent limits live in the agent definition (`AGENT.md`) and in `runtime.max_agent_rounds`; there is no global agent section. |
 | `observability` | Removed | The `internal/observability` package was deleted. `observability.retention_days` never had a reader; `logging.retention_days` is the live one. |
 | `flow`, `team` | Not read | Per-team limits come from the Team config (`teams/*.yml`) and `runtime.*`. |
+| `im[].show_thinking` | Parsed, no reader | `LoadIMSettings` copies the field and nothing consumes it yet, so setting it changes no behaviour. |
 
 There is currently no configuration for run-data retention.
 
@@ -577,6 +727,11 @@ There is currently no configuration for run-data retention.
 
 ```json
 {
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "token": "${HERON_SERVE_TOKEN}"
+  },
   "logging": {
     "level": "info",
     "dir": ".agents/data/logs",
@@ -615,6 +770,16 @@ There is currently no configuration for run-data retention.
   "env": {
     "WORKSPACE_ROOT": ".",
     "PARENT_DIR": ".."
-  }
+  },
+  "im": [
+    {
+      "platform": "wecom",
+      "credentials": {
+        "bot_id": "${WECOM_BOT_ID}",
+        "bot_secret": "${WECOM_BOT_SECRET}"
+      },
+      "allow": ["*"]
+    }
+  ]
 }
 ```

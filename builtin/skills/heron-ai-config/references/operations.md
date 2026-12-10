@@ -75,7 +75,7 @@ bash <skill>/scripts/serve.sh stop
 | `--json-rpc` | JSON-RPC 常驻（不能与 `--prompt` / `--serve` 同用） |
 | `--serve --port <p>` | HTTP + 内置 Web UI |
 | `--serve --host 0.0.0.0 --auth-token <t>` | 对外暴露**必须**给 token（或 `HERON_SERVE_TOKEN`），否则拒绝启动 |
-| `--im all` / `--im <platform>` | 跑 `settings.json` 里的 IM bot：`all` 全开，或按平台名（`wecom` / `feishu`）只开一个。可与 `--serve` 同用 |
+| `--im all` / `--im <platform>` | `settings.json` 里配了 `im` 段，`--serve` 启动时就会连上——`--im` 是**筛选**而不是开关：`all` 等同默认，`<platform>`（`wecom` / `feishu`）只连一个。不给 `--serve` 时它单独跑 IM、不监听端口 |
 | `--session <id> --approve <approval_id>` | 替已挂起的会话批准一次审批；`--deny` 是拒绝。两者互斥，且不能与 `--prompt` 同用 |
 | `--version` | 版本（含平台与 commit） |
 | `init [dir]` | 生成最小可跑工作区（`--force` 覆盖同名文件） |

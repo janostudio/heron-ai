@@ -191,8 +191,10 @@
 
 ## im
 
-数组，每项一个 bot 实例。启动时用 `--im all` 全开，或 `--im <platform>` 只开一个；
-可以和 `--serve` 同时开（HTTP 与 IM 各自驱动自己的会话）。
+数组，每项一个 bot 实例。**写了这段就等于开了接入**：任何 `heron --serve` 启动都会
+读出全部实例并连上，`--im` 只用于筛选（`--im all` 等同默认，`--im wecom` 只连一个平台）。
+单独给 `--im` 而不给 `--serve` 时只跑 IM、不监听端口。两种模式共用同一个 runtime，
+HTTP 与 IM 看到的是同一批会话。
 
 ```json
 {
@@ -210,13 +212,29 @@
 |---|---|---|
 | `platform` | 是 | `wecom` / `feishu`。写未编入本二进制的平台 → 启动期报错并列出可用值 |
 | `credentials` | 是 | 凭证按平台取：`wecom` 要 `bot_id` + `bot_secret`，`feishu` 要 `app_id` + `app_secret`。值支持 `${ENV_VAR}`，在加载时展开 |
-| `allow` | 是 | 白名单：**用户 id 或会话 id 任一命中即放行**，`*` 全放行。空数组 = 谁都不放行 |
+| `allow` | 是 | 白名单：**用户 id 或会话 id 任一命中即放行**，`*` 全放行。空数组会被**拒绝加载**，不是"谁都不放行" |
 | `show_thinking` | 否 | 语义是"过程中是否展示动作轨迹"，`null` 按 `true`。**当前没有消费点**，写它不改变行为 |
 
-`allow` 空着不报错，但也不收任何消息——机器人上线没反应时先看这里。
-`--im all` 而 `im` 段为空时，启动直接失败：
-`No IM instance selected (available platforms: feishu, wecom)`，那行里的平台名就是
-本二进制编进去的全部平台。
+加载期校验（都由 `LoadIMSettings` + `ValidateIMSettings` 报出，错误带下标）：
+
+| 报错 | 原因 |
+|---|---|
+| `im[0]: platform is required` | 没写 `platform` |
+| `im[1]: unknown platform "slack" (available: feishu, wecom)` | 平台名不对或未编入本二进制 |
+| `im[0]: credentials are required` | `credentials` 为空 |
+| `im[0]: allow is required (an empty list would admit nobody, and is rejected rather than silently ignored)` | `allow` 为空数组 |
+| `im[1]: duplicates im[0] (same platform and credentials); one bot may only appear once` | 同一个 bot 配了两次 |
+
+校验在**每次加载这段的启动**里跑（`--serve` 也算，因为实例就是在那里挂上的）。校验不过会
+让 `--serve` 在监听之后直接退出，错误走 stderr。
+
+`im` 段**缺失或为空**是另一回事：`--serve` 照常起、只是不挂 IM；单独 `--im all` 而
+`im` 段为空才启动失败：`No IM instance selected (available platforms: feishu, wecom)`
+——那行里的平台名就是本二进制编进去的全部平台。
+
+每个挂上的实例在执行日志里留一行 `msg="im: instance active"`，带 `platform`、
+`instance`（平台 + 凭证算出的摘要，也是去重判据）与 `allow_entries`（白名单条数）。
+上线没反应时先看这一行的 `allow_entries` 是不是 0，再看 `allow` 里写的是不是那个人的 id。
 
 ## 起手配置
 

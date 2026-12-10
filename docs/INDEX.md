@@ -12,13 +12,13 @@
 | [configuration/flow.md](./configuration/flow.md)（EN） | Flow 配置：阶段、信号路由、团队绑定 |
 | [configuration/team.md](./configuration/team.md)（EN） | Team 配置：并行/串行、isolated、策略 |
 | [configuration/models.md](./configuration/models.md)（EN） | `models.json`：模型注册表、协议、key 与环境变量展开 |
-| [configuration/settings.md](./configuration/settings.md)（EN） | `settings.json`：日志、runtime 上限、web、mcp、env |
+| [configuration/settings.md](./configuration/settings.md)（EN） | `settings.json`：server、日志、runtime 上限、web、mcp、tools、permissions、agents、env、im |
 
 ## 我要用 CLI 或把 Heron 接进别的系统
 
 | 文档 | 内容 |
 |---|---|
-| [CLI.md](./CLI.md)（EN） | 全部 flag、TUI、slash 命令、HTTP server、JSON-RPC、`stream-json`、`heron teams`、`heron knowledge` |
+| [CLI.md](./CLI.md)（EN） | 全部 flag、TUI、slash 命令、HTTP server、IM 接入（`--im`）、JSON-RPC、`stream-json`、`heron teams`、`heron knowledge` |
 | [HTTP-API-PROTOCOL.md](./HTTP-API-PROTOCOL.md)（中） | `--serve` 的 HTTP/SSE 现状、重连可靠性、A/B/C 形态对比、命名规范与待定决策 |
 | [CONNECT-CLI-JSONRPC.md](./CONNECT-CLI-JSONRPC.md)（中） | `heron-connect` 以子进程方式接入的 JSON-RPC 协议设计与边界 |
 | [MULTIMEDIA-INPUT.md](./MULTIMEDIA-INPUT.md)（EN） | 图片/文件等多媒体输入的传输格式（HTTP 与 CLI） |
