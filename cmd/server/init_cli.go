@@ -33,7 +33,7 @@ func runInit(args []string, stdout io.Writer) error {
 		case "--force", "-f":
 			force = true
 		case "-h", "--help":
-			fmt.Fprintln(stdout, "usage: heron init [--force] [dir]")
+			_, _ = fmt.Fprintln(stdout, "usage: heron init [--force] [dir]")
 			return nil
 		default:
 			if strings.HasPrefix(arg, "-") {
@@ -78,18 +78,20 @@ func runInit(args []string, stdout io.Writer) error {
 		return err
 	}
 
+	report := func(format string, args ...any) {
+		_, _ = fmt.Fprintf(stdout, format, args...)
+	}
 	for _, rel := range written {
-		fmt.Fprintf(stdout, "created  %s\n", rel)
+		report("created  %s\n", rel)
 	}
 	for _, rel := range kept {
-		fmt.Fprintf(stdout, "kept     %s（已存在，--force 覆盖）\n", rel)
+		report("kept     %s（已存在，--force 覆盖）\n", rel)
 	}
-	fmt.Fprintf(stdout, "skills   %s\n", synced.Summary())
-	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "下一步：")
-	fmt.Fprintln(stdout, "  1. 在 .agents/models.json 里写模型与凭据（或用 heron 的模型目录）")
-	fmt.Fprintln(stdout, "  2. heron --check-config            验证定义")
-	fmt.Fprintln(stdout, "  3. heron --serve --port 8080       起服务")
+	report("skills   %s\n", synced.Summary())
+	report("\n下一步：\n")
+	report("  1. 在 .agents/models.json 里写模型与凭据（或用 heron 的模型目录）\n")
+	report("  2. heron --check-config            验证定义\n")
+	report("  3. heron --serve --port 8080       起服务\n")
 	return nil
 }
 
