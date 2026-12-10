@@ -4087,7 +4087,9 @@
     var input = el("textarea", {
       class: "composer-input",
       rows: "1",
-      placeholder: "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002"
+      // The question card may already be on screen: the composer is rendered
+      // after the transcript, so it asks the DOM rather than the other way round.
+      placeholder: document.querySelector(".ask-card") ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER
     });
     var filePicker = el("input", { type: "file", multiple: "multiple", class: "composer-file" });
     var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
@@ -4207,6 +4209,11 @@
             hint = "\u5df2\u6392\u961f\uff1a\u5f53\u524d\u8f6e\u7ed3\u675f\u540e\u6267\u884c\u3002";
           }
           setBusy(false, hint);
+          // A message is an answer too: leaving the card armed would invite a
+          // second answer to the same question.
+          Array.prototype.forEach.call(document.querySelectorAll(".ask-card"), function (card) {
+            if (!card.classList.contains("ask-sent")) { markAskAnswered(); }
+          });
         })
         .catch(function (error) {
           if (error && error.unauthorized) { return; }
@@ -5050,6 +5057,34 @@
     if (ask) { slot.appendChild(ask); }
     var approval = approvalCard(record);
     if (approval) { slot.appendChild(approval); }
+    syncAskComposer(Boolean(ask || approval));
+  }
+
+  var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
+  var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898\uff1b\u53d1\u9001\u540e\u8868\u5355\u4f1a\u6536\u8d77\u3002";
+
+  /* The question card and the composer both send a message: the form is a
+   * structured way to answer, the composer a free-text one. Saying so is the
+   * difference between two competing inputs and one input with a shortcut. */
+  function syncAskComposer(hasAsk) {
+    var input = app.querySelector(".composer-input");
+    if (!input) { return; }
+    input.placeholder = hasAsk ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER;
+  }
+
+  /* Answering in the composer closes the form's loop: the card stays visible so
+   * the question is still readable, but it no longer looks like it is waiting for
+   * a submit that will never come. */
+  function markAskAnswered() {
+    Array.prototype.forEach.call(document.querySelectorAll(".ask-card:not(.ask-done)"), function (card) {
+      card.classList.add("ask-done");
+      Array.prototype.forEach.call(card.querySelectorAll("button, input, select, textarea"), function (control) {
+        control.disabled = true;
+      });
+      var status = card.querySelector(".ask-status");
+      if (status) { status.textContent = "\u5df2\u7528\u6587\u5b57\u56de\u7b54\uff0c\u8868\u5355\u5df2\u6536\u8d77\u3002"; }
+    });
+    syncAskComposer(false);
   }
 
   function renderChat(record) {
@@ -5228,7 +5263,11 @@
     if (stopReason && stopReason !== "end_turn") {
       parts.push("\u7ed3\u675f\uff1a" + (STOP_REASON_LABELS[stopReason] || stopReason));
     }
-    if (awaiting) {
+    // "等待你输入" is how every turn ends: the composer below already says the
+    // page is waiting for a message, so the line only repeats it — on every turn
+    // in the transcript. The other two states are worth a line because they are
+    // not the default.
+    if (awaiting && awaiting !== "user") {
       parts.push(AWAITING_LABELS[awaiting] || ("\u7b49\u5f85\uff1a" + awaiting));
     }
     if (!parts.length) { return; }

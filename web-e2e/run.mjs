@@ -33,6 +33,7 @@ const files = {
   links: JSON.parse(await readFile(path.join(fixtures, "record-links.json"), "utf8")),
   staleStatus: JSON.parse(await readFile(path.join(fixtures, "record-stale-status.json"), "utf8")),
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
+  ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
   // Two tool rounds with thinking and no text, then the answer: the shape that
   // used to render as tools-only.
   reasoning: JSON.parse(await readFile(path.join(fixtures, "record-reasoning.json"), "utf8")),
@@ -533,6 +534,7 @@ function apiRouter(options = {}) {
         : id === "fs_open_turn" ? files.openTurn
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
+        : id === "fs_ask" ? files.ask
         : id === "fs_links" ? files.links
         : files.single;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
@@ -1583,6 +1585,33 @@ await run("turn: thinking and tools fold into one 思考过程 block", async () 
     (await fold.locator(".think-text").first().innerText()).includes("ls -la"),
     (await fold.locator(".think-text").first().innerText()).slice(0, 40));
   check("思考过程无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a pending question and the composer ---------- */
+await run("ask: a question card leaves the composer usable, and says so", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_ask`);
+  await page.waitForSelector(".ask-card", { timeout: 5000 });
+
+  // The card is a structured answer, not a lock: the composer still sends.
+  checkEqual("表单出现时输入框仍可用", await page.locator(".composer-input").isDisabled(), false);
+  const placeholder = await page.locator(".composer-input").getAttribute("placeholder");
+  check("输入框说明可以用文字回答", placeholder.includes("回答"), placeholder);
+
+  // "等待你输入" is what every turn ends with; the card and the composer already say it.
+  const outcomes = await page.locator(".chat .turn-outcome").allInnerTexts();
+  check("普通回合不再写等待你输入",
+    outcomes.every((text) => !text.includes("等待你输入")), outcomes.join(" | "));
+
+  await page.fill(".composer-input", "repo: repo-a, version: v9.9.9");
+  await page.click(".composer-send");
+  await page.waitForSelector(".ask-card.ask-done", { timeout: 5000 });
+  checkEqual("用文字回答后表单收起", await page.locator(".ask-card.ask-done").count(), 1);
+  checkEqual("表单控件不再可填", await page.locator(".ask-input").first().isDisabled(), true);
+  const status = await page.locator(".ask-status").first().innerText();
+  check("表单说明已用文字回答", status.includes("文字回答"), status);
+  check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
