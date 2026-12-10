@@ -43,7 +43,7 @@ func failServe(logger *logging.RotatingLogger, reason string, extra map[string]a
 	if err != nil {
 		// stderr is not redundant: the log file may be the thing that could not be
 		// written, and the person running the command is looking at the terminal.
-		os.Stderr.WriteString("Error: " + err.Error() + "\n")
+		_, _ = os.Stderr.WriteString("Error: " + err.Error() + "\n")
 	}
 	os.Exit(1)
 }

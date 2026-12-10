@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"sort"
 	"strings"
 
 	"github.com/adrg/frontmatter"
@@ -170,19 +169,6 @@ func ensureBuiltinBindings(flow types.Flow, teams map[string]types.Team) types.F
 		Builtin:  true,
 	}
 	return flow
-}
-
-// builtinBindingNames lists the bindings the loader added, for surfaces that
-// want to separate "declared by this workspace" from "shipped with the engine".
-func builtinBindingNames(flow types.Flow) []string {
-	names := make([]string, 0, 1)
-	for name, binding := range flow.Teams {
-		if binding.Builtin {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // BuiltinAgentsMissingSkills reports, per built-in Agent present in defs, the

@@ -130,7 +130,7 @@ func TestRunTeamRejectsUserOnlyTarget(t *testing.T) {
 // The runtime entry point has to carry the target all the way to the activation
 // it starts, otherwise "@name" parses correctly and then runs the entry Team.
 func TestHandleUserInputStartsAtNamedTeam(t *testing.T) {
-	rt, defs := newTargetRuntime(t)
+	defs := testDefinitions()
 	defs.Flow.Teams["verify-only"] = types.FlowTeamBinding{
 		ID:     "verify-only",
 		TeamID: "verify-team",
@@ -144,7 +144,7 @@ func TestHandleUserInputStartsAtNamedTeam(t *testing.T) {
 
 	recorder := &targetRecordingTeamRuntime{}
 	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
-	rt = newTestRuntime(defs, recorder, writer, nil)
+	rt := newTestRuntime(defs, recorder, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-target-start", types.SessionIdle)
 
 	result, err := rt.HandleUserInput(context.Background(), session.ID, types.UserInput{
@@ -163,9 +163,9 @@ func TestHandleUserInputStartsAtNamedTeam(t *testing.T) {
 // Unknown targets fail before a turn starts, so a typo cannot consume a turn and
 // leave a session in a half-run state.
 func TestHandleUserInputRejectsUnknownTargetBeforeRunning(t *testing.T) {
-	rt, defs := newTargetRuntime(t)
+	defs := testDefinitions()
 	recorder := &targetRecordingTeamRuntime{}
-	rt = newTestRuntime(defs, recorder, storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir())), nil)
+	rt := newTestRuntime(defs, recorder, storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir())), nil)
 	session := seedMailboxSession(t, rt, "fs-target-typo", types.SessionIdle)
 
 	_, err := rt.HandleUserInput(context.Background(), session.ID, types.UserInput{Text: "hello", Team: "missing"})
