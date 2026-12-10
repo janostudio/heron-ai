@@ -396,7 +396,77 @@
     return node;
   }
 
+  /* An image in a reply: the model writes ![alt](path) and the path is a file in
+   * the workspace, not a URL the browser can fetch — the token lives in a header
+   * and a plain <img src> would arrive without it. So the bytes go through
+   * apiFetch and become an object URL, the same way the preview panel loads them.
+   *
+   * Paths resolve the way a Tool resolves them: relative to the workspace root
+   * ("./shots/a.png" and "shots/a.png" are the same file), absolute paths as
+   * written. The mapping is the server's, not the page's: /api/preview/raw owns
+   * both the root and the refusal to serve hidden or escaping paths. */
+  var IMAGE_PATTERN = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+
   function inlineNodes(source) {
+    var fragment = document.createDocumentFragment();
+    IMAGE_PATTERN.lastIndex = 0;
+    var last = 0;
+    var match;
+    while ((match = IMAGE_PATTERN.exec(source)) !== null) {
+      if (match.index > last) {
+        fragment.appendChild(inlineTextNodes(source.slice(last, match.index)));
+      }
+      fragment.appendChild(markdownImage(match[2], match[1]));
+      last = match.index + match[0].length;
+    }
+    if (last === 0) { return inlineTextNodes(source); }
+    if (last < source.length) { fragment.appendChild(inlineTextNodes(source.slice(last))); }
+    return fragment;
+  }
+
+  /* Remote and inline sources are usable as-is; anything else is a workspace
+   * path and has to be fetched. */
+  function markdownImage(src, alt) {
+    var figure = el("figure", { class: "md-figure" });
+    var image = el("img", { class: "md-img", alt: alt || "", loading: "lazy" });
+    figure.appendChild(image);
+    if (alt) { figure.appendChild(el("figcaption", { class: "md-figcaption" }, alt)); }
+
+    if (/^(https?:)?\/\//i.test(src) || /^data:/i.test(src)) {
+      image.src = src;
+      image.addEventListener("error", function () {
+        figure.replaceChild(el("div", { class: "md-img-error" }, "\u56fe\u7247\u52a0\u8f7d\u5931\u8d25\uff1a" + src), image);
+      });
+      return figure;
+    }
+
+    var pending = el("span", { class: "md-img-pending" }, "\u56fe\u7247\u52a0\u8f7d\u4e2d\u2026");
+    figure.replaceChild(pending, image);
+    apiFetch("/api/preview/raw?path=" + encodeURIComponent(src))
+      .then(function (response) {
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.blob();
+      })
+      .then(function (blob) {
+        image.src = URL.createObjectURL(blob);
+        image.title = src;
+        image.addEventListener("click", function () { openPreview({ path: src }); });
+        figure.replaceChild(image, pending);
+      })
+      .catch(function (error) {
+        // Relative paths resolve from the workspace root, not from wherever the
+        // file happens to live, so the failure has to say that much and offer the
+        // way to find the real path.
+        var chip = el("button", { type: "button", class: "md-img-error" },
+          "\u56fe\u7247\u65e0\u6cd5\u663e\u793a\uff1a" + src + "\uff08" + (error.message || error) +
+          "\uff1b\u76f8\u5bf9\u8def\u5f84\u6309\u5de5\u4f5c\u533a\u6839\u76ee\u5f55\u89e3\u6790\uff09\u00b7 \u6253\u5f00\u6587\u4ef6\u6d4f\u89c8");
+        chip.addEventListener("click", function () { openPreviewBrowser(); });
+        figure.replaceChild(chip, pending);
+      });
+    return figure;
+  }
+
+  function inlineTextNodes(source) {
     var fragment = document.createDocumentFragment();
     var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
     var last = 0;
@@ -407,11 +477,11 @@
       if (match[1]) {
         fragment.appendChild(previewableCode(match[1].slice(1, -1)));
       } else if (match[2] || match[3]) {
-        fragment.appendChild(el("strong", null, inlineNodes(match[2] ? match[2].slice(2, -2) : match[3].slice(2, -2))));
+        fragment.appendChild(el("strong", null, inlineTextNodes(match[2] ? match[2].slice(2, -2) : match[3].slice(2, -2))));
       } else if (match[4]) {
-        fragment.appendChild(el("em", null, inlineNodes(match[4].slice(1, -1))));
+        fragment.appendChild(el("em", null, inlineTextNodes(match[4].slice(1, -1))));
       } else if (match[5]) {
-        fragment.appendChild(el("del", null, inlineNodes(match[5].slice(2, -2))));
+        fragment.appendChild(el("del", null, inlineTextNodes(match[5].slice(2, -2))));
       } else if (match[6]) {
         fragment.appendChild(anchor(match[8], match[7]));
       } else if (match[9]) {
