@@ -176,9 +176,13 @@ func (p *SessionPicker) footerHint(start, end int) string {
 // by the interactive picker and the non-interactive text view so both show the
 // same information.
 func FormatSessionRow(s sessionlist.Session) string {
+	// The CLI has one character per state, the page has one colour per state.
 	marker := "○"
-	if s.Active {
+	switch s.State {
+	case sessionlist.StateRunning:
 		marker = "●"
+	case sessionlist.StateWaiting:
+		marker = "◐"
 	}
 	title := s.Title
 	if title == "" {

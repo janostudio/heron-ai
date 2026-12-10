@@ -699,6 +699,14 @@ body.turn-active .live-pill { display: inline-flex; }
 }
 .row:hover { background: var(--bg-subtle); border-color: transparent; }
 .row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); margin-top: 6px; }
+/* Three states: executing, waiting for a person, at rest. */
+.row .dot.running { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.row .dot.waiting { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+/* The state as a word, beside the counts: a colour alone asks the reader to
+   remember what blue means. */
+.row-state { margin-left: 6px; }
+.row-state.running { color: var(--accent); }
+.row-state.waiting { color: var(--warn); }
 .row .dot.active { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .row .title { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }

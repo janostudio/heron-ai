@@ -34,13 +34,29 @@ type Session struct {
 	Turns     int
 	Tokens    int64
 	UpdatedAt time.Time
-	// Active is true when the session's last turn has not reached a resting
-	// state, i.e. a FlowTurn is still executing. It is derived from the last
-	// session.turn.* event rather than session.status: flow.jsonl leaves the
-	// last session.updated at "running" and never rewrites it to
-	// waiting_input, so session.status alone would mark every session active.
-	Active bool
+	// State is what the row has to say about the session: still executing,
+	// waiting for a person, or at rest.
+	//
+	// Derived from the last session.turn.* event rather than session.status:
+	// flow.jsonl leaves the last session.updated at "running" and never rewrites
+	// it, so the status alone says nothing. It used to be a bool that treated
+	// "awaiting is set" as active — but every turn ends with an awaiting value
+	// ("user" is the ordinary one), so every session read as active forever.
+	State SessionState
 }
+
+// SessionState is the three states a list row distinguishes.
+type SessionState string
+
+const (
+	// StateRunning: a turn is executing, or stopped waiting for a tool result.
+	StateRunning SessionState = "running"
+	// StateWaiting: the turn is paused for a person — an approval, or a question
+	// only they can answer.
+	StateWaiting SessionState = "waiting"
+	// StateDone: the turn is over and nothing is pending.
+	StateDone SessionState = "done"
+)
 
 // List enumerates the sessions under dir. A missing directory is not an error:
 // it yields an empty list so a fresh workspace reports "no sessions" rather
@@ -112,6 +128,10 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	var lastTurnEvent string
 	var lastTurnAwaiting string
 	titleSet := false
+	// An unanswered question survives the turn that asked it: the Flow turn ends
+	// awaiting the user, while the Agent turn that owns the question is idle with
+	// pending input. Without this the row would read "at rest" over an open form.
+	questionPending := false
 
 	for _, event := range flowEvents {
 		if !event.CreatedAt.IsZero() {
@@ -154,6 +174,19 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			if json.Unmarshal(event.Payload, &ended) == nil {
 				lastTurnAwaiting = ended.Awaiting
 			}
+		case types.EventAgentTurnWaitingInput:
+			var idle struct {
+				CallResult struct {
+					Status     string `json:"status"`
+					Checkpoint struct {
+						PendingInput any `json:"pending_input"`
+					} `json:"checkpoint"`
+				} `json:"call_result"`
+			}
+			if json.Unmarshal(event.Payload, &idle) == nil {
+				questionPending = idle.CallResult.Status == "waiting_input" &&
+					idle.CallResult.Checkpoint.PendingInput != nil
+			}
 		}
 	}
 
@@ -162,15 +195,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	if sessionUpdatedAt.After(session.UpdatedAt) {
 		session.UpdatedAt = sessionUpdatedAt
 	}
-	// A turn that only ever emitted session.turn.started, or that ended while
-	// still waiting for a tool/approval, is still executing; a turn that ended
-	// with nobody to wait for is at rest.
-	if lastTurnEvent == types.EventFlowTurnStarted {
-		session.Active = true
-	}
-	if lastTurnEvent == types.EventFlowTurnEnded && lastTurnAwaiting != "" {
-		session.Active = true
-	}
+	session.State = sessionStateOf(lastTurnEvent, lastTurnAwaiting, questionPending)
 
 	session.Tokens = sumTeamTokens(fs, dir+"/team.jsonl")
 	return session, true
@@ -247,4 +272,26 @@ func truncateTitle(s string) string {
 		return s
 	}
 	return string(runes[:TitleMaxRunes]) + "…"
+}
+
+// sessionStateOf answers the only question the row asks. A turn with no terminal
+// event, or one that ended waiting for a tool, is still the engine's business;
+// an approval or an open question is the reader's; anything else is at rest.
+func sessionStateOf(lastTurnEvent, awaiting string, questionPending bool) SessionState {
+	if lastTurnEvent == types.EventFlowTurnStarted {
+		return StateRunning
+	}
+	if lastTurnEvent != types.EventFlowTurnEnded {
+		return StateDone
+	}
+	switch awaiting {
+	case string(types.AwaitingTool):
+		return StateRunning
+	case string(types.AwaitingApproval):
+		return StateWaiting
+	}
+	if questionPending {
+		return StateWaiting
+	}
+	return StateDone
 }

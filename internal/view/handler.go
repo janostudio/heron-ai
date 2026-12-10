@@ -123,6 +123,12 @@ func NewHandler() *Handler {
 	return &Handler{runtime: &unconfiguredRuntime{}}
 }
 
+// processStartedAt is when this binary began serving. A turn whose last event is
+// older than this cannot be executing here: the process that ran it is gone and
+// its terminal event never arrived, so the session list reports it as at rest
+// instead of "running" forever.
+var processStartedAt = time.Now()
+
 type unconfiguredRuntime struct{}
 
 func (u *unconfiguredRuntime) Start(context.Context, types.StartFlowRequest) (types.FlowTurnResult, error) {
