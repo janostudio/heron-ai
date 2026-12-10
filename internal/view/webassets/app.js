@@ -6003,7 +6003,10 @@
           var liveCall = liveCalls[team.name + "\u0000" + call.name];
           var callStatus = (team.call_status && team.call_status[call.name]) || "never";
           if (liveCall && liveCall.status === "running") { callStatus = "running"; }
-          return { name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus };
+          return {
+            name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus,
+            dependsOn: call.depends_on || [], responsibility: call.responsibility || ""
+          };
         }),
         runningCalls: (team.calls || []).filter(function (call) {
           return (team.call_status && team.call_status[call.name]) === "running";
@@ -6203,33 +6206,154 @@
     return bar;
   }
 
-  /* What a team is made of, opened from its node. */
+  /* A Team's internal wiring: which Call waits on which.
+   *
+   * Drawn top-down, unlike the Flow board: calls run in time, so depth is a row
+   * ("after this") and calls that do not wait for each other sit side by side —
+   * which is how a parallel team reads as parallel instead of as a list.
+   */
+  var TEAM_NODE_W = 190;
+  var TEAM_NODE_H = 58;
+  var TEAM_GAP_X = 16;
+  var TEAM_GAP_Y = 42;
+
+  function teamLayout(calls) {
+    var byName = {};
+    calls.forEach(function (call) { byName[call.name] = call; });
+
+    // Depth = longest chain of dependencies behind this call. Bounded by the call
+    // count so a misconfigured cycle cannot loop.
+    var depth = {};
+    calls.forEach(function (call) { depth[call.name] = 0; });
+    for (var pass = 0; pass <= calls.length; pass += 1) {
+      var changed = false;
+      calls.forEach(function (call) {
+        (call.dependsOn || []).forEach(function (dep) {
+          if (depth[dep] === undefined) { return; }
+          var candidate = depth[dep] + 1;
+          if (depth[call.name] < candidate) { depth[call.name] = candidate; changed = true; }
+        });
+      });
+      if (!changed) { break; }
+    }
+
+    var rows = [];
+    calls.forEach(function (call) {
+      var row = depth[call.name];
+      if (!rows[row]) { rows[row] = []; }
+      rows[row].push(call);
+    });
+
+    var widest = 1;
+    rows.forEach(function (row) { if (row) { widest = Math.max(widest, row.length); } });
+    var width = widest * TEAM_NODE_W + Math.max(0, widest - 1) * TEAM_GAP_X;
+    var height = rows.length * TEAM_NODE_H + Math.max(0, rows.length - 1) * TEAM_GAP_Y;
+
+    var position = {};
+    rows.forEach(function (row, index) {
+      if (!row) { return; }
+      var rowWidth = row.length * TEAM_NODE_W + Math.max(0, row.length - 1) * TEAM_GAP_X;
+      var left = (width - rowWidth) / 2;
+      row.forEach(function (call, slot) {
+        position[call.name] = {
+          x: left + slot * (TEAM_NODE_W + TEAM_GAP_X),
+          y: index * (TEAM_NODE_H + TEAM_GAP_Y)
+        };
+      });
+    });
+
+    var edges = [];
+    calls.forEach(function (call) {
+      (call.dependsOn || []).forEach(function (dep) {
+        if (byName[dep]) { edges.push({ from: dep, to: call.name }); }
+      });
+    });
+    return { edges: edges, position: position, width: width, height: height };
+  }
+
+  /* Down-then-across: the edge leaves the bottom of the dependency and enters the
+   * top of the call that waits for it. */
+  function renderTeamEdges(layout) {
+    var NS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "run-links");
+    svg.setAttribute("width", String(layout.width));
+    svg.setAttribute("height", String(layout.height));
+    svg.setAttribute("viewBox", "0 0 " + layout.width + " " + layout.height);
+    layout.edges.forEach(function (edge) {
+      var from = layout.position[edge.from];
+      var to = layout.position[edge.to];
+      if (!from || !to) { return; }
+      var x1 = from.x + TEAM_NODE_W / 2;
+      var y1 = from.y + TEAM_NODE_H;
+      var x2 = to.x + TEAM_NODE_W / 2;
+      var y2 = to.y;
+      var reach = Math.max(18, (y2 - y1) / 2);
+      var path = document.createElementNS(NS, "path");
+      path.setAttribute("d", "M" + x1 + " " + y1 +
+        " C" + x1 + " " + (y1 + reach) + " " + x2 + " " + (y2 - reach) + " " + x2 + " " + y2);
+      path.setAttribute("class", "run-edge");
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
+  function teamGraph(team, slot) {
+    var calls = team.calls || [];
+    if (!calls.length) {
+      slot.appendChild(el("div", { class: "muted" }, "\u8fd9\u4e2a team \u6ca1\u6709\u58f0\u660e call\u3002"));
+      return;
+    }
+    var layout = teamLayout(calls);
+    var canvas = el("div", { class: "run-canvas team-canvas",
+      style: "width:" + layout.width + "px;height:" + layout.height + "px" });
+    canvas.appendChild(renderTeamEdges(layout));
+
+    calls.forEach(function (call) {
+      var spot = layout.position[call.name];
+      if (!spot) { return; }
+      var detail = call.agent ? call.agent : (call.responsibility || "");
+      canvas.appendChild(el("div", {
+        class: "run-node team-node" + (call.status === "running" ? " running" : ""),
+        "data-call": call.name,
+        title: call.responsibility || call.name,
+        style: "left:" + spot.x + "px;top:" + spot.y + "px;width:" + TEAM_NODE_W +
+          "px;height:" + TEAM_NODE_H + "px"
+      },
+        el("div", { class: "run-node-head" },
+          el("span", { class: "run-kind k-" + callKind(call) }),
+          el("span", { class: "run-name" }, call.name),
+          el("span", { class: "run-badge" }, kindLabel(callKind(call))),
+          call.status === "running" ? el("span", { class: "run-badge run-parallel" }, "\u8fd0\u884c\u4e2d") : null),
+        el("div", { class: "run-node-calls" }, detail)));
+    });
+    slot.appendChild(el("div", { class: "run-scroll" }, canvas));
+
+    // Saying it out loud is the point: no edges means the engine schedules these
+    // Calls together, and a picture with two unconnected boxes does not say why.
+    var waiting = calls.filter(function (call) { return (call.dependsOn || []).length; });
+    slot.appendChild(el("div", { class: "team-caption" },
+      waiting.length
+        ? "\u4f9d\u8d56\uff1a" + waiting.map(function (call) {
+            return (call.dependsOn || []).join("\u3001") + " \u2192 " + call.name;
+          }).join("\u00b7")
+        : "\u5e76\u884c\uff1a\u8fd9 " + calls.length + " \u4e2a call \u4e92\u4e0d\u7b49\u5f85\uff0c\u5f15\u64ce\u540c\u65f6\u8c03\u5ea6"));
+  }
+
   function showTeamDetail(slot, team) {
     clear(slot);
-    var rows = (team.calls || []).map(function (call) {
-      var status = call.status || "";
-      return el("tr", null,
-        el("td", null, el("span", { class: "run-kind-tag k-" + callKind(call) }, kindLabel(callKind(call)))),
-        el("td", { class: "call-name" }, call.name),
-        el("td", { class: "call-agent" }, call.agent || "\u2014"),
-        el("td", { class: "call-status" + (status === "running" ? " live" : "") },
-          status === "running" ? "\u8fd0\u884c\u4e2d" : (status === "failed" ? "\u5931\u8d25" : "")));
-    });
     var close = el("button", { type: "button", class: "run-detail-close", "aria-label": "\u5173\u95ed" }, "\u00d7");
     close.addEventListener("click", function () { clear(slot); });
-    slot.appendChild(el("div", { class: "run-detail" },
+    var detail = el("div", { class: "run-detail" },
       el("div", { class: "run-detail-head" },
         el("span", { class: "run-detail-name" }, team.name),
         team.lifecycle ? el("span", { class: "run-badge" }, team.lifecycle) : null,
         team.entry ? el("span", { class: "run-badge run-entry-badge" }, "\u5165\u53e3") : null,
         el("span", { class: "run-detail-count" }, compositionLabel(team.calls)),
         close),
-      team.goal ? el("div", { class: "run-detail-goal" }, team.goal) : null,
-      el("table", { class: "run-detail-table" },
-        el("thead", null, el("tr", null,
-          el("th", null, "\u7c7b\u578b"), el("th", null, "call"),
-          el("th", null, "agent"), el("th", null, "\u72b6\u6001"))),
-        el("tbody", null, rows))));
+      team.goal ? el("div", { class: "run-detail-goal" }, team.goal) : null);
+    teamGraph(team, detail);
+    slot.appendChild(detail);
   }
 
   function renderRunners() {

@@ -138,9 +138,11 @@ func topologyCalls(team types.Team) []types.TopologyCall {
 	for _, name := range names {
 		call := team.Calls[name]
 		calls = append(calls, types.TopologyCall{
-			Name:  name,
-			Type:  string(call.Type),
-			Agent: call.AgentID,
+			Name:           name,
+			Type:           string(call.Type),
+			Agent:          call.AgentID,
+			DependsOn:      call.DependsOn,
+			Responsibility: call.Responsibility,
 		})
 	}
 	return calls

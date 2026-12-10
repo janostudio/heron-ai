@@ -58,11 +58,16 @@
         {
           "name": "patch",
           "type": "agent",
-          "agent": "fixer"
+          "agent": "fixer",
+          "responsibility": "按计划改代码"
         },
         {
           "name": "slot",
-          "type": "command"
+          "type": "command",
+          "depends_on": [
+            "patch"
+          ],
+          "responsibility": "分配一个 worktree 槽位"
         }
       ],
       "status": "never",
