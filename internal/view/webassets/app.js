@@ -2519,10 +2519,13 @@
     // Agent model switches are definition edits, not settings: they travel to a
     // different endpoint and land in AGENT.md rather than settings.json.
     Array.prototype.forEach.call(container.querySelectorAll("[data-agent-model]"), function (control) {
-      var before = control.getAttribute("data-before") || "";
-      if (control.value === before) { return; }
       var name = control.getAttribute("data-agent-model");
       var effort = container.querySelector('[data-agent-effort="' + name + '"]');
+      // Either half of the pair is a change on its own: picking a thinking level
+      // without touching the model is the whole point of the second control.
+      var modelChanged = control.value !== (control.getAttribute("data-before") || "");
+      var effortChanged = effort && effort.value !== (effort.getAttribute("data-before") || "");
+      if (!modelChanged && !effortChanged) { return; }
       var update = { agent: name, model: control.value };
       // "跟随文件" sends nothing: a model switch must not also rewrite how hard
       // the agent thinks.
@@ -2832,7 +2835,7 @@
    * is no way to narrow the list. This is the same control with a bounded,
    * searchable popup, and it keeps the value in a hidden input carrying the same
    * attributes — the save path reads it exactly as it read the select. */
-  function modelCombo(attrs, current, available, groups) {
+  function modelCombo(attrs, current, available, groups, onPick) {
     var wrapper = el("div", { class: "combo" });
     var hidden = el("input", { type: "hidden" });
     Object.keys(attrs).forEach(function (key) { hidden.setAttribute(key, attrs[key]); });
@@ -2933,6 +2936,7 @@
       paintTrigger();
       closePopup();
       trigger.focus();
+      if (onPick) { onPick(name); }
     }
 
     function openPopup() {
@@ -2977,9 +2981,23 @@
     available.sort();
 
     var effort = effortOf(model);
-    return el("div", { class: "model-cell" },
-      modelCombo({ "data-default-model": "1", "data-before": current }, current, available),
-      effortSelect({ "data-default-effort": "1", "data-before": effort }, effort, "effort:default"));
+    var cell = el("div", { class: "model-cell" });
+    var field = effortField(
+      { "data-default-effort": "1", "data-before": effort }, effort, "effort:default",
+      reasoningProfileOf(config, current));
+    cell.appendChild(modelCombo(
+      { "data-default-model": "1", "data-before": current }, current, available, null,
+      function (name) {
+        // The next model may not accept what the previous one did: keep the level
+        // when it still applies, otherwise fall back to "follow the file".
+        var next = effortField(
+          { "data-default-effort": "1", "data-before": effort }, effort, "effort:default",
+          reasoningProfileOf(config, name));
+        cell.replaceChild(next, field);
+        field = next;
+      }));
+    cell.appendChild(field);
+    return cell;
   }
 
   function modelCard(config) {
@@ -3545,13 +3563,51 @@
    * the same model answers differently at low and high, and until now the page
    * only let a reader pick the model. "跟随默认" leaves whatever the file says;
    * the other options write model.reasoning.effort. */
-  var EFFORT_OPTIONS = [
-    { value: "", label: "\u8ddf\u968f\u6587\u4ef6" },
-    { value: "low", label: "\u4f4e" },
-    { value: "medium", label: "\u4e2d" },
-    { value: "high", label: "\u9ad8" },
-    { value: "off", label: "\u5173\u95ed" }
-  ];
+  var EFFORT_LABELS = {
+    "": "\u8ddf\u968f\u6587\u4ef6",
+    minimal: "\u6781\u5c0f",
+    low: "\u4f4e",
+    medium: "\u4e2d",
+    high: "\u9ad8",
+    off: "\u5173\u95ed"
+  };
+
+  /* Which efforts exist is a property of the model, not of this page: a model
+   * that reasons in three levels does not have a fourth, and an opus-class model
+   * cannot be told to stop reasoning at all. So the picker asks the registry what
+   * the selected model accepts, and follows when the model changes. */
+  function reasoningProfileOf(config, name) {
+    var list = (config && config.model && config.model.profiles) || [];
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].name === name) { return list[i]; }
+    }
+    return null;
+  }
+
+  function effortOptionsFor(profile) {
+    if (profile && profile.supportsReasoning === false) {
+      return { options: [], disabled: true, hint: "\u8be5\u6a21\u578b\u4e0d\u652f\u6301\u601d\u8003" };
+    }
+    var declared = (profile && profile.reasoning_efforts) || [];
+    var values = declared.length ? declared.slice() : ["low", "medium", "high"];
+    var options = [{ value: "", label: EFFORT_LABELS[""] }];
+    values.forEach(function (value) {
+      options.push({ value: value, label: EFFORT_LABELS[value] || value });
+    });
+    if (!(profile && profile.onlyReasoning)) {
+      options.push({ value: "off", label: EFFORT_LABELS.off });
+    }
+    return { options: options, disabled: false, hint: "" };
+  }
+
+  function effortAllowed(profile, value) {
+    var spec = effortOptionsFor(profile);
+    if (spec.disabled) { return value === ""; }
+    for (var i = 0; i < spec.options.length; i += 1) {
+      if (spec.options[i].value === (value || "")) { return true; }
+    }
+    return false;
+  }
 
   function effortOf(holder) {
     var reasoning = (holder || {}).reasoning || {};
@@ -3560,16 +3616,27 @@
     return "";
   }
 
-  function effortSelect(attrs, current, draftKey) {
+  function effortField(attrs, current, draftKey, profile) {
     var draft = draftKey ? draftValue(draftKey) : undefined;
     var selected = draft === undefined ? current : draft;
+    if (!effortAllowed(profile, selected)) { selected = ""; }
+    var spec = effortOptionsFor(profile);
+    var field = el("span", { class: "effort-field",
+      title: spec.disabled
+        ? "\u8be5\u6a21\u578b\u4e0d\u652f\u6301\u601d\u8003\u5f3a\u5ea6"
+        : "\u601d\u8003\u5f3a\u5ea6\uff08model.reasoning.effort\uff09" });
+    if (spec.disabled) {
+      field.appendChild(el("span", { class: "effort-hint" }, spec.hint));
+      return field;
+    }
     var select = el("select", Object.assign({ class: "config-input effort-select" }, attrs),
-      EFFORT_OPTIONS.map(function (option) {
+      spec.options.map(function (option) {
         return el("option", { value: option.value }, option.label);
       }));
     select.value = selected || "";
-    return el("span", { class: "effort-field", title: "\u601d\u8003\u5f3a\u5ea6\uff08model.reasoning.effort\uff09" },
-      el("span", { class: "effort-label" }, "\u601d\u8003"), select);
+    field.appendChild(el("span", { class: "effort-label" }, "\u601d\u8003"));
+    field.appendChild(select);
+    return field;
   }
 
   function agentModelSelect(agent, config) {
@@ -3597,12 +3664,22 @@
     } else {
       groups.push({ label: "", names: written });
     }
-    return el("div", { class: "model-cell" },
-      modelCombo({ "data-agent-model": agent.name, "data-before": current }, selected, available, groups),
-      effortSelect({
-        "data-agent-effort": agent.name,
-        "data-before": effortOf(agent.model)
-      }, effortOf(agent.model), "effort:" + agent.name));
+    var effort = effortOf(agent.model);
+    var cell = el("div", { class: "model-cell" });
+    var field = effortField(
+      { "data-agent-effort": agent.name, "data-before": effort }, effort, "effort:" + agent.name,
+      reasoningProfileOf(config, selected));
+    cell.appendChild(modelCombo(
+      { "data-agent-model": agent.name, "data-before": current }, selected, available, groups,
+      function (name) {
+        var next = effortField(
+          { "data-agent-effort": agent.name, "data-before": effort }, effort, "effort:" + agent.name,
+          reasoningProfileOf(config, name));
+        cell.replaceChild(next, field);
+        field = next;
+      }));
+    cell.appendChild(field);
+    return cell;
   }
 
   /* flattenInto collects (key, value) pairs: nested objects become dotted paths so

@@ -216,6 +216,9 @@ func overlayProfile(base, override types.ModelProfile) types.ModelProfile {
 	result.SupportsVideo = overlayBool(result.SupportsVideo, override.SupportsVideo)
 	result.SupportsDocuments = overlayBool(result.SupportsDocuments, override.SupportsDocuments)
 	result.SupportsReasoning = overlayBool(result.SupportsReasoning, override.SupportsReasoning)
+	if len(override.ReasoningEfforts) > 0 {
+		result.ReasoningEfforts = override.ReasoningEfforts
+	}
 	result.SupportsToolCall = overlayBool(result.SupportsToolCall, override.SupportsToolCall)
 	result.SupportsTemperature = overlayBool(result.SupportsTemperature, override.SupportsTemperature)
 	result.SupportsTopP = overlayBool(result.SupportsTopP, override.SupportsTopP)
