@@ -415,7 +415,7 @@ function apiRouter(options = {}) {
       state.recordRequests.push(url.search || "(no query)");
       // A little latency so "three tab switches ask once" is a statement about
       // request sharing rather than about three clicks landing in one tick.
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, 300));
       const seen = state.recordRequests.length;
       const events = files.single.events.slice();
       for (let i = 1; i < seen; i += 1) {
@@ -1592,7 +1592,7 @@ await run("run: the board is an outline, a team opens its own detail", async () 
   // 当前没有在跑的 team 或 agent") instead of the board, and every member sat on
   // the canvas, which made a five-team flow unreadable.
   const { context, page, errors } = await newPage(browser, {});
-  await page.goto(`${base}/s/fs_multi_agent`);
+  await page.goto(`${base}/s/fs_single_agent`);
   await page.waitForSelector(".seg button[data-mode='run']", { timeout: 5000 });
   await page.click(".seg button[data-mode='run']");
   await page.waitForSelector(".run-canvas .run-node", { timeout: 5000 });
@@ -1607,11 +1607,33 @@ await run("run: the board is an outline, a team opens its own detail", async () 
   check("节点标出成员构成", /\d+ agent/.test(nodeText), nodeText.replace(/\n/g, " "));
 
   checkEqual("一开始没有打开详情", await page.locator(".run-detail").count(), 0);
-  await page.locator(".run-canvas .run-node").first().click();
-  await page.waitForSelector(".run-detail", { timeout: 3000 });
-  const detail = await page.locator(".run-detail").innerText();
-  check("详情列出成员类型", detail.includes("agent"), detail.replace(/\n/g, " "));
-  check("详情有表头", await page.locator(".run-detail-table th").count() === 4);
+
+  // A team's calls are wired: the one that waits on another sits to its right,
+  // joined by an edge — a list of names cannot say that.
+  await page.locator('.run-node[data-team="fixer"]').click();
+  await page.waitForSelector(".run-detail .team-canvas", { timeout: 3000 });
+  checkEqual("详情画出 team 内部节点", await page.locator(".team-canvas .team-node").count(), 2);
+  checkEqual("依赖关系画成连线", await page.locator(".team-canvas .run-edge").count(), 1);
+  // Down-then-across: a dependency sits above the call that waits for it.
+  const patchY = await page.locator('.team-node[data-call="patch"]').evaluate((n) => n.getBoundingClientRect().y);
+  const slotY = await page.locator('.team-node[data-call="slot"]').evaluate((n) => n.getBoundingClientRect().y);
+  check("被依赖的 call 在上方", patchY < slotY, patchY + " vs " + slotY);
+  check("依赖关系写清楚",
+    (await page.locator(".team-caption").innerText()).includes("→"),
+    await page.locator(".team-caption").innerText());
+
+  check("节点标出 call 类型",
+    (await page.locator('.team-node[data-call="patch"]').innerText()).includes("agent"),
+    await page.locator('.team-node[data-call="patch"]').innerText());
+
+  // A team with one call is a single box; none of its calls declare depends_on.
+  await page.locator('.run-node[data-team="desk"]').click();
+  await page.waitForSelector(".team-canvas", { timeout: 3000 });
+  check("单 call 的 team 只画一个节点",
+    await page.locator(".team-canvas .team-node").count() === 1);
+  check("没有依赖时说并行",
+    (await page.locator(".team-caption").innerText()).includes("并行"),
+    await page.locator(".team-caption").innerText());
 
   await page.click(".run-detail-close");
   checkEqual("可以关掉详情", await page.locator(".run-detail").count(), 0);
