@@ -3804,20 +3804,30 @@
       "aria-selected": pressed ? "true" : "false"
     }, label);
     button.addEventListener("click", function () {
-      Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (other) {
-        other.setAttribute("aria-selected", other === button ? "true" : "false");
-      });
-      showMode(document.getElementById("record-body"), mode);
       // Switching views must show the view's beginning: keeping the previous
       // scroll offset lands the new view half-way through (or past its end).
-      var pane = recordPane();
-      if (pane) { pane.scrollTop = 0; }
+      selectMode(mode);
       // The view is drawn from what the page already has, then the open session
       // is re-read and the view redrawn from the answer: the tab switch is what
       // makes a turn finished elsewhere visible, without reloading the page.
       refreshRecord(recordSessionID(currentRecord));
     });
     return button;
+  }
+
+  /* One way to change view.
+   *
+   * There used to be two: the tab handler set aria-selected and reset scroll, the
+   * timeline's jump set aria-pressed and did neither, so a jump left 概览 looking
+   * selected while 原始 was on screen.
+   */
+  function selectMode(mode) {
+    Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (button) {
+      button.setAttribute("aria-selected", button.getAttribute("data-mode") === mode ? "true" : "false");
+    });
+    showMode(document.getElementById("record-body"), mode);
+    var pane = recordPane();
+    if (pane) { pane.scrollTop = 0; }
   }
 
   function showMode(body, mode) {
@@ -3829,8 +3839,8 @@
       // The strip is navigation, not a statistic, but it is about the session as
       // a whole: it sat above every view before, taking height from the
       // transcript on all of them. Here it sits next to the numbers it indexes.
-      body.appendChild(timeline(currentRecord.events));
-      body.appendChild(kpiStrip(currentRecord.facts));
+      body.appendChild(timeline(currentRecord));
+      body.appendChild(kpiStrip(currentRecord));
       return;
     }
     if (mode === "run") {
@@ -3854,69 +3864,178 @@
   }
 
   /* ---------- kpi ---------- */
-  function kpiStrip(facts) {
-    facts = facts || {};
+  /* Session totals, minus what every turn header already shows.
+   *
+   * 模型 and 缓存命中 used to be listed here too, but each turn's header carries
+   * both — repeating them in the summary made the summary look like a stat sheet
+   * nobody needed. What is left is what the headers do not answer: how long the
+   * session took, and which calls it spent that time in.
+   */
+  function kpiStrip(record) {
+    var facts = record.facts || {};
+    var events = record.events || [];
+    var span = sessionSpan(events);
+    var slowest = slowestCalls(events, 3);
+
+    var tools = String(facts.tool_calls || 0);
+    if (facts.tool_failures) { tools += " \u00b7 " + facts.tool_failures + " \u5931\u8d25"; }
+
     var items = [
-      // 用户回合，不是 flow turn 的总数：一次用户消息会让引擎再跑出内部回合
-      // （派给下游 team 的那一轮、工具结果回来后的续跑），把它们算进“回合”会让
-      // 一句提问看起来像四句。
-      ["回合", facts.turns || 0, "", facts.internal_turns || 0],
-      // 回合下面挂的是执行轮：派给下游 team 的那一轮，以及工具结果回来后的续跑
-      ["Team \u8f6e\u6b21", facts.team_turns || 0],
-      ["Call", facts.calls || 0],
-      ["\u5de5\u5177\u8c03\u7528", (facts.tool_calls || 0) + (facts.tool_failures ? " \u00b7 " + facts.tool_failures + " \u5931\u8d25" : "")],
-      ["Token 入 / 出", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
-      ["缓存命中", cacheKpi(facts)],
-      ["模型", (facts.models || []).join(", ") || "\u2014", "v-model"]
+      // User turns, not flow turns: one question makes the engine run extra
+      // internal turns (a dispatch, a continuation after a tool), and counting
+      // those made a single question look like four.
+      ["\u56de\u5408", String(facts.turns || 0), facts.internal_turns ? "+" + facts.internal_turns + " \u6267\u884c\u8f6e" : ""],
+      ["\u5de5\u5177\u8c03\u7528", tools],
+      ["\u603b\u8017\u65f6", span || "\u2014"],
+      ["Token \u5165 / \u51fa", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
+      ["\u6700\u6162\u5de5\u5177\u8c03\u7528", slowest.length
+        ? slowest.map(function (call) { return call.name + " " + call.took; }).join(" \u00b7 ")
+        : "\u2014", "", "v-list"]
     ];
     var strip = el("div", { class: "kpi" });
     items.forEach(function (item) {
       strip.appendChild(el("div", null,
         el("div", { class: "k" }, item[0]),
-        el("div", { class: "v" + (item[2] ? " " + item[2] : "") },
+        el("div", { class: "v" + (item[3] ? " " + item[3] : "") },
           String(item[1]),
-          item[3] ? el("span", {
-            class: "v-note",
-            title: "本次会话的内部回合：派给下游 team 的那一轮，以及工具结果回来后的续跑"
-          }, " +" + item[3] + " 执行轮") : null)));
+          item[2] ? el("span", { class: "v-note",
+            title: "\u672c\u6b21\u4f1a\u8bdd\u7684\u5185\u90e8\u56de\u5408\uff1a\u6d3e\u7ed9\u4e0b\u6e38 team \u7684\u90a3\u4e00\u8f6e\uff0c\u4ee5\u53ca\u5de5\u5177\u7ed3\u679c\u56de\u6765\u540e\u7684\u7eed\u8dd1" },
+            " " + item[2]) : null)));
     });
     return strip;
   }
 
-  /* ---------- timeline ---------- */
-  function timeline(events) {
-    var wrap = el("div", { class: "timeline" });
-    var bar = el("div", { class: "bar" });
+  function sessionSpan(events) {
+    if (!events.length) { return ""; }
+    var first = Date.parse((events[0] || {}).created_at || "");
+    var last = Date.parse((events[events.length - 1] || {}).created_at || "");
+    if (isNaN(first) || isNaN(last) || last < first) { return ""; }
+    return elapsed((events[0] || {}).created_at || "", (events[events.length - 1] || {}).created_at || "");
+  }
+
+  /* The three calls that ate the session. Paired by tool_call_id: a call that
+   * never completed has no duration and is not guessed at. */
+  function slowestCalls(events, limit) {
+    var started = {};
+    var calls = [];
     events.forEach(function (event) {
-      var segment = el("i", {
-        class: eventClass(event),
-        style: "flex:1",
-        title: "#" + event.seq + " " + event.type
-      });
-      segment.addEventListener("click", function () {
-        var body = document.getElementById("record-body");
-        Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (other) {
-          other.setAttribute("aria-pressed", other.getAttribute("data-mode") === "raw" ? "true" : "false");
-        });
-        showMode(body, "raw");
-        var row = document.getElementById("ev-" + event.seq);
-        if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
-      });
-      bar.appendChild(segment);
+      var payload = event.payload || {};
+      if (event.type === "session.tool_call.started") {
+        started[payload.tool_call_id] = { at: event.created_at || "", name: payload.tool_name || "tool" };
+        return;
+      }
+      if (event.type !== "session.tool_call.completed" && event.type !== "session.tool_call.failed") { return; }
+      var from = started[payload.tool_call_id];
+      if (!from) { return; }
+      var took = elapsed(from.at, event.created_at || "");
+      if (took) { calls.push({ name: from.name, took: took, ms: Date.parse(event.created_at || "") - Date.parse(from.at) }); }
     });
-    wrap.appendChild(bar);
+    calls.sort(function (a, b) { return b.ms - a.ms; });
+    return calls.slice(0, limit);
+  }
+
+  /* ---------- timeline ---------- */
+  /* The event strip: what the session is made of, in order.
+   *
+   * One row was not enough to navigate by: a 130-event session squeezed into
+   * 736px gives each event about five pixels — you can click, but you cannot aim.
+   * The strip is one row per user turn, and a segment's width is the time it
+   * covered rather than an equal share, so a four-second tool call is visibly
+   * wider than a millisecond event and the wide stretches are the waits.
+   *
+   * Clicking a segment opens the event in place (see eventDetail); that panel
+   * links to 原始 for the full table.
+   */
+  function timeline(record) {
+    var events = record.events || [];
+    var wrap = el("div", { class: "timeline" });
+    var detail = el("div", { class: "event-detail-slot" });
+    var selected = null;
+
+    function segmentFor(event, span) {
+      var node = el("i", {
+        class: eventClass(event),
+        style: "flex:" + span,
+        title: "#" + event.seq + " " + event.type + "  " + clock(event.created_at || "")
+      });
+      node.addEventListener("click", function () {
+        if (selected) { selected.classList.remove("sel"); }
+        selected = node;
+        node.classList.add("sel");
+        clear(detail);
+        detail.appendChild(eventDetail(record, event));
+      });
+      return node;
+    }
+
+    // One row per question: a long session becomes something to scan, not a
+    // hairline of indistinguishable pixels.
+    var lanes = [];
+    events.forEach(function (event) {
+      if (event.type === "session.turn.started" || lanes.length === 0) {
+        lanes.push({ events: [] });
+      }
+      lanes[lanes.length - 1].events.push(event);
+    });
+
+    lanes.forEach(function (lane, index) {
+      var first = lane.events[0];
+      var last = lane.events[lane.events.length - 1];
+      var row = el("div", { class: "lane" },
+        el("span", { class: "lane-name" }, "\u56de\u5408 " + (index + 1)));
+      var bar = el("div", { class: "bar" });
+      lane.events.forEach(function (event, position) {
+        // Width from the gap to the next event: what this one occupied in time.
+        var next = lane.events[position + 1];
+        var from = Date.parse(event.created_at || "");
+        var to = next ? Date.parse(next.created_at || "") : NaN;
+        var span = (!isNaN(from) && !isNaN(to) && to > from) ? Math.max(1, Math.round((to - from) / 100)) : 1;
+        bar.appendChild(segmentFor(event, span));
+      });
+      row.appendChild(bar);
+      row.appendChild(el("span", { class: "lane-span" }, elapsed(first.created_at || "", last.created_at || "")));
+      wrap.appendChild(row);
+    });
+
+    var counts = {};
+    events.forEach(function (event) {
+      var key = eventClass(event);
+      counts[key] = (counts[key] || 0) + 1;
+    });
     wrap.appendChild(el("div", { class: "legend" },
-      legendItem("mm-user", "\u7528\u6237"),
-      legendItem("mm-step", "\u6b65\u9aa4"),
-      legendItem("mm-tool", "\u5de5\u5177"),
-      legendItem("mm-compact", "\u538b\u7f29"),
-      legendItem("mm-error", "\u9519\u8bef"),
-      legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5")));
+      legendItem("mm-user", "\u7528\u6237", counts["mm-user"]),
+      legendItem("mm-step", "\u6b65\u9aa4", counts["mm-step"]),
+      legendItem("mm-tool", "\u5de5\u5177", counts["mm-tool"]),
+      legendItem("mm-compact", "\u538b\u7f29", counts["mm-compact"]),
+      legendItem("mm-error", "\u9519\u8bef", counts["mm-error"]),
+      legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5", counts["mm-wakeup"])));
+    wrap.appendChild(detail);
     return wrap;
   }
 
-  function legendItem(cls, label) {
-    return el("span", null, el("b", { class: cls }), label);
+  /* One event, shown in place: the same four fields 原始 lists, without the
+   * table's filter and without leaving the summary. */
+  function eventDetail(record, event) {
+    var payload = event.payload || {};
+    var link = el("button", { type: "button", class: "event-detail-link" },
+      "\u5728\u300c\u539f\u59cb\u300d\u4e2d\u67e5\u770b");
+    link.addEventListener("click", function () {
+      selectMode("raw");
+      var row = document.getElementById("ev-" + event.seq);
+      if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
+    });
+    return el("div", { class: "event-detail" },
+      el("div", { class: "event-detail-head" },
+        el("span", { class: "seq" }, "#" + event.seq),
+        el("span", { class: "type" }, event.type),
+        el("span", { class: "when" }, clock(event.created_at || "")),
+        link),
+      el("pre", null, JSON.stringify(payload, null, 2)));
+  }
+
+  function legendItem(cls, label, count) {
+    var text = typeof count === "number" ? label + " \u00b7 " + count : label;
+    return el("span", null, el("b", { class: cls }), text);
   }
 
   /* ---------- composer ---------- */
@@ -5917,7 +6036,14 @@
         entry: !!team.entry,
         instances: team.instances || 0,
         runningInstances: team.running_instances || 0,
-        calls: (team.calls || []).map(function (call) { return call.name; }),
+        // Type and agent travel with the call: a team is not a list of agents,
+        // and the outline has to be able to say what it is made of.
+        calls: (team.calls || []).map(function (call) {
+          var liveCall = liveCalls[team.name + "\u0000" + call.name];
+          var callStatus = (team.call_status && team.call_status[call.name]) || "never";
+          if (liveCall && liveCall.status === "running") { callStatus = "running"; }
+          return { name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus };
+        }),
         runningCalls: (team.calls || []).filter(function (call) {
           return (team.call_status && team.call_status[call.name]) === "running";
         }).map(function (call) { return call.name; })
@@ -6065,6 +6191,86 @@
     return svg;
   }
 
+  /* The kinds a team is made of, and what they are called on screen. `type` comes
+   * from the Flow definition, so a team that declares a judge (or anything else)
+   * says so instead of being flattened to "agent". */
+  var RUN_KINDS = { agent: "agent", judge: "judge", tool: "tool" };
+
+  function callKind(call) {
+    var type = String((call && call.type) || "agent").toLowerCase();
+    return type || "agent";
+  }
+
+  function kindLabel(kind) {
+    return RUN_KINDS[kind] || kind;
+  }
+
+  /* "2 agent · 1 judge" — the outline's answer to "who does this team dispatch
+   * to", without drawing every member on the board. */
+  function compositionLabel(calls) {
+    var counts = {};
+    var order = [];
+    (calls || []).forEach(function (call) {
+      var kind = callKind(call);
+      if (!counts[kind]) { counts[kind] = 0; order.push(kind); }
+      counts[kind] += 1;
+    });
+    if (!order.length) { return "没有成员"; }
+    return order.map(function (kind) { return counts[kind] + " " + kindLabel(kind); }).join(" · ");
+  }
+
+  /* Status and legend, on one line: what is running, and what the shapes mean. */
+  function runToolbar(items, runningTeams, runningInstances) {
+    var bar = el("div", { class: "run-toolbar" });
+    var busy = runningTeams.length > 0;
+    bar.appendChild(el("span", { class: "run-status" + (busy ? " live" : "") },
+      busy
+        ? "运行中 " + runningTeams.length + " 个 team" + (runningInstances > runningTeams.length
+            ? " · " + runningInstances + " 个实例" : "")
+        : "空闲"));
+
+    var kinds = {};
+    (items.teams || []).forEach(function (team) {
+      (team.calls || []).forEach(function (call) { kinds[callKind(call)] = true; });
+    });
+    var legend = el("span", { class: "run-legend" },
+      el("span", null, el("b", { class: "run-kind k-team" }), "team"));
+    Object.keys(kinds).sort().forEach(function (kind) {
+      legend.appendChild(el("span", null, el("b", { class: "run-kind k-" + kind }), kindLabel(kind)));
+    });
+    bar.appendChild(legend);
+    return bar;
+  }
+
+  /* What a team is made of, opened from its node. */
+  function showTeamDetail(slot, team) {
+    clear(slot);
+    var rows = (team.calls || []).map(function (call) {
+      var status = call.status || "";
+      return el("tr", null,
+        el("td", null, el("span", { class: "run-kind-tag k-" + callKind(call) }, kindLabel(callKind(call)))),
+        el("td", { class: "call-name" }, call.name),
+        el("td", { class: "call-agent" }, call.agent || "\u2014"),
+        el("td", { class: "call-status" + (status === "running" ? " live" : "") },
+          status === "running" ? "\u8fd0\u884c\u4e2d" : (status === "failed" ? "\u5931\u8d25" : "")));
+    });
+    var close = el("button", { type: "button", class: "run-detail-close", "aria-label": "\u5173\u95ed" }, "\u00d7");
+    close.addEventListener("click", function () { clear(slot); });
+    slot.appendChild(el("div", { class: "run-detail" },
+      el("div", { class: "run-detail-head" },
+        el("span", { class: "run-detail-name" }, team.name),
+        team.lifecycle ? el("span", { class: "run-badge" }, team.lifecycle) : null,
+        team.entry ? el("span", { class: "run-badge run-entry-badge" }, "\u5165\u53e3") : null,
+        el("span", { class: "run-detail-count" }, compositionLabel(team.calls)),
+        close),
+      team.goal ? el("div", { class: "run-detail-goal" }, team.goal) : null,
+      el("table", { class: "run-detail-table" },
+        el("thead", null, el("tr", null,
+          el("th", null, "\u7c7b\u578b"), el("th", null, "call"),
+          el("th", null, "agent"), el("th", null, "\u72b6\u6001"))),
+        el("tbody", null, rows))));
+  }
+
   function renderRunners() {
     var wrap = el("div", { class: "runboard" });
     var items = runnerItems();
@@ -6081,17 +6287,7 @@
     }, 0);
     if (!runningInstances) { runningInstances = runningTeams.length; }
 
-    wrap.appendChild(el("div", { class: "run-summary" },
-      items.configured
-        ? el("span", { class: runningTeams.length ? "run-live" : "muted" },
-            "配置 " + items.teams.length + " 个 team / " + items.agents.length + " 个 agent · " +
-            (runningTeams.length
-              ? "当前 " + runningTeams.length + " 个 team / " + runningInstances + " 个实例在跑"
-              : "当前没有在跑的 team 或 agent"))
-        : el("span", { class: runningTeams.length ? "run-live" : "muted" },
-            runningTeams.length
-              ? "运行中 " + runningTeams.length + " 个 team"
-              : "当前没有在跑的 team 或 agent。")));
+    wrap.appendChild(runToolbar(items, runningTeams, runningInstances));
 
     if (!items.teams.length) {
       wrap.appendChild(el("div", { class: "empty" },
@@ -6110,11 +6306,12 @@
 
     var canvas = el("div", { class: "run-canvas", style: "width:" + layout.width + "px;height:" + layout.height + "px" });
     canvas.appendChild(renderRunEdges(layout));
+    var detail = el("div", { class: "run-detail-slot" });
 
     var enterIndex = 0;
     items.teams.forEach(function (team) {
       var spot = layout.position[team.name];
-      var calls = (team.calls || []).join(" · ");
+      var calls = (team.calls || []).map(function (call) { return call.name; }).join(" · ");
       var running = team.status === "running";
       // The name is the label that matters; entry is drawn as a thicker rail on
       // the left of the node instead of eating the row's width.
@@ -6141,8 +6338,19 @@
         el("div", { class: "run-node-calls" },
           running && team.runningCalls && team.runningCalls.length
             ? "运行中：" + team.runningCalls.join(" · ")
-            : (calls || "无 call")));
+            : compositionLabel(team.calls)));
 
+      // The outline is teams; what a team is made of is one click away. A team
+      // holds agents and judges and whatever else the Flow declares, and drawing
+      // all of it on the board turned the picture into a paragraph.
+      node.setAttribute("role", "button");
+      node.setAttribute("tabindex", "0");
+      node.addEventListener("click", function () { showTeamDetail(detail, team); });
+      node.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter" && event.key !== " ") { return; }
+        event.preventDefault();
+        showTeamDetail(detail, team);
+      });
       canvas.appendChild(node);
     });
 
@@ -6150,6 +6358,7 @@
     // it stays put, and the page itself never gets a horizontal scrollbar.
     var frame = el("div", { class: "run-scroll" }, canvas);
     wrap.appendChild(frame);
+    wrap.appendChild(detail);
     return wrap;
   }
 

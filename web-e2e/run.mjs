@@ -414,6 +414,9 @@ function apiRouter(options = {}) {
      * from one drawn out of what the page opened with. */
     if (url.pathname === "/api/sessions/fs_refresh/record") {
       state.recordRequests.push(url.search || "(no query)");
+      // A little latency so "three tab switches ask once" is a statement about
+      // request sharing rather than about three clicks landing in one tick.
+      await new Promise((resolve) => setTimeout(resolve, 120));
       const seen = state.recordRequests.length;
       const events = files.single.events.slice();
       for (let i = 1; i < seen; i += 1) {
@@ -468,7 +471,7 @@ function apiRouter(options = {}) {
      * in one place. */
     if (url.pathname === "/api/sessions/fs_long/record") {
       state.recordRequests.push(url.search || "(no query)");
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      await new Promise((resolve) => setTimeout(resolve, 900));
       const template = files.single.events;
       const events = [];
       for (let turn = 1; turn <= 60; turn += 1) {
@@ -1095,7 +1098,7 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`, { waitUntil: "domcontentloaded" });
 
-  // The record answer is delayed by 350ms, so the placeholder is observable in
+  // The record answer is delayed by 900ms, so the placeholder is observable in
   // the window between the shell painting and the conversation arriving.
   await page.waitForSelector(".rec-loading", { timeout: 2000 });
   checkEqual("打开会话时先给加载态", await page.locator(".rec-loading").count(), 1);
@@ -1210,8 +1213,8 @@ await run("record: multiple agents", async () => {
 
   // Two isolated instances of analyze run at once: the node says ×2 and the
   // summary counts instances, not Teams.
-  const summary = await page.locator(".run-summary").innerText();
-  check("summary 按实例计数", summary.includes("当前 2 个 team / 3 个实例在跑"), summary);
+  const summary = await page.locator(".run-toolbar").innerText();
+  check("工具条按实例计数", summary.includes("运行中 2 个 team") && summary.includes("3 个实例"), summary);
   checkEqual("并发实例数标在节点上",
     await page.locator('.run-node[data-team="analyze"] .run-parallel').innerText(), "×2");
 
@@ -1350,9 +1353,11 @@ await run("run board: configured graph", async () => {
   await page.click('.seg button[data-mode="run"]');
   await page.waitForSelector(".runboard", { timeout: 5000 });
 
-  const summary = await page.locator(".run-summary").innerText();
-  check("summary 报出配置规模", summary.includes("配置 3 个 team / 4 个 agent"), summary);
-  check("summary 报出在跑数量", summary.includes("当前 1 个 team / 1 个实例在跑"), summary);
+  // The header describes the board, not the configuration it was built from:
+  // "配置 3 个 team / 4 个 agent" told the reader nothing they could act on.
+  const summary = await page.locator(".run-toolbar").innerText();
+  check("工具条报出在跑数量", summary.includes("运行中 1 个 team"), summary);
+  check("工具条带成员图例", await page.locator(".run-legend .run-kind").count() >= 1);
 
   // The whole point of the graph: a Team that never ran is still on the board.
   checkEqual("每个 team 一个节点", await page.locator(".run-node").count(), 3);
@@ -1610,6 +1615,70 @@ await run("ask: a question card leaves the composer usable, and says so", async 
   await context.close();
 });
 
+/* ---------- run board: outline + detail ---------- */
+await run("run: the board is an outline, a team opens its own detail", async () => {
+  // The old header described the configuration ("配置 5 个 team / 6 个 agent ·
+  // 当前没有在跑的 team 或 agent") instead of the board, and every member sat on
+  // the canvas, which made a five-team flow unreadable.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_multi_agent`);
+  await page.waitForSelector(".seg button[data-mode='run']", { timeout: 5000 });
+  await page.click(".seg button[data-mode='run']");
+  await page.waitForSelector(".run-canvas .run-node", { timeout: 5000 });
+
+  const toolbar = await page.locator(".run-toolbar").innerText();
+  check("不再复述配置总量", !toolbar.includes("配置") && !toolbar.includes("个 agent"), toolbar);
+  check("给出状态与图例", toolbar.includes("空闲") || toolbar.includes("运行中"), toolbar);
+  check("图例区分成员类型", await page.locator(".run-legend .run-kind.k-agent").count() === 1);
+
+  // Composition, not a call list: the node says what the team is made of.
+  const nodeText = await page.locator(".run-canvas .run-node").first().innerText();
+  check("节点标出成员构成", /\d+ agent/.test(nodeText), nodeText.replace(/\n/g, " "));
+
+  checkEqual("一开始没有打开详情", await page.locator(".run-detail").count(), 0);
+  await page.locator(".run-canvas .run-node").first().click();
+  await page.waitForSelector(".run-detail", { timeout: 3000 });
+  const detail = await page.locator(".run-detail").innerText();
+  check("详情列出成员类型", detail.includes("agent"), detail.replace(/\n/g, " "));
+  check("详情有表头", await page.locator(".run-detail-table th").count() === 4);
+
+  await page.click(".run-detail-close");
+  checkEqual("可以关掉详情", await page.locator(".run-detail").count(), 0);
+  check("运行板无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- 概览 and 原始 are not coupled ---------- */
+await run("overview: opening an event does not take over the tabs", async () => {
+  // The timeline used to switch to 原始 by setting aria-pressed while the tab bar
+  // reads aria-selected, so two tabs looked active and the summary was gone.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".seg button[data-mode='overview']", { timeout: 5000 });
+  await page.click(".seg button[data-mode='overview']");
+  await page.waitForSelector(".timeline .bar i", { timeout: 5000 });
+
+  const selected = () => page.evaluate(() => Array.from(
+    document.querySelectorAll(".seg button[aria-selected='true']")).map((b) => b.getAttribute("data-mode")));
+  checkEqual("概览只有一个激活的 tab", (await selected()).join(","), "overview");
+
+  await page.locator(".timeline .bar i").nth(3).click();
+  await page.waitForSelector(".event-detail", { timeout: 3000 });
+  checkEqual("点事件后仍然只有一个激活的 tab", (await selected()).join(","), "overview");
+  check("事件详情就地展开", await page.locator(".event-detail").isVisible());
+  check("概览内容还在", await page.locator(".kpi").isVisible());
+
+  const detail = await page.locator(".event-detail").innerText();
+  check("详情给出序号与类型", /#\d+/.test(detail) && detail.includes("session."), detail.slice(0, 60));
+
+  await page.click(".event-detail-link");
+  await page.waitForSelector(".raw-view", { timeout: 5000 });
+  checkEqual("跳到原始后只有一个激活的 tab", (await selected()).join(","), "raw");
+  check("原始视图列出事件", await page.locator(".raw-view tbody tr").count() > 0);
+  check("概览与原始无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- appearance ---------- */
 
 await run("theme: follows the system by default, and remembers a choice", async () => {
@@ -1842,15 +1911,22 @@ await run("overview: kpi lives in its own tab", async () => {
   const turnsCell = await page.locator(".kpi div").first().innerText();
   check("回合只数用户回合", turnsCell.startsWith("回合\n1"), turnsCell.replace(/\n/g, " "));
   check("执行轮作为副标注", turnsCell.includes("+2 执行轮"), turnsCell.replace(/\n/g, " "));
-  check("概览仍列出 token 与模型", text.includes("Token") && text.includes("demo-model"));
+  // The summary answers what the turn headers do not: cost and where the time went.
+  check("概览列出 token", text.includes("Token"));
+  check("概览给出总耗时", text.includes("总耗时"), text.replace(/\n/g, " "));
+  check("概览列出最慢工具调用", text.includes("最慢工具调用"), text.replace(/\n/g, " "));
+  check("模型不再重复出现在概览", !text.includes("demo-model"), text.replace(/\n/g, " "));
 
   // The strip indexes the session's events and stays clickable from here.
   checkEqual("概览里有一根时间条", await page.locator(".timeline").count(), 1);
   const legend = await page.locator(".timeline .legend").innerText();
   check("时间条带图例", legend.includes("用户") && legend.includes("工具"), legend.replace(/\n/g, " "));
+  // A segment opens the event in place: the summary answers its own question
+  // instead of handing the reader to another tab.
   await page.locator(".timeline .bar i").first().click();
-  await page.waitForSelector("#ev-1", { timeout: 3000 });
-  check("点时间条跳到原始事件", await page.locator("#ev-1").count() === 1);
+  await page.waitForSelector(".event-detail", { timeout: 3000 });
+  check("点时间条就地展开事件", await page.locator(".event-detail").count() === 1);
+  checkEqual("点时间条不切换视图", await page.locator(".kpi").count(), 1);
 
   await page.click('.seg button[data-mode="tree"]');
   await page.waitForTimeout(250);

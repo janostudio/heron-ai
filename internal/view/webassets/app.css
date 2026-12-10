@@ -508,8 +508,28 @@ body { overflow: hidden; }
  * and the executing ones are lit. Nothing here describes the past, so a node
  * has exactly two appearances: running and not. */
 .runboard { margin-bottom: 16px; }
-.run-summary { margin-bottom: 12px; font-size: var(--fs-sm); color: var(--text-2); }
-.run-live { color: var(--accent); font-weight: 600; }
+/* Status and legend on one line: the sentence that used to sit here ("配置 5 个
+ * team / 6 个 agent · 当前没有在跑的 team 或 agent") said everything twice and
+ * described the configuration instead of the board. */
+.run-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-bottom: 12px; font-size: var(--fs-sm); }
+.run-status { color: var(--text-3); }
+.run-status.live { color: var(--accent); font-weight: 600; }
+.run-legend { display: flex; align-items: center; gap: 12px; margin-left: auto;
+  font-size: var(--fs-xs); color: var(--text-3); }
+.run-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+/* A shape per kind: the outline has to distinguish a judge from an agent without
+ * spelling it out on every node. */
+.run-kind { width: 8px; height: 8px; display: inline-block; border-radius: 2px; }
+.run-kind.k-team { border-radius: 50%; background: var(--text-2); }
+.run-kind.k-agent, .run-kind-tag.k-agent { background: var(--accent); }
+.run-kind.k-judge, .run-kind-tag.k-judge { background: var(--warn); }
+.run-kind.k-tool, .run-kind-tag.k-tool { background: var(--ok); }
+.run-kind:not(.k-team):not(.k-agent):not(.k-judge):not(.k-tool),
+.run-kind-tag:not(.k-agent):not(.k-judge):not(.k-tool) { background: var(--text-3); }
+
+.run-kind-tag { display: inline-block; padding: 1px 7px; border-radius: var(--r-pill);
+  font-size: var(--fs-xs); color: #fff; }
 
 /* The canvas is sized from the layout the script computed, so nodes can be
  * placed absolutely and the edges can be drawn to the same coordinates. */
@@ -563,6 +583,27 @@ body { overflow: hidden; }
 
 /* The running Team is marked by the whole node, not by a corner pill: an accent
  * border, a lit dot and the Call that is executing. */
+/* Clickable: the outline is teams, the detail is what a team is made of. */
+.run-node { cursor: pointer; }
+.run-node:hover { border-color: var(--text-3); }
+.run-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.run-detail { margin-top: 14px; padding: 12px 14px; background: var(--bg-subtle);
+  border: 1px solid var(--border); border-radius: var(--r-surface); }
+.run-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.run-detail-name { font-weight: 600; font-size: var(--fs-md); }
+.run-detail-count { font-size: var(--fs-xs); color: var(--text-3); }
+.run-detail-close { margin-left: auto; appearance: none; cursor: pointer; border: 0;
+  background: transparent; color: var(--text-3); font-size: 16px; line-height: 1; padding: 2px 6px; }
+.run-detail-close:hover { color: var(--text); }
+.run-detail-goal { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-2); }
+.run-detail-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: var(--fs-sm); }
+.run-detail-table th { text-align: left; font-weight: 500; font-size: var(--fs-xs);
+  color: var(--text-3); padding: 4px 8px 6px 0; border-bottom: 1px solid var(--border); }
+.run-detail-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); color: var(--text-2); }
+.run-detail-table .call-name { color: var(--text); }
+.run-detail-table .call-agent { font-family: var(--mono); font-size: var(--fs-xs); }
+.run-detail-table .call-status.live { color: var(--accent); font-weight: 600; }
 .run-node.running .run-dot { animation: run-pulse 1.6s ease-in-out infinite; }
 @keyframes run-pulse {
   0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -676,6 +717,10 @@ body.turn-active .live-pill { display: inline-flex; }
 /* A model list is text, not a number: it needs its own size so the column does
  * not turn "a, b" into three stacked lines. */
 .kpi .v-model { font-size: var(--fs-sm); font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+/* Slowest calls are a list too, and three of them at heading size made the row
+   three lines tall and knocked every other column out of line. */
+.kpi .v-list { font-size: var(--fs-sm); font-weight: 500; line-height: 1.45;
+  overflow-wrap: anywhere; }
 
 /* raw view: the type filter is the difference between reading 136 rows and
  * finding the two that matter. */
@@ -699,13 +744,37 @@ tr.hidden { display: none; }
 
 /* timeline */
 .timeline { margin-bottom: 16px; }
-.timeline .bar { display: flex; height: 22px; border-radius: 4px; overflow: hidden;
+/* One row per question: a label, the strip, the time it took. Rows are what make
+   a long session scannable — a single hairline of 130 events is not navigable. */
+.timeline .lane { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+.timeline .lane-name { flex: 0 0 52px; font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.timeline .lane-span { flex: 0 0 44px; text-align: right; font-size: var(--fs-xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums; }
+.timeline .bar { display: flex; flex: 1 1 auto; height: 18px; border-radius: 4px; overflow: hidden;
   background: var(--bg-sunken); }
 .timeline .bar i { display: block; height: 100%; min-width: 2px; cursor: pointer; opacity: .8; }
 .timeline .bar i:hover { opacity: 1; outline: 1px solid var(--text); outline-offset: -1px; }
 .mm-user { background: var(--ev-user); } .mm-step { background: var(--ev-step); }
 .mm-tool { background: var(--ev-tool); } .mm-compact { background: var(--ev-compact); }
 .mm-error { background: var(--ev-error); } .mm-wakeup { background: var(--ev-wakeup); }
+.timeline .bar i.sel { opacity: 1; outline: 2px solid var(--text); outline-offset: -2px; }
+/* The event opened from the strip: in place, under the bar it came from, so the
+   summary does not send the reader to another tab to answer its own question. */
+.event-detail { margin-top: 12px; padding: 10px 12px; background: var(--bg-subtle);
+  border: 1px solid var(--border); border-radius: var(--r-ctl); }
+.event-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: var(--fs-sm); }
+.event-detail-head .seq { color: var(--text-3); font-family: var(--mono); }
+.event-detail-head .type { color: var(--text); font-family: var(--mono); }
+.event-detail-head .when { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.event-detail-link { margin-left: auto; appearance: none; cursor: pointer;
+  padding: 2px 8px; font: inherit; font-size: var(--fs-xs); color: var(--text-2);
+  background: transparent; border: 1px solid var(--border-strong); border-radius: var(--r-ctl); }
+.event-detail-link:hover { color: var(--text); border-color: var(--text-3); }
+.event-detail pre { margin: 8px 0 0; max-height: 260px; overflow: auto;
+  font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-2);
+  white-space: pre-wrap; word-break: break-all; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: 4px; }
 .legend b { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
