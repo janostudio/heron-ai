@@ -4089,9 +4089,12 @@
     }
     titleNode.addEventListener("dblclick", beginRename);
     var rename = el("button", { type: "button", class: "session-rename",
-      title: "\u91cd\u547d\u540d", "aria-label": "\u91cd\u547d\u540d" }, icon("pencil"));
+      title: "\u91cd\u547d\u540d", "aria-label": "\u91cd\u547d\u540d" }, icon("pencil", true));
     rename.addEventListener("click", beginRename);
-    var top = el("div", { class: "top" }, titleNode, rename);
+    // The pencil belongs to the title, not to the counters: it sits with the text
+    // it edits, and only takes width when the header is hovered.
+    var titleRow = el("div", { class: "title-row" }, titleNode, rename);
+    var top = el("div", { class: "top" }, titleRow);
     if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }
     /* Session totals sit in the header because they answer the question the
      * reader brings to a long conversation ("how much did this cost") without
