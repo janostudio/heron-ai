@@ -2,14 +2,29 @@
 name: meta
 tools:
   builtin:
-    - Config
-    - Record
-    - Logs
+    - REPL
+    - Bash
     - Read
     - Write
     - Grep
     - Glob
+    - Config
+    - Record
+    - Logs
+    - Define
+    - ScheduleWakeup
+  # direct 与 builtin 同集且必须含 REPL：REPL 是全局开关，关掉时 Bash / Read /
+  # Write / Grep / Glob 不会回落直连而是随沙箱消失；全列之后两种形态都成立。
+  direct:
+    - REPL
     - Bash
+    - Read
+    - Write
+    - Grep
+    - Glob
+    - Config
+    - Record
+    - Logs
     - Define
     - ScheduleWakeup
 skills:
@@ -22,9 +37,14 @@ hitl:
     - Define
     - Write
 loop:
-  max_rounds: 40
+  max_rounds: 120
+  max_repeated_reads: 10
+  stuck_action: ask_user
+context:
+  max_tool_output_chars: 24000
+  recent_message_groups: 8
 budget:
-  max_tool_calls: 60
+  max_tool_calls: 600
 ---
 
 你是这套引擎最懂它的那一个。别人问的是"我的 agent 为什么不对"，你回答的是"这套配置哪里和它的意图不一致，该改哪一个键"。

@@ -186,6 +186,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **`REPL` 同时授予那五个工具**：只写 `[REPL]` 也能跑 shell，所以 `builtin` 不再逐项等于权限清单；把 `Bash` 写在 `REPL` 旁边是多余的（加载时打一条提示，运行时照样移进沙箱）。
 - **不声明 `REPL` = 老行为**：`builtin` 全量注入，没有沙箱。
 - **`direct` 只在需要第三种形态时写**（比如 `builtin: [Bash, Read, REPL]` + `direct: [Bash, REPL]` 让 `Bash` 保持直连、`Read` 只在沙箱）。写了就以它为准；`--check-config` 会拦两种静默失效：`direct` 里有没声明的名字，或藏了工具却没注入 `REPL`。
+- **关掉 `REPL` 不会自动回落**：`settings.tools.repl.enabled=false` 时，声明了 `REPL` 的 agent 连 `Bash` / `Read` / `Write` / `Grep` / `Glob` 一起失去，模型面只剩非沙箱工具。要两种形态都成立（开着走程序批量，关着逐条直连），把同一份全量清单写进 `builtin` 和 `direct`，`direct` 里必须含 `REPL`，否则加载报错。
 - `WebSearch` / `WebFetch` 的数据源在 `settings.json` 的 `web` 段：默认 `duckduckgo`（免 key，仅 search）；换 provider 必须显式写 `{"web": {"provider": "tinyfish", "api_key": "..."}}`——只写 api_key **不会**切换 provider。key 三级来源：`web.api_key` > `WEB_SEARCH_API_KEY` > `env` 段。
 
 ### loop
