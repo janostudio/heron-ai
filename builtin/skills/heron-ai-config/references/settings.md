@@ -9,6 +9,9 @@
 
 ## 段的清单
 
+（与 `docs/configuration/settings.md` 的排列不同：这里把 `permissions` 提前，它是安全边界，
+不是调优项。）
+
 | 段 | 管什么 | 缺省 |
 |---|---|---|
 | `server` | HTTP 监听地址、token、默认 flow、随父进程退出 | 全默认 |
