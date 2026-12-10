@@ -1,3 +1,12 @@
+id: 290
+data: {"seq": 290, "type": "session.created", "flow_session_id": "fs_single_agent", "payload": {"session": {"id": "fs_single_agent", "status": "created"}}}
+
+id: 291
+data: {"seq": 291, "type": "session.mailbox.message.enqueued", "payload": {"message": {"id": "mbx_test"}}}
+
+id: 292
+data: {"seq": 292, "type": "session.mailbox.message.claimed", "payload": {"message": {"id": "mbx_test"}}}
+
 id: 300
 data: {"seq": 300, "type": "session.turn.started", "flow_turn_id": "ft_live", "team_turn_id": "", "call_turn_id": "", "team_id": "", "created_at": "2026-11-03T03:00:00.000Z", "payload": {"input": "实时用例"}}
 
