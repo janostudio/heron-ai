@@ -5,7 +5,7 @@
       "title": "示例：单 agent 会话",
       "turns": 1,
       "tokens": 1200,
-      "active": false,
+      "state": "done",
       "updated_at": "2026-11-03T02:00:00Z"
     },
     {
@@ -13,8 +13,16 @@
       "title": "示例：一个回合里多个 agent",
       "turns": 1,
       "tokens": 3400,
-      "active": false,
+      "state": "running",
       "updated_at": "2026-11-03T02:10:00Z"
+    },
+    {
+      "id": "fs_ask",
+      "title": "示例：等待确认的会话",
+      "turns": 1,
+      "tokens": 800,
+      "state": "waiting",
+      "updated_at": "2026-11-03T02:20:00Z"
     }
   ]
 }
