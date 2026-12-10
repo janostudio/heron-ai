@@ -597,6 +597,12 @@ body { overflow: hidden; }
   background: transparent; color: var(--text-3); font-size: 16px; line-height: 1; padding: 2px 6px; }
 .run-detail-close:hover { color: var(--text); }
 .run-detail-goal { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-2); }
+/* The team's own picture: same node language as the board above, one level in. */
+.team-canvas { margin-top: 12px; }
+.team-caption { margin-top: 8px; font-size: var(--fs-xs); color: var(--text-3); }
+.team-node { padding: 7px 10px; gap: 2px; cursor: default; }
+.team-node .run-node-head .run-name { font-size: var(--fs-sm); }
+.team-node .run-node-calls { font-family: var(--mono); }
 .run-detail-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: var(--fs-sm); }
 .run-detail-table th { text-align: left; font-weight: 500; font-size: var(--fs-xs);
   color: var(--text-3); padding: 4px 8px 6px 0; border-bottom: 1px solid var(--border); }

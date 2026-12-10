@@ -53,6 +53,12 @@ type TopologyCall struct {
 	Type string `json:"type"`
 	// Agent is the agent definition a type=agent Call runs ("" otherwise).
 	Agent string `json:"agent,omitempty"`
+	// DependsOn names the Calls that must finish before this one starts. It is
+	// the team's internal wiring: the board can draw who hands work to whom
+	// instead of listing members in alphabetical order.
+	DependsOn []string `json:"depends_on,omitempty"`
+	// Responsibility is the one-line description the Team declares for this Call.
+	Responsibility string `json:"responsibility,omitempty"`
 }
 
 // TopologyRuntime is an optional runtime extension. A transport that wants the
