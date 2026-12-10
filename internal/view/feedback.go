@@ -101,15 +101,7 @@ func (h *Handler) HandleFeedback(w http.ResponseWriter, r *http.Request) {
 		repo = feedbackDefaultRepo
 	}
 	token := strings.TrimSpace(os.Getenv("HERON_FEEDBACK_TOKEN"))
-	if token == "" {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusNotImplemented)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": "feedback channel is not configured on this engine",
-			"hint":  "set HERON_FEEDBACK_TOKEN (and optionally HERON_FEEDBACK_REPO) in the serve environment",
-		})
-		return
-	}
+	webhook := strings.TrimSpace(os.Getenv("HERON_FEEDBACK_URL"))
 
 	var req feedbackRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, feedbackMaxBodyBytes)).Decode(&req); err != nil {
@@ -130,6 +122,29 @@ func (h *Handler) HandleFeedback(w http.ResponseWriter, r *http.Request) {
 	// issue and nowhere else.
 	if contact := strings.TrimSpace(sanitizeReport(req.Contact)); contact != "" {
 		body += "\n\n---\n\u8054\u7cfb\uff1a" + contact
+	}
+
+	// Without a credential there is still something useful to answer: the same
+	// report, addressed to the issue form. Publishing needs a token; asking
+	// someone to publish does not, and an engine that cannot send must not make
+	// the report disappear.
+	if token == "" && webhook == "" {
+		writeJSON(w, map[string]any{
+			"mode":      "manual",
+			"issue_url": prefilledIssueURL(repo, title, body),
+			"body":      body,
+			"hint":      "this engine has no publishing credential; the report is returned so it can be filed or forwarded",
+		})
+		return
+	}
+
+	if webhook != "" && token == "" {
+		if err := postWebhook(webhook, envOr("HERON_FEEDBACK_WEBHOOK_TOKEN", ""), title, body, repo); err != nil {
+			writeRuntimeError(w, fmt.Errorf("feedback webhook: %w", err))
+			return
+		}
+		writeJSON(w, map[string]any{"mode": "webhook", "url": webhook})
+		return
 	}
 
 	client := &feedbackClient{
@@ -264,4 +279,51 @@ func firstWords(text string, count int) []string {
 		fields = fields[:count]
 	}
 	return fields
+}
+
+// prefilledIssueURL is the issue form with the report already in it. The person
+// who clicks it files the report under their own account, which is the only path
+// left when the deployment holds no credential.
+func prefilledIssueURL(repo, title, body string) string {
+	const limit = 6000 // browsers and GitHub both truncate long query strings
+	trimmed := body
+	if len(trimmed) > limit {
+		trimmed = trimmed[:limit] + "\n\n_\uff08\u6b63\u6587\u5df2\u622a\u65ad\uff0c\u5b8c\u6574\u62a5\u544a\u89c1\u672c\u5730\u6587\u4ef6\uff09_"
+	}
+	query := url.Values{}
+	query.Set("title", title)
+	query.Set("body", trimmed)
+	query.Set("labels", "user-report")
+	return "https://github.com/" + repo + "/issues/new?" + query.Encode()
+}
+
+// postWebhook delivers the report to an endpoint the deployment runs, which is
+// what a project without a publishing token uses: no account anywhere, one URL
+// to configure.
+func postWebhook(target, token, title, body, repo string) error {
+	payload, err := json.Marshal(map[string]any{
+		"title": title, "body": body, "repo": repo, "source": "heron-feedback",
+	})
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := &http.Client{Timeout: 20 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if response.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }

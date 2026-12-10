@@ -85,19 +85,41 @@ if [[ -z "$response" ]]; then
 fi
 
 python3 - "$response" <<'PY'
-import json, sys
+import json, os, sys, time
+
 try:
     data = json.loads(sys.argv[1])
 except ValueError:
     print("上报失败：响应不是 JSON：" + sys.argv[1][:200], file=sys.stderr)
     raise SystemExit(1)
-if data.get("url") and not data.get("error"):
+
+if data.get("error"):
+    print("上报失败：" + str(data["error"]), file=sys.stderr)
+    if data.get("hint"):
+        print("提示：" + data["hint"], file=sys.stderr)
+    raise SystemExit(1)
+
+# Nothing was sent: the engine has no publishing credential. Keep the report and
+# point at the form, so the person still has a way to file it.
+if data.get("mode") == "manual":
+    path = os.path.abspath(f"heron-report-{time.strftime('%Y%m%d-%H%M%S')}.md")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(data.get("body") or "")
+    print("这台引擎没有配置上报通道，报告没有发送。")
+    print("已保存：" + path)
+    print("用浏览器打开下面这个链接，页面里已经填好正文，提交即可：")
+    print(data.get("issue_url", ""))
+    raise SystemExit(3)
+
+if data.get("mode") == "webhook":
+    print("已提交到收集端点：" + str(data.get("url")))
+    raise SystemExit(0)
+
+if data.get("url"):
     prefix = "已有同类问题，请在上面补充" if data.get("deduped") else "已提交"
     print(f"{prefix}：{data['url']}")
     raise SystemExit(0)
-print("上报失败：" + str(data.get("error") or data), file=sys.stderr)
-if data.get("hint"):
-    print("提示：" + data["hint"], file=sys.stderr)
-    print("请把报告内容直接发给维护者。", file=sys.stderr)
+
+print("上报失败：响应里没有链接：" + str(data), file=sys.stderr)
 raise SystemExit(1)
 PY

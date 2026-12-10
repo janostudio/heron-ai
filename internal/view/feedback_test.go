@@ -38,17 +38,46 @@ func TestSanitizeReportTruncatesLongBodies(t *testing.T) {
 	require.Contains(t, out, "截断")
 }
 
-// An engine without a channel says so: a reporter told "not available" can paste
-// the report elsewhere, while a silent success loses it.
-func TestHandleFeedbackWithoutChannel(t *testing.T) {
+// No credential does not mean no channel: the report comes back addressed to the
+// issue form, so the person can still file it under their own account.
+func TestHandleFeedbackWithoutCredentialReturnsTheIssueForm(t *testing.T) {
 	t.Setenv("HERON_FEEDBACK_TOKEN", "")
+	t.Setenv("HERON_FEEDBACK_URL", "")
+	t.Setenv("HERON_FEEDBACK_REPO", "acme/heron")
 	rec := httptest.NewRecorder()
 
 	NewHandler().HandleFeedback(rec, httptest.NewRequest(http.MethodPost, "/api/feedback",
 		strings.NewReader(`{"title":"启动时报错","body":"引擎起不来，日志里只有一行 authentication failed"}`)))
 
-	require.Equal(t, http.StatusNotImplemented, rec.Code)
-	require.Contains(t, rec.Body.String(), "not configured")
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	require.Contains(t, body, `"mode":"manual"`)
+	require.Contains(t, body, "https://github.com/acme/heron/issues/new?")
+	require.Contains(t, body, "title=", "the form arrives with the report already in it")
+}
+
+// A deployment with its own collector needs no GitHub account at all: one URL is
+// the whole configuration.
+func TestHandleFeedbackPostsToAWebhook(t *testing.T) {
+	var received map[string]any
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &received)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer collector.Close()
+	t.Setenv("HERON_FEEDBACK_TOKEN", "")
+	t.Setenv("HERON_FEEDBACK_URL", collector.URL)
+	t.Setenv("HERON_FEEDBACK_REPO", "acme/heron")
+
+	rec := httptest.NewRecorder()
+	NewHandler().HandleFeedback(rec, httptest.NewRequest(http.MethodPost, "/api/feedback",
+		strings.NewReader(`{"title":"启动时报错","body":"引擎起不来，报 authentication failed，重装过一次"}`)))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"mode":"webhook"`)
+	require.Equal(t, "启动时报错", received["title"])
+	require.Equal(t, "acme/heron", received["repo"])
 }
 
 func TestHandleFeedbackCreatesIssue(t *testing.T) {
