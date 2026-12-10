@@ -220,6 +220,28 @@ FT=$(jq -r 'select(.type=="session.agent.model_response")|.flow_turn_id' $S/agen
 jq -r --arg ft "$FT" 'select(.type=="session.turn.started" and .payload.turn.id==$ft)|"\(.payload.turn.origin)\t\(.payload.turn.input)"' $S/flow.jsonl
 ```
 
+## 8.5 时间花在哪：用 span 看，不要自己配对
+
+一轮的耗时由若干执行单元组成，事件是扁平的，配对留给服务端做：
+
+```bash
+curl -s "$BASE/api/sessions/<fs_id>/trace" -H "Authorization: Bearer $TOKEN"
+# 或让 Agent 自己读
+Record(layer="trace")
+```
+
+`kind` 五档：`flow_turn` → `team_turn` → `agent_turn` → `model_round` / `tool_call`，
+每行带 `parent_id`、`duration_ms`、`status`、`timing`。`totals` 直接给
+`wall_ms / model_ms / tool_ms / orchestration_ms`。
+
+两个读法：
+
+- **慢**：先看 `totals.model_ms` 占比。模型占大头 → 换模型或减上下文；`tool_ms` 占大头
+  → 看是哪类工具（`tool_call` 的 `detail`）；两者都不大但 `wall_ms` 高 → `orchestration_ms`，
+  也就是调度、压缩、审批等待。
+- **断了**：`status=failed` 的 span 与 `detail.error`；`timing=unknown` 说明这条记录没有
+  可用的起止（老版本事件或没回答的回合），不要当成"瞬间完成"。
+
 ## 9. 执行日志
 
 `logs/<YYYY-MM-DD>.log`：JSON 行，固定 `ts` / `level` / `msg`，其余键由调用方附带

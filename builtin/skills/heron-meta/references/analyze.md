@@ -5,6 +5,7 @@
 ## 1. 取数
 
 ```text
+Record(layer=trace)                                    # 时间花在哪：spans + totals（先看这个）
 Record(session_id 默认本会话, layer=flow,  limit=40)   # 走了谁、在哪停、下一步是谁
 Record(layer=team)                                     # 谁在跑、agent_turn 成败
 Logs(level=warn, contains=<关键词>)                    # 事件里没有的：重试、压缩、预算、崩溃前一行
@@ -24,6 +25,7 @@ Config(section=flow|teams|agents, name=…)              # 这件事发生时，
 | 永远落 `default` | 分支读的 record 里有没有 `verdict`；`from_record` 与产出名是否同名 | 路由 |
 | record not found / not among call inputs | 产出方有没有 `output.record`；消费方 `inputs` 名字是否对齐 | 输入 |
 | Team 起不来，提示缺依赖 | 依赖在这一会话有没有产出过 | 输入 |
+| 一轮明显变慢 | `trace.totals`：`model_ms` 大还是 `tool_ms` 大；两者都小则是 `orchestration_ms`（调度/压缩/审批等待） | 执行 |
 | `stop_reason=max_rounds` | 任务真大，还是提示词不收口 | 执行 |
 | `max_tool_calls` / `max_input_tokens` | 预算键是被显式写的，还是默认值撞上了 | 执行 |
 | 反复读同一个文件被判停 | 压缩导致重读，还是任务本来就只读 | 执行 |

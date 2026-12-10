@@ -177,3 +177,18 @@ func TestToolRequiresHumanAnswer(t *testing.T) {
 	require.False(t, toolRequiresHumanAnswer(nil, "Define"))
 	require.False(t, toolRequiresHumanAnswer(&types.HITLConfig{Enabled: true}, "Define"))
 }
+
+// trace is a different projection of the same record: units of work with parents
+// and durations, which is what answers "where did the time go".
+func TestRecordToolTraceLayerReturnsSpans(t *testing.T) {
+	tool, sessionID := recordToolFixture(t)
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"layer": "trace"})
+
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Contains(t, result.Content, `"kind": "flow_turn"`)
+	require.Contains(t, result.Content, `"totals"`)
+	require.Contains(t, result.Content, `"wall_ms"`)
+	require.NotContains(t, result.Content, `"events"`, "the trace is the pairing, not the event list")
+}

@@ -171,6 +171,33 @@ Content-Type: application/json
 SubmitInput(ctx, sessionID, input, blocks):
   1. 复用 HandleInput 的前置校验（waiting_approval / interrupted / waiting_tool / 有 running team 都拒绝）
 
+### `GET /api/sessions/{id}/trace`
+
+把同一份事件流配对成 span：每个执行单元有 id、父 id、起止时间、耗时与状态。
+回答"这一轮的时间花在哪"用它，不要自己从扁平事件里配对。
+
+```json
+{
+  "session_id": "fs_xxx",
+  "spans": [
+    {"id": "ft_…", "kind": "flow_turn", "name": "turn", "duration_ms": 424, "status": "ok", "timing": "measured"},
+    {"id": "tt_…", "parent_id": "ft_…", "kind": "team_turn", "name": "team default", "duration_ms": 423, …},
+    {"id": "tt_…:answer", "parent_id": "tt_…", "kind": "agent_turn", "name": "agent answer", "duration_ms": 419, …},
+    {"id": "tt_…:answer:round:0", "parent_id": "tt_…:answer", "kind": "model_round", "duration_ms": 202, …},
+    {"id": "tt_…:answer:call_1", "parent_id": "tt_…:answer", "kind": "tool_call", "duration_ms": 0, "status": "failed", …}
+  ],
+  "totals": {"wall_ms": 424, "model_ms": 404, "tool_ms": 0, "orchestration_ms": 20,
+             "model_calls": 2, "tool_calls": 1, "failed_tools": 1}
+}
+```
+
+- `kind`：`flow_turn` / `team_turn` / `agent_turn` / `model_round` / `tool_call`。
+- `timing`：`measured`（记录里有起止或时长）或 `unknown`（老版本事件、没有回答的回合）。
+  `unknown` 的 `duration_ms` 是 0，含义是"没测到"，不是"瞬间完成"。
+- `totals` 里 `model_ms + tool_ms` 可能大于 `wall_ms`（并行调用重叠），
+  `orchestration_ms` 因此是"剩下的"，不会是负数。
+- 未知会话 404；没有 `session_id` 400。
+
 **用 `team` 指定起跑 Team**：`POST /api/run`、`/api/sessions/turn`、
 `/api/sessions/{id}/events` 的请求体都接受可选字段 `team`，值为当前 Flow 的
 binding 名；留空仍从 entry 起跑。文本首部的 `@name` 是同一个意思（服务端解析，

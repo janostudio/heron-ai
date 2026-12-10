@@ -8,6 +8,7 @@ import (
 
 	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/internal/trace"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -52,10 +53,11 @@ func (t *RecordTool) Parameters() map[string]any {
 	return map[string]any{
 		"layer": map[string]any{
 			"type": "string",
-			"enum": []string{"all", "flow", "team", "agent"},
+			"enum": []string{"all", "flow", "team", "agent", "trace"},
 			"description": "Which layer to report. flow = turn and team-turn events (where the work went); " +
 				"team = agent turns and command turns (who ran); agent = model responses and tool calls " +
-				"(what was tried); all = every layer. Default all.",
+				"(what was tried); trace = the same events paired into spans with durations, which is how " +
+				"you answer where the time went; all = every layer. Default all.",
 		},
 		"limit": map[string]any{
 			"type":        "integer",
@@ -98,6 +100,10 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 
+	if layer == "trace" {
+		return traceResult(scope.FlowSessionID, facts.Events)
+	}
+
 	events := make([]map[string]any, 0, limit)
 	for _, event := range facts.Events {
 		if !layerMatches(layer, event.Type) {
@@ -129,6 +135,17 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 		"events_shown": len(events),
 	}
 	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	return &types.ToolResult{Success: true, Content: string(data)}, nil
+}
+
+// traceResult reports the session as spans instead of as a flat event list: the
+// same record, paired into units of work with a parent and a duration.
+func traceResult(sessionID string, events []storage.SessionEvent) (*types.ToolResult, error) {
+	built := trace.Build(sessionID, events)
+	data, err := json.MarshalIndent(built, "", "  ")
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}

@@ -803,6 +803,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				fields := map[string]any{
 					"round": round,
 					"text":  resp.Text,
+					// The round's own timing. Without it the largest slice of a turn
+					// — the model call — is the only one a reader cannot measure:
+					// start and end are both absent, so a waterfall has a hole where
+					// the time actually went.
+					"started_at":  callStarted.UTC(),
+					"duration_ms": callDuration.Milliseconds(),
 					// What the model thought before it answered. Providers
 					// already parse it (reasoning_content / thinking blocks);
 					// dropping it here is why a turn could show a tool call and
@@ -3106,10 +3112,11 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"where it did\" before changing any configuration. It reads the session the caller is " +
 				"part of; another session id is refused.",
 			Properties: map[string]types.JSONProperty{
-				"layer": {Type: "string", Enum: []string{"all", "flow", "team", "agent"},
+				"layer": {Type: "string", Enum: []string{"all", "flow", "team", "agent", "trace"},
 					Description: "Which layer to report. flow = turn and team-turn events (where the work went); " +
 						"team = agent turns and command turns (who ran); agent = model responses and tool calls " +
-						"(what was tried); all = every layer. Default all."},
+						"(what was tried); trace = the same events paired into spans with durations, which is how " +
+						"you answer where the time went; all = every layer. Default all."},
 				"limit": {Type: "integer",
 					Description: "How many of the most recent events to return. Default 40, maximum 200."},
 				"session_id": {Type: "string",

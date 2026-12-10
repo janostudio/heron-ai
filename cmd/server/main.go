@@ -299,6 +299,9 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// derived counts. Reading history must not touch live turn state, so it
 	// serves from the file store rather than through the runtime.
 	mux.HandleFunc("GET /api/sessions/{id}/record", handler.HandleRecord)
+	// The same events, paired into spans: where the time went, without asking a
+	// client to derive it from a flat sequence.
+	mux.HandleFunc("GET /api/sessions/{id}/trace", handler.HandleTrace)
 	// Asynchronous input: 202 now, the turn's events on the session stream.
 	// The page holds that stream already; the synchronous entry points remain
 	// for callers that do not.
