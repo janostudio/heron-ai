@@ -676,6 +676,10 @@ body.turn-active .live-pill { display: inline-flex; }
 /* A model list is text, not a number: it needs its own size so the column does
  * not turn "a, b" into three stacked lines. */
 .kpi .v-model { font-size: var(--fs-sm); font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+/* Slowest calls are a list too, and three of them at heading size made the row
+   three lines tall and knocked every other column out of line. */
+.kpi .v-list { font-size: var(--fs-sm); font-weight: 500; line-height: 1.45;
+  overflow-wrap: anywhere; }
 
 /* raw view: the type filter is the difference between reading 136 rows and
  * finding the two that matter. */
@@ -699,7 +703,14 @@ tr.hidden { display: none; }
 
 /* timeline */
 .timeline { margin-bottom: 16px; }
-.timeline .bar { display: flex; height: 22px; border-radius: 4px; overflow: hidden;
+/* One row per question: a label, the strip, the time it took. Rows are what make
+   a long session scannable — a single hairline of 130 events is not navigable. */
+.timeline .lane { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+.timeline .lane-name { flex: 0 0 52px; font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.timeline .lane-span { flex: 0 0 44px; text-align: right; font-size: var(--fs-xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums; }
+.timeline .bar { display: flex; flex: 1 1 auto; height: 18px; border-radius: 4px; overflow: hidden;
   background: var(--bg-sunken); }
 .timeline .bar i { display: block; height: 100%; min-width: 2px; cursor: pointer; opacity: .8; }
 .timeline .bar i:hover { opacity: 1; outline: 1px solid var(--text); outline-offset: -1px; }
