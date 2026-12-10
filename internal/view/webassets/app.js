@@ -854,14 +854,14 @@
   };
 
   /* 会话来源标签：引擎只存 "im:wecom:<instance>" 这样的归属串，怎么显示是页面
-   * 的事。悬停给出原始串与来源侧会话 id，排查时能直接对回平台里的那段对话。 */
-  var SOURCE_PLATFORMS = { wecom: "\u4f01\u4e1a\u5fae\u4fe1", feishu: "\u98de\u4e66" };
+   * 的事。侧栏一行已经有两个标签位，来源只需要两个字——完整归属串与来源侧会话
+   * id 放悬停里，排查时能直接对回平台里的那段对话。 */
+  var SOURCE_PLATFORMS = { wecom: "\u4f01\u5fae", feishu: "\u98de\u4e66" };
 
   function sourceLabel(source) {
     var parts = String(source || "").split(":");
     if (parts[0] === "im") {
-      var platform = SOURCE_PLATFORMS[parts[1]] || parts[1] || "";
-      return platform ? "IM \u00b7 " + platform : "IM";
+      return SOURCE_PLATFORMS[parts[1]] || parts[1] || "IM";
     }
     return source;
   }
