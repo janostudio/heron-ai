@@ -304,7 +304,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [] };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [] };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -371,6 +371,15 @@ function apiRouter(options = {}) {
     if (url.pathname === "/api/sessions/title") {
       state.titleUpdates.push(JSON.parse(request.postData() || "{}"));
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ updated: true }) });
+    }
+    if (url.pathname === "/api/sessions/archive") {
+      const body = JSON.parse(request.postData() || "{}");
+      state.archiveCalls.push(body);
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ session_id: body.session_id, archived: !!body.archived }),
+      });
     }
     if (url.pathname === "/api/preview") {
       state.previewPaths.push(url.searchParams.get("path") || "");
@@ -762,6 +771,41 @@ await run("sidebar search", async () => {
   await page.fill(".side-search", "");
   await page.waitForTimeout(150);
   checkEqual("清空搜索恢复全部", await page.locator(".row:visible").count(), 3);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- sidebar: archive ---------- */
+await run("sidebar: archiving hides a session until it is restored", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".side-rows .row", { timeout: 5000 });
+
+  const main = () => page.locator('.side-rows .row[data-id="fs_ask"]');
+  checkEqual("归档前在主列表", await main().count(), 1);
+  await main().hover();
+  await main().locator(".row-archive").click();
+  await page.waitForTimeout(300);
+
+  checkEqual("归档请求带会话与目标状态",
+    JSON.stringify(state.archiveCalls[0]),
+    JSON.stringify({ session_id: "fs_ask", archived: true }));
+  checkEqual("主列表不再显示它", await main().count(), 0);
+  checkEqual("归档区计数", (await page.locator(".archive-count").innerText()).trim(), "1");
+  check("归档区入口出现", await page.locator(".side-archive").isVisible());
+
+  await page.click(".archive-toggle");
+  await page.waitForTimeout(150);
+  check("展开后能看到它", await page.locator('.archive-rows .row[data-id="fs_ask"]').isVisible());
+
+  await page.locator('.archive-rows .row[data-id="fs_ask"] .row-archive').click();
+  await page.waitForTimeout(300);
+  checkEqual("恢复请求",
+    JSON.stringify(state.archiveCalls[1]),
+    JSON.stringify({ session_id: "fs_ask", archived: false }));
+  checkEqual("回到主列表", await main().count(), 1);
+  checkEqual("归档区重新收起", await page.locator(".side-archive").isVisible(), false);
+
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

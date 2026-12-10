@@ -300,6 +300,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/run", handler.HandleRun)
 	mux.HandleFunc("/api/sessions", handler.HandleRun)
+	mux.HandleFunc("/api/sessions/archive", handler.HandleArchive)
 	mux.HandleFunc("/api/sessions/turn", handler.HandleTurn)
 	mux.HandleFunc("/api/status", handler.HandleStatus)
 	// Configuration graph plus per-session execution state. The event stream

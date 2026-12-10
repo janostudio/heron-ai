@@ -891,14 +891,15 @@
       titleNode,
       meta);
     return el("a", {
-      class: "row" + (session.id === activeID ? " active" : ""),
+      class: "row" + (session.id === activeID ? " active" : "") + (session.archived ? " archived" : ""),
       href: "/s/" + encodeURIComponent(session.id),
       "data-link": "1",
       "data-id": session.id,
       "data-state": state
     },
       el("span", { class: "dot " + state, title: SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f" }),
-      main);
+      main,
+      archiveRowControl(session));
   }
 
   /* The sidebar row is the other place the name appears. Renaming in the header
@@ -918,6 +919,77 @@
     if (!node) { return; }
     node.textContent = title;
     node.setAttribute("title", title);
+  }
+
+  /* Archiving writes a marker beside the transcript, so the row only has to
+   * move between the list and the collapsed section. The list is derived from
+   * files, and refetching it for one row would drop the search term. */
+  var sidebarRows = null;
+  var sidebarArchive = null;
+  var sidebarArchiveRows = null;
+  var sidebarArchiveCount = null;
+
+  function archiveRowControl(session) {
+    var label = session.archived ? "\u53d6\u6d88\u5f52\u6863" : "\u5f52\u6863";
+    var control = el("span", { class: "row-archive", role: "button", tabindex: "0",
+      title: label, "aria-label": label }, icon("archive", true));
+    function fire(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      setArchived(session, !session.archived);
+    }
+    control.addEventListener("click", fire);
+    control.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") { fire(event); }
+    });
+    return control;
+  }
+
+  function setArchived(session, archived) {
+    apiFetch("/api/sessions/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: session.id, archived: archived })
+    })
+      .then(function (response) {
+        if (response.ok) { return response.json(); }
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      })
+      .then(function () {
+        session.archived = archived;
+        placeRow(session);
+        updateArchiveCount();
+      })
+      .catch(function (error) {
+        if (error && error.unauthorized) { return; }
+        say("\u5f52\u6863\u5931\u8d25\uff1a" + error.message);
+      });
+  }
+
+  function placeRow(session) {
+    if (!sidebar) { return; }
+    var target = session.archived ? sidebarArchiveRows : sidebarRows;
+    if (!target) { return; }
+    var old = sidebar.querySelector('.row[data-id="' + session.id + '"]');
+    var active = old && old.classList.contains("active");
+    var row = sessionRow(session, active ? session.id : "");
+    if (session.archived) { target.appendChild(row); }
+    else { target.insertBefore(row, target.firstChild); }
+    if (old) { old.parentNode.removeChild(old); }
+  }
+
+  function updateArchiveCount() {
+    if (!sidebarArchive || !sidebarArchiveRows || !sidebarArchiveCount) { return; }
+    var count = sidebarArchiveRows.querySelectorAll(".row").length;
+    sidebarArchiveCount.textContent = String(count);
+    sidebarArchive.classList.toggle("hidden", count === 0);
+    if (count === 0) {
+      sidebarArchiveRows.classList.add("hidden");
+      var toggle = sidebarArchive.querySelector(".archive-toggle");
+      if (toggle) { toggle.setAttribute("aria-expanded", "false"); }
+    }
   }
 
   function applySidebarFilter(rows, keyword) {
@@ -1954,12 +2026,34 @@
     sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
     var rows = el("div", { class: "rows side-rows" });
     sidebar.appendChild(rows);
+    /* Archived sessions sit below the list, collapsed. The count stays visible
+     * while it is closed: a section that looks identical empty and full would
+     * have to be opened to learn whether anything is in it. */
+    var archiveToggle = el("a", { class: "archive-toggle", href: "#", role: "button",
+      "aria-expanded": "false" },
+      el("span", null, "\u5df2\u5f52\u6863"),
+      el("span", { class: "archive-count" }, "0"),
+      icon("back", true));
+    var archiveRows = el("div", { class: "rows archive-rows hidden" });
+    var archive = el("div", { class: "side-archive hidden" }, archiveToggle, archiveRows);
+    sidebar.appendChild(archive);
     sidebar.appendChild(renderSidebarFoot());
+    sidebarRows = rows;
+    sidebarArchive = archive;
+    sidebarArchiveRows = archiveRows;
+    sidebarArchiveCount = archive.querySelector(".archive-count");
+    archiveToggle.addEventListener("click", function (event) {
+      event.preventDefault();
+      var open = archiveRows.classList.contains("hidden");
+      archiveRows.classList.toggle("hidden", !open);
+      archiveToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    });
     updateSidebarFoot();
 
     search.addEventListener("input", function () {
       sidebarSearch = search.value;
       applySidebarFilter(rows, sidebarSearch);
+      applySidebarFilter(archiveRows, sidebarSearch);
     });
 
     apiFetch("/api/sessions")
@@ -1976,9 +2070,11 @@
           return;
         }
         sessions.forEach(function (session) {
-          rows.appendChild(sessionRow(session, activeID));
+          (session.archived ? archiveRows : rows).appendChild(sessionRow(session, activeID));
         });
         applySidebarFilter(rows, sidebarSearch);
+        applySidebarFilter(archiveRows, sidebarSearch);
+        updateArchiveCount();
       })
       .catch(function (error) {
         if (error && error.unauthorized) { return; }
