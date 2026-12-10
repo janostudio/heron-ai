@@ -39,7 +39,7 @@ type sessionRow struct {
 	Title     string    `json:"title"`
 	Turns     int       `json:"turns"`
 	Tokens    int64     `json:"tokens"`
-	Active    bool      `json:"active"`
+	State     string    `json:"state"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -60,12 +60,20 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]sessionRow, 0, len(sessions))
 	for _, session := range sessions {
+		state := session.State
+		// A turn interrupted by a restart never emits its terminal event, so the
+		// stream alone says "running" forever. Only this process can say whether
+		// anything is actually executing; a very recent event is still trusted so
+		// the row does not flicker while a turn is being dispatched.
+		if state == sessionlist.StateRunning && session.UpdatedAt.Before(processStartedAt) {
+			state = sessionlist.StateDone
+		}
 		rows = append(rows, sessionRow{
 			ID:        session.ID,
 			Title:     session.Title,
 			Turns:     session.Turns,
 			Tokens:    session.Tokens,
-			Active:    session.Active,
+			State:     string(state),
 			UpdatedAt: session.UpdatedAt,
 		})
 	}

@@ -724,19 +724,34 @@
   /* A prompt is often several sentences long. The row shows two lines of it and
    * puts the rest in the tooltip: a list where every item is five lines tall is
    * a list nobody can scan. */
+  /* Three states, not two: a session can be executing, waiting for a person, or
+   * at rest. The dot carried only "active", which the list derived from "the last
+   * turn has an awaiting value" — and every turn ends with one, so every row was
+   * a blue dot forever. */
+  var SESSION_STATE_LABELS = {
+    running: "\u6267\u884c\u4e2d",
+    waiting: "\u7b49\u5f85\u786e\u8ba4"
+  };
+
   function sessionRow(session, activeID) {
     var title = session.title || "(\u672a\u547d\u540d)";
+    var state = session.state || "done";
+    var meta = el("div", { class: "meta" },
+      session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " tok \u00b7 " + relativeTime(session.updated_at));
+    if (SESSION_STATE_LABELS[state]) {
+      meta.appendChild(el("span", { class: "row-state " + state }, SESSION_STATE_LABELS[state]));
+    }
     var main = el("span", { class: "row-main" },
       el("div", { class: "title", title: session.title ? session.title : "" }, title),
-      el("div", { class: "meta" },
-        session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " tok \u00b7 " + relativeTime(session.updated_at)));
+      meta);
     return el("a", {
       class: "row" + (session.id === activeID ? " active" : ""),
       href: "/s/" + encodeURIComponent(session.id),
       "data-link": "1",
-      "data-id": session.id
+      "data-id": session.id,
+      "data-state": state
     },
-      el("span", { class: session.active ? "dot active" : "dot" }),
+      el("span", { class: "dot " + state, title: SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f" }),
       main);
   }
 

@@ -87,10 +87,12 @@ func TestRenderSessionsTextEmpty(t *testing.T) {
 }
 
 func TestFormatSessionRowMarksActive(t *testing.T) {
-	active := sessionlist.Session{ID: "fs_a", Active: true, UpdatedAt: time.Now()}
-	idle := sessionlist.Session{ID: "fs_i", Active: false, UpdatedAt: time.Now()}
-	assert.True(t, strings.HasPrefix(FormatSessionRow(active), "●"))
-	assert.True(t, strings.HasPrefix(FormatSessionRow(idle), "○"))
+	running := sessionlist.Session{ID: "fs_a", State: sessionlist.StateRunning, UpdatedAt: time.Now()}
+	waiting := sessionlist.Session{ID: "fs_w", State: sessionlist.StateWaiting, UpdatedAt: time.Now()}
+	done := sessionlist.Session{ID: "fs_i", State: sessionlist.StateDone, UpdatedAt: time.Now()}
+	assert.True(t, strings.HasPrefix(FormatSessionRow(running), "●"))
+	assert.True(t, strings.HasPrefix(FormatSessionRow(waiting), "◐"))
+	assert.True(t, strings.HasPrefix(FormatSessionRow(done), "○"))
 }
 
 func manySessions(n int) []sessionlist.Session {

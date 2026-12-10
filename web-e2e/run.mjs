@@ -645,7 +645,7 @@ await run("token gate", async () => {
   // The container exists before the list does: waiting on the rows is what makes
   // the count below meaningful instead of a race against the fetch.
   await page.waitForSelector(".row", { timeout: 5000 });
-  check("输入 token 后进入会话列表", await page.locator(".row").count() === 2);
+  check("输入 token 后进入会话列表", await page.locator(".row").count() === 3);
   check("登录后 token 落到 localStorage", (await page.evaluate(() => localStorage.getItem("heron.serve.token"))) === TOKEN);
   check("未登录时不发业务请求", state.sent === null);
   // The 401 itself is the expected outcome of the probe; a browser logs it as a
@@ -663,7 +663,7 @@ await run("loopback without token", async () => {
   // the count below meaningful instead of a race against the fetch.
   await page.waitForSelector(".row", { timeout: 5000 });
   check("服务端不要求 token 时不弹登录框", await page.locator(".login").count() === 0);
-  check("直接渲染会话列表", await page.locator(".row").count() === 2);
+  check("直接渲染会话列表", await page.locator(".row").count() === 3);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -711,7 +711,7 @@ await run("sidebar search", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/`);
   await page.waitForSelector(".row", { timeout: 5000 });
-  checkEqual("侧栏列出全部会话", await page.locator(".row:visible").count(), 2);
+  checkEqual("侧栏列出全部会话", await page.locator(".row:visible").count(), 3);
 
   await page.fill(".side-search", "multi");
   await page.waitForTimeout(150);
@@ -719,7 +719,7 @@ await run("sidebar search", async () => {
 
   await page.fill(".side-search", "");
   await page.waitForTimeout(150);
-  checkEqual("清空搜索恢复全部", await page.locator(".row:visible").count(), 2);
+  checkEqual("清空搜索恢复全部", await page.locator(".row:visible").count(), 3);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -1647,6 +1647,34 @@ await run("overview: opening an event does not take over the tabs", async () => 
   checkEqual("跳到原始后只有一个激活的 tab", (await selected()).join(","), "raw");
   check("原始视图列出事件", await page.locator(".raw-view tbody tr").count() > 0);
   check("概览与原始无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- sidebar: three states, not two ---------- */
+await run("sidebar: a session says whether it is running, waiting, or at rest", async () => {
+  // The list derived "active" from "the last turn has an awaiting value", and
+  // every turn ends with one -- so every row was a blue dot forever.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".sidebar .row", { timeout: 5000 });
+
+  const rows = await page.evaluate(() => Array.from(document.querySelectorAll(".sidebar .row")).map((row) => ({
+    id: row.getAttribute("data-id"),
+    state: row.getAttribute("data-state"),
+    dot: row.querySelector(".dot").className,
+    label: (row.querySelector(".row-state") || {}).textContent || "",
+  })));
+  const byID = {};
+  rows.forEach((row) => { byID[row.id] = row; });
+
+  checkEqual("执行结束的会话是 done", byID["fs_single_agent"].state, "done");
+  check("执行结束不带状态字", byID["fs_single_agent"].label === "", byID["fs_single_agent"].label);
+  checkEqual("执行中的会话是 running", byID["fs_multi_agent"].state, "running");
+  checkEqual("执行中标出文字", byID["fs_multi_agent"].label, "执行中");
+  checkEqual("等待确认的会话是 waiting", byID["fs_ask"].state, "waiting");
+  checkEqual("等待确认标出文字", byID["fs_ask"].label, "等待确认");
+  checkEqual("三种状态三种点", new Set(rows.map((row) => row.dot)).size, 3);
+  check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 

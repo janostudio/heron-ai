@@ -66,7 +66,7 @@ func TestListSummarizesSession(t *testing.T) {
 	assert.Equal(t, "hello world", s.Title)
 	assert.Equal(t, 2, s.Turns)
 	assert.Equal(t, int64(350), s.Tokens)
-	assert.False(t, s.Active, "waiting_input is idle, not active")
+	assert.Equal(t, StateDone, s.State, "a turn that ended with nobody to wait for is at rest")
 	assert.Equal(t, time.Date(2026, 10, 9, 9, 2, 0, 0, time.UTC), s.UpdatedAt.UTC())
 }
 
@@ -99,7 +99,7 @@ func TestListMarksRunningSessionActive(t *testing.T) {
 	sessions, err := List(storage.NewFileStore(root), SessionsDir)
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
-	assert.True(t, sessions[0].Active, "a turn with no terminal event is still running")
+	assert.Equal(t, StateRunning, sessions[0].State, "a turn with no terminal event is still running")
 }
 
 func TestListNotActiveAfterWaitingInput(t *testing.T) {
@@ -116,7 +116,53 @@ func TestListNotActiveAfterWaitingInput(t *testing.T) {
 	sessions, err := List(storage.NewFileStore(root), SessionsDir)
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
-	assert.False(t, sessions[0].Active, "waiting_input is at rest")
+	assert.Equal(t, StateDone, sessions[0].State, "a turn that ended awaiting nobody is at rest")
+}
+
+func TestListStateWaitingForApproval(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_approval", []string{
+		`{"seq":1,"type":"session.created","created_at":"2026-10-09T09:00:00Z","payload":{"session":{"id":"fs_approval","status":"running"}}}`,
+		`{"seq":2,"type":"session.turn.started","created_at":"2026-10-09T09:00:01Z","payload":{"input":"ship it"}}`,
+		`{"seq":3,"type":"session.turn.ended","created_at":"2026-10-09T09:00:02Z","payload":{"awaiting":"approval"}}`,
+	}, nil)
+
+	sessions, err := List(storage.NewFileStore(root), SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, StateWaiting, sessions[0].State, "approval is the reader's decision")
+}
+
+func TestListStateWaitingForQuestion(t *testing.T) {
+	root := t.TempDir()
+	// The Flow turn ended awaiting the user, which is also how an ordinary turn
+	// ends; the open question is what makes this row "waiting", not "done".
+	writeSession(t, root, "fs_question", []string{
+		`{"seq":1,"type":"session.created","created_at":"2026-10-09T09:00:00Z","payload":{"session":{"id":"fs_question","status":"running"}}}`,
+		`{"seq":2,"type":"session.turn.started","created_at":"2026-10-09T09:00:01Z","payload":{"input":"release"}}`,
+		`{"seq":3,"type":"session.agent_turn.idle","created_at":"2026-10-09T09:00:02Z","payload":{"call_result":{"status":"waiting_input","checkpoint":{"pending_input":{"question":"which repo?"}}}}}`,
+		`{"seq":4,"type":"session.turn.ended","created_at":"2026-10-09T09:00:03Z","payload":{"awaiting":"user"}}`,
+	}, nil)
+
+	sessions, err := List(storage.NewFileStore(root), SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, StateWaiting, sessions[0].State, "an unanswered question is waiting on a person")
+}
+
+func TestListStateDoneAfterOrdinaryTurn(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_done", []string{
+		`{"seq":1,"type":"session.created","created_at":"2026-10-09T09:00:00Z","payload":{"session":{"id":"fs_done","status":"running"}}}`,
+		`{"seq":2,"type":"session.turn.started","created_at":"2026-10-09T09:00:01Z","payload":{"input":"hi"}}`,
+		`{"seq":3,"type":"session.turn.ended","created_at":"2026-10-09T09:00:02Z","payload":{"awaiting":"user"}}`,
+	}, nil)
+
+	sessions, err := List(storage.NewFileStore(root), SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, StateDone, sessions[0].State,
+		"every turn ends awaiting a user; that is at rest, not activity")
 }
 
 func TestListSkipsCorruptLines(t *testing.T) {
