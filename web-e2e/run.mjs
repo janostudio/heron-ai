@@ -365,6 +365,22 @@ function apiRouter(options = {}) {
     }
     // One real PNG for a workspace image, 404 for the path the fixture says is
     // missing. The page has to distinguish "fetched" from "cannot be shown".
+    if (url.pathname === "/api/preview") {
+      state.previewPaths.push(url.searchParams.get("path") || "");
+      return route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          path: url.searchParams.get("path") || "", kind: "text", content: "note",
+          line_start: 1, line_end: 1, total_lines: 1, total_bytes: 4, truncated: false,
+        }),
+      });
+    }
+    if (url.pathname === "/api/preview/roots") {
+      return route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({ roots: [{ name: "workspace", path: "." }] }),
+      });
+    }
     if (url.pathname === "/api/preview/raw") {
       state.previewPaths.push(url.searchParams.get("path") || "");
       if ((url.searchParams.get("path") || "").includes("missing")) {
@@ -1748,6 +1764,15 @@ await run("markdown: bold renders, images load from the workspace and are bounde
     return Boolean(img);
   });
   check("外链图片直连", remote);
+
+  // A path link is not an outbound link: it opens the panel beside the
+  // conversation, the same door the image uses.
+  const fileLink = page.locator(".chat .md-file-link").first();
+  checkEqual("文件链接不带 target", await fileLink.getAttribute("target"), null);
+  await fileLink.click();
+  await page.waitForSelector("#preview:not([hidden])", { timeout: 5000 });
+  check("点击文件链接请求预览接口", state.previewPaths.includes("./docs/note.md"), state.previewPaths.join(" | "));
+  check("右侧面板打开", await page.locator("#preview").isVisible());
 
   // A path that cannot be served says so instead of leaving a broken icon.
   await page.waitForSelector(".chat .md-img-error", { state: "attached", timeout: 5000 });

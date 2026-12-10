@@ -11,7 +11,7 @@ import (
 )
 
 func TestBuiltinTemplates(t *testing.T) {
-	expected := []string{"execution-management", "tool-usage", "state-management", "knowledge-query", "perspective-isolation", "output-format"}
+	expected := []string{"execution-management", "tool-usage", "state-management", "knowledge-query", "perspective-isolation", "output-format", "file-references"}
 	if len(BuiltinTemplates) != len(expected) {
 		t.Fatalf("templates=%d want=%d", len(BuiltinTemplates), len(expected))
 	}
@@ -356,4 +356,17 @@ func TestRenderInjectsTaskListExactlyOnce(t *testing.T) {
 	require.Contains(t, carriers[0].Content, "## Turn Origin")
 	require.Contains(t, carriers[0].Content, "## Knowledge Base")
 	require.Contains(t, carriers[0].Content, list)
+}
+
+// The file-reference convention has to reach every Agent's prompt: it is the one
+// place the model can learn that [label](path) is a link the reader can click,
+// because the renderer is not part of the conversation.
+func TestBuildSystemPromptStatesFileReferences(t *testing.T) {
+	renderer := NewPromptRenderer(nil)
+	prompt := renderer.BuildSystemPrompt(types.AgentConfig{}, RenderContext{})
+
+	require.Contains(t, prompt, "Referring to files")
+	require.Contains(t, prompt, "[label](path/to/file)")
+	require.Contains(t, prompt, "![alt](path/to/image.png)")
+	require.Contains(t, prompt, "relative to the workspace root")
 }

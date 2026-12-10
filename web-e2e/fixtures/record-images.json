@@ -115,7 +115,7 @@
         "finish_reason": "stop",
         "model": "demo-model",
         "round": 0,
-        "text": "## 渲染检查\n\n**加粗**、*斜体*、`code`。\n\n工作区里的图：\n\n![工作区截图](./shot.png)\n\n外链的图：\n\n![外链图](https://example.com/remote.png)\n\n不存在的图：\n\n![缺失](./missing.png)\n",
+        "text": "## 渲染检查\n\n**加粗**、*斜体*、`code`。\n\n文件链接：[看这里](./docs/note.md)\n\n工作区里的图：\n\n![工作区截图](./shot.png)\n\n外链的图：\n\n![外链图](https://example.com/remote.png)\n\n不存在的图：\n\n![缺失](./missing.png)\n",
         "usage": {
           "prompt_tokens": 12114,
           "completion_tokens": 244,
@@ -163,7 +163,7 @@
       "team_id": "",
       "created_at": "2026-11-03T02:00:23.000Z",
       "payload": {
-        "reply": "## 渲染检查\n\n**加粗**、*斜体*、`code`。\n\n工作区里的图：\n\n![工作区截图](./shot.png)\n\n外链的图：\n\n![外链图](https://example.com/remote.png)\n\n不存在的图：\n\n![缺失](./missing.png)\n",
+        "reply": "## 渲染检查\n\n**加粗**、*斜体*、`code`。\n\n文件链接：[看这里](./docs/note.md)\n\n工作区里的图：\n\n![工作区截图](./shot.png)\n\n外链的图：\n\n![外链图](https://example.com/remote.png)\n\n不存在的图：\n\n![缺失](./missing.png)\n",
         "origin": "user",
         "intermediate": false,
         "stop_reason": "end_turn",
