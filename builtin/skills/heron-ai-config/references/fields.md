@@ -251,6 +251,41 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
 - **`knowledge`**：只注入"可读哪些知识目录"的指路块，不注入条目内容；读法是 `Glob` + `Read`。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。
 
+### ScheduleWakeup / CancelWakeup（自唤醒）
+
+**一次性**定时唤醒，不是 cron：到点触发一次，把 `note` 原样交回那一轮，之后要自己再排下一次。
+
+| 参数 | 说明 |
+|---|---|
+| `when` | 时长（`30m` / `6h` / `2d`）或带时区的 RFC3339 时间 |
+| `note` | 到期要检查什么、发现什么该怎么做；≤ 2000 字符，原样回到未来的那一轮 |
+
+成功时返回一个带 `fire_at` 与 `instruction` 的对象，`instruction` 的字面意思是
+"Registered. End the turn if you have nothing else to do; you will be woken with this note."
+——排完就结束这一轮，不要在原地等。`note` 超长会被拒绝：
+`wake-up note is N characters, over the 2000 limit; shorten it instead of relying on truncation`。
+
+`CancelWakeup` 只收 `wakeup_id`（`ScheduleWakeup` 的返回值）；取消一个已经触发过的唤醒是空操作，不报错。
+
+硬边界全部是**拒绝**而不是排队：
+
+| 限制 | 默认 | 拒绝时 |
+|---|---|---|
+| 最早 | 1 分钟后 | `wake-up must be at least 1m0s from now` |
+| 最远 | 7 天 | `wake-up must be within 168h0m0s` |
+| 同时挂起 | 8 个 / 会话 | `this session already has N pending wake-ups (limit 8); cancel one with CancelWakeup first` |
+| 每天次数 | 20 次 / UTC 日 | `this session already woke up N times today (limit 20)` |
+| 连续链 | 20 次 | `this session reached 20 consecutive wake-ups (limit 20); ask the user how to proceed instead` |
+| 用户刚说过话 | 5 分钟内到期则延后 | 不报错，静默延后（后台检查不打断对话） |
+
+**只在 `--serve` 下真正可用**：其它形态（`--prompt`、TUI、`--json-rpc`）的进程活不过这一轮，
+也没有把到期结果送出去的通道，所以引擎不注册这两个工具。它们的 schema 仍然会出现在请求里，
+调用只会得到 `tool "ScheduleWakeup" not found`——看到这条就说明当前不是常驻模式。
+
+- 记录写在会话事件流（`session.wakeup.*`），进程重启后从事件重放，不会丢。
+- **连续链**按"上次用户发言之后触发了几次"计。链满说明这一轮在自问自答，该转人工而不是再排一次。
+- 派活（`Team` / `Spawn`）完成时本来就会回传，不要用唤醒去轮询它们。
+
 ## SharedRecord（跨层数据契约）
 
 - 产出：`output.record` 声明名字；消费：`inputs` 里按名声明。
