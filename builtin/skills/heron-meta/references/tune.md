@@ -50,3 +50,24 @@
 - **一次改多个键**：事后无法归因，也无法只回滚一处。
 - **改自己的定义**：这一轮的判据会被下一轮自己改掉，基线就没了。
 - **用配置绕过引擎缺陷**：能绕，但要同时说清代价与已报的问题。
+
+## 6. 可选：把只读取证交给 REPL
+
+引擎里 `REPL` 不是"多一个工具"，而是**把 `Bash`/`Read`/`Write`/`Grep`/`Glob` 整体搬进程序**
+（一个工具只在一个地方出现）。所以默认不给 meta 声明它：没开
+`settings.json.tools.repl.enabled` 的工作区会因此失去这些工具。
+
+想打开时，形状应该是"只读进程序、写入留直连"：
+
+```yaml
+# 该 Agent 的 AGENT.md frontmatter
+tools:
+  builtin: [REPL, Config, Record, Logs, Read, Grep, Glob, Bash, Define, Write, ScheduleWakeup]
+  direct:  [REPL, Define, Write, ScheduleWakeup]
+```
+
+- `direct` 是模型直接可调的那份列表；`builtin − direct` 才是程序里能调的。
+- 于是 `Config`/`Record`/`Logs` 与文件工具只在程序里出现（一次程序取多维、当场聚合），
+  `Define`/`Write` 保持直连——它们的审批不该发生在程序中途。
+- 前提：`settings.json` 里 `tools: {repl: {enabled: true}}`；否则 `--check-config`
+  会报"declares REPL but tools.repl.enabled false"，而 Agent 会失去那份只读面。
