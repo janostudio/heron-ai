@@ -86,6 +86,46 @@ func ApplyProviderTemplates(profiles []types.ModelProfile, templates []types.Pro
 	return result, nil
 }
 
+// ApplyProviderHeaders merges each profile's headers with the template named by
+// provider_ref, key by key, with the profile winning.
+//
+// It is separate from ApplyProviderTemplates because a profile built from a
+// discovery catalog already carries resolved connection settings: applying the
+// template again would put an unresolved ${VAR} back into an api_key whose
+// resolution had already happened, or revive a key the provider does not have.
+// Headers carry no credentials, so they can be merged on their own.
+func ApplyProviderHeaders(profiles []types.ModelProfile, templates []types.ProviderTemplate) []types.ModelProfile {
+	if len(templates) == 0 {
+		return profiles
+	}
+	index := make(map[string]types.ProviderTemplate, len(templates))
+	for _, template := range templates {
+		name := strings.TrimSpace(template.Name)
+		if name == "" {
+			continue
+		}
+		index[name] = template
+	}
+
+	result := make([]types.ModelProfile, len(profiles))
+	copy(result, profiles)
+	for i := range result {
+		template, ok := index[strings.TrimSpace(result[i].ProviderRef)]
+		if !ok || len(template.Headers) == 0 {
+			continue
+		}
+		merged := make(map[string]string, len(template.Headers)+len(result[i].Headers))
+		for name, value := range template.Headers {
+			merged[name] = value
+		}
+		for name, value := range result[i].Headers {
+			merged[name] = value
+		}
+		result[i].Headers = merged
+	}
+	return result
+}
+
 // MergeProfiles combines the two model sources into the flat list the router
 // expects.
 //

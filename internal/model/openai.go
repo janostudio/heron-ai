@@ -369,6 +369,11 @@ func (p *OpenAIProvider) buildRequest(
 }
 
 // applyRoutingHeaders identifies the caller and the conversation.
+func (p *OpenAIProvider) applyRoutingHeaders(httpReq *http.Request, ctx context.Context) {
+	setRoutingHeaders(httpReq, ctx, p.fallbackSession)
+}
+
+// setRoutingHeaders identifies the caller and the conversation on a request.
 //
 // Some OpenAI-compatible gateways route per conversation: they need a stable id
 // so a follow-up lands on the machine that holds its prompt cache, and they refuse
@@ -376,11 +381,14 @@ func (p *OpenAIProvider) buildRequest(
 // x-opencode-session". The id comes from the context, which the turn loop marks
 // with the session; a caller without one falls back to this provider's own stable
 // id rather than sending nothing.
-func (p *OpenAIProvider) applyRoutingHeaders(httpReq *http.Request, ctx context.Context) {
+//
+// Every protocol sends these, not just chat: the gateways that ask for them
+// route the Responses API the same way.
+func setRoutingHeaders(httpReq *http.Request, ctx context.Context, fallbackSession string) {
 	httpReq.Header.Set("User-Agent", modelUserAgent)
 	session := types.ModelSessionFromContext(ctx)
 	if session == "" {
-		session = p.fallbackSession
+		session = fallbackSession
 	}
 	if session != "" {
 		httpReq.Header.Set("x-opencode-session", session)

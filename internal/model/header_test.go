@@ -66,6 +66,20 @@ func TestProfileHeaderOverridesProtocolDefault(t *testing.T) {
 	require.Empty(t, got.Get("Authorization"))
 }
 
+// A template that names the session cannot fill it when the caller has none:
+// substituting an empty string would erase the routing id the adapter already
+// set, and a gateway that requires the header reads that as missing.
+func TestSessionTemplateKeepsAdapterHeaderWhenSessionUnknown(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "https://example.com/v1/responses", nil)
+	req.Header.Set("x-opencode-session", "heron-fallback")
+	applyProfileHeaders(req, types.ModelProfile{
+		Headers: map[string]string{"x-opencode-session": "{{session_id}}"},
+	}, "key", "model", "")
+
+	require.Equal(t, "heron-fallback", req.Header.Get("x-opencode-session"),
+		"an unresolved session placeholder keeps the adapter's routing id")
+}
+
 // Templates carry what the whole provider needs; a profile adds or overrides its
 // own, key by key.
 func TestProviderTemplateHeadersMerge(t *testing.T) {
