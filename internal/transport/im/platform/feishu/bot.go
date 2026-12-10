@@ -45,10 +45,12 @@ func (p *Platform) Start(ctx context.Context, h port.Handler) error {
 
 	defer cancel()
 	// SDK 的 Start 自带重连与心跳，内部阻塞；返回即表示连接终止。
-	if err := wsClient.Start(runCtx); err != nil && runCtx.Err() == nil {
-		return err
+	// ctx 被取消属于正常停止，此时把 err 丢掉，避免把停机报成故障。
+	err := wsClient.Start(runCtx)
+	if runCtx.Err() != nil {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // onMessageReceive 处理 im.message.receive_v1。

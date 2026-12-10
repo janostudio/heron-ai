@@ -37,7 +37,7 @@ func (e *Engine) handleHistory(ctx context.Context, entry Entry, m port.InboundM
 		if who == "" {
 			who = "某人"
 		}
-		b.WriteString(fmt.Sprintf("- %s: %s\n", who, msg.Text))
+		fmt.Fprintf(&b, "- %s: %s\n", who, msg.Text)
 	}
 	b.WriteString("\n请总结要点与待办。")
 

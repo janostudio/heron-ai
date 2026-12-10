@@ -37,9 +37,8 @@ type Platform struct {
 //
 // 企微的流式是"全量替换"：每次推送都带完整内容，finish=true 之后不可再改。
 type streamState struct {
-	id      string
-	opened  time.Time
-	lastSeq int
+	id     string
+	opened time.Time
 }
 
 // streamMaxAge 是单条流式消息的最长存活时间。

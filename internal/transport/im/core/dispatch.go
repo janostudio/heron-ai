@@ -1,7 +1,6 @@
 package core
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/heron-ai/heron-engine/internal/transport/im/port"
@@ -36,14 +35,6 @@ func buildInput(m port.InboundMessage) string {
 	b.WriteString("\n\n【我的问题】\n")
 	b.WriteString(text)
 	return b.String()
-}
-
-// errNoSession 表示绑定指向的 FlowSession 在引擎里已不存在（进程重启后
-// 会话文件丢失、或手工清理过）。调用方应丢弃绑定并新建，而不是反复重试。
-type errNoSession struct{ sessionID string }
-
-func (e errNoSession) Error() string {
-	return fmt.Sprintf("im: flow session %q is gone", e.sessionID)
 }
 
 // parseApprovalCommand 识别 "allow <id>" / "deny <id>" 两种文本审批指令。
