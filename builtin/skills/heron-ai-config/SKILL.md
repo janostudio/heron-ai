@@ -41,6 +41,8 @@ tools:
 
 ## 2. 三档字段
 
+起手值（一组统一推荐 + 配比规则，不分 agent 类型）：见 `references/tuning.md` §0.5。
+
 | 档 | 判据 |
 |---|---|
 | 必写 | 不写跑不起来或跑错对象 |
@@ -53,13 +55,13 @@ tools:
 | 键 | 不写会怎样 |
 |---|---|
 | `name` | 加载失败 `agent definition name is required` |
-| `model.model` | 回退到 `models.json` 顶层 `model`；默认一改，所有没写 model 的 agent 静默换模型 |
 | `tools.builtin` | 没有工具。写错名字**不报错**，只是模型看不见那个工具；声明 `REPL` 时它同时是"模型面 + 沙箱面"的划分依据（见 `references/fields.md` 的 tools 节） |
 
 ### 有目标才写
 
 | 键 | 什么时候才写 |
 |---|---|
+| `model.model` | 只有要把某个 agent 钉在特定模型上时才写。**不写就跟随 `models.json` 顶层 `model`**，这是多数 agent 想要的行为；写了则固定，全局换模型时它不跟着变 |
 | `context.max_tool_output_chars` | 单条工具输出会挤掉上下文（日志、大文件）；先跑，看到压缩频繁再加 |
 | `loop.max_rounds` | 默认 200；只在"确实要更早停"时写 |
 | `loop.max_repeated_reads` / `stuck_action` | 只在真的被判停、且重读合理（纯只读分析）时放宽 |

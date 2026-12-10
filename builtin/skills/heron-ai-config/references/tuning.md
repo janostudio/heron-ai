@@ -15,12 +15,28 @@
 
 写两个不同的值，小的那个静默生效；事后从事件里看不出是谁在钳制。**只要一个上限够用，就别写第二个。**
 
+## 0.5 起手值：一组，不分类型
+
+| `max_rounds` | `max_tool_calls` | `max_repeated_reads` |
+|---|---|---|
+| 120 | 600 | 10 |
+
+三个数一起给，它们互相钳制，单独改一个没有意义：
+
+1. **`max_tool_calls ÷ max_rounds` 至少 2**。分析型 agent 每轮大约 1~2 次工具调用；比值低于 1.5 时轮次还没到就先撞工具上限，`max_rounds` 形同虚设。反例：内置 meta 默认 40 轮 / 60 次，三十几轮就撞工具上限，轮次上限一次都没生效。
+2. **`budget.*` 是 agent session 累计，跨 turn 不清零**。审批挂起后恢复的那轮继续累加同一份额度；"一轮 60 次"是错的，写 60 就是整个会话 60 次。
+3. **`max_repeated_reads: 10` 要配 `stuck_action: ask_user`**。默认 3 是给改码型 agent 定的，只读任务没有写操作来重置计数，同一文件读到第 4 次就判停；默认 `fail` 判停即清空 `reply`，前面几十轮的结论一起丢。
+
+不够就按比例整体抬（240 轮 → 1200 次），不要只抬轮次或只抬工具数。
+
+**内置 agent 也有写死值**：`meta`（引擎内建）是 40 / 60，且 `settings.json` 的 `agents` 段覆盖不了它（具名报 `overrides an unknown agent`，`"*"` 只作用于文件定义的 agent）。要改就在工作区放同名 `.agents/agents/<name>/AGENT.md`。
+
 ## 1. 上下文与压缩
 
 | 键 | 默认 | 什么时候改 | 代价 |
 |---|---|---|---|
 | `context.max_input_tokens` | 模型容量 | **永不主动写**。只有模型 profile 缺失容量时才对 | 写小了压缩提前、历史被折；这是最常见自伤 |
-| `context.max_tool_output_chars` | 容量 × 0.10 × 4 | 单条工具输出过大（整读日志/大文件），压缩频繁但窗口没被覆盖 | 截断后模型看不到全文，只能重读或换手段 |
+| `context.max_tool_output_chars` | 容量 × 0.10 × 4（1000K 窗口约 40 万字符，**等于不限制**） | 单条工具输出过大（整读日志/大文件），压缩频繁但窗口没被覆盖。分析型 agent 直接给 24000 | 截断后模型看不到全文，只能重读或换手段 |
 | `context.target_ratio` | 0.45 | 压缩后上下文仍太满，且压缩本身成为主要成本 | 压得越浅，压缩次数越多（每次都付摘要调用 + 缓存重置） |
 | `context.compaction_threshold` | 0.90 | 需要更早压缩以留出长工具输出空间 | 同上；且必须低于硬限，否则加载报错 |
 | `context.recent_message_groups` | 2 | 压缩把"当前任务"也折掉了（压完模型问"我刚才要干什么"） | 保留更多原文 = 压得更浅 |
@@ -54,7 +70,7 @@
 |---|---|---|---|
 | `tools.builtin` | 无 | 需要能力时加；只在**确认不需要**时减 | 工具定义常驻上下文；写错名字不报错，只是模型看不见 |
 | `loop.tool_execution` | `sequential` | 需要同批只读工具并行时改 `parallel_safe` | 并行会一次产生多条大输出，上下文涨得快 |
-| `loop.max_parallel_tools` | 引擎默认 | 并行度不够 | 同上 |
+| `loop.max_parallel_tools` | 引擎默认 | 并行度不够 | 只读并行建议 4~8；再高会一次产生多条大输出，上下文涨得快 |
 | `loop.async_tools` | 空 | 需要长任务脱离本轮（下载、构建） | 异步任务的生命周期要自己收 |
 | `loop.max_model_retries` | 引擎默认 | provider 抖动导致失败 | 与"上下文超限恢复"是两套机制，后者只试一次 |
 
@@ -65,7 +81,7 @@
 | `structured_output` | 无 | 下游要按字段取值（`${records.X.Data.<field>}`） | 模型必须输出合法 JSON；不合法会触发一次重试，仍失败则该轮 failed |
 | `completion.require_tool` / `required_tools` | 关 | prompt 已明确"必须先查证"，模型仍直接作答 | 误伤：模型用了别的方式达成同样效果也会被判未完成 |
 | `completion.require_workspace_change` | 关 | 任务必须改代码才算完成 | 只读任务开了会必然失败 |
-| `hitl.enabled` | 关 | 危险动作要人工确认 | 关 = 需要审批的调用直接被拒（不挂起）；开 = 停在该轮等应答，没人答就一直停（子 agent 尤其注意） |
+| `hitl.enabled` | 关 | **交互式入口（有人能应答）建议开**；危险动作要人工确认 | 关 = 需要审批的调用直接被拒（不挂起），命中内置受限短语也直接失败；开 = 停在该轮等应答，没人答就一直停（无人值守的子 agent 不要开） |
 
 ## 6. 编排兜底（`settings.json`）
 
@@ -75,8 +91,8 @@
 | `runtime.max_agent_rounds` | 200 | 同 §0，会与 `loop.max_rounds` 取 min | 同上 |
 | `runtime.max_active_team_sessions` | 8 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
 | `logging.level` | `info` | 要 `model request usage` 之类细节 | 日志体积上涨 |
-| `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起 |
-| `tools.repl.enabled` | 关 | 批量任务（同类调用 ≥3 次或中间结果 >10KB） | 单次调用写成程序反而更贵；程序内无法暂停等审批 |
+| `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起。匹配是**整条命令文本的子串**判定，扫 heredoc、引号内、grep 模式串——只读分析里把受控短语当搜索词写进命令会反复命中（实测 `rm -rf` 出现在 python 列表常量里也命中），改成从文件读清单或换只读检索工具 |
+| `tools.repl.enabled` | 关（**默认建议开**） | 批量任务（同类调用 ≥3 次或中间结果 >10KB） | 单次调用写成程序反而更贵；程序内无法暂停等审批。关掉后声明了 `REPL` 的 agent 连 `Bash`/`Read` 一起失去，回落写法见 `fields.md` 的 `direct` |
 | `permissions`（settings） | 四个工具全 `allow` + 内置底线 | 要让这台机器上的 Bash / Write / 联网走审批或被禁 | `ask` 对 REPL 是"程序跑到该步暂停、批准后续跑"；逐条命令仍受内置底线约束 |
 
 ## 7. 改完怎么验证
