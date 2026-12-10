@@ -199,3 +199,36 @@ func TestSteerableOnlyForEntryOrUntargeted(t *testing.T) {
 	require.True(t, steerable("desk", "desk"), "aiming at the entry is the entry")
 	require.False(t, steerable("assistant", "desk"), "aiming elsewhere must wait for its own turn")
 }
+
+// A message that waited in the mailbox must still start where it was aimed: the
+// drain path reads the target back out of the payload, and an aimed message keeps
+// the same exemption from the in-turn dependency gate that the immediate path has.
+func TestQueuedTargetRunsAtNamedTeam(t *testing.T) {
+	defs := testDefinitions()
+	// "verify" depends on "default"; give the dependency something to publish so
+	// the gate has a name to look for (it is deliberately absent from the session).
+	defs.Teams["default-team"] = types.Team{
+		ID:     "default-team",
+		Calls:  map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
+		Output: types.OutputSpec{From: "answer", Record: "Plan"},
+	}
+	defs.Teams["verify-team"] = types.Team{
+		ID:    "verify-team",
+		Calls: map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
+	}
+	recorder := &targetRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(defs, recorder, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-queued-target", types.SessionIdle)
+
+	_, _, err := rt.enqueueUserInput(context.Background(), session, types.UserInput{
+		Text: "@verify check the last turn",
+		Team: "verify",
+	})
+	require.NoError(t, err)
+
+	rt.drainQueuedInput(context.Background(), session.ID)
+
+	require.Equal(t, []string{"verify"}, recorder.recorded(),
+		"the queued message must run at the Team it named, not at the entry")
+}
