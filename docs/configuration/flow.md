@@ -53,7 +53,7 @@ this machine execute commands" is a property of the machine, not of the job.
 | Field | Type | Description |
 |-------|------|-------------|
 | `team` | string | Team definition under `.agents/teams/` |
-| `can_activate` | []string | Teams this binding may activate. Any Team may declare it; a Team that declares nothing cannot activate |
+| `can_activate` | []string | Teams this binding may hand work to. Any Team may declare it. Declaring it narrows the `Team` tool's `subagent_type` enum and rejects every other target at runtime; a binding that declares nothing is **not** restricted — any Team in the Flow can be dispatched to |
 | `depends_on` | []string | Teams that must finish first |
 | `lifecycle` | string | `shared` (default: one session per FlowSession, reused by every dispatch) or `isolated` (one instance per task). `--check-config` 会拒绝两种非法组合：`isolated` 未声明 `inputs.user_message: true`，以及**入口 Team**（`entry`）声明 `isolated` |
 | `inputs` | object/list | User message and SharedRecord inputs |

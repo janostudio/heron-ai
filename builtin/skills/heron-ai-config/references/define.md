@@ -94,7 +94,7 @@ bind:                              # 绑定进当前 flow（省略则不绑定�
 | `bind` 字段 | 含义 |
 |---|---|
 | `key` | 在 Flow 里的局部名（必填，不能与已有绑定重复；也可用 `bind_key`） |
-| `can_activate` | 本绑定可激活的其他 Team。任何 Team 都可以声明；不声明则不能激活别的 Team |
+| `can_activate` | 本绑定能派给哪些 Team。任何 Team 都可以声明；不声明则不设边界（Flow 里任意 Team 都收得到派发），见 `handoff.md` |
 | `depends_on` | 前置 Team |
 | `inputs` | 输入声明 |
 | `on_proceed` | 结束后的固定路由 |

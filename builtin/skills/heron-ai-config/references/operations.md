@@ -35,10 +35,19 @@ heron --session <fs_id> --prompt "接着说"                  # 续聊
 heron --list                                # 列会话并选一个
 heron --serve --port 8080                   # HTTP + Web UI
 heron --json-rpc                            # 常驻 JSON-RPC（供 heron-connect）
+heron --im all                              # IM bot（settings.json 里全部实例）
+heron --serve --im wecom                    # HTTP 与 IM 同时开，各驱动自己的会话
 ```
 
 `--flow` 省略时依次找 `.agents/flows/default.yml` / `.yaml`，所以项目根就是 `.agents/` 的上一级、
 flow 叫 default 时 `heron` 或 `heron --serve --port 8080` 就够。
+
+`init` 把一个空目录变成能跑的工作区：
+
+```bash
+heron init [dir]          # 写 flows/default.yml + teams/solo.yml + agents/solo/AGENT.md，并同步内置 skill
+heron init --force        # 覆盖已存在的同名文件；不加则保留并报告"kept"
+```
 
 后台（PID 管理）：
 
@@ -66,7 +75,10 @@ bash <skill>/scripts/serve.sh stop
 | `--json-rpc` | JSON-RPC 常驻（不能与 `--prompt` / `--serve` 同用） |
 | `--serve --port <p>` | HTTP + 内置 Web UI |
 | `--serve --host 0.0.0.0 --auth-token <t>` | 对外暴露**必须**给 token（或 `HERON_SERVE_TOKEN`），否则拒绝启动 |
+| `--im all` / `--im <platform>` | 跑 `settings.json` 里的 IM bot：`all` 全开，或按平台名（`wecom` / `feishu`）只开一个。可与 `--serve` 同用 |
+| `--session <id> --approve <approval_id>` | 替已挂起的会话批准一次审批；`--deny` 是拒绝。两者互斥，且不能与 `--prompt` 同用 |
 | `--version` | 版本（含平台与 commit） |
+| `init [dir]` | 生成最小可跑工作区（`--force` 覆盖同名文件） |
 | `teams` | 列全部 Team（`teams/*.yml` 与已装包 `_teams/<scope>/`），带 VERSION / STATUS |
 | `teams add <source> [--dry-run]` | 装 Team 包；`--dry-run` 只解析不写入 |
 | `teams remove <name> [--keep-agents]` | 卸包；`--keep-agents` 保留 agents/skills/rules |
@@ -90,6 +102,35 @@ bash <skill>/scripts/serve.sh stop
   `heron knowledge <sid> --flow x.yml` 会把 `--flow` 当第二个位置参数静默忽略。
 - `--list` 与 `--check-config` 不依赖 flow 能跑通：前者在没有会话时打印「暂无会话」，
   后者不需要模型可用。
+
+## 配置优先级
+
+同名参数三处都能写，生效顺序固定是 **flag > `settings.json` > 内置默认**：
+
+| 参数 | 链 |
+|---|---|
+| `host` / `port` | `--host` / `--port` > `server.host` / `server.port` > `127.0.0.1` / `8080` |
+| token | `--auth-token` > `server.token` > `HERON_SERVE_TOKEN` |
+| flow | `--flow` > `server.flow` > `.agents/flows/default.yml` 或 `.yaml` |
+| 日志级别 | `--log-level` > `logging.level` > `info` |
+| 默认模型 | `--model` > `models.json` 的 `model` |
+| 轮次上限 | `--max-rounds` > `loop.max_rounds`（再与 `runtime.max_agent_rounds` 取 min） |
+
+字段含义与默认值见 `settings.md`，模型侧见 `models.md`。
+
+## 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `HERON_SERVE_TOKEN` | `--serve` 的 Bearer token；flag 与 `server.token` 都没写时才用它 |
+| `HERON_MODEL_DISCOVERY` | `off` / `false` / `0` / `disabled` 关闭模型目录发现 |
+| `HERON_SKIP_SKILL_SYNC` | `1` 关闭启动时把内置 skill 同步进 `.agents/skills/`（自己管这棵树的部署用） |
+| `HERON_SKILL_SYNC` | `force` 覆盖工作区里已改动过的 skill 副本；默认只补缺失、不动漂移的副本 |
+| `HERON_FEEDBACK_REPO` | Web UI 反馈按钮指向的仓库 |
+| `HERON_TUI_HISTORY_FILE` | TUI 输入历史文件路径 |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | 模型 key；也可写进 `models.json` 的 `api_key` |
+
+IM 的凭证不走这些变量，写在 `settings.json` 的 `im[].credentials` 里并用 `${ENV_VAR}` 引用。
 
 ## HTTP 入口
 

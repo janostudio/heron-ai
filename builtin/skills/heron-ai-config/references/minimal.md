@@ -138,7 +138,7 @@ output:
 ```
 
 要点：
-- `can_activate` 不写 → 这个 team 谁也不能激活。
+- `can_activate` 写了才有边界：`Team` 的 `subagent_type` 只给这几个 key，越界被拒；不写则 Flow 里任意 Team 都收得到派发。派活的参数与结果回传见 `handoff.md`。
 - 被激活的 team 结束后**回到激活它的 team**，不是回到用户。
 - 入口 team 不能 `isolated`。
 

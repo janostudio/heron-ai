@@ -36,7 +36,8 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 档 | 字段 | 含义 |
 |---|---|---|
 | 必 | `team` | 指向 `.agents/teams/` 下的真实 Team id |
-| 选 | `can_activate` | 本绑定可激活的 Team。**不写 = 谁也不能激活**；被激活者结束后回到激活者 |
+| 选 | `can_activate` | 本绑定能派给哪些 Team。**写了才有边界**：`subagent_type` 的 enum 收窄成这几个 key，越界运行期拒绝；**不写 = 不设防**，Flow 里任意 Team（连不存在的名字）都会先收到派发。用法见 `handoff.md` |
+| 选 | `user_only` | 只接受人发起的一轮，不能被 `Team` 或路由指向。写在 `entry` 上是多余（加载报错），出现在 `can_activate` 或 `routes` 里同样是加载报错 |
 | 选 | `depends_on` | 前置 Team（完成后本 Team 才执行） |
 | 选 | `lifecycle` | `shared`（默认，一个 FlowSession 一个 TeamSession）/ `isolated`（每任务一个）。**entry 禁止 isolated**；`isolated` 必须同时 `inputs.user_message: true`，否则加载报错 |
 | 选 | `inputs` | 用户消息 + SharedRecord 输入 |
@@ -174,14 +175,16 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
+| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Config` `Record` `Logs` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
 | 选 | `custom` / `mcp` | 自定义 / MCP 工具 |
 | 选 | `direct` | 覆盖推导：只有这些注入，其余 `builtin` 只进沙箱。一般不用写 |
 
 - **没有 `Edit`**：改文件用 `Read` → `Write`（整文件覆盖）。
+- **`Config` / `Record` / `Logs` 是三个只读自查工具**：分别读"当前生效的配置快照"、"本会话的事件时间线"、"引擎执行日志"。排查时先让 agent 自己读，比让它猜或让人翻文件快；三者的参数见 `observe.md`。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
 - **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写。
+- **派活类工具怎么调**：`Team` / `ListTeams` / `Collect` / `TeamSession` / `Spawn` 的参数、返回与"结果怎么回来"见 `handoff.md`。
 - **声明 `REPL` 就是代码模式**：`Bash` / `Read` / `Write` / `Grep` / `Glob` 自动进沙箱（引擎常量，不必列），模型面只留 `builtin` 里剩下的工具（`Team`、`TodoWrite`、`WebSearch`…）。"模型只有 REPL"因此是一行：`builtin: [REPL, Team, TeamSession, …]`。
 - **`REPL` 同时授予那五个工具**：只写 `[REPL]` 也能跑 shell，所以 `builtin` 不再逐项等于权限清单；把 `Bash` 写在 `REPL` 旁边是多余的（加载时打一条提示，运行时照样移进沙箱）。
 - **不声明 `REPL` = 老行为**：`builtin` 全量注入，没有沙箱。
@@ -242,7 +245,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 选 | `structured_output` | `{type, schema, max_output_tokens, enforce_provider_format}` |
 | 选 | `hitl` | `{enabled, timeout}` 人工审批 |
-| 选 | `hooks` | **列表**，每项 `{event, command, timeout}`；写成映射会解码失败 |
+| 选 | `hooks` | **列表**，每项 `{event, command, timeout}`；写成映射会解码失败。事件与失败语义见下方 hooks 节 |
 | 选 | `skills` / `rules` | 引用的清单 |
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
@@ -318,43 +321,13 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 Provider 的 `source/fetched/kept` 与各过滤原因；`HERON_MODEL_DISCOVERY=off` 可全局关闭。
 
 ## settings.json（`.agents/settings.json`）
-可选，缺文件即全默认。**只有这些段有代码读取**：
 
-| 段 | 关键项 |
-|---|---|
-| `logging` | `level`（`debug` 才有 `model request usage`）、`dir`、`max_file_size`、`max_backups`、`retention_days` |
-| `runtime` | `max_team_turns`(100/每 FlowTurn)、`max_calls_per_team_turn`(100)、`max_agent_rounds`(200)、`max_parallel_*`(20)、`max_coordinate_retries`(20)、`max_active_team_sessions`(8)、`max_task_context_depth`(3) |
-| `knowledge` | `summary_model`（空 = 默认模型） |
-| `web` | `provider` / `api_key` / `fetch.provider` |
-| `mcp` | `name` / `transport`(`stdio`\|`http`) / `command`+`args` / `url`+`headers` / `env` |
-| `tools` | `restricted_bash_phrases`（只增不减）、`repl.*`（默认关）、`image.*`（默认关；开启后注册 `Image` 工具，需目录里有 `type: image` 的模型）、`judge.*`（默认关；开启后注册 `Judge` 工具，需目录里有 `type: decision` 的模型）、`speech.*`（默认关；开启后注册 `Speech` 工具，自带 `base_url`/`api_key`，不依赖模型目录） |
-| `permissions` | `bash` / `write` / `websearch` / `webfetch`，各取 `allow`\|`ask`\|`deny`（缺省 `allow`）。全局权限，本运行时所有 Flow / Agent 继承；字段名即工具名，`REPL` 无单独配置，程序内按步暂停 |
-| `env` | 注入子进程的环境变量；**每个值按路径解析**（相对工作区根），非路径值会被拼成路径，只适合放路径锚点 |
-| `agents` | **按 agent 名覆盖 `AGENT.md`**：`"*"` 是全体基线，具名条目在其后覆盖。字段级合并（对象递归、数组整体替换、`null` 删除该键）；`model` / `tools` / `skills` / `rules` / `knowledge` / `loop` / `context` / `budget` / `completion` / `hitl` / `hooks` / `workspace` 都可覆盖。写成不存在的 agent 名直接报错，`name` 不许改 |
+运行时参数：监听地址、日志、编排上限、权限、MCP / Web / IM 接入。**全部字段、
+默认值与"写了不生效"的清单在 `settings.md`**，这里只留一条与定义文件交叉的规则：
 
-### tools.speech（`Speech` 工具：文本 → 音频）
-
-和 `Image` 最大的差别：**它不从模型目录取模型**。TTS 服务不出现在 provider 的 `/models` 里，所以 endpoint 和 key 由这里自带（和 `settings.web` 同一思路）。
-
-| 档 | 字段 | 含义 |
-|---|---|---|
-| 必 | `enabled` | true 才注册 |
-| 必 | `model` | **没有默认值**：各网关命名不同（`gpt-4o-mini-tts` / `elevenlabs/eleven-v4` / …），猜一个会在首次调用 404 |
-| 选 | `provider` | `openai`（默认）/ `elevenlabs` |
-| 选 | `base_url` | 按 provider 给默认：`api.openai.com/v1` / `api.elevenlabs.io/v1` |
-| 选 | `api_key` | 字面值或 `${ENV_VAR}`；两种 provider 的鉴权头不同，工具内部处理 |
-| 选 | `voice` | openai 是**名字**（`alloy`）；elevenlabs 是 **voice id**（`JBFqnCBsd6RMkjVDRZzb`），没有内置映射 |
-| 选 | `format` | 默认 `mp3`；elevenlabs 会映射成 `mp3_44100_128` 这类 query token |
-| 选 | `speed` / `instructions` | **只有 openai 有**。配在 elevenlabs 上不生效，加载时会打一条提示 |
-| 选 | `timeout_ms` | 默认 60000 |
-
-返回的是**路径**而不是音频（模型听不到内容，音频进上下文只是噪声）；同名文件不覆盖，写 `name-2.mp3`。
-
-`--check-config` 一行：`speech tool: enabled (provider openai, model …, voice …)`；`base_url` 或 `model` 为空时显示 `disabled (` 并说明缺哪个字段。
-
-**不生效的段**（老配置常见）：`logging.output`（被丢弃）、`paths.data`（硬编码 `.agents/data/`）、`agent`（单数，无此段；覆盖 agent 定义用 `agents`，全局轮次上限在 `runtime.max_agent_rounds`）、`observability`（包已删）。
-
-`runtime` 的上限是**防跑飞的兜底**，不是编排旋钮：正常 Flow 会来回移交很多次，默认值刻意远高于任何正常计数。
+- `agents` 段能按名字覆盖 `AGENT.md`（`"*"` 是全体基线）：合并是字段级——对象递归、
+  **数组整体替换**、`null` 删除该键。改定义优先改文件，覆盖只用于"同一个 agent 在不同
+  部署里换模型或上限"。
 
 ## rules（`.agents/rules/<name>.md`）
 
@@ -374,3 +347,69 @@ paths:              # 可选：命中这些 glob 才注入；不写=常驻
 - `scope.type` 写 `team`/`agents` 却不给名单 → **永远不命中且不报错**（注意是复数 `agents`）。
 - 正文按需读，改规则不需要重启。
 - `priority` 越大越靠前。
+
+## skills（`.agents/skills/<name>/SKILL.md`）
+
+```markdown
+---
+name: deploy-check
+description: "发布前核对版本号、配置项与回滚方案。当需要判断这次改动能不能发时使用"
+tools:          # 声明即授予：这些工具对该 skill 的调用生效
+  - Read
+  - Bash
+scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动执行
+  - scripts/verify.sh
+---
+正文：什么时候用、步骤、判据。
+```
+
+- `name` / `description` 必写：system prompt 里每个 skill **只占一行**（名字 + description + `SKILL.md` 路径），正文由模型按需 `Read`。
+- `tools` 是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。
+- `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束）。
+- 正文超过约 500 行就拆到同目录的 `references/`，正文只留纲要与指向。
+
+## knowledge（`.agents/knowledge/**/*.md`）
+
+```markdown
+---
+id: rollback-playbook
+title: 回滚手册
+summary: 发布失败时的回滚顺序与责任人
+scope:
+  type: flow        # flow / team / agent；team / agent 时配 teams / agents 名单
+---
+正文：可核对的事实、命令、判据。
+```
+
+- 只强制 `id`；`title` / `summary` 供模型判断该不该打开这一条。
+- `scope` 省略 = 对所有人可见；写成 `agent` / `team` 却不给名单会被拒绝（写了私密却没人能读等于死条目）。
+- **内容不进 prompt**：注入的只是"可读哪些知识目录"的指路块，模型用 `Glob` / `Read` 自己取。
+- 三个位置：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。目录与 `scope` 冲突时加载报错。
+- `status` 可取 `active` / `deprecated` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。
+
+## hooks（`AGENT.md` 的 `hooks` 字段）
+
+```yaml
+hooks:
+  - event: on_tool_start
+    command: 'test -z "$(git status --porcelain)" || exit 1'
+    timeout: "10s"          # Go duration；不写 30s
+```
+
+| `event` | 什么时候跑 |
+|---|---|
+| `on_start` | AgentTurn 开始 |
+| `on_end` | AgentTurn 结束 |
+| `on_tool_start` | 每次工具调用前 |
+| `on_tool_end` | 每次工具调用后 |
+| `on_error` | 出错时 |
+
+- 事件是**闭集**，写别的直接报错
+  `unknown hook event "x": want one of on_start, on_end, on_tool_start, on_tool_end, on_error`；
+  `command` 为空、`timeout` 非法或非正数同样在加载期报错。
+- 命令是 `/bin/sh -c`，跑在**引擎主机**上（不是 workspace backend，远程工作区也一样），
+  并拿到 `HERON_HOOK_EVENT` / `HERON_AGENT_ID` / `HERON_TOOL_NAME` / `HERON_ROUND`，
+  外加 `settings.env` 注入的变量。
+- **非零退出与超时都算失败**：`on_start` / `on_tool_start` 失败会中止该步骤，其余事件只记录。
+  超时会向整个进程组发 SIGTERM，再 SIGKILL，不会留下占着管道的子进程。
+- 它是运维配置而非模型输入：模型无法改它，也不会被压缩丢掉。

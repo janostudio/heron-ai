@@ -42,12 +42,14 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 | record 产出了但下游读不到 | `session.record.consumed` 有无对应事件 | 没有 → 下游 `inputs` 没声明或时间窗不对；有 → 看下游注入 |
 | 子 agent 返回 `needs_input` | 派发文本是否给了完整目标 | 补目标；不要让它自己反查环境 |
 | 一轮迟迟不结束 | `runtime.max_team_turns` 与路由是否成环 | 先确认不是成环，再考虑调高兜底 |
+| 派活之后没有任何回传 | `.agents/data/tool-tasks/` 里任务的状态、日志里的 `async dispatch deferred` / `wake skipped` | 用 `--serve` 跑：一次性 `--prompt` 不回传；链路见 `handoff.md` |
+| 模型反复派同一个任务、或在回复里"等结果" | 唤醒回合里有没有合成的 `Collect` 结果与 `[任务清单]` | 见 `handoff.md`：结果由引擎回传，不需要等也不需要再派一次 |
 
 ## 3.5 新能力的失败长什么样
 
 | 现象 | 原因 | 下一步 |
 |---|---|---|
-| 模型说没有 Image / Judge | 三个条件缺一个：`tools.<name>.enabled`、目录里有对应 `type` 的模型、agent 的 `builtin` 里列了它 | `--check-config`：无此行=没开；`disabled (…)`=没模型；`enabled (model X)`=就绪，只剩 `builtin` 没列 |
+| 模型说没有 Image / Judge / Speech | 前两个缺三个条件之一：`tools.<name>.enabled`、目录里有对应 `type` 的模型、agent 的 `builtin` 里列了它；`Speech` 不需要目录模型，但要 `base_url` 与 `model` | `--check-config`：无此行=没开；`disabled (…)`=缺模型或端点；`enabled (model X)`=就绪，只剩 `builtin` 没列 |
 | `classify call "x": state_from "user_message" resolved to an empty input` | 输入没声明两次（Flow binding + Call 各要 `inputs: {user_message: true}`） | 补上缺的那一处 |
 | `classify call "x": no decision model available` | 目录里没有 `type: decision` 的模型 | 开 discovery，或让 `classify.model` 指向存在的名字 |
 | 判定永远走 `default` 分支 | record 里没有 `verdict` | 确认产出 verdict 的 call 真的执行过、`output.record` 与 `from_record` 同名 |
@@ -59,7 +61,7 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 
 | 配置 | 决定 | 对照 |
 |---|---|---|
-| `flows/*.yml` 的 `teams` 与 `can_activate` | 有哪些 team、谁能激活谁 | `flow.jsonl` 里出现的 `team_id` 必须是 `can_activate` 的子集 |
+| `flows/*.yml` 的 `teams` 与 `can_activate` | 有哪些 team、谁被允许派给谁 | 绑定了 `can_activate` 时，`flow.jsonl` 里的 `team_id` 必须是它的子集；没绑定则任意 team 都可能出现 |
 | `teams/*.yml` 的 `calls` | 每个 team 跑哪些 call、依赖顺序 | `team.jsonl` 的 `agent_turn.*` / `command_turn.*` 应与 calls 对应 |
 | `teams/*.yml` 的 `output.record` | 该 team 发布什么 record | `session.record.published` 的 `name` |
 | `AGENT.md` 的 `loop.max_rounds` / `budget.*` | 轮数上限（取 min） | `requests` 长度不应超过生效值 |
@@ -67,7 +69,7 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 | `settings.json` 的 `runtime` | 编排兜底上限 | 触发时 `stop_reason=max_rounds` / `max_tool_calls` / `max_tokens` |
 
 典型结论：
-- 实际激活的 team 不在 `can_activate` 里 → 加载的不是你以为的那份定义。
+- 实际激活的 team 不在 `can_activate` 里 → 要么加载的不是你以为的那份定义，要么这个绑定没写 `can_activate`（不写即无边界）。
 - 配了 agent call 却只有 `command_turn.*` → 看 call 的 `type`。
 - `requests` 接近 `max_rounds` → 该 agent 快撞上限：先收敛 prompt，或按 `tuning.md` 调一个键。
 

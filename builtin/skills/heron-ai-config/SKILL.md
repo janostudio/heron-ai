@@ -24,13 +24,13 @@ scripts:
 
 ## 1. 最小可用
 
-一个能跑的 agent 只有三项配置：
+一个能跑的 agent 只有两项必写（`name` 与 `tools.builtin`）；`model.model` 可省，不写就跟随 `models.json` 顶层 `model`：
 
 ```yaml
 ---
 name: reviewer                  # 必写：Team / Spawn 按它引用，事件里也用它
 model:
-  model: gpt-4o-mini            # 必写：models.json 里 profile 的 name（不是 id）
+  model: gpt-4o-mini            # 仅当要把这个 agent 钉在某个模型上；不写跟随默认
 tools:
   builtin: [Read, Grep, Glob]   # 必写：不写 = 没有工具
 ---
@@ -107,13 +107,17 @@ tools:
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
 | `stop_reason=max_rounds` | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `max_rounds` |
 | 模型每轮都重发大段工具输出、token 涨得快 | 是否整读文件 | 加 `max_tool_output_chars`，或改用 Grep 定位 |
+| 模型反复派同一个任务，或在回复里"等结果" | 有没有看到自动回传的 `Collect` 结果与 `[任务清单]` | 先读 `references/handoff.md`：结果由引擎回传，不需要等也不需要再派一次 |
+| 派活之后没有任何下文 | 这次是 `--prompt` 一次性运行还是 `--serve` | 换 `--serve`：回传靠常驻进程的唤醒 |
+| 派给不存在的 Team 也返回"已派出" | `can_activate` 写没写 | 不写就没有边界，错误要等任务跑起来才回传；见 `handoff.md` |
+| 配置改了但行为没变 | 改的是不是需要重启的项（模型路由、默认模型、`server` 段、flow/team 定义） | 重启；运行期热生效的只有规则与已装 skill 的正文 |
 
 ## 4. 必须配的例外（安全边界，不是调优）
 
 - **`models.json` 是唯一必需文件**：缺它启动直接失败；`models` 为空时只有配了 `providers[].discovery` 并从目录拿到模型才不失败（合并后仍为空同样失败）。
 - **`workspace.read_roots`**：只读扩展根，相对**进程 cwd** 解析；条目失效被跳过（不报错），代价是那一刻读不到。
 - **`lifecycle: isolated`** 必须同时 `inputs.user_message: true`，否则加载报错。
-- **`settings.json` 的 `permissions`**：全局权限，`bash` / `write` / `websearch` / `webfetch` 各取 `allow`/`ask`/`deny`，缺省 `allow`，本运行时所有 Flow / Agent 继承。字段名即工具名，不覆盖只读工具；内置底线（受限 shell 短语、写 `.env`）删不掉；`REPL` 无单独权限配置：程序内某一步命中 `ask` 就地暂停（回合进入 waiting_approval），批准后重放已完成步骤、从该步继续。
+- **`settings.json` 的 `permissions`**：全局权限，`bash` / `write` / `websearch` / `webfetch` 各取 `allow`/`ask`/`deny`，缺省 `allow`，本运行时所有 Flow / Agent 继承。字段名即工具名，不覆盖只读工具；内置底线（受限 shell 短语、写 `.env`）删不掉；`REPL` 无单独权限配置：程序内某一步命中 `ask` 就地暂停（回合进入 waiting_approval），批准后重放已完成步骤、从该步继续。完整字段见 `references/settings.md`。
 - **`settings.json` 的 `tools.restricted_bash_phrases`**：只增不减，命中变"需审批"，是逐条命令的兜底。
 
 ## 5. 自检：`--check-config` 能拦什么
@@ -128,6 +132,8 @@ heron --check-config      # 退出码 0 才算合法
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
 | `loop.timeout` / `max_wall_time` / `hard_limit_ratio` | 字段缺失带来的默认行为 |
 | 比率顺序（`target < threshold < 硬限`） | 多个上限互相钳制（取 min） |
+| `can_activate` / `routes` 指向 `user_only` 的 team | MCP 的连接参数（`transport` / `command` / `url` 在建连时才校验） |
+| `settings.json` 的 `agents` 覆盖了不存在的 agent | skill 落后于二进制（只打 warning，不阻断） |
 
 **`1 bindings ok` 只证明引用对得上，不证明配得对。**
 
@@ -137,7 +143,7 @@ heron --check-config      # 退出码 0 才算合法
 Flow(entry) → Team 绑定 → Call(agent | command | webhook) → Agent
 ```
 
-- Team 平权：没有 coordinator；能激活谁看绑定的 `can_activate`，结果回到激活者。
+- Team 平权：没有 coordinator；能派给谁看绑定的 `can_activate`（**写了才有边界，不写等于不设防**），结果以工具结果回到派活者。调用形状与回传链路见 `references/handoff.md`。
 - 数据靠 SharedRecord：`output.record` 产出，`inputs` 显式声明消费；名字是自由字符串，拼错在**加载期**报"没有生产者"。
 - 无依赖的 call 自动并行，有依赖的自动串行。
 - **判定有两个位置，按消费方选**：改变"下一个执行者是谁"用 `call.type: classify` + `on_proceed.from_record`；只是改变"这一轮怎么做"用 `Judge` 工具。工具结果到不了 flow，所以路由判断必须在流程里。
@@ -146,15 +152,33 @@ Flow(entry) → Team 绑定 → Call(agent | command | webhook) → Agent
 
 ## 7. 参考索引
 
+配置分四层，先分清你要改哪一层：**定义文件**（flow / team / call / agent / rules /
+skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（`models.json`）、
+**命令行与环境变量**。
+
+**写配置**
+
 | 你要做的事 | 读哪份 |
 |---|---|
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
 | 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
-| 让 agent 生图、做判定，或把文本变成语音 | `references/tools.md` |
-| 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
-| 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
-| 结果不对 / 卡住 / 报错 | `references/diagnose.md` |
-| 找聊天记录、事件、token、调用链 | `references/observe.md` |
+| 配 `settings.json`：监听、日志、上限、权限、MCP / Web / IM | `references/settings.md` |
+| 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
+
+**用能力**
+
+| 你要做的事 | 读哪份 |
+|---|---|
+| 把一个 Team 的活交给另一个 Team，并拿回结果 | `references/handoff.md` |
+| 让 agent 生图、做判定，或把文本变成语音 | `references/tools.md` |
 | 让 agent 在对话里自建 agent / team | `references/define.md` |
+
+**查问题**
+
+| 你要做的事 | 读哪份 |
+|---|---|
+| 结果不对 / 卡住 / 报错 | `references/diagnose.md` |
+| 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
+| 找聊天记录、事件、token、调用链 | `references/observe.md` |
 | 启停服务、CLI 参数、校验 | `references/operations.md` |
