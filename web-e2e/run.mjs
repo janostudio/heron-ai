@@ -33,6 +33,9 @@ const files = {
   links: JSON.parse(await readFile(path.join(fixtures, "record-links.json"), "utf8")),
   staleStatus: JSON.parse(await readFile(path.join(fixtures, "record-stale-status.json"), "utf8")),
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
+  // Two tool rounds with thinking and no text, then the answer: the shape that
+  // used to render as tools-only.
+  reasoning: JSON.parse(await readFile(path.join(fixtures, "record-reasoning.json"), "utf8")),
   approval: JSON.parse(await readFile(path.join(fixtures, "record-approval.json"), "utf8")),
   interleave: JSON.parse(await readFile(path.join(fixtures, "record-interleave.json"), "utf8")),
   openTurn: JSON.parse(await readFile(path.join(fixtures, "record-open-turn.json"), "utf8")),
@@ -523,6 +526,7 @@ function apiRouter(options = {}) {
         : id === "fs_created_from_ui" ? emptyRecord(id)
         : id === "fs_stale_status" ? files.staleStatus
         : id === "fs_live_turn" ? files.liveTurn
+        : id === "fs_reasoning" ? files.reasoning
         : id === "fs_open_turn" ? files.openTurn
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
@@ -1535,31 +1539,44 @@ await run("live: a running turn is as wide as the conversation", async () => {
   await context.close();
 });
 
-/* ---------- thinking is shown, not just the tool it led to ---------- */
-await run("turn: the reasoning behind a tool call is in the transcript", async () => {
-  // Reasoning models answer with thinking plus a tool call and no text at all.
-  // The engine used to drop the thinking at the event boundary, so the reader saw
-  // a command run for no visible reason.
+/* ---------- thinking folds into one process block ---------- */
+await run("turn: thinking and tools fold into one 思考过程 block", async () => {
+  // One fold per turn, not one per step: a tool round produces thinking + tools +
+  // thinking + tools, and a fold each buried the answer under three summaries.
   const { context, page, errors } = await newPage(browser, {});
-  await page.goto(`${base}/s/fs_live_turn`);
-  await page.waitForSelector(".chat .turn-thinking", { timeout: 5000 });
+  await page.goto(`${base}/s/fs_reasoning`);
+  await page.waitForSelector(".chat .turn-process", { timeout: 5000 });
 
-  const fold = page.locator(".chat .turn-thinking").first();
-  checkEqual("思考过程是折叠块", await fold.evaluate((n) => n.tagName.toLowerCase()), "details");
-  checkEqual("折叠标题是思考过程", (await fold.locator("summary").innerText()).trim(), "思考过程");
+  const fold = page.locator(".chat .turn-process").first();
+  const summary = (await fold.locator(":scope > summary").innerText()).trim();
+  check("折叠标题是思考过程", summary.startsWith("思考过程"), summary);
+  check("标题带段数与工具数", summary.includes("段") && summary.includes("次工具"), summary);
   check("默认收起", !(await fold.evaluate((n) => n.open)));
 
-  await fold.locator("summary").click();
-  const body = (await fold.locator(".turn-thinking-body").innerText()).trim();
-  check("展开后能看到思考内容", body.includes("先跑一次 ls -la"), body.slice(0, 40));
+  // Inside: thinking text and a nested tool fold, in one place.
+  const inner = await fold.evaluate((n) => ({
+    texts: Array.from(n.querySelectorAll(".think-text")).map((t) => t.textContent.trim().slice(0, 20)),
+    toolGroups: n.querySelectorAll(".tool-group").length,
+    nestedDetails: n.querySelectorAll("details.tool-group").length,
+  }));
+  check("折叠内含两段思考文字", inner.texts.length === 2, JSON.stringify(inner.texts));
+  check("两段思考都在", inner.texts.some((t) => t.includes("ls -la")) && inner.texts.some((t) => t.includes("再看看")),
+    JSON.stringify(inner.texts));
+  check("折叠内含两个工具组，且工具组自己还能展开", inner.toolGroups === 2 && inner.nestedDetails === 2,
+    JSON.stringify(inner));
 
-  // It sits before what it led to, not after.
-  const order = await page.evaluate(() => Array.from(
-    document.querySelectorAll(".chat .turn-thinking, .chat .msg.from-agent, .chat .tool"))
-    .map((n) => n.className.replace(/ .*/, "")));
-  check("思考过程排在它所解释的回答之前",
-    order.indexOf("turn-thinking") >= 0 && order.indexOf("turn-thinking") < order.indexOf("msg"),
-    JSON.stringify(order));
+  // The answer is the conclusion: it stays outside the fold.
+  const outside = await page.evaluate(() => {
+    const foldNode = document.querySelector(".chat .turn-process");
+    return Array.from(document.querySelectorAll(".chat .msg.from-agent"))
+      .filter((m) => !foldNode.contains(m)).length;
+  });
+  check("回答留在折叠之外", outside >= 1, String(outside));
+
+  await fold.locator(":scope > summary").click();
+  check("展开后能看到思考全文",
+    (await fold.locator(".think-text").first().innerText()).includes("ls -la"),
+    (await fold.locator(".think-text").first().innerText()).slice(0, 40));
   check("思考过程无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

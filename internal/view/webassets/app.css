@@ -751,13 +751,9 @@ tr.hidden { display: none; }
 /* The reasoning behind an answer, folded once the turn is over. The conclusion
    stays outside, so a finished turn reads as a result with its process one
    click away. */
-/* Thinking, folded: present as a line, one click from the text, so a turn with
-   reasoning does not read as "it ran a command for no reason". */
-.turn-thinking { margin: var(--s2) 0; }
-.turn-thinking > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--text-3); }
-.turn-thinking > summary:hover { color: var(--text-2); }
-.turn-thinking-body { margin-top: 6px; padding: 8px 10px; white-space: pre-wrap;
-  border-left: 2px solid var(--bg-sunken); color: var(--text-2);
+/* A paragraph of the model's thinking, inside 思考过程. Muted and pre-wrapped:
+   the reader is reading a draft, not a result. */
+.think-text { white-space: pre-wrap; color: var(--text-2);
   font-size: var(--fs-sm); line-height: 1.65; }
 .turn-process { margin: var(--s2) 0; }
 .turn-process > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
