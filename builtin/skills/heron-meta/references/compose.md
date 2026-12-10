@@ -1,0 +1,64 @@
+# 搭：从需求到一套能跑的配置
+
+目标不是"配得多"，而是**用最小的结构装下用户的要求**。默认值就是设计，只在默认做不到时才加东西。
+
+## 1. 先把需求压成一句话
+
+问清三件事就够动手：
+
+1. **输入是什么**：一句话问题 / 一份文档 / 一个仓库路径 / 定期触发的检查。
+2. **要谁来做**：一个角色能干完，还是要两种视角（写 + 审、查 + 改）。
+3. **交什么**：一段答复，还是一个具名 record（后面要按它分支）。
+
+第三件决定要不要 record，第一件与第二件决定结构。
+
+## 2. 选结构（从小到大，够用就停）
+
+| 需求形状 | 结构 | 为什么 |
+|---|---|---|
+| 一个问题、一个角色 | 1 Agent + 1 Team + 1 Call，`inputs.user_message: true` | 最小可跑；大多数"帮我做个 X"都在这一档 |
+| 需要并行或分工（写 + 审、多语言、多文件） | 1 Team，多 Call，`inputs` 分别声明 | Call 之间是 Team 内部调度，不需要 flow 边 |
+| 步骤有先后、后一步读前一步的产物 | 多 Call + `output.record` + 下一步 `inputs.flow_records` | 交接靠 record，不靠 prompt 里"上一步说了什么" |
+| 需要人中途决定 / 多阶段不同入口 | 多 Team + `can_activate` / `depends_on` / `on_proceed` | 图上的边决定谁能调谁、什么时候能跑 |
+| 定时或事件触发 | Team + `ScheduleWakeup`（`--serve` 下） | 不引入外部调度器 |
+
+三条默认建议：
+
+- **能一个 Agent 解决就不要拆 Team**：每多一层，就多一次上下文重组与一个可能错的路由。
+- **record 只在被读时才声明**：没人读的 record 只是多写一份日志。
+- **不要预防性配置**：`max_rounds`、`max_tool_calls`、`context.max_input_tokens` 这些键，没有具体症状就不要写。
+
+## 3. 写最小配置
+
+三份文件，顺序固定：
+
+```text
+.agents/agents/<agent>/AGENT.md      # frontmatter（name/tools/model）+ 正文（职责与完成判据）
+.agents/teams/<team>.yml             # calls + inputs + output
+.agents/flows/<flow>.yml             # entry + teams（binding、can_activate、on_proceed）
+```
+
+模板照 `heron-ai-config` 的 `references/minimal.md` 抄，字段含义查 `references/fields.md`。正文写法只有一条要求：**写清"什么算完成"**，否则模型会用自己的标准收尾。
+
+## 4. 交付前三件事
+
+```bash
+heron --check-config --flow .agents/flows/<flow>.yml   # 引用层面合法
+heron --prompt "一个真实的输入"                          # 一轮真跑，看它是否按职责收口
+heron --prompt "@<另一个入口> 同样的问题"                 # 多入口时确认路由
+```
+
+跑完必须能回答：这一轮的 `stop_reason` 是什么、走了哪个 Team、产出哪个 record。答不上来说明还没配完。
+
+## 5. 交付时说什么
+
+- 结构图（谁调谁、靠什么交接），三行以内。
+- 每个文件的位置与它解决的问题。
+- 一轮真实运行的结果（`stop_reason`、走了谁、用时/轮次）。
+- 已知取舍：为什么没拆得更细、为什么没加某个键。
+
+## 别做
+
+- 不要一上来就写完整套 flow + 三个 team + 五个 agent：结构越复杂，第一次跑不通时越难定位。
+- 不要把"我希望它稳一点"翻译成一堆预算键，先把职责与完成判据写清。
+- 不要用 `Bash` 手写文件绕过 `Define`：`Define` 会给校验与发布，手写只给一个可能是错的 YAML。

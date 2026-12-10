@@ -330,6 +330,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// report built from them matches what an operator sees.
 	toolRegistry.Register(agent.NewConfigTool(store))
 	toolRegistry.Register(agent.NewRecordTool(eval.NewFileFactSource(files)))
+	// Record covers the event stream; Logs covers what never became an event.
+	// Both read the runtime data directory the file tools are refused.
+	toolRegistry.Register(agent.NewLogsTool(files))
 
 	// REPL (code mode) is opt-in through settings.json tools.repl.
 	// Everything it needs is constructed here rather than inside the tool so the

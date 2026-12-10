@@ -3110,6 +3110,29 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					Description: "Optional; must be the current session when set. Present so a client that already has the id can pass it, not so another session can be read."},
 			},
 		},
+		"Logs": {
+			Name: "Logs", Type: "object",
+			Description: "Read the engine's own log for one day and filter it: by level, by this conversation's " +
+				"session id, or by a substring. The log carries what the event stream does not — transport " +
+				"errors, retries, compaction, budget checks — so it is where a failure that never became a " +
+				"turn event shows up. Defaults to the current session; scope=all widens it to every session " +
+				"in this workspace, which is what a periodic review wants.",
+			Properties: map[string]types.JSONProperty{
+				"date": {Type: "string",
+					Description: "Day to read as YYYY-MM-DD. Default: today. Logs are split by day, not by session."},
+				"scope": {Type: "string", Enum: []string{"session", "all"},
+					Description: "session = only lines carrying this conversation's flow_session_id (the default); " +
+						"all = every session in this workspace, for a periodic review."},
+				"session_id": {Type: "string",
+					Description: "Optional; must be the current session when set. Present so a caller that already has the id can pass it."},
+				"level": {Type: "string", Enum: []string{"debug", "info", "warn", "error"},
+					Description: "Minimum level to include. Default info: debug lines exist only when the workspace asked for debug logging."},
+				"contains": {Type: "string",
+					Description: "Only lines whose raw text contains this substring, case-insensitive."},
+				"limit": {Type: "integer",
+					Description: "How many of the most recent matching lines to return. Default 100, maximum 500."},
+			},
+		},
 		"Define": {
 			Name: "Define", Type: "object",
 			Description: "Create or update this engine's Agent and Team definitions from a spec. " +

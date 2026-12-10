@@ -44,7 +44,8 @@ heron --prompt "这个项目的 flow 入口是哪个 team？"       # 一轮真�
 
 ```
 builtin/skills/
-└── heron-ai-config/          # 配置编写 + 运维 + 运行排查
+├── heron-ai-config/          # 配置编写 + 运维 + 运行排查
+│   ...
     ├── SKILL.md              # 入口：默认优先 → 三档字段 → 症状索引 → 自检
     ├── references/
     │   ├── minimal.md        # 三份最小可跑模板（单 agent / 两跳 / command 链）
@@ -57,7 +58,19 @@ builtin/skills/
     └── scripts/
         ├── build.sh          # 从源码构建二进制
         └── serve.sh          # 后台启停服务（PID 管理）
+└── heron-meta/               # 内置 meta Team 的工作流：搭 / 看 / 调
+    ├── SKILL.md              # 入口：先选模式，再决定读哪份
+    ├── references/
+    │   ├── compose.md        # 从需求到最小可跑配置（结构决策 + 交付清单）
+    │   ├── analyze.md        # 一轮为什么这样走（取数顺序 + 五层定位 + 结论形状）
+    │   └── tune.md           # 多轮优化（四个指标 + 假设排序 + 单键实验 + 持续巡检）
+    └── scripts/
+        └── inspect.sh        # 只读 HTTP 取证：/api/config、/api/sessions/<id>/record
 ```
+
+两个 skill 的分工：`heron-ai-config` 是**知识与模板**（字段、默认值、症状对照），
+`heron-meta` 是**工作流与输出契约**（怎么搭、怎么定位、怎么持续优化）。不要在两处
+重复同一份字段说明——新增知识进 `heron-ai-config`，新增流程进 `heron-meta`。
 
 `SKILL.md` 保持精简，只放高频路径；细节一律下沉到 `references/`，由模型按需读取
 （渐进式披露）。新增参考文件时，记得同时更新 `SKILL.md` 的参考表和本图，否则

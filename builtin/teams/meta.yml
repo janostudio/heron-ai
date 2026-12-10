@@ -1,10 +1,10 @@
 id: meta
-goal: 回答关于当前 Flow 自身配置与最近一轮执行的问题，并给出可验证的最小改动。
+goal: 帮用户搭、看、调这套引擎的编排：从需求写出最小可跑配置，按证据定位一轮的走向，持续给出可验证的优化建议。
 
 calls:
   inspect:
     type: agent
     agent: meta
-    responsibility: 按固定顺序观测定义与执行事实，定位到具体一层，给出结论与一处可回滚的改动。
+    responsibility: 先判断用户要的是搭建、诊断还是调优，再用 Config/Record/Logs 取证，给出结论与一处可回滚的改动（或明确写无需改动）。
     inputs:
       user_message: true

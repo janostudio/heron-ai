@@ -133,6 +133,7 @@ func TestConfigAndRecordSchemasMatchToolParameters(t *testing.T) {
 	}{
 		{name: ConfigToolName, tool: NewConfigTool(store), params: NewConfigTool(store).Parameters()},
 		{name: RecordToolName, tool: NewRecordTool(nil), params: NewRecordTool(nil).Parameters()},
+		{name: LogsToolName, tool: NewLogsTool(nil), params: NewLogsTool(nil).Parameters()},
 	}
 	for _, test := range cases {
 		schemas := (&TurnLoop{}).buildToolSchemas(types.AgentConfig{
