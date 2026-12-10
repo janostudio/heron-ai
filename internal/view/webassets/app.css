@@ -474,9 +474,13 @@ body { overflow: hidden; }
    instead of pulling the page down to it. */
 /* Model and thinking effort are one decision made of two fields: show them on
    one row instead of stacking two full-width controls. */
-.model-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.model-cell .combo { flex: 1 1 200px; min-width: 160px; }
-.effort-select { flex: 0 0 auto; width: auto; }
+.model-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.model-cell .combo { flex: 0 1 320px; min-width: 0; }
+/* The effort control is a caption plus a narrow select, at the same height as the
+   picker: two full-width boxes read as two unrelated settings. */
+.effort-field { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.effort-label { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+.effort-select { width: auto; min-width: 96px; max-width: 120px; height: 28px; padding: 0 6px; }
 .scroll-bottom.has-new::after { content: ""; position: absolute; top: 2px; right: 2px;
   width: 8px; height: 8px; border-radius: 50%; background: var(--warn);
   box-shadow: 0 0 0 2px var(--accent); }

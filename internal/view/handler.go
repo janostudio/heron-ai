@@ -188,6 +188,9 @@ type flowInputRequest struct {
 type approvalRequest struct {
 	types.HITLResponse
 	ApprovalID string `json:"approval_id,omitempty"`
+	// SessionID is accepted alongside the query parameter: a client that knows the
+	// approval knows the session it belongs to.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // HandleRun serves the /api/sessions path. The method decides what it means:
@@ -728,14 +731,20 @@ func (h *Handler) HandleApproval(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "approval resume is not configured", http.StatusNotImplemented)
 		return
 	}
-	sessionID := r.URL.Query().Get("session_id")
-	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
-		return
-	}
 	var req approvalRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeDecodeError(w, err)
+		return
+	}
+	// The session can arrive in the query string or the body: the decision is
+	// about one session, and requiring the caller to know which of the two the
+	// handler reads is a way to lose approvals to a 400.
+	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(req.SessionID)
+	}
+	if sessionID == "" {
+		http.Error(w, "session_id is required", http.StatusBadRequest)
 		return
 	}
 	requestID := req.RequestID
