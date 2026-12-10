@@ -3890,13 +3890,13 @@
       ["Token \u5165 / \u51fa", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
       ["\u6700\u6162\u5de5\u5177\u8c03\u7528", slowest.length
         ? slowest.map(function (call) { return call.name + " " + call.took; }).join(" \u00b7 ")
-        : "\u2014"]
+        : "\u2014", "", "v-list"]
     ];
     var strip = el("div", { class: "kpi" });
     items.forEach(function (item) {
       strip.appendChild(el("div", null,
         el("div", { class: "k" }, item[0]),
-        el("div", { class: "v" },
+        el("div", { class: "v" + (item[3] ? " " + item[3] : "") },
           String(item[1]),
           item[2] ? el("span", { class: "v-note",
             title: "\u672c\u6b21\u4f1a\u8bdd\u7684\u5185\u90e8\u56de\u5408\uff1a\u6d3e\u7ed9\u4e0b\u6e38 team \u7684\u90a3\u4e00\u8f6e\uff0c\u4ee5\u53ca\u5de5\u5177\u7ed3\u679c\u56de\u6765\u540e\u7684\u7eed\u8dd1" },

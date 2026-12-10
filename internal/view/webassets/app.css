@@ -676,6 +676,10 @@ body.turn-active .live-pill { display: inline-flex; }
 /* A model list is text, not a number: it needs its own size so the column does
  * not turn "a, b" into three stacked lines. */
 .kpi .v-model { font-size: var(--fs-sm); font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+/* Slowest calls are a list too, and three of them at heading size made the row
+   three lines tall and knocked every other column out of line. */
+.kpi .v-list { font-size: var(--fs-sm); font-weight: 500; line-height: 1.45;
+  overflow-wrap: anywhere; }
 
 /* raw view: the type filter is the difference between reading 136 rows and
  * finding the two that matter. */
