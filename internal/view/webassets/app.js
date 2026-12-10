@@ -4334,6 +4334,13 @@
 
       if (event.type === "session.agent.model_response") {
         var reply = modelReply(payload);
+        var liveThought = reasoningText(payload);
+        if (liveThought) {
+          view.run.segment();
+          view.body.appendChild(thinkingText(liveThought));
+        }
+        // A reasoning model answers with thinking plus a tool call and no text;
+        // returning here would drop the thinking that explains the call.
         if (!reply.body) { return; }
         // The tools that follow this message are what it led to; keeping them
         // out of the fold above is what makes the message readable as a step.
@@ -5305,34 +5312,69 @@
   /* The reasoning behind an answer — the messages that thought aloud and the
    * tools they called — reads as one block once the turn is over: what a reader
    * wants first is the conclusion, and the process is one click away instead of
-   * forty rows of scrolling. The last message is the conclusion and stays out;
-   * a turn with nothing behind it is not folded at all. */
+  /* The process of a turn — what the model thought, the tools it called, and the
+   * thinking after them — folds into one block, in order, above the answer.
+   *
+   * One fold, not one per step: a tool round produces thinking + tools + thinking
+   * + tools, and three separate folds buried the answer under three summaries.
+   * Inside, the thinking stays text and adjacent tools keep their own fold, so the
+   * shape is: summary → text → tools → text → tools.
+   *
+   * The last agent message is the answer and stays outside. A turn with nothing
+   * behind its answer is not folded at all. */
+  /* What the model thought before it answered. Providers already parse it
+   * (reasoning_content, anthropic thinking blocks); the event carries it as
+   * `reasoning`. */
+  function reasoningText(payload) {
+    var text = (payload && (payload.reasoning || payload.reasoning_content)) || "";
+    return String(text).trim();
+  }
+
+  /* One paragraph of thinking. Not folded on its own: the fold is the whole
+   * process of the turn, and a fold per paragraph turned three steps into three
+   * collapsible boxes the reader has to open one by one to follow one thought. */
+  function thinkingText(text) {
+    return el("div", { class: "think-text" }, text);
+  }
+
   function foldProcess(body) {
-    var messages = [];
-    Array.prototype.forEach.call(body.children, function (node) {
-      if (node.classList && node.classList.contains("msg") &&
-        node.classList.contains("from-agent")) {
-        messages.push(node);
+    var children = Array.prototype.slice.call(body.children);
+    var lastAnswer = null;
+    children.forEach(function (node) {
+      if (node.classList && node.classList.contains("msg") && node.classList.contains("from-agent")) {
+        lastAnswer = node;
       }
     });
-    if (!messages.length) { return; }
-    // Calls, not folds: the header counts what ran, not how it was grouped.
-    var tools = body.querySelectorAll(".tool").length;
-    if (messages.length < 2 && tools === 0) { return; }
 
-    var first = messages[0];
-    var last = messages[messages.length - 1];
     var collected = [];
-    for (var node = first; node && node !== last; node = node.nextSibling) {
-      collected.push(node);
-    }
+    var paragraphs = 0;
+    var tools = 0;
+    children.forEach(function (node) {
+      if (node === lastAnswer) { return; }
+      if (!node.classList) { return; }
+      if (node.classList.contains("think-text")) {
+        collected.push(node);
+        paragraphs += 1;
+        return;
+      }
+      if (node.classList.contains("tool-group")) {
+        collected.push(node);
+        tools += node.querySelectorAll(".tool").length;
+        return;
+      }
+      if (node.classList.contains("msg") && node.classList.contains("from-agent")) {
+        // An intermediate reply: the model said something before going on.
+        collected.push(node);
+        paragraphs += 1;
+      }
+    });
     if (!collected.length) { return; }
 
     var fold = el("details", { class: "turn-process" },
-      el("summary", null, "\u601d\u8003\u8fc7\u7a0b \u00b7 " + messages.length +
+      el("summary", null, "\u601d\u8003\u8fc7\u7a0b \u00b7 " + paragraphs +
         " \u6bb5 \u00b7 " + tools + " \u6b21\u5de5\u5177"),
       el("div", { class: "turn-process-body" }));
-    body.insertBefore(fold, first);
+    body.insertBefore(fold, collected[0]);
     var target = fold.querySelector(".turn-process-body");
     collected.forEach(function (item) { target.appendChild(item); });
   }
@@ -5428,6 +5470,13 @@
       }
       if (event.type === "session.agent.model_response") {
         var view = modelReply(payload);
+        var thought = reasoningText(payload);
+        if (thought) {
+          // Same boundary as a message: the tools above belong to the step that
+          // came before this thought, not to it.
+          run.segment();
+          box.appendChild(thinkingText(thought));
+        }
         if (view.body) {
           // Same boundary as the live renderer: a message ends the current tool
           // fold, so the tools below it belong to this message, not the one above.

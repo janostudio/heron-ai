@@ -751,6 +751,10 @@ tr.hidden { display: none; }
 /* The reasoning behind an answer, folded once the turn is over. The conclusion
    stays outside, so a finished turn reads as a result with its process one
    click away. */
+/* A paragraph of the model's thinking, inside 思考过程. Muted and pre-wrapped:
+   the reader is reading a draft, not a result. */
+.think-text { white-space: pre-wrap; color: var(--text-2);
+  font-size: var(--fs-sm); line-height: 1.65; }
 .turn-process { margin: var(--s2) 0; }
 .turn-process > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
   padding: 2px 8px; border-radius: var(--r-ctl); font-size: var(--fs-xs); color: var(--text-3);

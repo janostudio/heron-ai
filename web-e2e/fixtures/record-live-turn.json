@@ -121,7 +121,8 @@
           "prompt_tokens": 12114,
           "completion_tokens": 244,
           "total_tokens": 12358
-        }
+        },
+        "reasoning": "用户问的是目录里有什么。先跑一次 ls -la 看清当前工作区，再总结成要点。\n不要猜测文件内容。"
       }
     },
     {

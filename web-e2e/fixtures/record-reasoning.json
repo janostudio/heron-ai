@@ -1,0 +1,268 @@
+{
+  "session": {
+    "id": "fs_reasoning",
+    "status": "idle",
+    "created_at": "2026-11-10T00:00:00.000Z"
+  },
+  "nodes": [],
+  "facts": {
+    "turns": 1,
+    "team_turns": 1,
+    "calls": 1,
+    "tool_calls": 1,
+    "tool_failures": 0,
+    "input_tokens": 800,
+    "output_tokens": 400,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 2
+  },
+  "events": [
+    {
+      "seq": 10,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:00.000Z",
+      "payload": {
+        "input": "跑一个长任务",
+        "turn": {
+          "id": "ft_reason",
+          "flow_session_id": "fs_reasoning",
+          "origin": "user",
+          "input": "跑一个长任务",
+          "status": "running",
+          "started_at": "2026-11-04T02:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "tt_reason",
+      "call_turn_id": "",
+      "team_id": "worker",
+      "created_at": "2026-11-04T02:00:01.000Z",
+      "payload": {
+        "team_turn": {
+          "id": "tt_reason",
+          "team_id": "worker",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "tt_reason",
+      "call_turn_id": "tt_reason:worker",
+      "team_id": "worker",
+      "created_at": "2026-11-04T02:00:01.500Z",
+      "payload": {}
+    },
+    {
+      "seq": 13,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "finish_reason": "tool_calls",
+        "model": "demo-model",
+        "round": 0,
+        "text": "",
+        "reasoning": "用户想看目录里有什么。先用 ls -la 看一眼，别猜。",
+        "tool_calls": [
+          {
+            "id": "r-c1",
+            "name": "Bash",
+            "arguments": {
+              "command": "ls -la"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "tool_call_id": "r-c1",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "ls -la"
+        }
+      }
+    },
+    {
+      "seq": 15,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "tool_call_id": "r-c1",
+        "tool_name": "Bash",
+        "content": "total 12\ndrwxr-xr-x 1 root root 4096 .agents"
+      }
+    },
+    {
+      "seq": 16,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "finish_reason": "tool_calls",
+        "model": "demo-model",
+        "round": 1,
+        "text": "",
+        "reasoning": "只看到 .agents 一个目录，再看看里面的结构，一句话就够。",
+        "tool_calls": [
+          {
+            "id": "r-c2",
+            "name": "Read",
+            "arguments": {
+              "file_path": "/path/to/file"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 120,
+          "completion_tokens": 18
+        }
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "tool_call_id": "r-c2",
+        "tool_name": "Read",
+        "arguments": {
+          "file_path": "/path/to/file"
+        }
+      }
+    },
+    {
+      "seq": 18,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "tool_call_id": "r-c2",
+        "tool_name": "Read",
+        "content": "…"
+      }
+    },
+    {
+      "seq": 19,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T02:00:03.000Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 2,
+        "text": "当前目录下只有一个 `.agents` 目录，其余是空的。",
+        "reasoning": "",
+        "tool_calls": [],
+        "usage": {
+          "prompt_tokens": 140,
+          "completion_tokens": 24
+        }
+      }
+    },
+    {
+      "seq": 20,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "tt_reason",
+      "call_turn_id": "tt_reason:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-03T02:00:20.000Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 21,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "tt_reason",
+      "call_turn_id": "",
+      "team_id": "default",
+      "created_at": "2026-11-03T02:00:21.000Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_reason",
+            "team_id": "default",
+            "status": "completed",
+            "started_at": "2026-11-03T02:00:00.500Z"
+          }
+        }
+      }
+    },
+    {
+      "seq": 22,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_reason",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-03T02:00:23.000Z",
+      "payload": {
+        "reply": "当前目录下有一个 `.agents` 目录。\n\n**要点**\n\n- 只有一个目录\n- 没有其它文件\n\n```bash\nls -la\n```\n\n| 项 | 值 |\n|---|---|\n| 目录 | 1 |\n",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": "",
+        "contributors": [
+          {
+            "team": "default",
+            "reply": "当前目录下有一个 .agents 目录。"
+          }
+        ],
+        "deliveries": [
+          {
+            "message_id": "msg_delivery_1",
+            "team_id": "default",
+            "text": "投递：目录已确认。"
+          }
+        ]
+      }
+    }
+  ]
+}
