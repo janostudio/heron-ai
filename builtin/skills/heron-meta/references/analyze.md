@@ -9,12 +9,16 @@ Record(layer=trace)                                    # 时间花在哪：spans
 Record(session_id 默认本会话, layer=flow,  limit=40)   # 走了谁、在哪停、下一步是谁
 Record(layer=team)                                     # 谁在跑、agent_turn 成败
 Logs(level=warn, contains=<关键词>)                    # 事件里没有的：重试、压缩、预算、崩溃前一行
+Logs(span_id="<trace 里的 span id>")                   # 只看某一次模型轮次/工具调用的日志
 Config(section=flow|teams|agents, name=…)              # 这件事发生时，生效的是哪份定义
 ```
 
 `Record` 只认当前会话，换 id 会被拒；`Logs` 默认也只读当前会话，`scope=all` 用于巡检。
 
 读事件只看四个字段：`stop_reason`、`awaiting`、`next_action`、工具失败的 `error`。
+
+拿不准是哪一次调用时，用 `span_id` 串：trace 给出 `spans[].id` 与耗时，`Logs(span_id=…)`
+给出那次调用写过的行——两边是同一个字符串。
 
 ## 2. 落到一层（先上游后下游）
 

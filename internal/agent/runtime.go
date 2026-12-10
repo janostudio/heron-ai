@@ -199,6 +199,7 @@ func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, r
 	// issued it. Tagging here rather than at each emit site keeps the eight call
 	// sites from drifting: a new tool event gets the fields for free.
 	payload = tagScriptEvent(ctx, payload)
+	payload = tagSpanEvent(req, round, eventType, payload)
 	// A failed tool call is the single most common cause of "the turn did
 	// something wrong" reports, and the event stream already records it. The
 	// process log needs it too: an operator reads the log first, and finding
@@ -209,6 +210,7 @@ func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, r
 			"flow_turn_id":    req.FlowTurnID,
 			"team_id":         req.TeamID,
 			"call_id":         req.CallID,
+			"span_id":         payload["span_id"],
 			"tool_name":       payload["tool_name"],
 			"tool_call_id":    payload["tool_call_id"],
 			"error":           payload["error"],
@@ -908,6 +910,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				"error":           chatErr.Error(),
 			}
 			addProviderErrorFields(fields, chatErr)
+			fields["span_id"] = modelSpanID(req, round)
 			logging.Warn("model call failed, retrying", fields)
 			if retryErr := sleepModelRetry(ctx, delay); retryErr != nil {
 				chatErr = retryErr
@@ -928,6 +931,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				"error":           chatErr.Error(),
 			}
 			addProviderErrorFields(fields, chatErr)
+			fields["span_id"] = modelSpanID(req, round)
 			logging.ErrorUnlessCancelled(chatErr, "model chat failed", fields)
 			t.emitErrorHook(ctx, agent, req, round, chatErr)
 			return nil, fmt.Errorf("llm chat: %w", chatErr)
@@ -958,6 +962,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		// At debug the only record of it in a shipped deployment is nothing.
 		logging.Info("model request usage", map[string]any{
 			"flow_session_id":             req.FlowSessionID,
+			"span_id":                     modelSpanID(req, round),
 			"flow_turn_id":                req.FlowTurnID,
 			"team_id":                     req.TeamID,
 			"call_id":                     req.CallID,
@@ -2024,6 +2029,7 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 				"agent_id":        req.AgentID,
 				"team_id":         req.TeamID,
 				"round":           round,
+				"span_id":         toolSpanID(req, call.ID),
 				"tool_name":       call.Name,
 				"error":           err.Error(),
 			})
@@ -3140,6 +3146,10 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					Description: "Optional; must be the current session when set. Present so a caller that already has the id can pass it."},
 				"level": {Type: "string", Enum: []string{"debug", "info", "warn", "error"},
 					Description: "Minimum level to include. Default info: debug lines exist only when the workspace asked for debug logging."},
+				"span_id": {Type: "string",
+					Description: "Only lines written inside this span. A span id is what Record(layer=trace) and " +
+						"GET /api/sessions/{id}/trace report as a span's id, so this is how one line of a log is tied " +
+						"to the unit of work it happened in."},
 				"contains": {Type: "string",
 					Description: "Only lines whose raw text contains this substring, case-insensitive."},
 				"limit": {Type: "integer",

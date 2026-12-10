@@ -262,6 +262,28 @@ grep '"flow_session_id":"<fs_id>"' .agents/data/logs/*.log
 | 这个请求进来了吗？耗时？回了什么码？ | `msg="http request"`（4xx 是 `http request refused`，5xx 是 `http request failed`） | `method` `path` `status` `duration_ms` `bytes` `flow_session_id`（能从路径解析时才有） |
 | 模型为什么失败/降级？ | `model request timeout` / `model response read timeout` / `model fallback triggered` / `all fallback models exhausted` | `model` `kind` `status_code` `from_model`→`to_model`，以及 `flow_session_id` / `agent_id` / `team_id` |
 | 结果回来了为什么没动？ | `async dispatch deferred` / `drain team inbox: user message pending` / `wake skipped` / `wake deferred` | `flow_session_id` `message_id` `team_id` |
+| 这一行属于哪个执行单元？花了多久？ | `model request usage` / `model call failed, retrying` / `tool call failed` / `tool execution failed` | `span_id`（与 `GET /api/sessions/{id}/trace` 里的 `spans[].id` 是同一个值） |
+
+### 9.1.1 span_id：把一行日志钉到一次执行上
+
+叶子单元（模型轮次、工具调用）的事件载荷与相关日志行都带 `span_id`：
+
+- 模型轮次：`<call_turn_id>:round:<n>`
+- 工具调用：`<call_turn_id>:<tool_call_id>`
+- 团队回合/Agent 回合不重复写：它们的 `span_id` 就是事件头里的 `team_turn_id` / `call_turn_id`
+
+于是"这一行是哪次调用"和"这次调用花了多久"可以互查：
+
+```bash
+# 先看这次会话的时间分布
+Record(layer="trace")          # 或 curl /api/sessions/<fs_id>/trace
+
+# 再只看某一个 span 的日志行
+Logs(span_id="<call_turn_id>:round:0")
+```
+
+反过来也成立：从日志里挑一个 `span_id`，拿去 trace 里找同名 span，就能拿到它的
+`duration_ms` / `status` / `parent_id`。两者是同一个字符串，不是两套编号。
 
 这三类都在默认 `info` 级出现；`/api/health`、`/metrics`、`/static/**` 压到 `debug`，
 所以 info 里剩下的基本是"有人真的做了这件事"。

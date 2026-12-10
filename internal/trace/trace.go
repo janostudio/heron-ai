@@ -226,7 +226,11 @@ func (b *builder) consume(event storage.SessionEvent) {
 	case types.EventAgentModelResponse:
 		round := fieldInt(event.Payload, "round")
 		parent := agentTurnID(event)
-		span := b.span(fmt.Sprintf("%s:round:%d", parent, round), KindModel,
+		spanID := fieldString(event.Payload, "span_id")
+		if spanID == "" {
+			spanID = ModelSpanID(parent, round)
+		}
+		span := b.span(spanID, KindModel,
 			fmt.Sprintf("model round %d", round))
 		span.ParentID = parent
 		span.TeamID = event.TeamID
@@ -394,11 +398,14 @@ func agentName(event storage.SessionEvent) string {
 }
 
 func toolSpanID(event storage.SessionEvent) string {
-	id := fieldString(event.Payload, "tool_call_id")
-	if id == "" {
-		id = fmt.Sprintf("tool:%d", event.Seq)
+	if id := fieldString(event.Payload, "span_id"); id != "" {
+		return id
 	}
-	return fmt.Sprintf("%s:%s", agentTurnID(event), id)
+	toolCallID := fieldString(event.Payload, "tool_call_id")
+	if toolCallID == "" {
+		toolCallID = fmt.Sprintf("tool:%d", event.Seq)
+	}
+	return ToolSpanID(agentTurnID(event), toolCallID)
 }
 
 func orDash(value string) string {

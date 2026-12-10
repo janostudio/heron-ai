@@ -197,6 +197,9 @@ SubmitInput(ctx, sessionID, input, blocks):
 - `totals` 里 `model_ms + tool_ms` 可能大于 `wall_ms`（并行调用重叠），
   `orchestration_ms` 因此是"剩下的"，不会是负数。
 - 未知会话 404；没有 `session_id` 400。
+- 叶子单元（`model_round` / `tool_call`）的 `id` 同时写在对应事件载荷的 `span_id`
+  字段和相关日志行里（`<call_turn_id>:round:<n>`、`<call_turn_id>:<tool_call_id>`），
+  所以一条日志行可以直接和这里的某个 span 对上，不需要按时间戳猜。
 
 **用 `team` 指定起跑 Team**：`POST /api/run`、`/api/sessions/turn`、
 `/api/sessions/{id}/events` 的请求体都接受可选字段 `team`，值为当前 Flow 的

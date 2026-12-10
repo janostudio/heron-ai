@@ -155,3 +155,26 @@ func TestLogsToolDefaultsToToday(t *testing.T) {
 	// error names today rather than failing for another reason.
 	require.Contains(t, result.Error, today)
 }
+
+// A span id is what turns a log from a pile of lines into "everything that happened
+// inside this one call" — the join the trace endpoint and the log share.
+func TestLogsToolFiltersBySpanID(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	lines := strings.Join([]string{
+		`{"level":"info","msg":"model request usage","flow_session_id":"fs_test_session","span_id":"tt_a:answer:round:0"}`,
+		`{"level":"warn","msg":"model call failed, retrying","flow_session_id":"fs_test_session","span_id":"tt_a:answer:round:0"}`,
+		`{"level":"info","msg":"model request usage","flow_session_id":"fs_test_session","span_id":"tt_a:answer:round:1"}`,
+	}, "\n")
+	require.NoError(t, files.Write(".agents/data/logs/"+logsTestDay+".log", []byte(lines)))
+	tool := NewLogsTool(files)
+
+	result, err := tool.Execute(logsScopeCtx("fs_test_session"), map[string]any{
+		"date": logsTestDay, "span_id": "tt_a:answer:round:0",
+	})
+
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Contains(t, result.Content, `"matched": 2`)
+	require.Contains(t, result.Content, "model call failed, retrying")
+	require.NotContains(t, result.Content, `"round:1"`)
+}

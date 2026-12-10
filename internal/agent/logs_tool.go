@@ -67,6 +67,12 @@ func (t *LogsTool) Parameters() map[string]any {
 			"enum":        []string{"debug", "info", "warn", "error"},
 			"description": "Minimum level to include. Default info: debug lines exist only when the workspace asked for debug logging.",
 		},
+		"span_id": map[string]any{
+			"type": "string",
+			"description": "Only lines written inside this span. A span id is what Record(layer=trace) and " +
+				"GET /api/sessions/{id}/trace report as a span's id, so this is how one line of a log is tied " +
+				"to the unit of work it happened in.",
+		},
 		"contains": map[string]any{
 			"type":        "string",
 			"description": "Only lines whose raw text contains this substring, case-insensitive.",
@@ -113,6 +119,7 @@ func (t *LogsTool) Execute(ctx context.Context, params map[string]any) (*types.T
 		limit = 500
 	}
 	contains := strings.ToLower(strings.TrimSpace(stringParam(params, "contains")))
+	spanID := strings.TrimSpace(stringParam(params, "span_id"))
 
 	raw, err := t.files.Read(path.Join(".agents", "data", "logs", day+".log"))
 	if err != nil {
@@ -138,6 +145,9 @@ func (t *LogsTool) Execute(ctx context.Context, params map[string]any) (*types.T
 			if contains != "" && !strings.Contains(strings.ToLower(line), contains) {
 				continue
 			}
+			if spanID != "" && !strings.Contains(line, spanID) {
+				continue
+			}
 			if scopeName == "session" && !strings.Contains(line, scope.FlowSessionID) {
 				continue
 			}
@@ -151,6 +161,9 @@ func (t *LogsTool) Execute(ctx context.Context, params map[string]any) (*types.T
 		if scopeName == "session" && fmt.Sprint(entry["flow_session_id"]) != scope.FlowSessionID {
 			continue
 		}
+		if spanID != "" && fmt.Sprint(entry["span_id"]) != spanID {
+			continue
+		}
 		if contains != "" && !strings.Contains(strings.ToLower(line), contains) {
 			continue
 		}
@@ -162,6 +175,7 @@ func (t *LogsTool) Execute(ctx context.Context, params map[string]any) (*types.T
 		"date":      day,
 		"scope":     scopeName,
 		"min_level": level,
+		"span_id":   spanID,
 		"matched":   total,
 		"returned":  len(matched),
 		"truncated": total > len(matched),
