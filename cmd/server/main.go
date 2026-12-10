@@ -230,16 +230,22 @@ func resolveFlowPath(flowPath string) string {
 }
 
 func startServer(flowPath, host, port, token string, exitWithParent bool, o cliOverrides) {
+	// Before anything can fail: a serve that dies during load used to leave one
+	// line on stderr and nothing in .agents/data/logs, so "it never came up" and
+	// "it was never started" looked the same afterwards.
+	bootLogger := installBootstrapLogger(o.logLevel)
+
 	if flowPath == "" {
-		fmt.Fprintln(os.Stderr, "Error: --serve requires a new-format Flow config")
-		os.Exit(1)
+		failServe(bootLogger, "no-flow", map[string]any{"host": host, "port": port},
+			fmt.Errorf("--serve requires a new-format Flow config; pass --flow .agents/flows/default.yml"))
 	}
 	// Exposure is decided before the runtime is built: a refused bind must
 	// not leave a half-started engine behind.
 	if err := validateServeExposure(host, token); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		fmt.Fprintln(os.Stderr, "Pass --auth-token (or HERON_SERVE_TOKEN) to require a bearer token, or keep the default --host 127.0.0.1.")
-		os.Exit(1)
+		failServe(bootLogger, "refused-exposure", map[string]any{
+			"host": host,
+			"hint": "pass --auth-token (or HERON_SERVE_TOKEN) to require a bearer token, or keep the default --host 127.0.0.1",
+		}, err)
 	}
 
 	// Serve is the only shape whose process outlives its turns and whose event
@@ -247,8 +253,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, o cliO
 	// wake-up tools. Everywhere else the model never sees them.
 	bundle, _, err := buildCurrentRuntime(context.Background(), flowPath, o, app.WithWakeupTools(true))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error building runtime: %v\n", err)
-		os.Exit(1)
+		failServe(bootLogger, "build-runtime", map[string]any{"flow": flowPath}, err)
 	}
 
 	handler := view.NewRuntimeHandlerWithSessionsAndTasks(

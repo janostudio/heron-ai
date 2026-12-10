@@ -1038,6 +1038,17 @@ func reloadDefinitions(store *types.DefinitionStore) types.DefinitionsReloadFunc
 	}
 }
 
+// NewExecutionLogger builds the rotating logger the runtime installs as its
+// global one.
+//
+// It is exported so a caller can put a working logger in place *before* the
+// runtime exists: a startup failure (a flow that no longer loads, an agent whose
+// frontmatter is rejected) happens upstream of this package, and without a
+// logger it leaves nothing behind but one line on stderr.
+func NewExecutionLogger(workspaceRoot, logLevelOverride string) *logging.RotatingLogger {
+	return buildLogger(workspaceRoot, logLevelOverride)
+}
+
 // buildLogger constructs the global execution logger from .agents/settings.json
 // (logging section). It falls back to default settings when the config is
 // absent or invalid. logLevelOverride, when non-empty, wins over the config.

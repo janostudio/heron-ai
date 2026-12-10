@@ -244,4 +244,15 @@ grep '"flow_session_id":"<fs_id>"' .agents/data/logs/*.log
 这三类都在默认 `info` 级出现；`/api/health`、`/metrics`、`/static/**` 压到 `debug`，
 所以 info 里剩下的基本是"有人真的做了这件事"。
 
+服务起不来时先看日志，而不是先看终端：
+
+| 行 | 含义 |
+|---|---|
+| `serve: failed to start` + `reason=build-runtime` | 定义加载失败（flow/team/agent 校验或 skill 缺失），`error` 里有具体文件与原因 |
+| `serve: failed to start` + `reason=refused-exposure` | 非 loopback 且没 token，`hint` 给出解法 |
+| `serve: failed to listen` + `reason=address-in-use` | 端口被占 |
+| `serve: failed to start` + `reason=no-flow` | 既没 `--flow` 也没找到默认 flow |
+
+启动失败会**同时**写日志与 stderr；`--check-config` 的失败仍只走 stdout/stderr（它不启动服务）。
+
 查询串**不进日志**（可能带 token 与文件路径）；要按参数找请求，用 `path` + `status` + 时间窗。
