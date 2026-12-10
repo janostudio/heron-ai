@@ -706,6 +706,23 @@ tr.hidden { display: none; }
 .mm-user { background: var(--ev-user); } .mm-step { background: var(--ev-step); }
 .mm-tool { background: var(--ev-tool); } .mm-compact { background: var(--ev-compact); }
 .mm-error { background: var(--ev-error); } .mm-wakeup { background: var(--ev-wakeup); }
+.timeline .bar i.sel { opacity: 1; outline: 2px solid var(--text); outline-offset: -2px; }
+/* The event opened from the strip: in place, under the bar it came from, so the
+   summary does not send the reader to another tab to answer its own question. */
+.event-detail { margin-top: 12px; padding: 10px 12px; background: var(--bg-subtle);
+  border: 1px solid var(--border); border-radius: var(--r-ctl); }
+.event-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: var(--fs-sm); }
+.event-detail-head .seq { color: var(--text-3); font-family: var(--mono); }
+.event-detail-head .type { color: var(--text); font-family: var(--mono); }
+.event-detail-head .when { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.event-detail-link { margin-left: auto; appearance: none; cursor: pointer;
+  padding: 2px 8px; font: inherit; font-size: var(--fs-xs); color: var(--text-2);
+  background: transparent; border: 1px solid var(--border-strong); border-radius: var(--r-ctl); }
+.event-detail-link:hover { color: var(--text); border-color: var(--text-3); }
+.event-detail pre { margin: 8px 0 0; max-height: 260px; overflow: auto;
+  font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-2);
+  white-space: pre-wrap; word-break: break-all; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
 .legend span { display: inline-flex; align-items: center; gap: 4px; }
 .legend b { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
