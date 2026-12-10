@@ -71,6 +71,7 @@ tools:
 | `hitl` | 只有需要人工审批的动作才开 |
 | `workspace.read_roots` | agent 必须读工作区根之外的目录时 |
 | `skills` / `rules` | 需要该能力时（引用不存在的会加载报错） |
+| `tools.direct` | 只在声明了 `REPL` 时需要：它决定模型直接可调的那份工具，`builtin − direct` 才是程序里能调的。写错等于把写操作塞进程序（见 `references/tools.md`） |
 
 ### 别写（默认即设计）
 
@@ -154,7 +155,8 @@ Flow(entry) → Team 绑定 → Call(agent | command | webhook) → Agent
 
 配置分四层，先分清你要改哪一层：**定义文件**（flow / team / call / agent / rules /
 skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（`models.json`）、
-**命令行与环境变量**。
+**命令行与环境变量**。下面三组按"你要做的事"分：改配置去第一组，让引擎做某事去第二组，
+结果不符合预期去第三组。
 
 **写配置**
 
@@ -163,6 +165,7 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
 | 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
+| 选内置工具、写 hooks / skill / knowledge 文件、配自唤醒 | `references/fields.md` |
 | 配 `settings.json`：监听、日志、上限、权限、MCP / Web / IM | `references/settings.md` |
 | 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
 
@@ -180,5 +183,5 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 |---|---|
 | 结果不对 / 卡住 / 报错 | `references/diagnose.md` |
 | 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
-| 找聊天记录、事件、token、调用链 | `references/observe.md` |
+| 找聊天记录、事件、每轮 token 与工具次数、三层产出、调用链 | `references/observe.md` |
 | 启停服务、CLI 参数、校验 | `references/operations.md` |

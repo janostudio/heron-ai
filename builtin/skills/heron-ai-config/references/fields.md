@@ -181,6 +181,33 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 - **没有 `Edit`**：改文件用 `Read` → `Write`（整文件覆盖）。
 - **`Config` / `Record` / `Logs` 是三个只读自查工具**：分别读"当前生效的配置快照"、"本会话的事件时间线"、"引擎执行日志"。排查时先让 agent 自己读，比让它猜或让人翻文件快；三者的参数见 `observe.md`。
+
+#### 内置工具速查（选哪个）
+
+| 组 | 工具 | 一句话 |
+|---|---|---|
+| 读 | `Read` / `Grep` / `Glob` | 读文件 / 按内容搜 / 按路径找。`Read` 受 `context.max_tool_output_chars` 截断 |
+| 读 | `CodeNav` | 类型化代码导航：`definition` / `references` / `symbols` / `hover` / `diagnostics`。它调外部 `codels` 命令，没装时返回 `codenav failed: exec: "codels": …`，模型要退回 Read/Grep/Bash |
+| 读 | `Config` / `Record` / `Logs` | 生效配置 / 本会话事件 / 执行日志，见 `observe.md` |
+| 写 | `Write` | 整文件覆盖（没有 `Edit`） |
+| 写 | `Bash` | 宿主 shell，受 `permissions.bash` 与 `restricted_bash_phrases` 约束 |
+| 写 | `REPL` | 代码模式：把只读工具搬进一次程序，见 `tools.md` |
+| 派活 | `Team` / `ListTeams` | 把活交给别的 Team / 列出当前 Flow 能交给谁，见 `handoff.md` |
+| 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
+| 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
+| 改配置 | `Define` | 改 flow / team / agent 定义，受 `hitl` 约束 |
+| 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**落在会话目录，重启不丢** |
+| 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
+| 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上） |
+| 问人 | `AskUserQuestion` | 挂起会话等输入：`options` 单项选择，或 `fields` 批量取值，二者互斥。无人值守时就是"停在这里" |
+| 联网 | `WebSearch` / `WebFetch` | 数据源在 `settings.web`；`duckduckgo` 没有 fetch |
+| 能力 | `Image` / `Judge` / `Speech` | 见 `tools.md` |
+
+三条容易选错的：
+
+- **要活过重启的状态，只有 `State`**；`TodoWrite` 是进程内存，重启后模型会"忘了待办"，而它自己看不出这是重启导致的。
+- **`AskUserQuestion` 不是"随便问一句"**：它把会话挂起（`awaiting=user`），无人值守的常驻服务与 Spawn 出来的子 agent 没有应答方。
+- **`CodeNav` 不给能力保证**：只有装了 `codels` 才有类型化查询，否则调用就失败（引擎不会替它降级），模型得自己换 Read/Grep。给它配上时别当默认手段。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
 - **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写。
@@ -392,6 +419,9 @@ description: "发布前核对版本号、配置项与回滚方案。当需要判
 tools:          # 声明即授予：这些工具对该 skill 的调用生效
   - Read
   - Bash
+allowed-tools: WebSearch, WebFetch   # 同上，逗号分隔的字符串形式（两种写法等价）
+knowledge:      # 该 skill 依赖的知识条目名
+  - release-checklist
 scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动执行
   - scripts/verify.sh
 ---
@@ -399,7 +429,8 @@ scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动�
 ```
 
 - `name` / `description` 必写：system prompt 里每个 skill **只占一行**（名字 + description + `SKILL.md` 路径），正文由模型按需 `Read`。
-- `tools` 是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。
+- `tools` / `allowed-tools` 都是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。前者是数组、后者是逗号分隔的字符串，效果相同。
+- `knowledge` 会被解析但**当前没有消费者**：写它不改变注入内容，知识仍按条目的 `scope` 与目录位置决定谁能读到。
 - `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束）。
 - 正文超过约 500 行就拆到同目录的 `references/`，正文只留纲要与指向。
 
