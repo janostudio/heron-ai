@@ -16,6 +16,10 @@ import (
 type SetAgentModelRequest struct {
 	Agent string
 	Model string
+	// Effort sets model.reasoning.effort: "", "low", "medium", "high", or "off"
+	// to turn reasoning off. Empty leaves whatever the file already says, so a
+	// model switch does not silently change how hard the agent thinks.
+	Effort string
 }
 
 // SetAgentModel rewrites model.model in one Agent's frontmatter.
@@ -57,7 +61,7 @@ func (w *Writer) SetAgentModel(ctx context.Context, req SetAgentModelRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", relPath, err)
 	}
-	updated, err := setFrontmatterModel(current, model)
+	updated, err := setFrontmatterModel(current, model, req.Effort)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", relPath, err)
 	}
@@ -92,7 +96,7 @@ func (w *Writer) agentFile(root, name string) (string, error) {
 
 // setFrontmatterModel returns data with model.model replaced, keeping the
 // document's comments, key order and body.
-func setFrontmatterModel(data []byte, model string) ([]byte, error) {
+func setFrontmatterModel(data []byte, model, effort string) ([]byte, error) {
 	front, body, err := splitFrontmatter(string(data))
 	if err != nil {
 		return nil, err
@@ -102,7 +106,11 @@ func setFrontmatterModel(data []byte, model string) ([]byte, error) {
 	// encoding drops the blank lines that separate sections in these files, and a
 	// model switch has no business reformatting the rest of the definition.
 	if rewritten, ok := replaceModelScalar(front, model); ok {
-		return assembleAgentFile(rewritten, body), nil
+		withReasoning, err := setReasoningInFrontmatter(rewritten, effort)
+		if err != nil {
+			return nil, err
+		}
+		return assembleAgentFile(withReasoning, body), nil
 	}
 
 	var doc yaml.Node
@@ -133,6 +141,10 @@ func setFrontmatterModel(data []byte, model string) ([]byte, error) {
 		modelNode.Content = append(modelNode.Content,
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "model"},
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: model})
+	}
+
+	if err := setReasoningNode(modelNode, effort); err != nil {
+		return nil, err
 	}
 
 	encoded, err := marshalYAML(&doc)
@@ -209,4 +221,145 @@ func replaceModelScalar(front, model string) (string, bool) {
 		return strings.Join(lines, "\n"), true
 	}
 	return "", false
+}
+
+// setReasoningNode writes model.reasoning.effort inside a decoded frontmatter,
+// used when the document is not the plain block mapping the text rewrite
+// understands.
+func setReasoningNode(modelNode *yaml.Node, effort string) error {
+	if strings.TrimSpace(effort) == "" {
+		return nil
+	}
+	reasoning := mappingValue(modelNode, "reasoning")
+	if offEffort(effort) {
+		if reasoning != nil {
+			removeMappingKey(modelNode, "reasoning")
+		}
+		return nil
+	}
+	if reasoning == nil {
+		reasoning = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		modelNode.Content = append(modelNode.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "reasoning"}, reasoning)
+	}
+	if reasoning.Kind != yaml.MappingNode {
+		return errors.New("model.reasoning is not a mapping")
+	}
+	// type: none would override an effort, so it goes when an effort is set.
+	removeMappingKey(reasoning, "type")
+	if node := mappingValue(reasoning, "effort"); node != nil {
+		node.Kind = yaml.ScalarNode
+		node.Tag = "!!str"
+		node.Value = effort
+		node.Style = 0
+	} else {
+		reasoning.Content = append(reasoning.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "effort"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: effort})
+	}
+	return nil
+}
+
+func removeMappingKey(node *yaml.Node, key string) {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			node.Content = append(node.Content[:i], node.Content[i+2:]...)
+			return
+		}
+	}
+}
+
+// offEffort reports the spelling that means "no reasoning": the page sends it
+// for the option that turns the feature off rather than picking a level.
+func offEffort(effort string) bool {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "off", "none", "default":
+		return true
+	}
+	return false
+}
+
+// setReasoningInFrontmatter patches the model block of a text frontmatter so it
+// carries reasoning.effort. Lines are edited rather than re-encoded: these files
+// carry hand-written comments that a round-trip would delete.
+func setReasoningInFrontmatter(front, effort string) (string, error) {
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		return front, nil
+	}
+	lines := strings.Split(front, "\n")
+	modelStart := -1
+	modelEnd := len(lines)
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if modelStart < 0 {
+			if indent == "" && trimmed == "model:" {
+				modelStart = i
+			}
+			continue
+		}
+		if indent == "" && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			modelEnd = i
+			break
+		}
+	}
+
+	if modelStart < 0 {
+		// No model block at all: the caller's yaml fallback writes one, so an
+		// effort alone has nothing to attach to.
+		return front, nil
+	}
+
+	// Find an existing reasoning block inside model:.
+	reasonStart := -1
+	reasonEnd := modelEnd
+	childIndent := ""
+	for i := modelStart + 1; i < modelEnd; i++ {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if childIndent == "" {
+			childIndent = indent
+		}
+		if reasonStart < 0 && trimmed == "reasoning:" {
+			reasonStart = i
+			continue
+		}
+		if reasonStart >= 0 && indent == childIndent && !strings.HasPrefix(trimmed, "effort:") {
+			reasonEnd = i
+			break
+		}
+	}
+	if childIndent == "" {
+		childIndent = "  "
+	}
+	effortIndent := childIndent + "  "
+
+	if offEffort(effort) {
+		if reasonStart < 0 {
+			return front, nil
+		}
+		lines = append(lines[:reasonStart], lines[reasonEnd:]...)
+		return strings.Join(lines, "\n"), nil
+	}
+
+	if reasonStart < 0 {
+		block := []string{childIndent + "reasoning:", effortIndent + "effort: " + effort}
+		lines = append(lines[:modelStart+1], append(block, lines[modelStart+1:]...)...)
+		return strings.Join(lines, "\n"), nil
+	}
+
+	for i := reasonStart + 1; i < reasonEnd; i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "effort:") {
+			lines[i] = effortIndent + "effort: " + effort
+			return strings.Join(lines, "\n"), nil
+		}
+	}
+	lines = append(lines[:reasonStart+1], append([]string{effortIndent + "effort: " + effort}, lines[reasonStart+1:]...)...)
+	return strings.Join(lines, "\n"), nil
 }

@@ -470,6 +470,16 @@ body { overflow: hidden; }
 .scroll-bottom:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
 .scroll-bottom:active { transform: translateY(1px); }
 .scroll-bottom.hidden { display: none; }
+/* Content arrived while the reader was up in the history: the button says so
+   instead of pulling the page down to it. */
+/* Model and thinking effort are one decision made of two fields: show them on
+   one row instead of stacking two full-width controls. */
+.model-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.model-cell .combo { flex: 1 1 200px; min-width: 160px; }
+.effort-select { flex: 0 0 auto; width: auto; }
+.scroll-bottom.has-new::after { content: ""; position: absolute; top: 2px; right: 2px;
+  width: 8px; height: 8px; border-radius: 50%; background: var(--warn);
+  box-shadow: 0 0 0 2px var(--accent); }
 /* Loading a session: a spinner in the place the conversation will appear, so an
    empty pane never has to mean both "nothing yet" and "not here yet". */
 /* Centred, and placed where the conversation will start: the placeholder is the
