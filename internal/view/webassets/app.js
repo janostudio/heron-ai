@@ -398,7 +398,7 @@
 
   function inlineNodes(source) {
     var fragment = document.createDocumentFragment();
-    var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
+    var pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(~~[^~]+~~)|(\[([^\]]+)\]\(([^)\s]+)\))|(<(https?:\/\/[^\s>]+)>)|(https?:\/\/[^\s<>"'\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
     var last = 0;
     var match;
     while ((match = pattern.exec(source)) !== null) {
@@ -429,7 +429,26 @@
   /* An outbound link leaves the viewer: it is not a route of this page, so it
    * carries no data-link and the router never sees its clicks. */
   function anchor(href, label) {
+    if (workspacePath(href)) {
+      var link = el("a", { href: "#", class: "md-file-link", title: "\u5728\u5de5\u4f5c\u533a\u4e2d\u6253\u5f00\uff1a" + href }, label);
+      link.addEventListener("click", function (event) {
+        event.preventDefault();
+        openPreview({ path: href });
+      });
+      return link;
+    }
     return el("a", { href: href, target: "_blank", rel: "noopener noreferrer" }, label);
+  }
+
+  /* True for a workspace path, false for anything the browser or this page owns:
+   * schemes, fragments, and the routes of this app. A relative target is a
+   * workspace path by definition — and before this split the link pattern only
+   * matched https://, so a relative one stayed literal text. */
+  function workspacePath(href) {
+    if (!href) { return false; }
+    if (/^(https?:|mailto:|tel:|data:|#)/i.test(href)) { return false; }
+    if (href.charAt(0) !== "/") { return true; }
+    return !/^\/(s|config|api)(\/|$)/.test(href);
   }
 
   /* A URL ends where the sentence does: "see https://x/a." must not carry the
