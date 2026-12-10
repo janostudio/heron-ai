@@ -407,6 +407,30 @@ body { overflow: hidden; }
    keeps the background swap that says "you are typing here". */
 .side-search:focus { background: var(--bg); }
 .side-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* Archived sessions collapse under the list. The count is what says whether
+   opening the section is worth it, so it stays visible while closed. */
+.side-archive { flex: 0 0 auto; margin-top: var(--s2); }
+.archive-toggle { display: flex; align-items: center; gap: 6px; height: 26px;
+  padding: 0 8px; border-radius: var(--r-ctl); font-size: var(--fs-xs);
+  color: var(--text-3); text-decoration: none; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.archive-toggle:hover { background: var(--bg-subtle); color: var(--text-2); }
+.archive-toggle .i { transition: transform var(--t-fast) var(--ease); }
+.archive-toggle[aria-expanded="true"] .i { transform: rotate(-90deg); }
+.archive-count { font-variant-numeric: tabular-nums; }
+.archive-rows { max-height: 40vh; overflow-y: auto; }
+.archive-rows .row { padding: 6px 8px 6px 8px; border-radius: var(--r-ctl); }
+.archive-rows .row .title { color: var(--text-2); }
+/* The archive control only appears on the row under the pointer: a permanent
+   mark on every row would read as the row's main action. */
+.side-rows .row, .archive-rows .row { position: relative; padding-right: 26px; }
+.row-archive { position: absolute; right: 4px; top: 7px; width: 18px; height: 18px;
+  display: flex; align-items: center; justify-content: center; border-radius: 4px;
+  color: var(--text-3); opacity: 0; cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.side-rows .row:hover .row-archive, .side-rows .row:focus-within .row-archive,
+.archive-rows .row:hover .row-archive, .archive-rows .row:focus-within .row-archive { opacity: .75; }
+.row-archive:hover { opacity: 1; color: var(--text); background: var(--bg-hover); }
 /* The active session is marked by a rail and a fill, not by an accent wash: the
    accent belongs to actions, and a list of ten rows all washed in it reads as
    ten buttons. */
