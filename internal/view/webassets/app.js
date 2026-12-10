@@ -920,6 +920,30 @@
     node.setAttribute("title", title);
   }
 
+  /* The row shows the server's title. A session created moments ago has none
+   * until its first turn is recorded, and the list is fetched once per page, so
+   * the row keeps reading "（未命名）" until a reload. That first input is what
+   * the server turns into the title, so write it into the row as it is sent. */
+  function titleFromInput(text) {
+    var s = String(text || "").replace(/\n/g, " ").replace(/^\s+|\s+$/g, "");
+    var runes = Array.from(s);
+    return runes.length <= 60 ? s : runes.slice(0, 60).join("") + "\u2026";
+  }
+
+  function setSidebarTitle(sessionID, input) {
+    if (!sidebar || !sessionID) { return; }
+    var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
+    if (!row) { return; }
+    var node = row.querySelector(".title");
+    /* Only a row the server has not named yet: a later input must not replace
+     * the title the first one produced. */
+    if (!node || node.textContent !== "(\u672a\u547d\u540d)") { return; }
+    var title = titleFromInput(input);
+    if (!title) { return; }
+    node.textContent = title;
+    node.setAttribute("title", title);
+  }
+
   function applySidebarFilter(rows, keyword) {
     var needle = String(keyword || "").trim().toLowerCase();
     Array.prototype.forEach.call(rows.querySelectorAll(".row"), function (row) {
@@ -4632,6 +4656,8 @@
       if (pending.length) { payload.attachments = pending.slice(); }
 
       var token = ++runToken;
+
+      setSidebarTitle(sessionID, value);
 
       input.value = "";
       autosize();

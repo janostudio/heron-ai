@@ -334,7 +334,9 @@ function apiRouter(options = {}) {
       if (state.createdCount > 0) {
         sessions.unshift({
           id: "fs_created_from_ui",
-          title: "新会话",
+          // A session is created without a name: the title comes from its first
+          // input, so the list has to show the unnamed row until one arrives.
+          title: "",
           turns: 0,
           tokens: 0,
           active: true,
@@ -737,6 +739,8 @@ await run("new session", async () => {
   checkEqual("新会话有标识", await page.locator(".badge-new").innerText(), "新会话");
   checkEqual("侧栏把新会话标为当前", await page.locator(".row.active").count(), 1);
   checkEqual("侧栏列出新会话", await page.locator('.row[href="/s/fs_created_from_ui"]').count(), 1);
+  checkEqual("还没输入时列表显示未命名",
+    (await page.locator('.row[data-id="fs_created_from_ui"] .title').innerText()).trim(), "(未命名)");
 
   // 已经在空会话里再点新建：复用当前页，不再造一个空会话。
   await page.click(".new-toggle");
@@ -744,6 +748,36 @@ await run("new session", async () => {
   checkEqual("重复点新建不再创建", state.createdCount, 1);
   check("提示已在空会话里", await page.locator(".new-notice").isVisible());
 
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- new session: the first input names the row at once ---------- */
+await run("new session: the first input names the row", async () => {
+  // The list is fetched once per page. A session created a moment ago has no
+  // title yet, and the server only derives one from its first input, so the row
+  // used to keep reading "(未命名)" until the page was reloaded.
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".row", { timeout: 5000 });
+  await page.click(".new-toggle");
+  await page.waitForURL(/\/s\/fs_created_from_ui$/, { timeout: 5000 });
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+
+  const rowTitle = () => page.evaluate(() => {
+    const row = document.querySelector('.row[data-id="fs_created_from_ui"] .title');
+    return row ? row.textContent : null;
+  });
+
+  checkEqual("侧栏先是未命名", await rowTitle(), "(未命名)");
+  const listRequests = state.listRequests;
+
+  await page.fill(".composer-input", "左侧标题跟着第一句话");
+  await page.press(".composer-input", "Enter");
+  await page.waitForTimeout(300);
+
+  checkEqual("发送后侧栏立刻换成第一句", await rowTitle(), "左侧标题跟着第一句话");
+  checkEqual("不为此重拉列表", state.listRequests, listRequests);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
