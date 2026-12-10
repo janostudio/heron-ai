@@ -222,9 +222,11 @@ const CONFIG_FIXTURE = {
     // credential is reduced to whether one exists.
     profiles: [
       { name: "model-a", protocol: "openai_chat", maxInputTokens: 200000, maxOutputTokens: 32000,
-        base_url: "https://api.example.com/v1", api_key_set: true, origin: "static" },
+        base_url: "https://api.example.com/v1", api_key_set: true, origin: "static",
+        // Declared capability: three levels, and reasoning cannot be turned off.
+        supportsReasoning: true, onlyReasoning: true, reasoning_efforts: ["low", "medium", "high"] },
       { name: "model-b", protocol: "openai_chat", maxInputTokens: 128000, api_key_set: false,
-        origin: "discovery" },
+        origin: "discovery", supportsReasoning: false },
     ],
     // The provider catalog behind the registry: three entries, two of which this
     // deployment filtered out — the only place that difference is visible.
@@ -930,16 +932,28 @@ await run("sidebar: layout, collapse, config", async () => {
   check("模型下拉按来源分组",
     groups.length === 2 && groups.join(" ").includes("目录发现"), JSON.stringify(groups));
   await page.keyboard.press("Escape");
+  // Which levels exist is a property of the model: the picker follows the model
+  // rather than offering a fixed set, and a model that cannot reason says so.
+  const effortValues = await page
+    .locator('[data-agent-effort="planner"] option')
+    .evaluateAll((nodes) => nodes.map((node) => node.value));
+  check("档位来自模型声明的能力",
+    JSON.stringify(effortValues) === JSON.stringify(["", "low", "medium", "high"]),
+    JSON.stringify(effortValues));
+  await page.selectOption('[data-agent-effort="planner"]', "high");
+
   await pickModel(page, '[data-agent-model="planner"]', "model-b");
-  // Thinking effort is part of the same decision: the page offers it next to the
-  // model, and a level the reader picked travels with the model change.
+  const unsupported = await page.locator('.config-card:has-text("agent planner") .effort-hint').innerText();
+  check("不支持思考的模型给出说明", unsupported.includes("不支持思考"), unsupported);
+
+  await pickModel(page, '[data-agent-model="planner"]', "model-a");
   await page.selectOption('[data-agent-effort="planner"]', "high");
   await page.click('[data-config-action="save"]');
   await page.waitForFunction(() => !document.querySelector('[data-config-action="save"]'), { timeout: 5000 });
   checkEqual("agent 模型改动写到定义接口", state.agentModelUpdates.length, 1);
   checkEqual("提交的是该 agent、新模型与思考档位",
     JSON.stringify(state.agentModelUpdates[0]),
-    JSON.stringify({ agent: "planner", model: "model-b", reasoning: "high" }));
+    JSON.stringify({ agent: "planner", model: "model-a", reasoning: "high" }));
   // A model switch on its own must not carry an effort: the file keeps what it
   // said, which is what the empty value means on this page.
   checkEqual("跟随文件时不提交 reasoning", state.agentModelUpdates.length, 1);

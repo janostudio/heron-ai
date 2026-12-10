@@ -2,6 +2,7 @@ package view
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -56,6 +57,10 @@ func (h *Handler) HandleAgentModelUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if err := h.checkEffort(model, update.Reasoning); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	result, err := h.writer.SetAgentModel(r.Context(), definitions.SetAgentModelRequest{
 		Agent:  agent,
 		Model:  model,
@@ -102,6 +107,10 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	effort := strings.TrimSpace(update.Reasoning)
+	if err := h.checkEffort(model, effort); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if len(h.modelPool) > 0 && !containsString(h.modelPool, model) {
 		http.Error(w, "model "+model+" is not registered in models.json", http.StatusBadRequest)
 		return
@@ -161,4 +170,40 @@ func offEffortValue(effort string) bool {
 		return true
 	}
 	return false
+}
+
+// checkEffort refuses an effort the chosen model cannot honour.
+//
+// The pair is saved together, so this is the only moment where a mismatch can be
+// caught cheaply: a level the provider does not accept fails at the first request
+// of the next turn, with the model name already several layers away from the page
+// that asked for it.
+func (h *Handler) checkEffort(model, effort string) error {
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		return nil
+	}
+	profile, ok := h.modelProfiles[model]
+	if !ok {
+		return nil
+	}
+	if profile.SupportsReasoning != nil && !*profile.SupportsReasoning {
+		return fmt.Errorf("model %s does not take a reasoning effort; leave it unset", model)
+	}
+	if offEffortValue(effort) {
+		if profile.OnlyReasoning {
+			return fmt.Errorf("model %s always reasons; it cannot be turned off", model)
+		}
+		return nil
+	}
+	if len(profile.ReasoningEfforts) == 0 {
+		return nil
+	}
+	for _, allowed := range profile.ReasoningEfforts {
+		if strings.EqualFold(strings.TrimSpace(allowed), effort) {
+			return nil
+		}
+	}
+	return fmt.Errorf("model %s accepts %s, not %q",
+		model, strings.Join(profile.ReasoningEfforts, "/"), effort)
 }

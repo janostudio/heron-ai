@@ -350,3 +350,31 @@ func TestHandleConfigModelPoolComesFromTheRunningRegistry(t *testing.T) {
 	require.Equal(t, true, profile["api_key_set"], "whether a key is configured is not the key")
 	require.NotContains(t, profile, "api_key")
 }
+
+// The effort is only meaningful in combination with the model that will receive
+// it: a level the model does not accept fails at the first request of the next
+// turn, far from the page that asked for it.
+func TestCheckEffortFollowsTheModel(t *testing.T) {
+	handler := NewHandler()
+	handler.WithModelPool("m-declared", []string{"m-declared", "m-opus", "m-plain"}, map[string]types.ModelProfile{
+		"m-declared": {Name: "m-declared", SupportsReasoning: boolPtr(true),
+			ReasoningEfforts: []string{"low", "medium", "high"}},
+		"m-opus":  {Name: "m-opus", SupportsReasoning: boolPtr(true), OnlyReasoning: true},
+		"m-plain": {Name: "m-plain", SupportsReasoning: boolPtr(false)},
+	})
+
+	require.NoError(t, handler.checkEffort("m-declared", "medium"))
+	require.NoError(t, handler.checkEffort("m-declared", "off"), "an explicit off is allowed unless the model needs reasoning")
+	require.NoError(t, handler.checkEffort("m-declared", ""), "empty leaves the file alone")
+
+	require.Error(t, handler.checkEffort("m-declared", "minimal"),
+		"a level the model does not declare is refused at save time")
+	require.Error(t, handler.checkEffort("m-opus", "off"),
+		"a model that always reasons cannot be turned off")
+	require.Error(t, handler.checkEffort("m-plain", "high"),
+		"a model without reasoning refuses any effort")
+	require.NoError(t, handler.checkEffort("unknown-model", "high"),
+		"an unregistered model is not this check's business")
+}
+
+func boolPtr(value bool) *bool { return &value }
