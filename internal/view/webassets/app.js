@@ -4870,7 +4870,9 @@
       reply: "",
       error: ""
     };
-    view.head.appendChild(el("span", { class: "t" }, shortId(flowTurnID)));
+    /* The turn id is engine bookkeeping; cards replayed from the record label
+     * themselves by origin instead. Keep the id in the tooltip only. */
+    view.head.appendChild(el("span", { class: "t", title: flowTurnID }, "\u56de\u5408"));
     view.head.appendChild(view.tags);
     view.head.appendChild(view.timing);
     view.box.appendChild(view.head);
@@ -5249,7 +5251,11 @@
         renderAskInto(askSlot, currentRecord);
       }
 
-      var id = event.flow_turn_id || "flow";
+      var id = event.flow_turn_id;
+      /* Notices that belong to no turn (session.created, mailbox enqueued and
+       * claimed) used to fall back to the id "flow" and open a card of their
+       * own: an empty "flow 运行中…" block above the turn that followed. */
+      if (!id) { return; }
       if (known[id]) {
         var live = turns[id];
         if (!live) {

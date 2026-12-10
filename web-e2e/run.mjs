@@ -1390,6 +1390,13 @@ await run("live stream", async () => {
   await page.waitForSelector(".turn.live", { timeout: 8000 });
   check("订阅了会话事件流", streamServed);
   check("流到达时出现 live 回合", await page.locator(".turn.live").count() === 1);
+  // session.created and mailbox notices carry no flow_turn_id. Falling back to a
+  // placeholder id opened a second card for them: an empty "flow 运行中…" block
+  // above the turn that had just started.
+  const heads = await page.locator(".turn .turn-head .t").allTextContents();
+  check("不属于任何回合的事件不另起卡片", !heads.some((t) => t.trim() === "flow"), heads.join(" | "));
+  const headLabel = heads.length ? heads[heads.length - 1].trim() : "";
+  check("卡片头不显示内部 turn id", !/^ft_/.test(headLabel), headLabel);
   check("执行中显示停止按钮", await page.locator(".composer-stop").isVisible());
   // 202 means accepted, not done: the box is free again the moment the server
   // takes the message, and stopping follows the stream.
