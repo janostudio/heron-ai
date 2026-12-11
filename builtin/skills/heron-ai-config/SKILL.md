@@ -166,7 +166,8 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
 | 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
-| 选内置工具、写 hooks / skill / knowledge 文件、配自唤醒 | `references/fields.md` |
+| 选内置工具、写 skill / knowledge 文件、配自唤醒 | `references/fields.md` |
+| 在工具调用前后跑检查、拦住不满足条件的动作 | `references/hooks.md` |
 | 配 `settings.json`：监听、日志、上限、权限、MCP / Web / IM | `references/settings.md` |
 | 用配置页看当前生效的配置、改字段或模型 | `references/console.md` |
 
