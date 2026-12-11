@@ -393,6 +393,13 @@ func scriptIDOf(code string) string {
 	return "script-" + hex.EncodeToString(sum[:12])
 }
 
+// ScriptID is scriptIDOf for callers outside this package. The runtime stamps it
+// on the REPL call's own event, which is the only thing that ties that call to
+// the inner calls carrying the same id as `script_call_id`.
+func ScriptID(code string) string {
+	return scriptIDOf(code)
+}
+
 func numberParam(params map[string]any, key string) (int64, bool) {
 	raw, ok := params[key]
 	if !ok {

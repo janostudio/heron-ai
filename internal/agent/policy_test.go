@@ -278,3 +278,44 @@ func TestDefaultToolPolicyIgnoresEmptyConfig(t *testing.T) {
 		t.Fatalf("empty config must not disable defaults, got %s", decision)
 	}
 }
+
+// A system-placed dynamic block is a legitimate shape: it states something that
+// only holds for this turn. It is kept honest by ordering (the renderer puts it
+// below every stable block), not by rejection.
+func TestValidateContextBlocksAcceptsKnownAnnotations(t *testing.T) {
+	require.NoError(t, ValidateContextBlocks([]types.ContextBlock{
+		{Kind: "rules", Placement: types.ContextPlacementSystem, Stability: types.ContextStabilityStable},
+		{Kind: "responsibility", Placement: types.ContextPlacementSystem, Stability: types.ContextStabilitySemiStable},
+		{Kind: "wakeup_facts", Placement: types.ContextPlacementSystem, Stability: types.ContextStabilityDynamic},
+		{Kind: "input", Placement: types.ContextPlacementUser, Stability: types.ContextStabilityDynamic, Compressible: true},
+	}))
+}
+
+func TestValidateContextBlocksRejectsUnknownStability(t *testing.T) {
+	err := ValidateContextBlocks([]types.ContextBlock{
+		{Kind: "rules", Placement: types.ContextPlacementSystem, Stability: "stabel"},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown stability")
+}
+
+func TestValidateContextBlocksRejectsUnknownPlacement(t *testing.T) {
+	err := ValidateContextBlocks([]types.ContextBlock{
+		{Kind: "rules", Placement: "sys", Stability: types.ContextStabilityStable},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown placement")
+}
+
+// System messages sit above the compaction boundary, so a compressible flag on
+// one promises an exemption that is already unconditional.
+func TestValidateContextBlocksRejectsCompressibleSystemBlock(t *testing.T) {
+	err := ValidateContextBlocks([]types.ContextBlock{
+		{
+			Kind: "responsibility", Placement: types.ContextPlacementSystem,
+			Stability: types.ContextStabilitySemiStable, Compressible: true,
+		},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "system-placed and compressible")
+}

@@ -36,6 +36,7 @@
 | [PROMPT-SCHEME.zh-CN.md](./PROMPT-SCHEME.zh-CN.md)（中） | 提示词分几层、每层现有哪些内容、知识如何进入上下文 |
 | [generic-engine/26-state-redesign.md](./generic-engine/26-state-redesign.md)（中） | State 的当前实现：会话内工作状态如何落盘与注入 |
 | [generic-engine/30-team-sharing.md](./generic-engine/30-team-sharing.md)（中） | Team 分享包：manifest、依赖闭包、安装与导出 |
+| [turn-recall-design.md](./turn-recall-design.md)（中） | 会话轮次撤回：为什么不是删一行、墓碑事件与四处读取过滤、Team 级联与副作用边界 |
 
 ## 我要配置某个具体文件
 

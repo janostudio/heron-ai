@@ -43,9 +43,16 @@ type ReplayedConversation struct {
 // in the same order, which is what makes the log usable as the record rather
 // than a debugging aid.
 func ReplayConversation(events []storage.SessionEvent, callTurnID string) ReplayedConversation {
+	recalled := RecalledTurnIDs(events)
 	ordered := make([]storage.SessionEvent, 0, len(events))
 	for _, event := range events {
 		if callTurnID != "" && event.CallTurnID != callTurnID {
+			continue
+		}
+		// A recalled turn is no longer part of the conversation. Only the
+		// message-bearing events are skipped: the compaction boundary stays,
+		// because dropping it would put back the messages it already folded away.
+		if recalled[event.FlowTurnID] && conversationEvent(event.Type) {
 			continue
 		}
 		ordered = append(ordered, event)
@@ -125,4 +132,157 @@ func (c *ReplayedConversation) applyCompaction(boundary ReplayedCompaction) {
 	}
 	next = append(next, messages...)
 	c.Messages = next
+}
+
+// RecalledTurnIDs is every turn this session has recalled.
+//
+// Every reader derives its answer from this one function: the replay below, the
+// viewer's filter, the session list. Parsing the payload in several places is
+// how two views end up disagreeing about which turns still exist.
+func RecalledTurnIDs(events []storage.SessionEvent) map[string]bool {
+	out := make(map[string]bool)
+	for _, event := range events {
+		if event.Type != types.EventTurnRecalled {
+			continue
+		}
+		if event.FlowTurnID != "" {
+			out[event.FlowTurnID] = true
+		}
+		for _, id := range payloadStringSlice(event.Payload, "flow_turn_ids") {
+			if id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+// conversationEvent reports whether an event type produces a message. A recall
+// skips exactly these; anything else (compaction boundaries above all) has to
+// keep folding the way it did.
+func conversationEvent(eventType string) bool {
+	switch eventType {
+	case types.EventAgentTurnStarted, types.EventAgentModelResponse,
+		types.EventToolCallCompleted, types.EventToolCallFailed:
+		return true
+	}
+	return false
+}
+
+// replayedMessage is one message plus whether it belongs to a recalled turn.
+type replayedMessage struct {
+	message  types.Message
+	recalled bool
+}
+
+// CompactionCoversRecall reports whether any recalled turn was already folded
+// into a compaction summary.
+//
+// The test is the same fold the manager performed: splitMessageGroups defines
+// what a boundary drops, and a recalled message inside the dropped prefix means
+// the summary already carries it. Recalling such a turn would delete the
+// messages while leaving the model with the summary — the user would be told
+// the turn is gone and the model would still know about it.
+func CompactionCoversRecall(events []storage.SessionEvent, callTurnIDs []string, recalled map[string]bool) bool {
+	if len(recalled) == 0 {
+		return false
+	}
+	agents := callTurnIDs
+	if len(agents) == 0 {
+		seen := make(map[string]bool)
+		for _, event := range events {
+			if event.CallTurnID != "" && !seen[event.CallTurnID] {
+				seen[event.CallTurnID] = true
+				agents = append(agents, event.CallTurnID)
+			}
+		}
+	}
+	if len(agents) == 0 {
+		// One fold over everything: the caller has no per-agent breakdown, and an
+		// empty filter is the whole session's conversation.
+		agents = append(agents, "")
+	}
+	for _, callTurnID := range agents {
+		if compactionCoversAgent(events, callTurnID, recalled) {
+			return true
+		}
+	}
+	return false
+}
+
+func compactionCoversAgent(events []storage.SessionEvent, callTurnID string, recalled map[string]bool) bool {
+	ordered := make([]storage.SessionEvent, 0, len(events))
+	for _, event := range events {
+		if callTurnID != "" && event.CallTurnID != callTurnID {
+			continue
+		}
+		ordered = append(ordered, event)
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Seq < ordered[j].Seq })
+
+	live := make([]replayedMessage, 0, len(ordered))
+	for _, event := range ordered {
+		tainted := recalled[event.FlowTurnID]
+		switch event.Type {
+		case types.EventAgentTurnStarted:
+			input := strings.TrimSpace(payloadString(event.Payload, "input"))
+			if input == "" {
+				continue
+			}
+			live = append(live, replayedMessage{message: types.Message{Role: "user", Content: input}, recalled: tainted})
+		case types.EventAgentModelResponse:
+			message := modelResponseMessage(event.Payload)
+			if strings.TrimSpace(message.Content) == "" && len(message.ToolCalls) == 0 {
+				continue
+			}
+			live = append(live, replayedMessage{message: message, recalled: tainted})
+		case types.EventToolCallCompleted, types.EventToolCallFailed:
+			live = append(live, replayedMessage{message: toolResultMessage(event.Payload), recalled: tainted})
+		case types.EventContextCompacted:
+			dropped := payloadInt(event.Payload, "dropped_count")
+			if dropped > 0 {
+				groups := splitReplayedGroups(live)
+				if dropped >= len(groups) {
+					dropped = len(groups)
+				}
+				for _, group := range groups[:dropped] {
+					for _, item := range group {
+						if item.recalled {
+							return true
+						}
+					}
+				}
+				live = nil
+				for _, group := range groups[dropped:] {
+					live = append(live, group...)
+				}
+			}
+			if summary := strings.TrimSpace(payloadString(event.Payload, "summary")); summary != "" {
+				summaryMessage := replayedMessage{message: types.Message{
+					Role:    "user",
+					Content: appendCompactionSummary("", summary),
+				}}
+				live = append([]replayedMessage{summaryMessage}, live...)
+			}
+		}
+	}
+	return false
+}
+
+// splitReplayedGroups applies splitMessageGroups' rule to the tagged slice: an
+// assistant message with tool calls absorbs the tool results that answer it.
+func splitReplayedGroups(items []replayedMessage) [][]replayedMessage {
+	var groups [][]replayedMessage
+	for i := 0; i < len(items); {
+		group := []replayedMessage{items[i]}
+		if items[i].message.Role == "assistant" && len(items[i].message.ToolCalls) > 0 {
+			for i+1 < len(items) && items[i+1].message.Role == "tool" {
+				group = append(group, items[i+1])
+				i++
+			}
+		}
+		groups = append(groups, group)
+		i++
+	}
+	return groups
 }

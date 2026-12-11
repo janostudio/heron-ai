@@ -38,6 +38,9 @@ var routeMethods = map[string][]string{
 	"/api/models/default": {http.MethodPost},
 	// Renaming a conversation appends an event, so it is a state change too.
 	"/api/sessions/title": {http.MethodPost},
+	// Taking back a turn rewrites what the conversation means, which no GET may
+	// trigger.
+	"/api/sessions/recall": {http.MethodPost},
 	// A report publishes something outside this process, so it is a state
 	// change and answers POST only.
 	"/api/feedback": {http.MethodPost},

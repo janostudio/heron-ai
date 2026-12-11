@@ -44,6 +44,12 @@ const files = {
   interleave: JSON.parse(await readFile(path.join(fixtures, "record-interleave.json"), "utf8")),
   openTurn: JSON.parse(await readFile(path.join(fixtures, "record-open-turn.json"), "utf8")),
   multi: JSON.parse(await readFile(path.join(fixtures, "record-multi.json"), "utf8")),
+  // Two programs, each with its own inner calls: one tagged with `script_id`,
+  // one written before the outer call carried it.
+  repl: JSON.parse(await readFile(path.join(fixtures, "record-repl.json"), "utf8")),
+  // Two user turns, the second one recallable: the control belongs to it and
+  // disappears with it.
+  recall: JSON.parse(await readFile(path.join(fixtures, "record-recall.json"), "utf8")),
   topology: JSON.parse(await readFile(path.join(fixtures, "topology.json"), "utf8")),
   topologyMulti: JSON.parse(await readFile(path.join(fixtures, "topology-multi.json"), "utf8")),
   stream: await readFile(path.join(fixtures, "stream.txt"), "utf8"),
@@ -578,6 +584,18 @@ function apiRouter(options = {}) {
         }),
       });
     }
+    // The record after a recall: the recalled turn's events are gone and the
+    // previous turn becomes the recallable one. Derived rather than a second
+    // fixture, so the two states cannot drift apart.
+    const recalledRecord = () => {
+      if (!state.recalled) return files.recall;
+      const target = state.recalled.flow_turn_id;
+      const record = JSON.parse(JSON.stringify(files.recall));
+      record.events = record.events.filter((event) => event.flow_turn_id !== target);
+      record.recallable_turn_id = "ft_recall_one";
+      return record;
+    };
+
     if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
       const id = url.pathname.split("/")[3];
       // A session created from the UI has nothing in it yet: one created event,
@@ -592,11 +610,27 @@ function apiRouter(options = {}) {
         : id === "fs_interleave" ? files.interleave
         : id === "fs_titled" ? files.titled
         : id === "fs_images" ? files.images
+        : id === "fs_recall_calls" ? recalledRecord()
+        : id === "fs_repl_calls" ? files.repl
         : id === "fs_ask" ? files.ask
 
         : id === "fs_links" ? files.links
         : files.single;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
+    }
+    if (url.pathname === "/api/sessions/recall" && request.method() === "POST") {
+      const body = JSON.parse(request.postData() || "{}");
+      state.recalled = body;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          recall_id: "rc_e2e",
+          seq: 99,
+          flow_turn_ids: [body.flow_turn_id],
+          draft: "第二问：把结论写成报告",
+        }),
+      });
     }
     // 202 accepted: the turn runs in the background and its events arrive on the
     // session stream, so the reply says "accepted", not "done".
@@ -608,6 +642,11 @@ function apiRouter(options = {}) {
         headers: request.headers(),
         body: JSON.parse(request.postData() || "{}"),
       };
+      // One input stands for a send the server refused, so the page's failure
+      // path can be driven without a flaky network.
+      if (state.sent.body && state.sent.body.input === "拒收的消息") {
+        return route.fulfill({ status: 500, contentType: "text/plain", body: "session is busy" });
+      }
       if (options.turnDelayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.turnDelayMs));
       }
@@ -737,7 +776,8 @@ await run("new session", async () => {
   // the count below meaningful instead of a race against the fetch.
   await page.waitForSelector(".row", { timeout: 5000 });
 
-  checkEqual("列表页有新建入口", await page.locator(".new-toggle").count(), 1);
+  // 两个入口：普通新会话，以及与 meta 的专用会话（每条消息自动 @meta）。
+  checkEqual("列表页有新建与问 meta 两个入口", await page.locator(".new-toggle").count(), 2);
 
   await page.click(".new-toggle");
 
@@ -882,7 +922,7 @@ await run("sidebar: layout, collapse, config", async () => {
   // The name is the anchor and owns a row; the two controls that act on the
   // list share the next one.
   checkEqual("品牌独占一行", await page.locator(".side-brand .side-title").count(), 1);
-  checkEqual("新建在操作行", await page.locator(".side-actions .new-toggle").count(), 1);
+  checkEqual("新建与问 meta 都在操作行", await page.locator(".side-actions .new-toggle").count(), 2);
   checkEqual("搜索在操作行", await page.locator(".side-actions .side-search").count(), 1);
   // The row carries the label and, beside it, the build it was served from, so
   // the assertion is about the entry being there rather than about the row
@@ -1447,6 +1487,40 @@ await run("composer", async () => {
   checkEqual("附件 kind", attachments[0] && attachments[0].kind, "file");
   check("附件是 base64", attachments[0] && attachments[0].data_base64 === "aGVsbG8gYXR0YWNobWVudA==");
   check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- the draft is kept until the send is accepted ---------- */
+await run("composer: a draft survives a reload and a refused send", async () => {
+  const { context, page, state } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+
+  // Typing and reloading: the text was in the browser the whole time, so it
+  // comes back with the page instead of being lost to a refresh.
+  await page.fill(".composer-input", "还没发出去的问题");
+  await page.reload();
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  checkEqual("刷新后草稿还在", await page.inputValue(".composer-input"), "还没发出去的问题");
+
+  // A send the server refuses puts the text back: the box was emptied the moment
+  // the request left, and the error line is not a place to retype from.
+  await page.fill(".composer-input", "拒收的消息");
+  await page.press(".composer-input", "Enter");
+  await page.waitForTimeout(400);
+  check("服务端拒收", state.sent !== null && (await page.locator(".composer-status").innerText()).includes("发送失败"));
+  checkEqual("拒收后文字回到输入框", await page.inputValue(".composer-input"), "拒收的消息");
+  await page.reload();
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  checkEqual("拒收后刷新仍是草稿", await page.inputValue(".composer-input"), "拒收的消息");
+
+  // Accepted: the text belongs to the turn now, so it must not come back.
+  await page.fill(".composer-input", "正常发出");
+  await page.press(".composer-input", "Enter");
+  await page.waitForTimeout(400);
+  await page.reload();
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  checkEqual("发送成功后刷新不再回填", await page.inputValue(".composer-input"), "");
   await context.close();
 });
 
@@ -2218,6 +2292,84 @@ await run("chat: tool folds follow the message that led to them", async () => {
   checkEqual("折叠内消息与工具交替", shape.inside, "msg>tools>msg>tools");
   checkEqual("折叠外只剩结论", shape.outside, "msg");
   check("过程默认收起", shape.folded && shape.open === false);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a program's calls are drawn inside it ---------- */
+await run("chat: calls a program made render inside the call that ran it", async () => {
+  // A REPL call and the Bash/Read calls its program made used to render as four
+  // sibling rows, so the reader could not tell which calls the model made itself
+  // and which the program made. The pair the events already carry — the inner
+  // call's `script_call_id` and the outer call's `script_id` — is what fixes it.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_repl_calls`);
+  await page.waitForSelector(".chat .turn-process", { timeout: 5000 });
+
+  const groups = page.locator(".chat .tool-group");
+  checkEqual("两个程序各自成组", await groups.count(), 2);
+
+  const topLevel = await page.evaluate(() => [...document.querySelectorAll(".chat .tool-group")]
+    .map((group) => group.querySelectorAll(":scope > .tool-group-body > .tool").length));
+  checkEqual("组内只有 REPL 这一层", topLevel.join(","), "1,1");
+
+  // The folds live inside the process fold, which starts closed.
+  await page.locator(".chat .turn-process > summary").first().click();
+  await groups.first().locator(":scope > summary").click();
+  await groups.nth(1).locator(":scope > summary").click();
+
+  const badges = await page.evaluate(() => [...document.querySelectorAll(".chat .tool-group-body > .tool")]
+    .map((tool) => (tool.querySelector("summary > .calls") || {}).textContent || ""));
+  checkEqual("REPL 行标出自己内部的调用数", badges.join(","), "↳ 2,↳ 1");
+
+  // Open the first program: its two inner calls are there, in the order they ran.
+  const firstRepl = groups.first().locator(".tool").first();
+  await firstRepl.locator(":scope > summary").click();
+  const inner = await firstRepl.evaluate((node) => ({
+    names: [...node.querySelectorAll(":scope > .tool-body > .tool-children > .tool .name")]
+      .map((name) => name.textContent.trim()),
+    out: [...node.querySelectorAll(":scope > .tool-body > .tool-children > .tool .out")]
+      .map((out) => out.textContent.trim()),
+  }));
+  checkEqual("内层调用是 Bash 与 Read", inner.names.join(","), "Bash,Read");
+  check("内层调用带着自己的输出", inner.out[0] === "7", JSON.stringify(inner.out));
+
+  // The process header counts the calls the model made, not the steps inside them.
+  const summary = (await page.locator(".chat .turn-process > summary").first().innerText()).trim();
+  check("过程统计只数顶层调用", summary.includes("2 次工具"), summary);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- recalling a turn ---------- */
+await run("recall: the control sits on the latest turn and takes it back", async () => {
+  // The button belongs to the user's own message and only to the turn the server
+  // says is recallable; confirming removes the turn, puts its text back in the
+  // box, and leaves the draft there across a reload.
+  const { context, page, state, errors } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_recall_calls`);
+  await page.waitForSelector(".chat .msg.from-user", { timeout: 5000 });
+
+  checkEqual("只有最新一轮带撤回按钮", await page.locator(".recall-msg").count(), 1);
+  const owner = page.locator(".msg.from-user:has(.recall-msg)");
+  check("按钮在最新一轮的气泡里", (await owner.innerText()).includes("第二问"), await owner.innerText());
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator(".recall-msg").click();
+  await page.waitForTimeout(500);
+
+  checkEqual("撤回请求带会话与轮次", JSON.stringify(state.recalled), JSON.stringify({
+    session_id: "fs_recall_calls", flow_turn_id: "ft_recall_two",
+  }));
+
+  const turns = await page.locator(".chat .msg.from-user").allTextContents();
+  check("被撤回的一轮从会话流里消失", !turns.some((text) => text.includes("第二问")), turns.join(" | "));
+  check("更早的一轮还在", turns.some((text) => text.includes("第一问")), turns.join(" | "));
+  checkEqual("文字回到输入框", await page.inputValue(".composer-input"), "第二问：把结论写成报告");
+
+  await page.reload();
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  checkEqual("刷新后回填的文字还在草稿里", await page.inputValue(".composer-input"), "第二问：把结论写成报告");
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

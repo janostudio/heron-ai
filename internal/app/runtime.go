@@ -599,6 +599,10 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	flowRuntime.SetTranscriptStore(transcriptStore)
 	flowRuntime.SetLimits(definitions.Limits)
 	flowRuntime.SetTaskStore(taskStore)
+	// A recall deletes the checkpoints its turn left behind; a checkpoint holds
+	// that turn's messages, and leaving it would let a resume bring the recalled
+	// turn back to the model.
+	flowRuntime.SetCheckpointStore(checkpointStore)
 	// The store records what a durable task is doing; only the executor can stop
 	// it. Without this handle a session cancel leaves its async Tools running.
 	flowRuntime.SetTaskControl(taskRunner)

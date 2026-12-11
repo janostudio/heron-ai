@@ -47,3 +47,32 @@ func TestScriptGateRefusesNestedScript(t *testing.T) {
 	assert.False(t, result.Success)
 	assert.Contains(t, result.Error, "cannot call itself")
 }
+
+// A reader nests inner calls under their REPL call by matching the inner
+// `script_call_id` against the outer `script_id`; both halves have to be the
+// same id, and the outer one only exists if this tagging runs.
+func TestScriptEventsCarryTheSameScriptIDOnBothSides(t *testing.T) {
+	code := "const r = tools.Bash({command: \"ls\"}); return r.content;"
+	outer := tagScriptEvent(context.Background(), map[string]any{
+		"tool_name": script.ToolName,
+		"arguments": map[string]any{"code": code},
+	})
+	id, _ := outer["script_id"].(string)
+	require.NotEmpty(t, id)
+
+	inner := tagScriptEvent(script.WithStep(context.Background(), id, 0), map[string]any{
+		"tool_name": "Bash",
+	})
+	assert.Equal(t, id, inner["script_call_id"])
+	assert.Equal(t, 0, inner["script_step"])
+}
+
+// The completion of an outer call carries the result, not the program text, so
+// there is nothing to derive an id from and none is invented.
+func TestScriptEventWithoutCodeGetsNoScriptID(t *testing.T) {
+	payload := tagScriptEvent(context.Background(), map[string]any{
+		"tool_name": script.ToolName,
+		"content":   "done",
+	})
+	assert.NotContains(t, payload, "script_id")
+}

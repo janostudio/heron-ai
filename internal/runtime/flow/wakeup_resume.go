@@ -117,7 +117,14 @@ func (r *Runtime) ResumeForWakeup(ctx context.Context, sessionID string, record 
 }
 
 // wakeupBlocks builds the two blocks a wake-up turn carries: what this is, and
-// what changed. Both are system-placed, stable-first.
+// what changed.
+//
+// Both are dynamic and both are system-placed. Their text is a function of this
+// wake-up record, not of the Agent — the note carries the record's own creation
+// time and reminder, the facts carry what moved since its last sequence — so
+// two firings never produce the same bytes. Marking either stable would place it
+// in the cached prefix and reset that prefix on every firing; ordering keeps
+// both below everything that does not change.
 func wakeupBlocks(record types.WakeupRecord, facts string) []types.ContextBlock {
 	blocks := []types.ContextBlock{{
 		Kind: "wakeup_note",
@@ -125,7 +132,7 @@ func wakeupBlocks(record types.WakeupRecord, facts string) []types.ContextBlock 
 			"You scheduled this wake-up yourself at %s. It is not a message from the user.\n\nWhat you asked yourself to check:\n%s",
 			record.CreatedAt.Format("2006-01-02 15:04"), record.Note),
 		Placement: "system",
-		Stability: "stable",
+		Stability: "dynamic",
 		Priority:  95,
 	}}
 	if strings.TrimSpace(facts) != "" {

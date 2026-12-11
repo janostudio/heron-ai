@@ -3,6 +3,7 @@ package types
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
 
 // AgentRequest is the explicit input to one AgentTurn executed by an Agent
@@ -117,6 +118,20 @@ const ContextBlockTaskLedger = "task_ledger"
 // message, and the input text alone cannot distinguish them — every wake-up
 // carries the same user sentence again.
 const ContextBlockTurnOrigin = "turn_origin"
+
+// Context block placements and stabilities. Shared rather than spelled in each
+// producer: the renderer switches on placement to decide which message a block
+// travels in, and the ordering rule switches on stability to decide how far up
+// the prompt it may sit. Two consumers reading one vocabulary is what keeps a
+// block from being annotated in one place and placed by another.
+const (
+	ContextPlacementSystem = "system"
+	ContextPlacementUser   = "user"
+
+	ContextStabilityStable     = "stable"
+	ContextStabilitySemiStable = "semi_stable"
+	ContextStabilityDynamic    = "dynamic"
+)
 
 type ContextBlock struct {
 	ID           string        `yaml:"id,omitempty" json:"id,omitempty"`
@@ -548,6 +563,48 @@ type FlowRuntime interface {
 	Resume(ctx context.Context, sessionID string, input string) (FlowTurnResult, error)
 	Cancel(ctx context.Context, sessionID string) error
 	Status(ctx context.Context, sessionID string) (FlowSession, error)
+}
+
+// Recall errors. They live here rather than in the runtime so the HTTP layer can
+// map them to status codes without importing the runtime.
+var (
+	ErrRecallSessionNotFound = errors.New("session not found")
+	ErrRecallTurnNotFound    = errors.New("turn not found")
+	ErrRecallNotUserTurn     = errors.New("only a user turn can be recalled")
+	ErrRecallNotLatest       = errors.New("only the latest user turn can be recalled")
+	ErrRecallRunning         = errors.New("turn is still running; cancel it first")
+	ErrRecallPendingApproval = errors.New("turn is waiting for approval")
+	ErrRecallCompacted       = errors.New("turn is already folded into a compaction summary")
+)
+
+// FlowTurnRecallRequest names the turn to take back. RecallID makes the request
+// idempotent: a retry after a dropped response must not write a second
+// tombstone.
+type FlowTurnRecallRequest struct {
+	FlowTurnID string `json:"flow_turn_id"`
+	RecallID   string `json:"recall_id,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	RecalledBy string `json:"recalled_by,omitempty"`
+}
+
+// FlowTurnRecallResult is what the page needs to finish the interaction: which
+// turns disappeared, and the text to put back in the composer.
+type FlowTurnRecallResult struct {
+	RecallID       string   `json:"recall_id"`
+	Seq            int64    `json:"seq"`
+	FlowTurnIDs    []string `json:"flow_turn_ids"`
+	Draft          string   `json:"draft"`
+	PendingCleanup []string `json:"pending_cleanup,omitempty"`
+}
+
+// FlowTurnRecaller is implemented by a runtime that can take back the latest
+// user turn.
+//
+// Separate from FlowRuntime for the same reason the other optional interfaces
+// are: a test double that only answers Start/Resume has no conversation to
+// forget, and forcing it to implement a refusal would say nothing.
+type FlowTurnRecaller interface {
+	RecallTurn(ctx context.Context, sessionID string, req FlowTurnRecallRequest) (FlowTurnRecallResult, error)
 }
 
 // SessionCreatorWithSource is an optional extension of SessionCreator: it also

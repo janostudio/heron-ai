@@ -1,0 +1,120 @@
+{
+  "session": {
+    "id": "fs_recall_calls",
+    "status": "idle",
+    "created_at": "2026-11-10T00:00:00.000Z"
+  },
+  "nodes": [],
+  "facts": {
+    "turns": 2,
+    "team_turns": 2,
+    "calls": 2,
+    "tool_calls": 0,
+    "tool_failures": 0,
+    "input_tokens": 400,
+    "output_tokens": 120,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 0
+  },
+  "recallable_turn_id": "ft_recall_two",
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_recall_one",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T04:00:00.000Z",
+      "payload": {
+        "input": "第一问：看一下日志",
+        "turn": {
+          "id": "ft_recall_one",
+          "flow_session_id": "fs_recall_calls",
+          "origin": "user",
+          "input": "第一问：看一下日志",
+          "status": "waiting_input",
+          "started_at": "2026-11-04T04:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_recall_one",
+      "team_turn_id": "",
+      "call_turn_id": "tt_one:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T04:00:01.000Z",
+      "payload": {
+        "text": "日志里没有异常。"
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_recall_one",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T04:00:02.000Z",
+      "payload": {
+        "reply": "日志里没有异常。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_recall_two",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T04:01:00.000Z",
+      "payload": {
+        "input": "第二问：把结论写成报告",
+        "turn": {
+          "id": "ft_recall_two",
+          "flow_session_id": "fs_recall_calls",
+          "origin": "user",
+          "input": "第二问：把结论写成报告",
+          "status": "waiting_input",
+          "started_at": "2026-11-04T04:01:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_recall_two",
+      "team_turn_id": "",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T04:01:01.000Z",
+      "payload": {
+        "text": "报告已写到 report.md。"
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_recall_two",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T04:01:02.000Z",
+      "payload": {
+        "reply": "报告已写到 report.md。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    }
+  ]
+}

@@ -752,6 +752,79 @@
   }
 
   /* ---------- new session ---------- */
+  /* A conversation with meta is an ordinary session whose every message
+   * addresses "@meta": the prefix is the routing the runtime already
+   * understands, so the persona needs no server-side switch. The marking lives
+   * in this browser — a reload keeps it, and another browser simply types the
+   * prefix itself. */
+  var META_SESSION_PREFIX = "heron.meta.session:";
+  var sessionIndex = {};
+
+  /* The list is the authority on which session is the meta one: the runtime
+   * records source="meta" on it, so any browser can find it. The localStorage
+   * mark stays as a fallback for a session created before the source existed. */
+  function rememberSessions(list) {
+    sessionIndex = {};
+    (list || []).forEach(function (session) {
+      if (session && session.id) { sessionIndex[session.id] = session; }
+    });
+  }
+
+  function isMetaSession(sessionID) {
+    if (!sessionID) { return false; }
+    var known = sessionIndex[sessionID];
+    if (known && known.source === "meta") { return true; }
+    try {
+      return window.localStorage.getItem(META_SESSION_PREFIX + sessionID) === "1";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /* existingMetaSession answers "which one is it" for the one-conversation rule:
+   * a workspace has at most one, and the button opens it instead of making a
+   * second. Archived ones are skipped — an archived conversation is one the
+   * reader put away, not the one they are asking to reopen. */
+  function existingMetaSession() {
+    var ids = Object.keys(sessionIndex);
+    for (var i = 0; i < ids.length; i += 1) {
+      var session = sessionIndex[ids[i]];
+      if (session && session.source === "meta" && !session.archived) { return session; }
+    }
+    return null;
+  }
+
+  function markMetaSession(sessionID) {
+    if (!sessionID) { return; }
+    try {
+      window.localStorage.setItem(META_SESSION_PREFIX + sessionID, "1");
+    } catch (error) { /* storage disabled */ }
+  }
+
+  /* A workspace with no conversations gets the meta one created once, without
+   * navigating away from the welcome page. The guard keeps a list that stays
+   * empty (an older runtime that ignores "source") from creating one per render. */
+  var metaBootstrapStarted = false;
+  function ensureMetaSession() {
+    if (metaBootstrapStarted) { return; }
+    metaBootstrapStarted = true;
+    apiFetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "meta" })
+    })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (payload) {
+        var session = payload && payload.session;
+        if (!session || !session.id) { return; }
+        markMetaSession(session.id);
+        /* The list that was just read is stale: one more read puts the new
+         * conversation in the sidebar without moving the reader off this page. */
+        sidebarReady = false;
+        renderSidebar(currentSessionID());
+      })
+      .catch(function () { metaBootstrapStarted = false; });
+  }
   /* POST /api/sessions with no body opens an empty conversation; the first turn
    * is typed into that page's composer. Creating a session and starting a turn
    * are two steps for a person: waiting on this form for the first answer — a
@@ -768,8 +841,12 @@
     }
     var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" });
     paintToggle("\u65b0\u5efa");
+    var metaToggle = el("button", { type: "button", class: "new-toggle",
+      title: "\u53ea\u548c meta \u5bf9\u8bdd\uff1a\u95ee\u914d\u7f6e\u3001\u95ee\u4e3a\u4ec0\u4e48\u8fd9\u6837\u8dd1\u3001\u95ee\u600e\u4e48\u66f4\u7a33" },
+      icon("search", true), text("\u95ee meta"));
     var notice = el("div", { class: "new-notice hidden" });
-    var box = el("div", { class: "new-session" }, toggle, notice);
+    var box = el("div", { class: "new-session" },
+      el("div", { class: "new-actions" }, toggle, metaToggle), notice);
 
     function say(text) {
       notice.textContent = text || "";
@@ -779,10 +856,11 @@
     function reset() {
       busy = false;
       toggle.disabled = false;
+      metaToggle.disabled = false;
       paintToggle("\u65b0\u5efa");
     }
 
-    function create() {
+    function create(meta) {
       if (busy) { return; }
       // Already sitting in an empty session: another one would render the same
       // page with a different id in 8pt grey, which reads as "the click did
@@ -791,7 +869,16 @@
       // The test is the page's own marker, not a remembered record: the badge is
       // drawn from the record that is on screen right now, so the two cannot
       // disagree about whether this conversation is still empty.
-      if (currentSessionID() && app.querySelector(".badge-new")) {
+      /* Reusing an empty session is right for "new conversation, same kind". A
+       * meta conversation is a different kind: turning this button into a notice
+       * would make it impossible to start one from an empty session. */
+      /* "Already in a blank session" is judged by the transcript, not by the
+       * badge: the badge is drawn when the page is rendered and stays there
+       * after the first message arrives over the stream, so trusting it made
+       * this button answer "you are already in a new session" from a
+       * conversation that had messages in it. */
+      var blank = app.querySelector(".badge-new") && !app.querySelector(".chat .msg");
+      if (!meta && currentSessionID() && blank) {
         say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc");
         focusComposer();
         return;
@@ -799,11 +886,12 @@
       say("");
       busy = true;
       toggle.disabled = true;
+      metaToggle.disabled = true;
       paintToggle("\u521b\u5efa\u4e2d\u2026");
       apiFetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}"
+        body: meta ? JSON.stringify({ source: "meta" }) : "{}"
       })
         .then(function (response) {
           if (response.ok) { return response.json(); }
@@ -814,6 +902,7 @@
         .then(function (result) {
           var id = result && result.session && result.session.id;
           if (!id) { throw new Error("\u54cd\u5e94\u91cc\u6ca1\u6709\u4f1a\u8bdd ID"); }
+          if (meta) { markMetaSession(id); }
           // The new session is not in the list already fetched; rebuild it so
           // the sidebar shows what was just created.
           sidebarReady = false;
@@ -829,7 +918,17 @@
         });
     }
 
-    toggle.addEventListener("click", create);
+    function openMeta() {
+      var existing = existingMetaSession();
+      if (existing) {
+        navigate("/s/" + encodeURIComponent(existing.id));
+        return;
+      }
+      create(true);
+    }
+
+    toggle.addEventListener("click", function () { create(false); });
+    metaToggle.addEventListener("click", openMeta);
     return box;
   }
 
@@ -860,6 +959,7 @@
   var SOURCE_PLATFORMS = { wecom: "\u4f01\u5fae", feishu: "\u98de\u4e66" };
 
   function sourceLabel(source) {
+    if (source === "meta") { return "@meta"; }
     var parts = String(source || "").split(":");
     if (parts[0] === "im") {
       return SOURCE_PLATFORMS[parts[1]] || parts[1] || "IM";
@@ -892,7 +992,9 @@
       titleNode,
       meta);
     return el("a", {
-      class: "row" + (session.id === activeID ? " active" : "") + (session.archived ? " archived" : ""),
+      class: "row" + (session.id === activeID ? " active" : "")
+        + (session.archived ? " archived" : "")
+        + (session.source === "meta" ? " row-meta" : ""),
       href: "/s/" + encodeURIComponent(session.id),
       "data-link": "1",
       "data-id": session.id,
@@ -2174,8 +2276,19 @@
       })
       .then(function (payload) {
         var sessions = payload.sessions || [];
+        rememberSessions(sessions);
         sidebarReady = true;
+        /* The composer was rendered before the list arrived, so it could not
+         * know this is the meta conversation. Now it can. */
+        if (currentSessionID() && isMetaSession(currentSessionID())) {
+          syncAskComposer(!!document.querySelector(".ask-card"));
+        }
         if (sessions.length === 0) {
+          /* A workspace with no conversations gets the meta one for free: it is
+           * the room a reader can always ask in, and creating it here means the
+           * next load shows it in the list. It does not navigate — the welcome
+           * page stays the first thing a new workspace shows. */
+          ensureMetaSession();
           rows.appendChild(el("div", { class: "empty" },
             "\u8fd8\u6ca1\u6709\u4f1a\u8bdd\u3002\u70b9\u4e0a\u9762\u7684\u300c\u65b0\u5efa\u4f1a\u8bdd\u300d\u5f00\u59cb\u7b2c\u4e00\u4e2a\u3002"));
           return;
@@ -4864,9 +4977,31 @@
     });
   }
 
+  /* A draft outlives the page. The text is in this browser already, so keeping
+   * it costs nothing and losing it costs the whole question: a reload, a closed
+   * tab, or a send that never reached the server all leave the box empty on a
+   * page that has no other copy. Cleared only when a send is accepted — the one
+   * event that means the text is now somewhere else. */
+  var DRAFT_PREFIX = "heron.draft.";
+
+  function readDraft(sessionID) {
+    try { return window.localStorage.getItem(DRAFT_PREFIX + sessionID) || ""; } catch (error) { return ""; }
+  }
+
+  function writeDraft(sessionID, text) {
+    try {
+      if (text) { window.localStorage.setItem(DRAFT_PREFIX + sessionID, text); }
+      else { window.localStorage.removeItem(DRAFT_PREFIX + sessionID); }
+    } catch (error) { /* storage disabled: the draft lives in memory only */ }
+  }
+
   function renderComposer(sessionID) {
     var pending = [];
     var busy = false;
+    /* In a meta conversation the correspondent is fixed: every message leaves
+     * with "@meta", and the @ picker would only offer addresses this
+     * conversation will drop. */
+    var metaSession = isMetaSession(sessionID);
 
     var chips = el("div", { class: "chips" });
     var input = el("textarea", {
@@ -4874,7 +5009,9 @@
       rows: "1",
       // The question card may already be on screen: the composer is rendered
       // after the transcript, so it asks the DOM rather than the other way round.
-      placeholder: document.querySelector(".ask-card") ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER
+      placeholder: metaSession
+        ? META_COMPOSER_PLACEHOLDER
+        : (document.querySelector(".ask-card") ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER)
     });
     var filePicker = el("input", { type: "file", multiple: "multiple", class: "composer-file" });
     var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
@@ -4996,6 +5133,7 @@
     }
 
     function targetPrefix() {
+      if (isMetaSession(sessionID)) { return null; }
       var value = input.value;
       if (value.charAt(0) !== "@") { return null; }
       var rest = value.slice(1);
@@ -5030,9 +5168,14 @@
 
     function submit() {
       if (busy) { return; }
-      var value = input.value.trim();
+      var typed = input.value;
+      var value = typed.trim();
       if (!value && pending.length === 0) { return; }
       var payload = { input: value };
+      /* The runtime takes the start binding from the request, so the message the
+       * reader typed is what the transcript shows — no "@meta " prefix to read
+       * past, and a leftover "@lead" cannot address anyone else. */
+      if (isMetaSession(sessionID)) { payload.team = "meta"; }
       if (pending.length) { payload.attachments = pending.slice(); }
 
       var token = ++runToken;
@@ -5041,6 +5184,10 @@
 
       input.value = "";
       autosize();
+      // The text stays in storage until the POST is accepted: a send that fails
+      // and a reload in between both have to leave it somewhere, and the input
+      // box is emptied the moment the turn starts.
+      writeDraft(sessionID, typed);
       targetHints.hidden = true;
       pending = [];
       refreshChips();
@@ -5065,6 +5212,13 @@
           });
         })
         .then(function (accepted) {
+          // Accepted, so the text is no longer a draft: keeping it would put the
+          // message that just started a turn back in the box on the next redraw.
+          // Done before the token check: a stop() in between bumps the token and
+          // the redraw it triggers would otherwise re-fill this very message.
+          // Compared against the stored text so a draft typed after the stop is
+          // left alone.
+          if (readDraft(sessionID) === typed) { writeDraft(sessionID, ""); }
           if (token !== runToken) { return; }
           var hint = "";
           if (accepted && accepted.steered) {
@@ -5082,6 +5236,10 @@
         .catch(function (error) {
           if (error && error.unauthorized) { return; }
           if (token !== runToken) { return; }
+          // The send did not land, so the text goes back where it came from
+          // instead of only into the error line.
+          input.value = typed;
+          autosize();
           setBusy(false, "\u53d1\u9001\u5931\u8d25\uff1a" + error.message);
         });
     }
@@ -5130,7 +5288,11 @@
         submit();
       }
     });
-    input.addEventListener("input", function () { autosize(); refreshTargets(); });
+    input.addEventListener("input", function () {
+      autosize();
+      refreshTargets();
+      writeDraft(sessionID, input.value);
+    });
     sendButton.addEventListener("click", submit);
     stopButton.addEventListener("click", stop);
     attachButton.addEventListener("click", function () { filePicker.click(); });
@@ -5156,6 +5318,13 @@
     });
 
     refreshChips();
+    // The draft is put back after the box is in the document: the textarea has
+    // no measurable height before that, so sizing it here would collapse it.
+    var draft = readDraft(sessionID);
+    if (draft) {
+      input.value = draft;
+      window.requestAnimationFrame(autosize);
+    }
     return box;
   }
 
@@ -5364,7 +5533,7 @@
         var key = payload.tool_call_id || ("seq-" + event.seq);
         var tool = buildTool(payload);
         tool.classList.add("running");
-        view.tools[key] = view.run.add(tool);
+        view.tools[key] = view.run.add(tool, payload, event);
         return;
       }
       if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
@@ -5652,6 +5821,15 @@
           if (chatBox) { askSlot = el("div", { class: "ask-slot" }); chatBox.appendChild(askSlot); }
         }
         renderAskInto(askSlot, currentRecord);
+      }
+
+      /* A recall changes which turns exist, so the page redraws from the record
+       * instead of patching what is on screen: removing one turn by hand would
+       * leave the pagination cursor and the per-turn indexes describing a
+       * conversation that no longer exists. */
+      if (event.type === "session.turn.recalled") {
+        renderRecord(sessionID);
+        return;
       }
 
       var id = event.flow_turn_id;
@@ -5988,6 +6166,7 @@
 
   var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\uff0c\u53ef\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
   var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898";
+  var META_COMPOSER_PLACEHOLDER = "\u8fd9\u4e2a\u4f1a\u8bdd\u53ea\u548c meta \u5bf9\u8bdd\uff1a\u63cf\u8ff0\u914d\u7f6e\u3001\u4e3a\u4ec0\u4e48\u8fd9\u6837\u8dd1\u3001\u600e\u4e48\u66f4\u7a33\u3002\u4e0d\u7528\u5199 @meta\u3002";
 
   /* The question card and the composer both send a message: the form is a
    * structured way to answer, the composer a free-text one. Saying so is the
@@ -5995,6 +6174,12 @@
   function syncAskComposer(hasAsk) {
     var input = app.querySelector(".composer-input");
     if (!input) { return; }
+    /* A meta conversation says what it is for, whether or not a question card is
+     * on screen: its composer addresses one correspondent. */
+    if (isMetaSession(currentSessionID())) {
+      input.placeholder = META_COMPOSER_PLACEHOLDER;
+      return;
+    }
     input.placeholder = hasAsk ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER;
   }
 
@@ -6443,7 +6628,10 @@
       }
       if (node.classList.contains("tool-group")) {
         collected.push(node);
-        tools += node.querySelectorAll(".tool").length;
+        // Top-level calls only: a program's inner calls are counted by the REPL
+        // row they hang under, and adding them here would report one program as
+        // four calls.
+        tools += node.querySelectorAll(".tool-group-body > .tool").length;
         return;
       }
       if (node.classList.contains("msg") && node.classList.contains("from-agent")) {
@@ -6461,6 +6649,54 @@
     body.insertBefore(fold, collected[0]);
     var target = fold.querySelector(".turn-process-body");
     collected.forEach(function (item) { target.appendChild(item); });
+  }
+
+  /* Taking a turn back: the row disappears and its text returns to the composer.
+   *
+   * The confirmation reuses the page's existing one (window.confirm) rather than
+   * inventing a dialog: this is one question with one answer, and a bespoke
+   * modal would be a second interaction language for the same decision.
+   *
+   * What it does not undo is stated in the design and nowhere else — the reader
+   * asked for the model to forget the turn, not for a rollback of the files. */
+  function recallControl(turnID, sessionID) {
+    var button = el("button", {
+      type: "button", class: "recall-msg", title: "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd"
+    }, "\u64a4\u56de");
+    button.addEventListener("click", function () {
+      var question = document.querySelector(".composer-input") &&
+        document.querySelector(".composer-input").value.trim()
+        ? "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff08\u5f53\u524d\u8f93\u5165\u7684\u5185\u5bb9\u4f1a\u88ab\u66ff\u6362\uff09\u3002"
+        : "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff0c\u53ef\u4ee5\u6539\u5b8c\u518d\u53d1\u3002";
+      if (!window.confirm(question)) { return; }
+      button.disabled = true;
+      button.textContent = "\u64a4\u56de\u4e2d\u2026";
+      apiFetch("/api/sessions/recall", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionID, flow_turn_id: turnID })
+      })
+        .then(function (response) {
+          if (response.ok) { return response.json(); }
+          return response.text().then(function (text) {
+            throw new Error((text || "").trim() || ("HTTP " + response.status));
+          });
+        })
+        .then(function (result) {
+          /* The text goes to the draft store rather than straight into the box:
+           * the redraw below rebuilds the composer, and the composer reads the
+           * draft. Writing it anywhere else would be lost on the next refresh. */
+          writeDraft(sessionID, (result && result.draft) || "");
+          renderRecord(sessionID);
+        })
+        .catch(function (error) {
+          if (error && error.unauthorized) { return; }
+          button.disabled = false;
+          button.textContent = "\u64a4\u56de";
+          syncRefreshNotice("\u64a4\u56de\u5931\u8d25\uff1a" + error.message);
+        });
+    });
+    return button;
   }
 
   function renderTurn(turn) {
@@ -6534,6 +6770,12 @@
       if (turn.attachments && turn.attachments.length) {
         userMessage.appendChild(attachmentChips(turn.attachments));
       }
+      /* Only the turn the server says is recallable gets the control: the rule
+       * (latest, finished, not already folded into a summary) is decided there,
+       * and a button that always answers 409 is worse than no button. */
+      if (turn.id && currentRecord && turn.id === currentRecord.recallable_turn_id) {
+        userMessage.appendChild(recallControl(turn.id, recordSessionID(currentRecord)));
+      }
       box.appendChild(userMessage);
     }
 
@@ -6591,7 +6833,7 @@
       }
       if (event.type === "session.tool_call.started") {
         var key = payload.tool_call_id || ("seq-" + event.seq);
-        tools[key] = run.add(buildTool(payload));
+        tools[key] = run.add(buildTool(payload), payload, event);
         return;
       }
       if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
@@ -6727,11 +6969,13 @@
       el("summary", null,
         el("span", { class: "name" }, call.tool_name || "tool"),
         el("span", { class: "arg" }, toolSummary(call.tool_name, args)),
+        el("span", { class: "calls", hidden: "hidden" }),
         el("span", { class: "state" }, "\u8fdb\u884c\u4e2d"),
         toolOpenButton(call)),
       el("div", { class: "tool-body" },
         Object.keys(args).length ? el("pre", { class: "args" }, JSON.stringify(args, null, 2)) : null,
-        el("pre", { class: "out" }, "")));
+        el("pre", { class: "out" }, ""),
+        el("div", { class: "tool-children", hidden: "hidden" })));
   }
 
   /* A turn's tool calls, folded behind a header per message.
@@ -6746,6 +6990,56 @@
    * header would otherwise hide the only thing it holds. */
   function toolRun(parent) {
     var run = { group: null, body: null, cards: [], failures: 0, count: null, fails: null };
+
+    /* The REPL rows of this fold, by the program they run. An inner call names
+     * the program it belongs to (`script_call_id`) and the REPL call names the
+     * same program (`script_id`), so the pair is what lets one be drawn inside
+     * the other. Keyed by call_turn_id as well: two agents may run the same
+     * program text, and their steps must not land in each other's row.
+     *
+     * Kept across segment(): an inner call follows the row that issued it even
+     * when a message closed the fold in between. */
+    var chains = {};
+
+    /* The REPL row a call with no matching chain still belongs to: records
+     * written before the outer call carried `script_id` have only the inner
+     * half of the pair. A program runs its inner calls one after another, so the
+     * most recently opened REPL row of the same agent call is the parent in
+     * every ordinary case. Two programs launched in the same batch are the
+     * exception, and there the steps can land under the wrong one — still
+     * nested, but with the wrong owner, which is the price of a record that
+     * does not say. */
+    var openByCall = {};
+
+    function openKey(event) {
+      return (event && event.call_turn_id) || "";
+    }
+
+    function chainKey(scriptID, event) {
+      if (!scriptID) { return ""; }
+      return scriptID + "|" + ((event && event.call_turn_id) || "");
+    }
+
+    function isProgram(payload) {
+      return Boolean(payload && payload.script_id);
+    }
+
+    /* The tool that runs a program, and therefore owns the calls made inside it.
+     * Spelled here as the fallback for records written before the outer call
+     * carried `script_id`: those have the inner half of the pair only. */
+    var PROGRAM_TOOL = "REPL";
+
+    function isProgramRow(payload) {
+      return isProgram(payload) || Boolean(payload && payload.tool_name === PROGRAM_TOOL);
+    }
+
+    function bumpCalls(owner) {
+      var badge = owner.querySelector("summary > .calls");
+      if (!badge) { return; }
+      var count = owner.querySelectorAll(":scope > .tool-body > .tool-children > .tool").length;
+      badge.textContent = "\u21b3 " + count;
+      badge.hidden = count === 0;
+    }
 
     function paint() {
       if (!run.group) { return; }
@@ -6766,8 +7060,24 @@
     /* Every call goes into a fold, even a lone one: a message followed by one
      * raw tool row and a message followed by a folded group read as two
      * different things, and the row is what breaks the rhythm of the
-     * transcript. */
-    run.add = function (node) {
+     * transcript.
+     *
+     * A call a program made belongs inside the call that ran the program, not
+     * beside it: listed flat, `Bash` and `Read` read as calls the model made
+     * itself, and the REPL row above them explains nothing. A call whose owner
+     * is not in this fold — the record was trimmed, the fold was closed before
+     * it appeared — stays at the top level rather than disappearing. */
+    run.add = function (node, payload, event) {
+      var inner = Boolean(payload && payload.script_call_id);
+      var owner = chains[chainKey(payload && payload.script_call_id, event)];
+      if (!owner && inner) { owner = openByCall[openKey(event)]; }
+      var slot = owner && owner.querySelector(":scope > .tool-body > .tool-children");
+      if (slot) {
+        slot.hidden = false;
+        slot.appendChild(node);
+        bumpCalls(owner);
+        return node;
+      }
       if (!run.group) {
         run.count = el("span", { class: "count" });
         run.fails = el("span", { class: "fails" });
@@ -6779,6 +7089,11 @@
       }
       run.body.appendChild(node);
       run.cards.push(node);
+      if (isProgramRow(payload)) {
+        if (isProgram(payload)) { chains[chainKey(payload.script_id, event)] = node; }
+        openByCall[openKey(event)] = node;
+        bumpCalls(node);
+      }
       paint();
       return node;
     };

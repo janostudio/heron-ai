@@ -1001,6 +1001,15 @@ tr.hidden { display: none; }
   font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-x: auto; color: var(--text-2); }
 .tool-body { border-top: 0; border-radius: 0 0 var(--r-block) var(--r-block);
   background: var(--bg-subtle); overflow: hidden; }
+/* A program's inner calls, drawn under the call that ran it: the indent and the
+   rule are what say "these four rows are one REPL call", which a flat list
+   cannot. The badge on the closed row counts them, so the nesting is visible
+   without opening anything. */
+.tool .calls { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums;
+  white-space: nowrap; }
+.tool-children { margin: 0 0 0 12px; padding-left: 6px; border-left: 2px solid var(--border); }
+.tool-children .tool summary { background: transparent; }
+.tool-children .tool summary:hover { background: var(--bg-sunken); }
 
 /* A turn's tool calls behind one header: the transcript stays readable, and the
    individual calls stay one click away. Closed height matches a single row. */
@@ -1263,6 +1272,10 @@ tr.hidden { display: none; }
 .composer-resume:disabled { opacity: .55; cursor: default; }
 body.turn-interrupted .composer-resume { display: inline-flex; align-items: center; }
 body.turn-interrupted .live-pill { color: var(--warn); }
+/* The one conversation with meta: a session in the list, but not a project
+   session. The tag carries the accent so it reads as a place, not a label. */
+.row-meta .row-source { color: var(--accent); }
+.new-actions { display: flex; gap: 6px; }
 .new-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-sm);
   height: 28px; padding: 0 10px; cursor: pointer; white-space: nowrap;
   color: var(--text); background: var(--bg-subtle); border: 0;
@@ -1365,6 +1378,17 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   font: inherit; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg); cursor: pointer; }
 .msg:hover .copy-msg, .copy-msg:focus-visible { opacity: 1; }
 .msg.from-agent .who { padding-right: 52px; }
+
+/* Taking a turn back belongs to the user's own bubble: bottom-right, on hover,
+   the same shape as the copy control above. On a touch screen there is no hover
+   to reveal it, so it stays visible. */
+.recall-msg { position: absolute; bottom: 0; right: 0; opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+  padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: var(--r-ctl);
+  font: inherit; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg); cursor: pointer; }
+.msg:hover .recall-msg, .recall-msg:focus-visible { opacity: 1; }
+.recall-msg:disabled { cursor: default; opacity: .6; }
+@media (hover: none) { .recall-msg { opacity: 1; } }
 
 .msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: flex-start; }
 /* Attachments render at a readable size without letting a screenshot take over
