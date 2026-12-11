@@ -2000,26 +2000,54 @@ await run("theme: follows the system by default, and remembers a choice", async 
   // A pinned choice outranks the system and survives a reload.
   const pinned = await newPage(browser, { colorScheme: "dark", token: "e2e-token" });
   await pinned.page.goto(`${base}/config`);
-  await pinned.page.waitForSelector(".theme-seg", { timeout: 5000 });
+  await pinned.page.waitForSelector('.seg-choice[aria-label="主题"]', { timeout: 5000 });
   checkEqual("外观卡片在全局页顶部", await pinned.page.locator(".config-card h2").first().innerText(), "外观");
-  await pinned.page.click('.theme-seg button:has-text("浅色")');
+  await pinned.page.click('.seg-choice[aria-label="主题"] button:has-text("浅色")');
   const chosen = await readTheme(pinned.page);
   checkEqual("选浅色后立即生效（系统是深色）", chosen.attr, "light");
   checkEqual("选中态落在浅色上",
-    await pinned.page.locator('.theme-seg button[aria-pressed="true"]').innerText(), "浅色");
+    await pinned.page.locator('.seg-choice[aria-label="主题"] button[aria-pressed="true"]').innerText(), "浅色");
 
   await pinned.page.reload();
-  await pinned.page.waitForSelector(".theme-seg", { timeout: 5000 });
+  await pinned.page.waitForSelector('.seg-choice[aria-label="主题"]', { timeout: 5000 });
   const afterReload = await readTheme(pinned.page);
   checkEqual("刷新后仍是浅色", afterReload.attr, "light");
   checkEqual("刷新后选中态仍在浅色",
-    await pinned.page.locator('.theme-seg button[aria-pressed="true"]').innerText(), "浅色");
+    await pinned.page.locator('.seg-choice[aria-label="主题"] button[aria-pressed="true"]').innerText(), "浅色");
 
   // Choosing "follow the system" again hands the decision back.
-  await pinned.page.click('.theme-seg button:has-text("跟随系统")');
+  await pinned.page.click('.seg-choice[aria-label="主题"] button:has-text("跟随系统")');
   const backToSystem = await readTheme(pinned.page);
   checkEqual("切回跟随系统后按系统解析", backToSystem.attr, "dark");
   await pinned.context.close();
+});
+
+/* ---------- type size ---------- */
+await run("appearance: the type size is one choice per browser and survives a reload", async () => {
+  const view = await newPage(browser, {});
+  await view.page.goto(`${base}/config`);
+  await view.page.waitForSelector('.seg-choice[aria-label="字号"]', { timeout: 5000 });
+  const readScale = () => view.page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--fs-scale").trim());
+  checkEqual("默认是标准字号", await readScale(), "1");
+
+  // The larger steps have to move the type scale itself, not only the pressed
+  // state: a control that highlights without resizing anything is the failure
+  // this asserts against.
+  const baseSize = await view.page.evaluate(() =>
+    parseFloat(getComputedStyle(document.querySelector(".config-card h2")).fontSize));
+  await view.page.click('.seg-choice[aria-label="字号"] button:text-is("大")');
+  checkEqual("选大后缩放生效", await readScale(), "1.08");
+  const grownSize = await view.page.evaluate(() =>
+    parseFloat(getComputedStyle(document.querySelector(".config-card h2")).fontSize));
+  check("选大后字号真的变大", grownSize > baseSize, `${baseSize} → ${grownSize}`);
+
+  await view.page.reload();
+  await view.page.waitForSelector('.seg-choice[aria-label="字号"]', { timeout: 5000 });
+  checkEqual("刷新后仍是大字号", await readScale(), "1.08");
+  checkEqual("刷新后选中态仍在「大」",
+    await view.page.locator('.seg-choice[aria-label="字号"] button[aria-pressed="true"]').innerText(), "大");
+  await view.context.close();
 });
 
 /* ---------- the new-conversation hint ---------- */

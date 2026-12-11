@@ -2,27 +2,32 @@
    readable text levels, and the size/space/radius steps everything else uses.
 
    Text contrast is measured, not eyeballed (WCAG relative luminance):
-   light #101828/#475467/#667085 = 17.75 / 7.69 / 4.97 on white,
+   light #101828/#475467/#576375 = 17.75 / 7.69 / 6.09 on white,
    dark  #e6edf3/#b1bac4/#8b949e = 16.02 / 9.63 / 6.15 on #0d1117.
-   --text-3 is the weakest colour allowed on text; nothing may be lighter. */
+   --text-3 is the weakest colour allowed on text; nothing may be lighter.
+
+   Rules are measured the same way: --border/--border-strong sit at 1.45 / 1.80
+   on white and at 1.55 / 1.92 on the dark canvas. That pair is the floor — a
+   rule below ~1.4 stops dividing anything and the page reads as one sheet,
+   which is the one thing the two themes must not differ on. */
 :root {
   --bg: #fff;
-  --bg-subtle: #f7f8fa;
-  --bg-hover: #eef0f4;
-  --bg-sunken: #eef0f4;
-  --border: #e4e7ec;
-  --border-strong: #cfd4dc;
+  --bg-subtle: #f2f4f7;
+  --bg-hover: #e9ecf1;
+  --bg-sunken: #e2e7ee;
+  --border: #d0d7e0;
+  --border-strong: #b9c2ce;
 
   --text: #101828;
   --text-2: #475467;
-  --text-3: #667085;
+  --text-3: #576375;
   /* Old names, kept so untouched rules keep compiling. They are aliases only. */
   --muted: var(--text-2);
   --faint: var(--text-3);
 
   --accent: #2456e6;
   --accent-ink: #fff;      /* text on an accent surface: 5.92:1 */
-  --accent-soft: #eef3ff;
+  --accent-soft: #e2eafb;
   /* The halo around a focused field. Derived from --accent so it follows the
      theme without a second value to keep in sync. */
   --accent-ring: color-mix(in srgb, var(--accent) 26%, transparent);
@@ -35,8 +40,17 @@
   --ev-user: #3b82f6; --ev-step: #22c55e; --ev-tool: #f59e0b;
   --ev-compact: #a855f7; --ev-error: #ef4444; --ev-wakeup: #d97706;
 
-  --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px;
-  --fs-base: 14px; --fs-lg: 16px; --fs-display: 18px;
+  /* Type scale. Each size multiplies --fs-scale, so the appearance setting moves
+     the whole page in one step instead of overriding rules one by one; every
+     caller asks for a step, never for a pixel value.
+     The floor is 11px, and only for machine text (ids, versions, counters):
+     CJK strokes merge below 12px, which is why body copy starts at 15px. */
+  --fs-scale: 1;
+  --fs-min: calc(11px * var(--fs-scale));
+  --fs-xs: calc(12px * var(--fs-scale)); --fs-sm: calc(13px * var(--fs-scale));
+  --fs-md: calc(14px * var(--fs-scale));
+  --fs-base: calc(15px * var(--fs-scale)); --fs-lg: calc(17px * var(--fs-scale));
+  --fs-display: calc(20px * var(--fs-scale));
 
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
 
@@ -98,12 +112,15 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  font: var(--fs-base)/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font: var(--fs-base)/1.7 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+        "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   color: var(--text);
   background: var(--bg);
-  -webkit-font-smoothing: antialiased;
+  /* Grey-on-white loses weight under `antialiased`; white-on-black gains it.
+     So the smoothing follows the canvas instead of being set once for both. */
+  -webkit-font-smoothing: auto;
 }
+:root[data-theme="dark"] body { -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 2px; }
 code, .mono { font-family: var(--mono); font-size: .92em; }
@@ -178,7 +195,7 @@ summary::-webkit-details-marker { display: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The name is on the line above, so the path may truncate at its tail: the head
    of the path is the part that says where the file lives. */
-.p-titles .fpath { font-family: var(--mono); font-size: 10px; color: var(--text-3);
+.p-titles .fpath { font-family: var(--mono); font-size: var(--fs-min); color: var(--text-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .p-actions { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
 .iconbtn { display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
@@ -320,7 +337,7 @@ summary::-webkit-details-marker { display: none; }
 .p-empty > .i { width: 20px; height: 20px; color: var(--text-3); }
 .p-empty .h { font-size: var(--fs-md); font-weight: 600; }
 .p-empty .d { max-width: 32ch; font-size: var(--fs-xs); line-height: 1.7; color: var(--text-3); }
-.p-empty code { max-width: 100%; margin-top: 2px; font-family: var(--mono); font-size: 10px;
+.p-empty code { max-width: 100%; margin-top: 2px; font-family: var(--mono); font-size: var(--fs-min);
   color: var(--text-3); overflow-wrap: anywhere; }
 /* Under 960px a column cannot hold both the transcript and a viewer, so the
    panel covers the window and Esc is the way out. */
@@ -375,7 +392,7 @@ body { overflow: hidden; }
    Lowercase in the DOM so the name still copies as it is spoken. */
 .side-brand { flex: 0 0 auto; display: flex; justify-content: center; padding-bottom: 4px; }
 .side-title { display: inline-flex; align-items: center;
-  font-size: 16px; letter-spacing: .06em; text-transform: uppercase;
+  font-size: var(--fs-lg); letter-spacing: .06em; text-transform: uppercase;
   color: var(--text); text-decoration: none; }
 /* The tab icon and the rail share one asset, so a reader who pinned the page
    recognises the header without reading it. Rounded like every other tile. */
@@ -449,7 +466,7 @@ body { overflow: hidden; }
 .side-foot-link:hover .i { color: var(--text-2); }
 .side-foot-link.active { background: var(--bg-subtle); color: var(--text); font-weight: 550; }
 .side-foot-link.active .i { color: var(--accent); }
-.side-foot .ver { margin-left: auto; font-family: var(--mono); font-size: 10px;
+.side-foot .ver { margin-left: auto; font-family: var(--mono); font-size: var(--fs-min);
   color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* The collapse control sits on the sidebar's edge, half way down. It is a child
    of the shell, not of the sidebar, so it is still there once the sidebar is
@@ -635,7 +652,7 @@ body { overflow: hidden; }
 .run-detail-name { font-weight: 600; font-size: var(--fs-md); }
 .run-detail-count { font-size: var(--fs-xs); color: var(--text-3); }
 .run-detail-close { margin-left: auto; appearance: none; cursor: pointer; border: 0;
-  background: transparent; color: var(--text-3); font-size: 16px; line-height: 1; padding: 2px 6px; }
+  background: transparent; color: var(--text-3); font-size: var(--fs-lg); line-height: 1; padding: 2px 6px; }
 .run-detail-close:hover { color: var(--text); }
 .run-detail-goal { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-2); }
 /* The team's own picture: same node language as the board above, one level in. */
@@ -925,7 +942,7 @@ tr.hidden { display: none; }
    a tag, separated by a rail rather than by a third border box. */
 .msg.delivery { padding: 8px 12px; background: var(--bg-subtle);
   border-left: 2px solid var(--accent); border-radius: 0 var(--r-block) var(--r-block) 0; }
-.delivery-tag { margin-left: auto; padding: 0 6px; font-size: 10px; color: var(--accent);
+.delivery-tag { margin-left: auto; padding: 0 6px; font-size: var(--fs-min); color: var(--accent);
   background: var(--accent-soft); border-radius: var(--r-pill); }
 .turn-outcome { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-2); }
 .turn-contributors { margin-top: 6px; font-size: var(--fs-sm); }
@@ -1012,8 +1029,8 @@ tr.hidden { display: none; }
 }
 .tnode .tw.leaf { visibility: hidden; }
 .tnode.collapsed > .tw { transform: rotate(-90deg); }
-.tnode .kind { font-family: var(--mono); font-size: 10px; color: var(--text-3); margin-right: 5px; }
-.tnode .id { font-family: var(--mono); font-size: 10px; color: var(--text-3); margin-left: 6px; }
+.tnode .kind { font-family: var(--mono); font-size: var(--fs-min); color: var(--text-3); margin-right: 5px; }
+.tnode .id { font-family: var(--mono); font-size: var(--fs-min); color: var(--text-3); margin-left: 6px; }
 .tnode .time, .tnode .tok { font-size: var(--fs-xs); color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; }
 .tnode .dot { width: 7px; height: 7px; border-radius: 50%; justify-self: end; background: var(--border-strong); }
 .tnode .dot.ok { background: var(--ok); } .tnode .dot.bad { background: var(--danger); }
@@ -1078,7 +1095,7 @@ tr.hidden { display: none; }
   background: var(--bg-sunken); border-radius: var(--r-pill); }
 /* A value the file does not set: the reader has to know they are seeing the
    engine's fallback, not a decision this workspace made. */
-.config-default { margin-left: 6px; padding: 0 6px; font-size: 10px; color: var(--text-3);
+.config-default { margin-left: 6px; padding: 0 6px; font-size: var(--fs-min); color: var(--text-3);
   background: var(--bg-sunken); border-radius: var(--r-pill); }
 .config-sub { margin: 10px 0 6px; font-size: var(--fs-xs); color: var(--text-3); }
 .config-sub:first-child { margin-top: 0; }
@@ -1117,13 +1134,13 @@ tr.hidden { display: none; }
 /* Appearance picker: three states, one of them the default. A segmented control
    rather than a select, because the choice is one of three and the current one
    should be readable without opening anything. */
-.theme-seg { display: inline-flex; gap: 2px; padding: 2px;
+.seg-choice { display: inline-flex; gap: 2px; padding: 2px;
   background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--r-ctl); }
-.theme-seg button { appearance: none; border: 0; cursor: pointer;
+.seg-choice button { appearance: none; border: 0; cursor: pointer;
   padding: 4px 10px; font: inherit; font-size: var(--fs-sm); color: var(--text-2);
   background: transparent; border-radius: 5px; }
-.theme-seg button:hover { color: var(--text); }
-.theme-seg button[aria-pressed="true"] { background: var(--bg); color: var(--text);
+.seg-choice button:hover { color: var(--text); }
+.seg-choice button[aria-pressed="true"] { background: var(--bg); color: var(--text);
   box-shadow: 0 0 0 1px var(--border-strong); }
 .config-select { max-width: 160px; }
 .config-assets { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
@@ -1446,7 +1463,7 @@ body:not(.turn-active) .composer-stop { display: none; }
 
 /* Definition rows carry the human label first and the file's own key under it:
  * the label is what a reader understands, the key is what they search for. */
-.config-key { display: block; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.config-key { display: block; font-family: var(--mono); font-size: var(--fs-min); color: var(--text-3); }
 .config-path { font-family: var(--mono); }
 .config-hint { margin-top: 8px; font-size: var(--fs-sm); color: var(--text-2); }
 
@@ -1463,7 +1480,7 @@ body:not(.turn-active) .composer-stop { display: none; }
 .config-model-row code { color: var(--text); min-width: 120px; }
 .config-model-value { color: var(--text-2); overflow-wrap: anywhere; }
 .config-badge { padding: 1px 7px; border-radius: var(--r-pill); border: 1px solid var(--border-strong);
-  color: var(--text-2); font-size: 10px; }
+  color: var(--text-2); font-size: var(--fs-min); }
 /* A model picker and its own save button stay on one line. */
 .config-inline { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
@@ -1501,4 +1518,4 @@ body:not(.turn-active) .composer-stop { display: none; }
 /* The unusable tail of a catalog is folded, not hidden: it still belongs to what
  * the provider offers, and its count is what explains a short registry. */
 .config-catalog-skipped { margin-top: 8px; }
-.config-catalog-skipped > summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
+.config-catalog-skipped > summary { font-size: var(--fs-sm); color: var(--text-3); cursor: pointer; }

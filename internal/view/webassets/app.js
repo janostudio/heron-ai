@@ -2898,27 +2898,72 @@
     else if (query.addListener) { query.addListener(onChange); }
   }
 
-  function appearanceCard() {
-    var current = themePreference();
-    var group = el("div", { class: "theme-seg", role: "group", "aria-label": "\u4e3b\u9898" });
-    THEME_CHOICES.forEach(function (choice) {
+  /* Type size: the same "no choice" pattern as the theme, for the same reason —
+   * it describes this screen, not the workspace. --fs-scale is the factor the
+   * CSS type scale multiplies, so one variable moves every step together and no
+   * rule has to be overridden for the larger settings. */
+  var SCALE_KEY = "heron.scale";
+  var SCALE_CHOICES = [
+    { key: "1", label: "\u6807\u51c6" },
+    { key: "1.08", label: "\u5927" },
+    { key: "1.16", label: "\u66f4\u5927" }
+  ];
+
+  function scalePreference() {
+    try {
+      var stored = localStorage.getItem(SCALE_KEY);
+      var known = SCALE_CHOICES.some(function (choice) { return choice.key === stored; });
+      if (known) { return stored; }
+    } catch (error) { /* storage disabled: the default size for this session */ }
+    return "1";
+  }
+
+  function applyScale(scale) {
+    document.documentElement.style.setProperty("--fs-scale", scale);
+  }
+
+  function setScale(scale) {
+    try { localStorage.setItem(SCALE_KEY, scale); } catch (error) { /* storage disabled */ }
+    applyScale(scale);
+  }
+
+  /* Every per-browser choice on this page is one of a few named options: they
+   * differ in what they store, not in how they are picked. */
+  function segmentedControl(choices, current, onPick) {
+    var group = el("div", { class: "seg-choice", role: "group" });
+    choices.forEach(function (choice) {
       var button = el("button", {
         type: "button",
         "aria-pressed": choice.key === current ? "true" : "false"
       }, choice.label);
       button.addEventListener("click", function () {
-        setTheme(choice.key);
+        onPick(choice.key);
         Array.prototype.forEach.call(group.querySelectorAll("button"), function (node) {
           node.setAttribute("aria-pressed", node === button ? "true" : "false");
         });
       });
       group.appendChild(button);
     });
-    return configCard("\u5916\u89c2", configRows([[
-      "\u4e3b\u9898",
-      group,
-      "\u4ec5\u4fdd\u5b58\u5728\u8fd9\u4e2a\u6d4f\u89c8\u5668\uff1b\u4e0d\u5199\u5165 settings.json"
-    ]]));
+    return group;
+  }
+
+  function appearanceCard() {
+    var themeGroup = segmentedControl(THEME_CHOICES, themePreference(), setTheme);
+    themeGroup.setAttribute("aria-label", "\u4e3b\u9898");
+    var scaleGroup = segmentedControl(SCALE_CHOICES, scalePreference(), setScale);
+    scaleGroup.setAttribute("aria-label", "\u5b57\u53f7");
+    return configCard("\u5916\u89c2", configRows([
+      [
+        "\u4e3b\u9898",
+        themeGroup,
+        "\u4ec5\u4fdd\u5b58\u5728\u8fd9\u4e2a\u6d4f\u89c8\u5668\uff1b\u4e0d\u5199\u5165 settings.json"
+      ],
+      [
+        "\u5b57\u53f7",
+        scaleGroup,
+        "\u6574\u9875\u5b57\u53f7\u540c\u6b65\u653e\u5927\uff1b\u540c\u6837\u4ec5\u4fdd\u5b58\u5728\u8fd9\u4e2a\u6d4f\u89c8\u5668"
+      ]
+    ]));
   }
 
   var CONFIG_TABS = [
@@ -7607,6 +7652,7 @@
 
   applyTheme(themePreference());
   watchSystemTheme();
+  applyScale(scalePreference());
   renderSidebarToggle();
   applyPreviewFont(previewFontSize());
   route();
