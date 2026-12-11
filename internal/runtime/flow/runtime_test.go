@@ -807,3 +807,89 @@ func TestRuntimeHandleInputRejectsWaitingTool(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, types.SessionWaitingTool, status.Status, "the session must stay resumable")
 }
+
+// Every idle turn is "waiting for user" once derived from the session status,
+// which made the terminal event drop the answer for ordinary replies: consumers
+// that read the event (a chat transport, not the page) got an empty result. The
+// reply is dropped only when the Team says it stopped to ask.
+func TestTurnEndedPublishesOrdinaryReply(t *testing.T) {
+	fileStore := storage.NewFileStore(t.TempDir())
+	sessionWriter := storage.NewJSONLSessionWriter(fileStore)
+	runtime := newTestRuntime(testDefinitions(), &fakeTeamRuntime{}, sessionWriter, nil)
+
+	sessionID := "fs-finish"
+	now := time.Now().UTC()
+	require.NoError(t, appendTestEvent(sessionWriter, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowSessionCreated,
+			FlowSessionID: sessionID,
+		},
+		Payload: map[string]any{"session": types.FlowSession{
+			ID: sessionID, FlowID: "code-fix", Status: types.SessionRunning,
+			CreatedAt: now, UpdatedAt: now,
+		}},
+	}))
+
+	_, err := runtime.finishTurn(context.Background(), types.FlowTurnResult{
+		Session: types.FlowSession{ID: sessionID, FlowID: "code-fix", Status: types.SessionRunning},
+		Turn:    types.FlowTurn{ID: "ft-finish", FlowSessionID: sessionID},
+		Reply:   "the answer",
+	}, types.SessionIdle, nil)
+	require.NoError(t, err)
+
+	replay, err := sessionWriter.Replay(context.Background(), sessionID)
+	require.NoError(t, err)
+	var ended map[string]any
+	for _, event := range replay.Events {
+		if event.Type == types.EventFlowTurnEnded {
+			ended = event.Payload
+		}
+	}
+	require.NotNil(t, ended)
+	reply, _ := ended["reply"].(string)
+	require.Equal(t, "the answer", reply, "an ordinary answer must be published on the terminal event")
+	require.Equal(t, string(types.AwaitingUser), ended["awaiting"])
+}
+
+// A turn that stopped to ask carries the Tool's confirmation, not an answer: the
+// question itself travels in pending_input, so the reply is dropped.
+func TestTurnEndedDropsReplyWhenTeamAsks(t *testing.T) {
+	fileStore := storage.NewFileStore(t.TempDir())
+	sessionWriter := storage.NewJSONLSessionWriter(fileStore)
+	runtime := newTestRuntime(testDefinitions(), &fakeTeamRuntime{}, sessionWriter, nil)
+
+	sessionID := "fs-ask"
+	now := time.Now().UTC()
+	require.NoError(t, appendTestEvent(sessionWriter, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowSessionCreated,
+			FlowSessionID: sessionID,
+		},
+		Payload: map[string]any{"session": types.FlowSession{
+			ID: sessionID, FlowID: "code-fix", Status: types.SessionRunning,
+			CreatedAt: now, UpdatedAt: now,
+		}},
+	}))
+
+	_, err := runtime.finishTurn(context.Background(), types.FlowTurnResult{
+		Session: types.FlowSession{ID: sessionID, FlowID: "code-fix", Status: types.SessionRunning},
+		Turn: types.FlowTurn{
+			ID: "ft-ask", FlowSessionID: sessionID,
+			Awaiting: types.AwaitingUser,
+		},
+		Reply: "I need your answer to continue.",
+	}, types.SessionIdle, nil)
+	require.NoError(t, err)
+
+	replay, err := sessionWriter.Replay(context.Background(), sessionID)
+	require.NoError(t, err)
+	var ended map[string]any
+	for _, event := range replay.Events {
+		if event.Type == types.EventFlowTurnEnded {
+			ended = event.Payload
+		}
+	}
+	require.NotNil(t, ended)
+	reply, _ := ended["reply"].(string)
+	require.Empty(t, reply)
+}
