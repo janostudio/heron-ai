@@ -1261,6 +1261,10 @@ tr.hidden { display: none; }
 /* New-session entry on the list page. One click opens an empty conversation;
    the first message is typed there, so nothing waits on a form. */
 .new-session { display: flex; flex-direction: column; gap: 6px; }
+/* The one conversation with meta: a session in the list, but not a project
+   session. The tag carries the accent so it reads as a place, not a label. */
+.row-meta .row-source { color: var(--accent); }
+.new-actions { display: flex; gap: 6px; }
 .new-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-sm);
   height: 28px; padding: 0 10px; cursor: pointer; white-space: nowrap;
   color: var(--text); background: var(--bg-subtle); border: 0;

@@ -183,6 +183,21 @@ type flowInputRequest struct {
 	// Team names the Flow binding this turn should start at. Empty keeps the
 	// entry Team, which is what every client did before targets existed.
 	Team string `json:"team,omitempty"`
+	// Source labels where an empty session came from ("meta" for the one
+	// conversation with meta). It is written into the session record, because
+	// the page has to find that conversation again from any browser — a mark in
+	// localStorage would only find it in the one that created it.
+	Source string `json:"source,omitempty"`
+}
+
+// sessionSource narrows the source a client may write into a session record.
+// The list renders it as a label and the page uses it to find the meta
+// conversation, so an arbitrary string would put client text in both.
+func sessionSource(value string) string {
+	if strings.TrimSpace(value) == "meta" {
+		return "meta"
+	}
+	return ""
 }
 
 type approvalRequest struct {
@@ -243,7 +258,17 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.FlowSessionID) == "" &&
 		req.Input == "" && len(blocks) == 0 {
 		if creator, ok := h.runtime.(types.SessionCreator); ok {
-			session, createErr := creator.CreateSession(r.Context(), req.FlowID)
+			var session types.FlowSession
+			var createErr error
+			if source := sessionSource(req.Source); source != "" {
+				if withSource, ok := h.runtime.(types.SessionCreatorWithSource); ok {
+					session, createErr = withSource.CreateSessionWithSource(r.Context(), req.FlowID, source, "")
+				} else {
+					session, createErr = creator.CreateSession(r.Context(), req.FlowID)
+				}
+			} else {
+				session, createErr = creator.CreateSession(r.Context(), req.FlowID)
+			}
 			if createErr != nil {
 				writeRuntimeError(w, about("flow", req.FlowID, createErr))
 				return

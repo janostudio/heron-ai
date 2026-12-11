@@ -738,7 +738,8 @@ await run("new session", async () => {
   // the count below meaningful instead of a race against the fetch.
   await page.waitForSelector(".row", { timeout: 5000 });
 
-  checkEqual("列表页有新建入口", await page.locator(".new-toggle").count(), 1);
+  // 两个入口：普通新会话，以及与 meta 的专用会话（每条消息自动 @meta）。
+  checkEqual("列表页有新建与问 meta 两个入口", await page.locator(".new-toggle").count(), 2);
 
   await page.click(".new-toggle");
 
@@ -883,7 +884,7 @@ await run("sidebar: layout, collapse, config", async () => {
   // The name is the anchor and owns a row; the two controls that act on the
   // list share the next one.
   checkEqual("品牌独占一行", await page.locator(".side-brand .side-title").count(), 1);
-  checkEqual("新建在操作行", await page.locator(".side-actions .new-toggle").count(), 1);
+  checkEqual("新建与问 meta 都在操作行", await page.locator(".side-actions .new-toggle").count(), 2);
   checkEqual("搜索在操作行", await page.locator(".side-actions .side-search").count(), 1);
   // The row carries the label and, beside it, the build it was served from, so
   // the assertion is about the entry being there rather than about the row
