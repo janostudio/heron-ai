@@ -2,12 +2,13 @@ package view
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/heron-ai/heron-engine/internal/definitions"
+	modelpkg "github.com/heron-ai/heron-engine/internal/model"
+	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
 // maxAgentModelPayload bounds the body of a model switch. The request carries
@@ -164,13 +165,7 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 
 // offEffortValue reports the spelling that means "no reasoning" on the default
 // model: the page sends it for the option that turns the feature off.
-func offEffortValue(effort string) bool {
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "off", "none", "default":
-		return true
-	}
-	return false
-}
+func offEffortValue(effort string) bool { return modelpkg.ReasoningEffortOff(effort) }
 
 // checkEffort refuses an effort the chosen model cannot honour.
 //
@@ -187,23 +182,8 @@ func (h *Handler) checkEffort(model, effort string) error {
 	if !ok {
 		return nil
 	}
-	if profile.SupportsReasoning != nil && !*profile.SupportsReasoning {
-		return fmt.Errorf("model %s does not take a reasoning effort; leave it unset", model)
-	}
-	if offEffortValue(effort) {
-		if profile.OnlyReasoning {
-			return fmt.Errorf("model %s always reasons; it cannot be turned off", model)
-		}
-		return nil
-	}
-	if len(profile.ReasoningEfforts) == 0 {
-		return nil
-	}
-	for _, allowed := range profile.ReasoningEfforts {
-		if strings.EqualFold(strings.TrimSpace(allowed), effort) {
-			return nil
-		}
-	}
-	return fmt.Errorf("model %s accepts %s, not %q",
-		model, strings.Join(profile.ReasoningEfforts, "/"), effort)
+	// The rule itself lives in internal/model: the same check runs before every
+	// request, so a value this page accepts can never fail at the provider and a
+	// value it refuses is refused with exactly the words the provider would use.
+	return modelpkg.ValidateReasoning(profile, &types.ReasoningConfig{Effort: effort})
 }
