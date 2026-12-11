@@ -47,6 +47,11 @@ heron teams add <source>
 heron teams remove <name>
 heron teams export <team>
 
+# Skills: list the packages built into the engine, list one, run a script
+heron skill
+heron skill heron-meta
+heron skill heron-meta scripts/inspect.sh config
+
 # Sessions: list and pick one to resume
 heron --list
 
@@ -438,6 +443,36 @@ requires: {}
 receiving side. Skill scripts can execute arbitrary commands, so `add` shows
 them for review — `--yes` is what skips that prompt, and `sandbox.scripts`
 (`allow` / `deny` / `review`) is what the package itself declares.
+
+## Skills Commands
+
+The engine ships three Skills — `heron-ai-config`, `heron-meta` and
+`heron-prompt` — compiled into the binary. Nothing is installed into a
+workspace: an Agent that declares one gets an index line naming the virtual path
+`heron://skills/<name>/SKILL.md`, and the file tools resolve that against the
+binary instead of the filesystem.
+
+```bash
+# List the built-in Skills (also the default when no argument is given)
+heron skill
+
+# List the files one Skill ships
+heron skill heron-meta
+
+# Run one of its scripts; everything after the script path is passed through
+heron skill heron-meta scripts/inspect.sh config
+heron skill heron-ai-config scripts/build.sh /tmp/heron
+```
+
+`heron skill <name> <script>` unpacks that Skill to a temporary directory, runs
+the script there, and removes the copy on exit. The working directory stays the
+caller's, so a script reading `.agents/flows/default.yml` means your project. The
+interpreter comes from the script's shebang, so `#!/usr/bin/env bash` runs bash
+and `#!/bin/sh` runs sh.
+
+A Skill under `.agents/skills/` wins over a built-in one of the same name — that
+is how a project overrides one. There is no sync step: the text an Agent reads
+is the text of the binary that is running.
 
 ## Session List
 

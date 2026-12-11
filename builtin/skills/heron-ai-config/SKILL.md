@@ -135,7 +135,7 @@ heron --check-config      # 退出码 0 才算合法
 | `loop.timeout` / `max_wall_time` / `hard_limit_ratio` | 字段缺失带来的默认行为 |
 | 比率顺序（`target < threshold < 硬限`） | 多个上限互相钳制（取 min） |
 | `can_activate` / `routes` 指向 `user_only` 的 team | MCP 的连接参数（`transport` / `command` / `url` 在建连时才校验） |
-| `settings.json` 的 `agents` 覆盖了不存在的 agent | skill 落后于二进制（只打 warning，不阻断） |
+| `settings.json` 的 `agents` 覆盖了不存在的 agent | skill 脚本运行期失败（只校验声明与文件存在） |
 
 **`1 bindings ok` 只证明引用对得上，不证明配得对。**
 
@@ -177,6 +177,8 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 | 把一个 Team 的活交给另一个 Team，并拿回结果 | `references/handoff.md` |
 | 让 agent 生图、做判定，或把文本变成语音 | `references/tools.md` |
 | 让 agent 在对话里自建 agent / team | `references/define.md` |
+| 跑内置 skill 带的脚本 | `heron skill <name> <script>`，包内有什么用 `heron skill <name>` 看 |
+| 改 agent / rule / skill 的正文 | `heron-prompt` skill |
 
 **查问题**
 

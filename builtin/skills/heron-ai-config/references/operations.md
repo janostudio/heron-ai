@@ -9,11 +9,10 @@ heron --version
 
 # 开发：源码构建（Go 1.26+）
 go build -o bin/heron ./cmd/server/
-bash <skill>/scripts/build.sh [输出路径]     # 自动定位仓库根，可用 HERON_REPO 指定
+heron skill heron-ai-config scripts/build.sh [输出路径]   # 在仓库根跑；也可用 HERON_REPO 指定
 ```
 
-npm 包的主包带 `builtin/skills/`，装完位于 `$(npm root -g)/@qinghuangniao/heron-ai/builtin/skills/`；
-项目里软链过去即可复用，不必 clone 仓库，做法见该目录的 README。
+内置 skill 随二进制分发，正文与脚本都在里面：`heron skill` 列出有哪些，`heron skill <name>` 列出它带了哪些文件。工作区不需要装副本，也不存在"同步"这一步——`.agents/skills/` 只放这个项目自己的 skill。
 
 ## Key
 
@@ -45,16 +44,16 @@ flow 叫 default 时 `heron` 或 `heron --serve --port 8080` 就够。
 `init` 把一个空目录变成能跑的工作区：
 
 ```bash
-heron init [dir]          # 写 flows/default.yml + teams/solo.yml + agents/solo/AGENT.md，并同步内置 skill
+heron init [dir]          # 写 flows/default.yml + teams/solo.yml + agents/solo/AGENT.md
 heron init --force        # 覆盖已存在的同名文件；不加则保留并报告"kept"
 ```
 
 后台（PID 管理）：
 
 ```bash
-bash <skill>/scripts/serve.sh start --mode http --port 8080 --flow .agents/flows/default.yml
-bash <skill>/scripts/serve.sh status
-bash <skill>/scripts/serve.sh stop
+heron skill heron-ai-config scripts/serve.sh start --mode http --port 8080 --flow .agents/flows/default.yml
+heron skill heron-ai-config scripts/serve.sh status
+heron skill heron-ai-config scripts/serve.sh stop
 ```
 
 脚本要在项目根跑（heron 按 cwd 找配置）；PID 与日志默认是 cwd 的
@@ -124,8 +123,6 @@ bash <skill>/scripts/serve.sh stop
 |---|---|
 | `HERON_SERVE_TOKEN` | `--serve` 的 Bearer token；flag 与 `server.token` 都没写时才用它 |
 | `HERON_MODEL_DISCOVERY` | `off` / `false` / `0` / `disabled` 关闭模型目录发现 |
-| `HERON_SKIP_SKILL_SYNC` | `1` 关闭启动时把内置 skill 同步进 `.agents/skills/`（自己管这棵树的部署用） |
-| `HERON_SKILL_SYNC` | `force` 覆盖工作区里已改动过的 skill 副本；默认只补缺失、不动漂移的副本 |
 | `HERON_FEEDBACK_REPO` | Web UI 反馈按钮指向的仓库 |
 | `HERON_TUI_HISTORY_FILE` | TUI 输入历史文件路径 |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | 模型 key；也可写进 `models.json` 的 `api_key` |

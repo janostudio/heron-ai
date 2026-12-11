@@ -9,8 +9,7 @@
 
 ## 段的清单
 
-（与 `docs/configuration/settings.md` 的排列不同：这里把 `permissions` 提前，它是安全边界，
-不是调优项。）
+（排列按"先看安全边界、再看调优项"：`permissions` 被提到前面。）
 
 | 段 | 管什么 | 缺省 |
 |---|---|---|

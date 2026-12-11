@@ -30,7 +30,7 @@ everything else is `internal/`, grouped by the job it does.
 heron-ai/
 ├── cmd/server/          # CLI entry point: flags, subcommands, HTTP handlers
 ├── pkg/types/           # Shared types and interfaces (the import boundary)
-├── builtin/skills/      # Skills shipped with the engine
+├── builtin/skills/      # Skills compiled into the binary (read via heron:// paths)
 ├── examples/            # Complete .agents/ trees, loaded by CI
 └── internal/
 ```

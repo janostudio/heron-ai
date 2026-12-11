@@ -36,13 +36,13 @@ scripts:
 
 ## 取数脚本
 
-`scripts/inspect.sh` 封装了两个只读接口（`/api/config`、`/api/sessions/<id>/record`），服务在跑时比自己拼请求快：
+`scripts/inspect.sh` 封装了两个只读接口（`/api/config`、`/api/sessions/<id>/record`），服务在跑时比自己拼请求快。脚本随引擎二进制分发，用 `heron skill` 执行，不在工作区里找文件：
 
 ```bash
-HERON_BASE_URL=http://127.0.0.1:8080 bash scripts/inspect.sh config
-HERON_BASE_URL=http://127.0.0.1:8080 bash scripts/inspect.sh record <flow_session_id>
+HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh config
+HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh record <flow_session_id>
 ```
 
 没起 `--serve` 时这两个接口不存在；`.agents/data/**` 对文件工具是关闭的，只能走 `Record`/`Logs` 工具——**读不到就说读不到**。
 
-`scripts/report.sh` 在 `report.md` 的场景里生成 issue 正文。
+`heron skill heron-meta scripts/report.sh` 在 `report.md` 的场景里生成 issue 正文。

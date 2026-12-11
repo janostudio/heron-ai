@@ -20,8 +20,10 @@ type ReadTool struct {
 func NewReadTool(ws workspace.Workspace) *ReadTool {
 	return &ReadTool{workspace: ws}
 }
-func (t *ReadTool) Name() string        { return "Read" }
-func (t *ReadTool) Description() string { return "Read file contents" }
+func (t *ReadTool) Name() string { return "Read" }
+func (t *ReadTool) Description() string {
+	return "Read file contents. A path starting with heron:// names a definition built into the engine and is read from the binary, not from the workspace."
+}
 func (t *ReadTool) NeedsApproval() bool { return false }
 func (t *ReadTool) Execution() types.ToolExecutionSpec {
 	return types.ToolExecutionSpec{Class: types.ToolReadOnly}
