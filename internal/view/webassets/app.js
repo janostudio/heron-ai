@@ -2237,6 +2237,15 @@
     applySidebarCollapsed(sidebarCollapsedPreference());
   }
 
+  /* Rebuilds the list from the server. Only used when a row's state can have
+   * changed underneath it: the highlight alone (renderSidebar on navigation) is
+   * enough for switching sessions, not for showing that a turn finished. */
+  function refreshSidebar() {
+    if (!sidebar || !sidebarReady) { return; }
+    sidebarReady = false;
+    renderSidebar(currentSessionID() || activeSessionID);
+  }
+
   function renderSidebar(activeID) {
     if (!sidebar) { return; }
     sidebar.classList.remove("hidden");
@@ -4757,6 +4766,11 @@
     app.appendChild(body);
     showMode(body, "chat");
 
+    /* Switching views re-renders the transcript and builds a fresh slot: drop the
+     * previous one so the same question cannot stack up twice above the input. */
+    var staleSlot = app.querySelector(".ask-slot");
+    if (staleSlot) { staleSlot.remove(); }
+    if (askSlot) { app.appendChild(askSlot); }
     app.appendChild(renderComposer(sessionID));
     // The stream subscribed while the transcript rendered: paint the running
     // state onto the composer that only exists now.
@@ -5944,10 +5958,22 @@
         currentRecord.pending_input = null;
         currentRecord.pending_approval = null;
         if (!askSlot) {
-          var chatBox = document.querySelector(".chat");
-          if (chatBox) { askSlot = el("div", { class: "ask-slot" }); chatBox.appendChild(askSlot); }
+          askSlot = el("div", { class: "ask-slot" });
+          var composerBox = document.querySelector(".composer");
+          if (composerBox && composerBox.parentElement) {
+            composerBox.parentElement.insertBefore(askSlot, composerBox);
+          }
         }
         renderAskInto(askSlot, currentRecord);
+      }
+
+      /* The sidebar's rows carry each conversation's state ("等待确认" among
+       * them). Those states live only in the list response, so a resolution or a
+       * finished turn left the row describing the moment before it happened —
+       * until a reload. */
+      if (event.type === "session.approval.resolved" || event.type === "session.approval.requested" ||
+          event.type === "session.turn.ended" || event.type === "session.team_turn.ended") {
+        refreshSidebar();
       }
 
       /* A recall changes which turns exist, so the page redraws from the record
@@ -6339,7 +6365,6 @@
       // The slot exists before the first turn does: a question can be the very
       // first thing that comes back.
       askSlot = el("div", { class: "ask-slot" });
-      wrap.appendChild(askSlot);
       return wrap;
     }
 
@@ -6435,8 +6460,11 @@
       wrap.appendChild(renderTurn(turn, turnPages[turn.id]));
       dropEmptyHint();
     });
+    /* The slot is not part of the transcript. A card placed after the last turn
+     * moves as the conversation grows — the same question would appear at a
+     * different height every time — so the caller puts it directly above the
+     * composer, where a person is already looking when a turn stops to ask. */
     askSlot = el("div", { class: "ask-slot" });
-    wrap.appendChild(askSlot);
     renderAskInto(askSlot, record);
     return wrap;
   }
