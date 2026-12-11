@@ -4735,6 +4735,24 @@
     });
   }
 
+  /* A draft outlives the page. The text is in this browser already, so keeping
+   * it costs nothing and losing it costs the whole question: a reload, a closed
+   * tab, or a send that never reached the server all leave the box empty on a
+   * page that has no other copy. Cleared only when a send is accepted — the one
+   * event that means the text is now somewhere else. */
+  var DRAFT_PREFIX = "heron.draft.";
+
+  function readDraft(sessionID) {
+    try { return window.localStorage.getItem(DRAFT_PREFIX + sessionID) || ""; } catch (error) { return ""; }
+  }
+
+  function writeDraft(sessionID, text) {
+    try {
+      if (text) { window.localStorage.setItem(DRAFT_PREFIX + sessionID, text); }
+      else { window.localStorage.removeItem(DRAFT_PREFIX + sessionID); }
+    } catch (error) { /* storage disabled: the draft lives in memory only */ }
+  }
+
   function renderComposer(sessionID) {
     var pending = [];
     var busy = false;
@@ -4885,7 +4903,8 @@
 
     function submit() {
       if (busy) { return; }
-      var value = input.value.trim();
+      var typed = input.value;
+      var value = typed.trim();
       if (!value && pending.length === 0) { return; }
       var payload = { input: value };
       if (pending.length) { payload.attachments = pending.slice(); }
@@ -4896,6 +4915,10 @@
 
       input.value = "";
       autosize();
+      // The text stays in storage until the POST is accepted: a send that fails
+      // and a reload in between both have to leave it somewhere, and the input
+      // box is emptied the moment the turn starts.
+      writeDraft(sessionID, typed);
       targetHints.hidden = true;
       pending = [];
       refreshChips();
@@ -4920,6 +4943,13 @@
           });
         })
         .then(function (accepted) {
+          // Accepted, so the text is no longer a draft: keeping it would put the
+          // message that just started a turn back in the box on the next redraw.
+          // Done before the token check: a stop() in between bumps the token and
+          // the redraw it triggers would otherwise re-fill this very message.
+          // Compared against the stored text so a draft typed after the stop is
+          // left alone.
+          if (readDraft(sessionID) === typed) { writeDraft(sessionID, ""); }
           if (token !== runToken) { return; }
           var hint = "";
           if (accepted && accepted.steered) {
@@ -4937,6 +4967,10 @@
         .catch(function (error) {
           if (error && error.unauthorized) { return; }
           if (token !== runToken) { return; }
+          // The send did not land, so the text goes back where it came from
+          // instead of only into the error line.
+          input.value = typed;
+          autosize();
           setBusy(false, "\u53d1\u9001\u5931\u8d25\uff1a" + error.message);
         });
     }
@@ -4985,7 +5019,11 @@
         submit();
       }
     });
-    input.addEventListener("input", function () { autosize(); refreshTargets(); });
+    input.addEventListener("input", function () {
+      autosize();
+      refreshTargets();
+      writeDraft(sessionID, input.value);
+    });
     sendButton.addEventListener("click", submit);
     stopButton.addEventListener("click", stop);
     attachButton.addEventListener("click", function () { filePicker.click(); });
@@ -5011,6 +5049,13 @@
     });
 
     refreshChips();
+    // The draft is put back after the box is in the document: the textarea has
+    // no measurable height before that, so sizing it here would collapse it.
+    var draft = readDraft(sessionID);
+    if (draft) {
+      input.value = draft;
+      window.requestAnimationFrame(autosize);
+    }
     return box;
   }
 
@@ -5219,7 +5264,7 @@
         var key = payload.tool_call_id || ("seq-" + event.seq);
         var tool = buildTool(payload);
         tool.classList.add("running");
-        view.tools[key] = view.run.add(tool);
+        view.tools[key] = view.run.add(tool, payload, event);
         return;
       }
       if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
@@ -6284,7 +6329,10 @@
       }
       if (node.classList.contains("tool-group")) {
         collected.push(node);
-        tools += node.querySelectorAll(".tool").length;
+        // Top-level calls only: a program's inner calls are counted by the REPL
+        // row they hang under, and adding them here would report one program as
+        // four calls.
+        tools += node.querySelectorAll(".tool-group-body > .tool").length;
         return;
       }
       if (node.classList.contains("msg") && node.classList.contains("from-agent")) {
@@ -6432,7 +6480,7 @@
       }
       if (event.type === "session.tool_call.started") {
         var key = payload.tool_call_id || ("seq-" + event.seq);
-        tools[key] = run.add(buildTool(payload));
+        tools[key] = run.add(buildTool(payload), payload, event);
         return;
       }
       if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
@@ -6568,11 +6616,13 @@
       el("summary", null,
         el("span", { class: "name" }, call.tool_name || "tool"),
         el("span", { class: "arg" }, toolSummary(call.tool_name, args)),
+        el("span", { class: "calls", hidden: "hidden" }),
         el("span", { class: "state" }, "\u8fdb\u884c\u4e2d"),
         toolOpenButton(call)),
       el("div", { class: "tool-body" },
         Object.keys(args).length ? el("pre", { class: "args" }, JSON.stringify(args, null, 2)) : null,
-        el("pre", { class: "out" }, "")));
+        el("pre", { class: "out" }, ""),
+        el("div", { class: "tool-children", hidden: "hidden" })));
   }
 
   /* A turn's tool calls, folded behind a header per message.
@@ -6587,6 +6637,56 @@
    * header would otherwise hide the only thing it holds. */
   function toolRun(parent) {
     var run = { group: null, body: null, cards: [], failures: 0, count: null, fails: null };
+
+    /* The REPL rows of this fold, by the program they run. An inner call names
+     * the program it belongs to (`script_call_id`) and the REPL call names the
+     * same program (`script_id`), so the pair is what lets one be drawn inside
+     * the other. Keyed by call_turn_id as well: two agents may run the same
+     * program text, and their steps must not land in each other's row.
+     *
+     * Kept across segment(): an inner call follows the row that issued it even
+     * when a message closed the fold in between. */
+    var chains = {};
+
+    /* The REPL row a call with no matching chain still belongs to: records
+     * written before the outer call carried `script_id` have only the inner
+     * half of the pair. A program runs its inner calls one after another, so the
+     * most recently opened REPL row of the same agent call is the parent in
+     * every ordinary case. Two programs launched in the same batch are the
+     * exception, and there the steps can land under the wrong one — still
+     * nested, but with the wrong owner, which is the price of a record that
+     * does not say. */
+    var openByCall = {};
+
+    function openKey(event) {
+      return (event && event.call_turn_id) || "";
+    }
+
+    function chainKey(scriptID, event) {
+      if (!scriptID) { return ""; }
+      return scriptID + "|" + ((event && event.call_turn_id) || "");
+    }
+
+    function isProgram(payload) {
+      return Boolean(payload && payload.script_id);
+    }
+
+    /* The tool that runs a program, and therefore owns the calls made inside it.
+     * Spelled here as the fallback for records written before the outer call
+     * carried `script_id`: those have the inner half of the pair only. */
+    var PROGRAM_TOOL = "REPL";
+
+    function isProgramRow(payload) {
+      return isProgram(payload) || Boolean(payload && payload.tool_name === PROGRAM_TOOL);
+    }
+
+    function bumpCalls(owner) {
+      var badge = owner.querySelector("summary > .calls");
+      if (!badge) { return; }
+      var count = owner.querySelectorAll(":scope > .tool-body > .tool-children > .tool").length;
+      badge.textContent = "\u21b3 " + count;
+      badge.hidden = count === 0;
+    }
 
     function paint() {
       if (!run.group) { return; }
@@ -6607,8 +6707,24 @@
     /* Every call goes into a fold, even a lone one: a message followed by one
      * raw tool row and a message followed by a folded group read as two
      * different things, and the row is what breaks the rhythm of the
-     * transcript. */
-    run.add = function (node) {
+     * transcript.
+     *
+     * A call a program made belongs inside the call that ran the program, not
+     * beside it: listed flat, `Bash` and `Read` read as calls the model made
+     * itself, and the REPL row above them explains nothing. A call whose owner
+     * is not in this fold — the record was trimmed, the fold was closed before
+     * it appeared — stays at the top level rather than disappearing. */
+    run.add = function (node, payload, event) {
+      var inner = Boolean(payload && payload.script_call_id);
+      var owner = chains[chainKey(payload && payload.script_call_id, event)];
+      if (!owner && inner) { owner = openByCall[openKey(event)]; }
+      var slot = owner && owner.querySelector(":scope > .tool-body > .tool-children");
+      if (slot) {
+        slot.hidden = false;
+        slot.appendChild(node);
+        bumpCalls(owner);
+        return node;
+      }
       if (!run.group) {
         run.count = el("span", { class: "count" });
         run.fails = el("span", { class: "fails" });
@@ -6620,6 +6736,11 @@
       }
       run.body.appendChild(node);
       run.cards.push(node);
+      if (isProgramRow(payload)) {
+        if (isProgram(payload)) { chains[chainKey(payload.script_id, event)] = node; }
+        openByCall[openKey(event)] = node;
+        bumpCalls(node);
+      }
       paint();
       return node;
     };
