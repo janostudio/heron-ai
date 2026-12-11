@@ -752,6 +752,36 @@
   }
 
   /* ---------- new session ---------- */
+  /* A conversation with meta is an ordinary session whose every message
+   * addresses "@meta": the prefix is the routing the runtime already
+   * understands, so the persona needs no server-side switch. The marking lives
+   * in this browser — a reload keeps it, and another browser simply types the
+   * prefix itself. */
+  var META_SESSION_PREFIX = "heron.meta.session:";
+
+  function isMetaSession(sessionID) {
+    if (!sessionID) { return false; }
+    try {
+      return window.localStorage.getItem(META_SESSION_PREFIX + sessionID) === "1";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function markMetaSession(sessionID) {
+    if (!sessionID) { return; }
+    try {
+      window.localStorage.setItem(META_SESSION_PREFIX + sessionID, "1");
+    } catch (error) { /* storage disabled */ }
+  }
+
+  /* withMetaTarget points a message at meta and drops any other target it
+   * carries: this conversation has one correspondent, so a leftover "@lead …"
+   * must not quietly dispatch somewhere else. */
+  function withMetaTarget(text) {
+    var body = String(text || "").replace(/^\s*@[^\s]+\s*/, "");
+    return body ? "@meta " + body : "@meta";
+  }
   /* POST /api/sessions with no body opens an empty conversation; the first turn
    * is typed into that page's composer. Creating a session and starting a turn
    * are two steps for a person: waiting on this form for the first answer — a
@@ -768,8 +798,12 @@
     }
     var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" });
     paintToggle("\u65b0\u5efa");
+    var metaToggle = el("button", { type: "button", class: "new-toggle",
+      title: "\u53ea\u548c meta \u5bf9\u8bdd\uff1a\u95ee\u914d\u7f6e\u3001\u95ee\u4e3a\u4ec0\u4e48\u8fd9\u6837\u8dd1\u3001\u95ee\u600e\u4e48\u66f4\u7a33" },
+      icon("search", true), text("\u95ee meta"));
     var notice = el("div", { class: "new-notice hidden" });
-    var box = el("div", { class: "new-session" }, toggle, notice);
+    var box = el("div", { class: "new-session" },
+      el("div", { class: "new-actions" }, toggle, metaToggle), notice);
 
     function say(text) {
       notice.textContent = text || "";
@@ -779,10 +813,11 @@
     function reset() {
       busy = false;
       toggle.disabled = false;
+      metaToggle.disabled = false;
       paintToggle("\u65b0\u5efa");
     }
 
-    function create() {
+    function create(meta) {
       if (busy) { return; }
       // Already sitting in an empty session: another one would render the same
       // page with a different id in 8pt grey, which reads as "the click did
@@ -791,7 +826,10 @@
       // The test is the page's own marker, not a remembered record: the badge is
       // drawn from the record that is on screen right now, so the two cannot
       // disagree about whether this conversation is still empty.
-      if (currentSessionID() && app.querySelector(".badge-new")) {
+      /* Reusing an empty session is right for "new conversation, same kind". A
+       * meta conversation is a different kind: turning this button into a notice
+       * would make it impossible to start one from an empty session. */
+      if (!meta && currentSessionID() && app.querySelector(".badge-new")) {
         say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc\uff0c\u76f4\u63a5\u8f93\u5165\u7b2c\u4e00\u53e5\u3002");
         focusComposer();
         return;
@@ -799,6 +837,7 @@
       say("");
       busy = true;
       toggle.disabled = true;
+      metaToggle.disabled = true;
       paintToggle("\u521b\u5efa\u4e2d\u2026");
       apiFetch("/api/sessions", {
         method: "POST",
@@ -814,6 +853,7 @@
         .then(function (result) {
           var id = result && result.session && result.session.id;
           if (!id) { throw new Error("\u54cd\u5e94\u91cc\u6ca1\u6709\u4f1a\u8bdd ID"); }
+          if (meta) { markMetaSession(id); }
           // The new session is not in the list already fetched; rebuild it so
           // the sidebar shows what was just created.
           sidebarReady = false;
@@ -829,7 +869,8 @@
         });
     }
 
-    toggle.addEventListener("click", create);
+    toggle.addEventListener("click", function () { create(false); });
+    metaToggle.addEventListener("click", function () { create(true); });
     return box;
   }
 
@@ -4693,6 +4734,10 @@
   function renderComposer(sessionID) {
     var pending = [];
     var busy = false;
+    /* In a meta conversation the correspondent is fixed: every message leaves
+     * with "@meta", and the @ picker would only offer addresses this
+     * conversation will drop. */
+    var metaSession = isMetaSession(sessionID);
 
     var chips = el("div", { class: "chips" });
     var input = el("textarea", {
@@ -4700,7 +4745,9 @@
       rows: "1",
       // The question card may already be on screen: the composer is rendered
       // after the transcript, so it asks the DOM rather than the other way round.
-      placeholder: document.querySelector(".ask-card") ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER
+      placeholder: metaSession
+        ? META_COMPOSER_PLACEHOLDER
+        : (document.querySelector(".ask-card") ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER)
     });
     var filePicker = el("input", { type: "file", multiple: "multiple", class: "composer-file" });
     var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
@@ -4806,6 +4853,7 @@
     }
 
     function targetPrefix() {
+      if (metaSession) { return null; }
       var value = input.value;
       if (value.charAt(0) !== "@") { return null; }
       var rest = value.slice(1);
@@ -4842,7 +4890,7 @@
       if (busy) { return; }
       var value = input.value.trim();
       if (!value && pending.length === 0) { return; }
-      var payload = { input: value };
+      var payload = { input: metaSession ? withMetaTarget(value) : value };
       if (pending.length) { payload.attachments = pending.slice(); }
 
       var token = ++runToken;
@@ -5784,6 +5832,7 @@
 
   var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
   var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898\uff1b\u53d1\u9001\u540e\u8868\u5355\u4f1a\u6536\u8d77\u3002";
+  var META_COMPOSER_PLACEHOLDER = "\u8fd9\u4e2a\u4f1a\u8bdd\u53ea\u548c meta \u5bf9\u8bdd\uff1a\u63cf\u8ff0\u914d\u7f6e\u3001\u4e3a\u4ec0\u4e48\u8fd9\u6837\u8dd1\u3001\u600e\u4e48\u66f4\u7a33\u3002\u4e0d\u7528\u5199 @meta\u3002";
 
   /* The question card and the composer both send a message: the form is a
    * structured way to answer, the composer a free-text one. Saying so is the
@@ -5791,6 +5840,12 @@
   function syncAskComposer(hasAsk) {
     var input = app.querySelector(".composer-input");
     if (!input) { return; }
+    /* A meta conversation says what it is for, whether or not a question card is
+     * on screen: its composer addresses one correspondent. */
+    if (isMetaSession(currentSessionID())) {
+      input.placeholder = META_COMPOSER_PLACEHOLDER;
+      return;
+    }
     input.placeholder = hasAsk ? ASK_PLACEHOLDER : COMPOSER_PLACEHOLDER;
   }
 
