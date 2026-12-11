@@ -61,8 +61,9 @@
 | [../builtin/skills/heron-ai-config/references/diagnose.md](../builtin/skills/heron-ai-config/references/diagnose.md) | 判定标准、异常模式对照、配置 vs 运行 vs 环境的边界 |
 | [../builtin/skills/heron-ai-config/references/observe.md](../builtin/skills/heron-ai-config/references/observe.md) | 数据落点、三层事件、payload、token 统计、ID 串联 |
 | [../builtin/skills/heron-meta/SKILL.md](../builtin/skills/heron-meta/SKILL.md) | 内置 meta Team 的工作流：搭 / 看 / 调三种模式与输出契约 |
+| [../builtin/skills/heron-prompt/SKILL.md](../builtin/skills/heron-prompt/SKILL.md) | 改 agent / rule / skill 的正文：分层判据、职责句、完成判据、references 切分 |
 
-CLI 侧的现象与命令见 [CLI.md](./CLI.md)；`heron-ai` Skill 的安装方式见
+CLI 侧的现象与命令见 [CLI.md](./CLI.md)；内置 Skill 怎么读、带的脚本怎么跑，见
 [../builtin/skills/README.md](../builtin/skills/README.md)。
 
 ## 历史档案

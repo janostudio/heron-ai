@@ -9,9 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A fresh directory becomes something the engine can load, and the skills that
-// explain it arrive with it — a new workspace must not start out of step with
-// the binary that created it.
+// A fresh directory becomes something the engine can load.
+//
+// It carries no copy of the built-in skills: those are read from the binary, so
+// a workspace that never mentions them is already in step with it.
 func TestInitCreatesAWorkspace(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, runInit([]string{root}, io.Discard))
@@ -20,12 +21,11 @@ func TestInitCreatesAWorkspace(t *testing.T) {
 		".agents/flows/default.yml",
 		".agents/teams/solo.yml",
 		".agents/agents/solo/AGENT.md",
-		".agents/skills/heron-meta/SKILL.md",
-		".agents/skills/heron-ai-config/SKILL.md",
 	} {
 		require.FileExists(t, filepath.Join(root, rel), rel)
 	}
-	require.FileExists(t, filepath.Join(root, ".agents/skills", ".builtin-skills.json"))
+	require.NoDirExists(t, filepath.Join(root, ".agents/skills"),
+		"built-in skills live in the binary; installing a copy would be a second version of the same text")
 }
 
 // Running it twice keeps what is there: init is also the repair command.

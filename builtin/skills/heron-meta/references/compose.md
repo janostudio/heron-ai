@@ -52,7 +52,7 @@
 .agents/flows/<flow>.yml             # entry + teams（binding、can_activate、on_proceed）
 ```
 
-模板照 `heron-ai-config` 的 `references/minimal.md` 抄，字段含义查 `references/fields.md`。正文写法只有一条要求：**写清"什么算完成"**，否则模型会用自己的标准收尾。
+模板照 `heron-ai-config` 的 `references/minimal.md` 抄，字段含义查 `references/fields.md`。正文写法只有一条要求：**写清"什么算完成"**，否则模型会用自己的标准收尾。这一句怎么落成可自测的判据、职责句和边界怎么写，见 `heron-prompt` 的 `references/agent.md`。
 
 ## 4. 交付前三件事
 

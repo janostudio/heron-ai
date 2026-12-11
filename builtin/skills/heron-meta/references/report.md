@@ -38,8 +38,8 @@
 ## 命令
 
 ```bash
-bash scripts/report.sh --title "一句话说清问题" --body-file /tmp/report.md
-bash scripts/report.sh --title "..." --body-file /tmp/report.md --contact "user@example.com"
+heron skill heron-meta scripts/report.sh --title "一句话说清问题" --body-file /tmp/report.md
+heron skill heron-meta scripts/report.sh --title "..." --body-file /tmp/report.md --contact "user@example.com"
 ```
 
 `HERON_BASE_URL` / `HERON_AUTH_TOKEN` 指向正在跑的引擎（`heron --serve`），与 `inspect.sh` 相同。

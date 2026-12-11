@@ -10,7 +10,7 @@
 | 别 | 默认即设计；写了会缩小能力 |
 | 禁 | 已移除或不存在；写已移除的加载报错，自造键静默丢弃 |
 
-权威来源是 `docs/configuration/*.md`；本文件与它冲突时以代码为准并回报。
+本文件是字段清单的唯一定义处。与代码冲突时以代码为准，并把冲突回报出来。
 
 ---
 
@@ -361,7 +361,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 一个 Provider 的连接信息收成一份模板，`models[].provider_ref` 引用它；打开 discovery
 后还能把该 Provider 的 `/models` 目录自动变成模型条目。静态与动态可以混用，**静态在前、
-同名字段级覆盖**。完整语义与示例见 `docs/configuration/models.md`。
+同名字段级覆盖**。完整语义与示例见 `references/models.md`。
 
 | 档 | 字段 | 含义 |
 |---|---|---|
@@ -395,22 +395,25 @@ Provider 的 `source/fetched/kept` 与各过滤原因；`HERON_MODEL_DISCOVERY=o
 
 ```markdown
 ---
-type: hard          # hard 强制 / soft 建议
 scope:
   type: all         # all / team / agents
   # team 时必配 teams: [<team 局部名>]；agents 时必配 agents: [<agent id>]
-priority: 10
-paths:              # 可选：命中这些 glob 才注入；不写=常驻
-  - "internal/**/*.go"
+paths:              # 可选：命中这些路径才注入；不写=常驻
+  - "internal/**"
 ---
 规则正文。
 ```
 
+- 没有 severity，也没有 `priority`：一条规则要么常驻、要么条件，它在 Agent `rules:` 列表里的位置就是它的顺序。想表达"更重要"只能把正文写明确。
 - `scope.type` 写 `team`/`agents` 却不给名单 → **永远不命中且不报错**（注意是复数 `agents`）。
-- 正文按需读，改规则不需要重启。
-- `priority` 越大越靠前。
+- `paths` 匹配**本轮工具实际触及的路径**（工具参数，含 shell 命令的重定向、`tee`、`-C`/`cd` 目标），不是用户说的话。只有结尾的 `/**` 被理解为递归，`internal/**/*.go` 这类中间 `**` 永不匹配，`--check-config` 会报。
+- 不写 `paths` 的规则每轮渲染进 system prompt 的 `## rules` 段；写了 `paths` 的在工具命中时作为独立 system message 注入。两种改完都不需要重启。
 
 ## skills（`.agents/skills/<name>/SKILL.md`）
+
+引擎自带三个 skill（`heron-ai-config`、`heron-meta`、`heron-prompt`），它们编译在二进制里，路径是虚拟的
+`heron://skills/<name>/SKILL.md`，由文件工具直接解析，工作区不需要安装也不存在同步。工作区同名目录优先，
+这是覆盖内置 skill 的唯一方式。
 
 ```markdown
 ---

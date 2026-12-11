@@ -29,8 +29,8 @@ An Agent directory may also contain:
 
 Only `AGENT.md` is required. `knowledge/` and `rules/` are scanned by the
 engine; other directories are not part of the load path — in particular a
-`skills/` directory inside an agent is **not** loaded (skills live under
-`.agents/skills/` or inside an installed Team package).
+`skills/` directory inside an agent is **not** loaded (skills come from
+`.agents/skills/`, from an installed Team package, or from the engine binary).
 
 ### Canonical path
 

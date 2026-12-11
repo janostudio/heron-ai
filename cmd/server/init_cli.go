@@ -6,18 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/heron-ai/heron-engine/builtin"
-	"github.com/heron-ai/heron-engine/internal/skillsync"
 )
 
 // heron init: make a directory into a workspace the engine can run in.
 //
-// What a new tree actually needs is three definitions and the skills that
-// explain them. The definitions are short enough to write here; the skills are
-// the ones the engine ships, so they arrive by the same path `--serve` uses —
-// a fresh workspace starts in step with the binary instead of with whatever the
-// last copy left behind.
+// What a new tree needs is three definitions and nothing else: the built-in
+// skills are read from the binary, so a fresh workspace does not start with a
+// copy of them to keep in step.
 func runInitCLI(args []string) {
 	if err := runInit(args, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -69,15 +64,6 @@ func runInit(args []string, stdout io.Writer) error {
 		written = append(written, rel)
 	}
 
-	source, err := builtin.Skills()
-	if err != nil {
-		return err
-	}
-	synced, err := skillsync.SyncWith(root, source, version, force)
-	if err != nil {
-		return err
-	}
-
 	report := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(stdout, format, args...)
 	}
@@ -87,7 +73,6 @@ func runInit(args []string, stdout io.Writer) error {
 	for _, rel := range kept {
 		report("kept     %s（已存在，--force 覆盖）\n", rel)
 	}
-	report("skills   %s\n", synced.Summary())
 	report("\n下一步：\n")
 	report("  1. 在 .agents/models.json 里写模型与凭据（或用 heron 的模型目录）\n")
 	report("  2. heron --check-config            验证定义\n")

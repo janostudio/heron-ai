@@ -32,7 +32,7 @@
 | Agent 定义 | `Call.AgentID` | `.agents/agents/<id>/AGENT.md` |
 | Agent 私有知识 | 目录归属（无配置字段，§9.2） | `.agents/agents/<id>/knowledge/` |
 | 全局知识 | 目录归属（无配置字段，§9.2） | `.agents/knowledge/` |
-| Skill | `AgentConfig.Skills` | `.agents/skills/<name>/SKILL.md` + `scripts/` |
+| Skill | `AgentConfig.Skills` | `.agents/skills/<name>/SKILL.md` + `scripts/`；引擎自带的三个在二进制里，不进分享包 |
 | Skill 脚本 | `Skill.Scripts` | 同上，`scripts/` 子目录 |
 | 规则 | `AgentConfig.Rules` | `.agents/rules/` 或 `.agents/agents/<id>/rules/` |
 | 工具 | `AgentConfig.Tools.Builtin/Custom/MCP` | 引擎内置 / MCP 配置 |

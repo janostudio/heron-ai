@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -13,6 +15,7 @@ import (
 	"github.com/adrg/frontmatter"
 	"gopkg.in/yaml.v3"
 
+	"github.com/heron-ai/heron-engine/builtin"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -61,9 +64,19 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		return nil, fmt.Errorf("load agents: %w", err)
 	}
 
-	skills, err := l.loadSkillDefinitions(filepath.Join(configRoot, "skills"))
+	skills, err := loadBuiltinSkills()
+	if err != nil {
+		return nil, fmt.Errorf("load builtin skills: %w", err)
+	}
+	// A workspace Skill of the same name wins: a project that wants its own
+	// version of a built-in Skill has to be able to say so without editing the
+	// engine, the same way a workspace Team or Agent does.
+	workspaceSkills, err := l.loadSkillDefinitions(filepath.Join(configRoot, "skills"))
 	if err != nil {
 		return nil, fmt.Errorf("load skills: %w", err)
+	}
+	for name, skill := range workspaceSkills {
+		skills[name] = skill
 	}
 
 	// After skills: a built-in Agent's Skill references are pruned against what
@@ -560,6 +573,67 @@ func REPLDisabledWarnings(defs *types.Definitions) []string {
 		}
 	}
 	return out
+}
+
+// loadBuiltinSkills reads the Skills compiled into the engine.
+//
+// They are parsed straight from the embedded tree. There is no workspace copy
+// to install, edit, or keep in sync: Path is a virtual path (builtin.SkillScheme)
+// that the file tools resolve against this same tree, so the text a reader sees
+// is always the text of the binary that is running.
+func loadBuiltinSkills() (map[string]types.Skill, error) {
+	out := make(map[string]types.Skill)
+	skills, err := builtin.Skills()
+	if err != nil {
+		return out, nil
+	}
+	for _, dir := range builtin.SkillNames() {
+		data, err := fs.ReadFile(skills, path.Join(dir, "SKILL.md"))
+		if err != nil {
+			return nil, fmt.Errorf("read builtin skill %s: %w", dir, err)
+		}
+		var skill types.Skill
+		body, err := frontmatter.Parse(strings.NewReader(string(data)), &skill)
+		if err != nil {
+			return nil, fmt.Errorf("decode builtin skill %s: %w", dir, err)
+		}
+		if strings.TrimSpace(skill.Name) == "" {
+			skill.Name = dir
+		}
+		if err := validateBuiltinSkillScripts(dir, skill.Scripts); err != nil {
+			return nil, err
+		}
+		skill.Body = strings.TrimSpace(string(body))
+		skill.Path = builtin.SkillPath(dir)
+		skill.Source = "builtin"
+		out[skill.Name] = skill
+	}
+	return out, nil
+}
+
+// validateBuiltinSkillScripts keeps a built-in Skill self-contained against the
+// tree it actually ships in. The workspace loader checks the same rules against
+// the filesystem; here the file is inside the binary, so existence is a lookup
+// rather than a stat.
+func validateBuiltinSkillScripts(dir string, scripts []string) error {
+	for _, script := range scripts {
+		script = strings.TrimSpace(script)
+		if script == "" {
+			return fmt.Errorf("builtin skill %s: script path must not be empty", dir)
+		}
+		if filepath.IsAbs(script) {
+			return fmt.Errorf("builtin skill %s: script path %q must be relative to the Skill directory", dir, script)
+		}
+		clean := filepath.Clean(script)
+		if clean == "." || clean == ".." ||
+			strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("builtin skill %s: script path %q escapes the Skill directory", dir, script)
+		}
+		if !builtin.SkillFileExists(dir, filepath.ToSlash(clean)) {
+			return fmt.Errorf("builtin skill %s: script %q does not exist", dir, script)
+		}
+	}
+	return nil
 }
 
 func (l *ConfigLoader) loadSkillDefinitions(dir string) (map[string]types.Skill, error) {

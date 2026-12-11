@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/heron-ai/heron-engine/builtin"
 	"github.com/heron-ai/heron-engine/internal/osenv"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -147,7 +148,14 @@ func (s *localWorkspace) IsRemote() bool { return false }
 
 // ResolvePathForTool validates and returns the workspace-relative path for
 // optional Tools that need to pass a path to an external helper.
+//
+// A virtual path is returned as it came in: it names a file inside the binary,
+// so there is nothing to resolve, and rewriting it into a disk path would hand
+// the caller a location that does not exist.
 func (s *localWorkspace) ResolvePathForTool(path string) (string, string, error) {
+	if _, ok := builtin.ResolveSkillPath(path); ok {
+		return path, path, nil
+	}
 	return s.resolve(path)
 }
 
@@ -206,6 +214,13 @@ type ReadResult struct {
 
 func (s *localWorkspace) Read(ctx context.Context, req ReadRequest) (ReadResult, error) {
 	start := time.Now().UTC()
+	// A virtual path names a file inside the binary, so it is answered before
+	// the workspace is asked anything: there is no disk file to resolve, and
+	// the caller's restriction is not consulted — it exists to keep one owner's
+	// private tree away from another caller, and the built-in text has no owner.
+	if rel, ok := builtin.ResolveSkillPath(req.Path); ok {
+		return readBuiltinFile(ctx, req, rel, start)
+	}
 	fullPath, relative, err := s.resolve(req.Path)
 	if err != nil {
 		return ReadResult{}, err
@@ -280,6 +295,55 @@ func (s *localWorkspace) Read(ctx context.Context, req ReadRequest) (ReadResult,
 			Excerpt:     content,
 			Truncated:   truncated,
 			Summary:     fmt.Sprintf("read %s", relative),
+			StartedAt:   start,
+			FinishedAt:  time.Now().UTC(),
+		},
+	}, contextErr(ctx)
+}
+
+// readBuiltinFile serves a read from the embedded skill tree.
+//
+// It shares the windowing, truncation and revision logic with a disk read so a
+// caller cannot tell the two apart apart from where the bytes came from: the
+// built-in text is a file like any other as far as the model is concerned, it
+// just happens to ship inside the binary.
+func readBuiltinFile(ctx context.Context, req ReadRequest, rel string, start time.Time) (ReadResult, error) {
+	data, ok := builtin.SkillFile(rel)
+	if !ok {
+		return ReadResult{}, fmt.Errorf("%w: %s", ErrFileNotFound, req.Path)
+	}
+	revision := revisionOf(data)
+	maxBytes := req.MaxBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultReadMaxBytes
+	}
+	content, lineStart, lineEnd, truncated, err := selectReadContent(
+		string(data),
+		req.LineStart,
+		req.LineEnd,
+		maxBytes,
+	)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	return ReadResult{
+		Content:    content,
+		Revision:   revision,
+		Truncated:  truncated,
+		LineStart:  lineStart,
+		LineEnd:    lineEnd,
+		TotalLines: countLines(string(data)),
+		TotalBytes: len(data),
+		Operation: types.WorkspaceOperation{
+			OperationID: newOperationID(),
+			TurnID:      req.TurnID,
+			Kind:        "read",
+			Path:        req.Path,
+			Revision:    revision,
+			Lines:       []int{lineStart, lineEnd},
+			Excerpt:     content,
+			Truncated:   truncated,
+			Summary:     fmt.Sprintf("read %s", req.Path),
 			StartedAt:   start,
 			FinishedAt:  time.Now().UTC(),
 		},

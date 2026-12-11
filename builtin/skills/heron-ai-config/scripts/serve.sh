@@ -2,9 +2,9 @@
 # 后台启动 / 停止 heron-ai 服务（HTTP 或 JSON-RPC），带 PID 管理。
 #
 # 用法：
-#   serve.sh start [--flow <path>] [--mode http|jsonrpc] [--port <port>]
-#   serve.sh stop
-#   serve.sh status
+#   heron skill heron-ai-config scripts/serve.sh start [--flow <path>] [--mode http|jsonrpc] [--port <port>]
+#   heron skill heron-ai-config scripts/serve.sh stop
+#   heron skill heron-ai-config scripts/serve.sh status
 #
 # 环境变量：
 #   HERON_BIN     heron 二进制路径（默认 PATH 里的 heron）
@@ -16,7 +16,9 @@
 
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+# 日志与 PID 落在调用者的当前目录。脚本自身位于一个临时解包目录，退出即删，
+# 把状态文件写在那里等于没有 PID 管理。
+ROOT="$(pwd)"
 HERON_BIN="${HERON_BIN:-heron}"
 HERON_FLOW="${HERON_FLOW:-.agents/flows/default.yml}"
 HERON_MODE="${HERON_MODE:-http}"

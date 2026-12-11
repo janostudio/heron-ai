@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"io/fs"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,14 +23,12 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/adrg/frontmatter"
-	"github.com/heron-ai/heron-engine/builtin"
 	"github.com/heron-ai/heron-engine/internal/app"
 	"github.com/heron-ai/heron-engine/internal/config"
 	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/logging"
-	"github.com/heron-ai/heron-engine/internal/skillsync"
 	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/model"
 	"github.com/heron-ai/heron-engine/internal/sessionlist"
@@ -64,6 +61,14 @@ func main() {
 	// config is resolved, which is exactly the state it is meant to leave behind.
 	if len(os.Args) > 1 && os.Args[1] == "init" {
 		runInitCLI(os.Args[2:])
+		return
+	}
+
+	// skill reads and runs the packages built into the engine. It resolves no
+	// Flow config: the definitions are in the binary, and a script runs in
+	// whatever directory the caller is standing in.
+	if len(os.Args) > 1 && os.Args[1] == "skill" {
+		runSkillCLI(os.Args[2:])
 		return
 	}
 
@@ -272,10 +277,8 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 		failServe(bootLogger, "no-flow", map[string]any{"host": host, "port": port},
 			fmt.Errorf("--serve requires a new-format Flow config; pass --flow .agents/flows/default.yml"))
 	}
-	// Built-in skills before the runtime reads them: the copy in the workspace is
-	// where they are loaded from, and an engine that upgraded without updating
-	// them documents behaviour it no longer has.
-	syncBuiltinSkills(bootLogger)
+	// Built-in skills are read from the binary, so there is nothing to install
+	// before the runtime reads them: see builtin.SkillScheme.
 	// Exposure is decided before the runtime is built: a refused bind must
 	// not leave a half-started engine behind.
 	if err := validateServeExposure(host, token); err != nil {
@@ -2283,65 +2286,4 @@ func resolveAPIKey(configured, fallback string) string {
 		return configured
 	}
 	return fallback
-}
-
-// syncBuiltinSkills refreshes the workspace's copy of the built-in skills.
-//
-// It runs at start-up because that is the only moment the engine knows which
-// version it is: a skill that lags behind the binary gives advice that no longer
-// applies, and nobody notices until someone follows it. HERON_SKIP_SKILL_SYNC=1
-// turns it off for a deployment that manages the tree itself.
-func syncBuiltinSkills(logger *logging.RotatingLogger) {
-	if strings.TrimSpace(os.Getenv("HERON_SKIP_SKILL_SYNC")) == "1" {
-		return
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	source, err := builtin.Skills()
-	if err != nil {
-		return
-	}
-	result, err := skillsync.SyncWith(cwd, source, version,
-		strings.EqualFold(strings.TrimSpace(os.Getenv("HERON_SKILL_SYNC")), "force"))
-	if err != nil {
-		if logger != nil {
-			logger.Warn("builtin skill sync failed", map[string]any{"error": err.Error()})
-		}
-		return
-	}
-	if result.Changed() && logger != nil {
-		logger.Info("builtin skills synced", map[string]any{
-			"version": version,
-			"added":   result.Added,
-			"updated": result.Updated,
-			"skipped": result.Skipped,
-		})
-	}
-	/* Agents and Teams load from the binary; a workspace copy adds nothing except
-	 * a way for an upgrade to not take effect. A copy identical to the shipped one
-	 * is therefore removed, and one that differs is left as the reader's version.
-	 * Skills are not pruned: the prompt carries a Skill's path, not its body, and
-	 * the model opens that file with Read. */
-	for _, kind := range []string{"agents", "teams"} {
-		sub, subErr := fs.Sub(builtin.Definitions(), kind)
-		if subErr != nil {
-			continue
-		}
-		pruned, pruneErr := skillsync.Prune(cwd, kind, sub)
-		if pruneErr != nil {
-			if logger != nil {
-				logger.Warn("builtin copy prune failed", map[string]any{"kind": kind, "error": pruneErr.Error()})
-			}
-			continue
-		}
-		if logger != nil && len(pruned.Removed) > 0 {
-			logger.Info("removed built-in copies that shadow the binary", map[string]any{
-				"kind":    kind,
-				"removed": pruned.Removed,
-				"kept":    pruned.Kept,
-			})
-		}
-	}
 }

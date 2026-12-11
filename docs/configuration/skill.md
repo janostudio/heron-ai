@@ -12,6 +12,12 @@ Skills package tools, prompts, and knowledge into reusable bundles.
     └── references/       # Optional reference material
 ```
 
+The engine also ships Skills of its own — `heron-ai-config`, `heron-meta` and
+`heron-prompt`. Those live inside the binary, so their `Path` is a virtual one
+(`heron://skills/<name>/SKILL.md`) resolved by the file tools against the same
+tree. There is nothing to install and nothing to keep in step: a workspace Skill
+of the same name wins, which is how a project overrides one.
+
 ## SKILL.md
 
 ```yaml
@@ -65,12 +71,17 @@ is the **index entry**, not the body:
   read: .agents/skills/deep_research/SKILL.md
 ```
 
+A built-in Skill's line looks the same except for the path:
+`read: heron://skills/heron-meta/SKILL.md`.
+
 Three consequences worth knowing before relying on it:
 
 - **Body is on demand.** The model reads the named `SKILL.md` when the task
-  matches it, so editing a body takes effect immediately — no restart, unlike
-  a model definition. Keep the body short and push detail into `references/`
-  (the model reads those files too, when the body points at them).
+  matches it, so for a workspace Skill editing a body takes effect immediately —
+  no restart, unlike a model definition. A built-in Skill is the exception: its
+  text is compiled into the binary, so an edit takes a rebuild. Keep the body
+  short and push detail into `references/` (the model reads those files too, when
+  the body points at them).
 - **Tools are granted on declaration.** `tools` / `allowed-tools` join the
   agent's allowlist as soon as the skill is declared, independent of whether the
   body is ever read. Declaring ten skills to get two tools' worth of work still
@@ -116,6 +127,10 @@ path:
 ```bash
 bash .agents/skills/<skill-id>/scripts/verify.sh
 ```
+
+A built-in Skill's scripts are not on disk. Run those through
+`heron skill <name> <script>`, which unpacks the package to a temporary
+directory and keeps your working directory (see [CLI.md](../CLI.md)).
 
 Scripts are not automatically executed just because the Skill is referenced.
 They run only when a Team `command` call or a user explicitly invokes them.
