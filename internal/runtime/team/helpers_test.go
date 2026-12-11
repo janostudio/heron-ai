@@ -552,7 +552,8 @@ func TestBuildContextBlocks(t *testing.T) {
 		assert.Equal(t, "call", blocks[0].Source)
 		assert.Equal(t, "semi_stable", blocks[0].Stability)
 		assert.Equal(t, 100, blocks[0].Priority)
-		assert.True(t, blocks[0].Compressible)
+		assert.False(t, blocks[0].Compressible,
+			"a system-placed block never reaches compaction, so marking it compressible would misdescribe what protects it")
 	})
 
 	t.Run("adds input when no input block present", func(t *testing.T) {

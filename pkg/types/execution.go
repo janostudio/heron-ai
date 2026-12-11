@@ -118,6 +118,20 @@ const ContextBlockTaskLedger = "task_ledger"
 // carries the same user sentence again.
 const ContextBlockTurnOrigin = "turn_origin"
 
+// Context block placements and stabilities. Shared rather than spelled in each
+// producer: the renderer switches on placement to decide which message a block
+// travels in, and the ordering rule switches on stability to decide how far up
+// the prompt it may sit. Two consumers reading one vocabulary is what keeps a
+// block from being annotated in one place and placed by another.
+const (
+	ContextPlacementSystem = "system"
+	ContextPlacementUser   = "user"
+
+	ContextStabilityStable     = "stable"
+	ContextStabilitySemiStable = "semi_stable"
+	ContextStabilityDynamic    = "dynamic"
+)
+
 type ContextBlock struct {
 	ID           string        `yaml:"id,omitempty" json:"id,omitempty"`
 	Kind         string        `yaml:"kind" json:"kind"`

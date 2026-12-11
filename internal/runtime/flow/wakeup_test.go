@@ -11,6 +11,25 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
+// A wake-up block's text is a function of the record that fired it, so two
+// firings never produce the same bytes. Marking either stable would put it in
+// the cached system prefix and throw that prefix away on every firing.
+func TestWakeupBlocksAreDynamic(t *testing.T) {
+	blocks := wakeupBlocks(types.WakeupRecord{
+		ID:        "wakeup_1",
+		TeamID:    "default",
+		CreatedAt: time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC),
+		Note:      "check whether the build finished",
+	}, "Now: 2026-11-14 10:30 UTC. Downstream activity: none recorded.")
+
+	require.Len(t, blocks, 2)
+	for _, block := range blocks {
+		require.Equal(t, types.ContextPlacementSystem, block.Placement)
+		require.Equal(t, types.ContextStabilityDynamic, block.Stability,
+			"block %q changes with every firing and must not sit in the cached prefix", block.Kind)
+	}
+}
+
 // nosilentRuntime disables the "user spoke recently" window, which every test
 // below would otherwise trip: each one starts a conversation and then wakes it
 // within the same second.

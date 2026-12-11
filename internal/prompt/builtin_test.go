@@ -318,6 +318,43 @@ func TestStateManagementPolicyRequiresTool(t *testing.T) {
 	require.NotContains(t, withoutTool, "## State Management")
 }
 
+// A provider caches the longest prefix that is byte-identical to the previous
+// request. A block that can change per turn therefore must not sit above the
+// fixed templates: one changed byte there invalidates every cached token below.
+func TestBuildSystemPromptOrdersBlocksByStability(t *testing.T) {
+	prompt := NewPromptRenderer(nil).BuildSystemPrompt(types.AgentConfig{}, RenderContext{
+		ContextBlocks: []types.ContextBlock{
+			{Kind: "wakeup_facts", Text: "dynamic-marker", Placement: types.ContextPlacementSystem, Stability: types.ContextStabilityDynamic, Priority: 90},
+			{Kind: "rules", Text: "stable-marker", Placement: types.ContextPlacementSystem, Stability: types.ContextStabilityStable, Priority: 90},
+			{Kind: "responsibility", Text: "semi-marker", Placement: types.ContextPlacementSystem, Stability: types.ContextStabilitySemiStable, Priority: 100},
+		},
+	})
+
+	stable := strings.Index(prompt, "stable-marker")
+	semi := strings.Index(prompt, "semi-marker")
+	dynamic := strings.Index(prompt, "dynamic-marker")
+	templates := strings.Index(prompt, "## Execution Management")
+	require.NotEqual(t, -1, stable, "the stable block must be rendered")
+	require.NotEqual(t, -1, semi, "the semi-stable block must be rendered")
+	require.NotEqual(t, -1, dynamic, "the dynamic block must be rendered")
+	require.NotEqual(t, -1, templates, "the fixed templates must be rendered")
+
+	require.Less(t, stable, templates, "a stable block belongs in the cached prefix, above the fixed templates")
+	require.Less(t, templates, semi, "a semi-stable block belongs below the templates")
+	require.Less(t, semi, dynamic, "dynamic blocks come last")
+}
+
+// An unannotated block has no declared stability. Rendering is reachable without
+// going through the policy, so it must not silently disappear.
+func TestBuildSystemPromptKeepsUnannotatedSystemBlock(t *testing.T) {
+	prompt := NewPromptRenderer(nil).BuildSystemPrompt(types.AgentConfig{}, RenderContext{
+		ContextBlocks: []types.ContextBlock{
+			{Kind: "rules", Text: "unannotated-marker", Placement: types.ContextPlacementSystem},
+		},
+	})
+	require.Contains(t, prompt, "unannotated-marker")
+}
+
 // 任务清单必须作为注入消息进入上下文：注入消息会被压缩保护，普通消息不会。
 // 这正是"压缩掉派发对话后仍然知道手上有哪些活"的实现方式。
 //

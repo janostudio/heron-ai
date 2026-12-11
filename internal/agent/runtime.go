@@ -365,9 +365,14 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		promptBase []types.Message
 	)
 	if req.ResumeCheckpointID == "" {
+		contextBlocks := t.contextPolicy.Build(req)
+		if validateErr := ValidateContextBlocks(contextBlocks); validateErr != nil {
+			t.emitErrorHook(ctx, agent, req, 0, validateErr)
+			return nil, fmt.Errorf("context blocks: %w", validateErr)
+		}
 		rendered, renderErr := t.promptRenderer.Render(agent, req, RenderContext{
 			Variables:     req.Variables,
-			ContextBlocks: t.contextPolicy.Build(req),
+			ContextBlocks: contextBlocks,
 		})
 		promptBase = rendered
 		if renderErr != nil {
