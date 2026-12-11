@@ -755,17 +755,37 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		if target.TeamID == "" {
 			return types.FlowTurnResult{}, fmt.Errorf("interrupted %s cannot be retried because no Team was recorded", target.Kind)
 		}
-		result, runErr := r.runTurnWithActivations(ctx, status.Session, recoveryInput(req, target), []activation{{
+		/* A recovery is a turn: it runs for minutes and the reader watches it on
+		 * the session stream, not on this response. Running it on the request
+		 * context meant a reload — or a client that gave up waiting — cancelled
+		 * the very thing it had just asked for. The lifecycle context keeps it
+		 * alive past the request, the same way SubmitInput does for a message. */
+		base := r.lifecycle
+		if base == nil {
+			base = context.Background()
+		}
+		session := status.Session
+		input := recoveryInput(req, target)
+		work := activation{
 			teamID:     target.TeamID,
 			callerTeam: target.CallerTeam,
 			force:      true,
 			attempt:    target.Attempt + 1,
 			recoveryOf: recoveryTargetID(target),
-		}})
-		if runErr != nil {
-			return result, runErr
 		}
-		return result, r.appendRecoveryCompleted(ctx, sessionID, target, req)
+		targetRef := target
+		go func() {
+			result, runErr := r.runTurnWithActivations(base, session, input, []activation{work})
+			if runErr != nil {
+				logging.Warn("recovery retry failed", map[string]any{"session": session.ID, "error": runErr.Error()})
+				return
+			}
+			_ = result
+			if err := r.appendRecoveryCompleted(base, session.ID, targetRef, req); err != nil {
+				logging.Warn("recovery completion could not be recorded", map[string]any{"session": session.ID, "error": err.Error()})
+			}
+		}()
+		return types.FlowTurnResult{Session: session}, nil
 	default:
 		return types.FlowTurnResult{}, fmt.Errorf("unsupported recovery action %q", req.Action)
 	}

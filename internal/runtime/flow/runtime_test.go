@@ -675,19 +675,23 @@ func TestRuntimeRecoveryRetryRunsContainingTeamAndMarksRecoveryComplete(t *testi
 		Payload: map[string]any{"input": "retry input"},
 	}))
 
-	result, err := runtime.Recover(context.Background(), sessionID, types.RecoveryRequest{
+	_, err := runtime.Recover(context.Background(), sessionID, types.RecoveryRequest{
 		Action:                types.RecoveryRetry,
 		TargetTurnID:          "tt-retry",
 		AllowSideEffectReplay: true,
 		Input:                 "retry verify",
 	})
 	require.NoError(t, err)
-	require.Equal(t, types.SessionIdle, result.Session.Status)
-	require.Contains(t, result.Reply, "verification passed")
 
-	status, err := runtime.RecoveryStatus(context.Background(), sessionID)
-	require.NoError(t, err)
-	require.Empty(t, status.Interrupted)
+	/* A retry runs as a turn, so its answer arrives on the session stream rather
+	 * than on this response: wait for the recovery to be recorded instead of
+	 * reading it off the call. */
+	var final types.RecoveryStatus
+	require.Eventually(t, func() bool {
+		final, err = runtime.RecoveryStatus(context.Background(), sessionID)
+		return err == nil && len(final.Interrupted) == 0
+	}, 5*time.Second, 20*time.Millisecond)
+	require.Equal(t, types.SessionIdle, final.Session.Status)
 }
 
 func appendTestEvent(writer storage.SessionWriter, sessionID string, event storage.SessionEvent) error {
