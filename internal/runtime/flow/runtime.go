@@ -2287,6 +2287,20 @@ func (r *Runtime) finishTurn(
 	}); err != nil {
 		return result, err
 	}
+	/* A turn ending is a session state change, and it is recorded as one. Every
+	 * other reader — the list, the record, a client asking "is this over" — reads
+	 * session.updated; leaving the last of those at "running" is what made a
+	 * finished turn look like it was still executing, and the field only got
+	 * corrected at the next turn's start. */
+	if err := r.appendSessionEvent(ctx, result.Session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowSessionUpdated,
+			FlowSessionID: result.Session.ID,
+		},
+		Payload: map[string]any{"session": result.Session},
+	}); err != nil {
+		return result, err
+	}
 	// Pairs with "flow turn started": the two lines let a reader follow any turn
 	// from the process log alone, at the level a deployment actually runs.
 	logging.Info("flow turn finished", map[string]any{

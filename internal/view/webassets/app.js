@@ -5581,7 +5581,7 @@
     // direction: it means the session is over, whatever the fold holds open
     // (Cancel, for one, returns before the terminal event is written).
     var sessionOver = sessionStatus === "completed" || sessionStatus === "failed" ||
-      sessionStatus === "cancelled";
+      sessionStatus === "cancelled" || sessionStatus === "idle";
     var openIds = Object.keys(openTurnIds(currentRecord.events || []));
     if (!sessionOver) { openIds.forEach(function () { markTurnActive(1); }); }
     // Turns the record left open already have a live view; the ones that end
