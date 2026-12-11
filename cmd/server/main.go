@@ -2315,32 +2315,28 @@ func syncBuiltinSkills(logger *logging.RotatingLogger) {
 			"skipped": result.Skipped,
 		})
 	}
-	/* Agents and Teams load from the binary, so a workspace copy is optional —
-	 * but when one exists it wins, and an upgrade that never reached it left the
-	 * engine describing itself with a definition it had moved past. OnlyExisting
-	 * is the difference from skills: a definition nobody copied needs no file,
-	 * the built-in one is already what loads. */
+	/* Agents and Teams load from the binary; a workspace copy adds nothing except
+	 * a way for an upgrade to not take effect. A copy identical to the shipped one
+	 * is therefore removed, and one that differs is left as the reader's version.
+	 * Skills are not pruned: the prompt carries a Skill's path, not its body, and
+	 * the model opens that file with Read. */
 	for _, kind := range []string{"agents", "teams"} {
 		sub, subErr := fs.Sub(builtin.Definitions(), kind)
 		if subErr != nil {
 			continue
 		}
-		synced, syncErr := skillsync.SyncKind(cwd, sub, version, skillsync.Options{
-			Kind:         kind,
-			OnlyExisting: true,
-		})
-		if syncErr != nil {
+		pruned, pruneErr := skillsync.Prune(cwd, kind, sub)
+		if pruneErr != nil {
 			if logger != nil {
-				logger.Warn("builtin definition sync failed", map[string]any{"kind": kind, "error": syncErr.Error()})
+				logger.Warn("builtin copy prune failed", map[string]any{"kind": kind, "error": pruneErr.Error()})
 			}
 			continue
 		}
-		if logger != nil && len(synced.Updated) > 0 {
-			logger.Info("builtin definitions synced", map[string]any{
+		if logger != nil && len(pruned.Removed) > 0 {
+			logger.Info("removed built-in copies that shadow the binary", map[string]any{
 				"kind":    kind,
-				"version": version,
-				"updated": synced.Updated,
-				"skipped": synced.Skipped,
+				"removed": pruned.Removed,
+				"kept":    pruned.Kept,
 			})
 		}
 	}
