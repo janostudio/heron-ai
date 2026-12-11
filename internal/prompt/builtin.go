@@ -184,11 +184,13 @@ func (p *PromptRenderer) BuildSystemPrompt(agent types.AgentConfig, rctx RenderC
 		parts = append(parts, agent.Body)
 	}
 
-	for _, block := range rctx.ContextBlocks {
-		if block.Placement == "system" && strings.TrimSpace(block.Text) != "" {
-			parts = append(parts, renderContextBlock(block))
-		}
-	}
+	// A provider caches the longest prefix that is byte-identical to the
+	// previous request, so this order is by stability rather than by
+	// importance: stable blocks come before the fixed templates below, and
+	// everything that can change per turn comes after them. A per-turn block
+	// placed above the templates would invalidate every cached token of the
+	// system prompt on every request.
+	parts = append(parts, systemBlocksByStability(rctx.ContextBlocks, types.ContextStabilityStable)...)
 
 	// How to point a reader at a file. Unconditional: every Agent writes replies,
 	// and a path in backticks is text while a markdown link is a door. Without
@@ -224,7 +226,42 @@ func (p *PromptRenderer) BuildSystemPrompt(agent types.AgentConfig, rctx RenderC
 		parts = append(parts, structuredOutputContract(agent.Structured))
 	}
 
+	// Per-turn blocks last, and semi-stable before dynamic: anything below
+	// this line may differ between two requests, and nothing above it does.
+	parts = append(parts, systemBlocksByStability(rctx.ContextBlocks, types.ContextStabilitySemiStable)...)
+	parts = append(parts, systemBlocksByStability(rctx.ContextBlocks, types.ContextStabilityDynamic)...)
+
 	return strings.Join(parts, "\n\n")
+}
+
+// systemBlocksByStability renders the system-placed blocks whose stability
+// matches one of stabilities, in the order Normalize established (priority
+// descending, then kind). Blocks of other stabilities are left for the caller's
+// other segment, so the same block is never rendered twice.
+func systemBlocksByStability(blocks []types.ContextBlock, stabilities ...string) []string {
+	wanted := make(map[string]struct{}, len(stabilities))
+	for _, stability := range stabilities {
+		wanted[stability] = struct{}{}
+	}
+	var rendered []string
+	for _, block := range blocks {
+		if block.Placement != types.ContextPlacementSystem || strings.TrimSpace(block.Text) == "" {
+			continue
+		}
+		// An unannotated block is treated the way Normalize treats it: as the
+		// least stable kind. Rendering is reachable without going through the
+		// policy, so the default has to be applied here too rather than
+		// assumed to have been applied upstream.
+		stability := block.Stability
+		if stability == "" {
+			stability = types.ContextStabilityDynamic
+		}
+		if _, ok := wanted[stability]; !ok {
+			continue
+		}
+		rendered = append(rendered, renderContextBlock(block))
+	}
+	return rendered
 }
 
 // harnessReminder renders the per-turn blocks that belong together, ordered by

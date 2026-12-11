@@ -264,3 +264,48 @@ func (p *DefaultContextPolicy) Normalize(blocks []types.ContextBlock) []types.Co
 	})
 	return result
 }
+
+// ValidateContextBlocks rejects annotations that cannot describe a correct
+// placement. It runs after Normalize, so empty fields already hold their
+// defaults and a block its author left unannotated is checked as what it became.
+//
+// The rules cover combinations that are wrong by construction, not by taste:
+//
+//   - An unknown stability or placement value. The renderer and the ordering
+//     rule switch on these strings, so a typo is a block that lands somewhere
+//     unintended and reports nothing.
+//   - A system-placed block marked compressible. System messages sit above the
+//     compaction boundary, so the flag grants an exemption that already exists
+//     and misleads the next reader into thinking it is what protects the block.
+//
+// A system-placed dynamic block is valid and stays valid: it is how a turn says
+// something that only holds for that turn. Its cost is paid by ordering, not by
+// rejection — BuildSystemPrompt keeps it after every stable block, so it cannot
+// break the cached prefix above it.
+func ValidateContextBlocks(blocks []types.ContextBlock) error {
+	for _, block := range blocks {
+		switch block.Stability {
+		case types.ContextStabilityStable, types.ContextStabilitySemiStable, types.ContextStabilityDynamic:
+		default:
+			return fmt.Errorf(
+				"context block %q has unknown stability %q (want stable, semi_stable or dynamic)",
+				block.Kind, block.Stability,
+			)
+		}
+		switch block.Placement {
+		case types.ContextPlacementSystem, types.ContextPlacementUser:
+		default:
+			return fmt.Errorf(
+				"context block %q has unknown placement %q (want system or user)",
+				block.Kind, block.Placement,
+			)
+		}
+		if block.Placement == types.ContextPlacementSystem && block.Compressible {
+			return fmt.Errorf(
+				"context block %q is system-placed and compressible: system messages are never compacted, so the flag hides what actually protects it",
+				block.Kind,
+			)
+		}
+	}
+	return nil
+}

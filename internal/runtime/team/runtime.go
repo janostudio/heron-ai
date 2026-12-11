@@ -1147,7 +1147,7 @@ func buildContextBlocks(req types.CallRequest) []types.ContextBlock {
 	if text := strings.TrimSpace(req.Call.Responsibility); text != "" {
 		blocks = append(blocks, types.ContextBlock{
 			Kind: "responsibility", Text: text, Source: "call", Placement: "system",
-			Stability: "semi_stable", Priority: 100, Compressible: true,
+			Stability: "semi_stable", Priority: 100, Compressible: false,
 		})
 	}
 	if !hasInput {
