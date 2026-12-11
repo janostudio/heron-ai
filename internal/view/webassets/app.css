@@ -1556,3 +1556,13 @@ body:not(.turn-active) .composer-stop { display: none; }
  * the provider offers, and its count is what explains a short registry. */
 .config-catalog-skipped { margin-top: 8px; }
 .config-catalog-skipped > summary { font-size: var(--fs-sm); color: var(--text-3); cursor: pointer; }
+
+/* The picture on its own, over the page. Bounded by the window rather than by
+   the panel, which is the point of asking for it. */
+.photo-viewer { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; cursor: zoom-out;
+  background: rgba(10, 12, 16, .93); }
+.photo-viewer img { max-width: 94vw; max-height: 88vh; object-fit: contain;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, .55); border-radius: var(--r-ctl); }
+.photo-viewer .photo-meta { color: var(--muted); font-size: var(--fs-sm);
+  max-width: 90vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

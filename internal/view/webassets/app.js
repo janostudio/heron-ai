@@ -1901,6 +1901,38 @@
     });
   }
 
+  /* The picture alone, over everything, closed by click or Esc.
+   *
+   * The panel keeps its own steps (← / →) and its own size toggle; this is only
+   * "show me this one, big". One viewer at a time: a second double-click replaces
+   * the first rather than stacking overlays. */
+  function openPhotoViewer(url, name, width, height) {
+    var existing = document.querySelector(".photo-viewer");
+    if (existing) { existing.remove(); }
+
+    var meta = name;
+    if (width && height) { meta = name + "  " + width + " \u00d7 " + height; }
+    var viewer = el("div", { class: "photo-viewer", role: "dialog", "aria-modal": "true",
+      title: "\u5173\u95ed\uff08Esc\uff09" },
+      el("img", { src: url, alt: name }),
+      el("div", { class: "photo-meta" }, meta));
+
+    function close() {
+      viewer.remove();
+      document.removeEventListener("keydown", onKey, true);
+    }
+    /* Capture, so Esc closes the picture and not the panel behind it. */
+    function onKey(event) {
+      if (event.key !== "Escape") { return; }
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+    viewer.addEventListener("click", close);
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(viewer);
+  }
+
   /* One image at a time, with its neighbours in the same directory. The step
    * wraps: the last image leads back to the first, because a directory of
    * screenshots is a set to leaf through, not a list with two dead ends. */
@@ -1950,6 +1982,12 @@
           size.textContent = image.naturalWidth + " \u00d7 " + image.naturalHeight;
         });
         image.addEventListener("click", function () { stage.classList.toggle("actual"); });
+        /* Browsing a directory and studying one screenshot are different jobs.
+         * Double-click lifts the picture out of the panel and onto the page,
+         * where it is bounded by the window instead of by the panel's width. */
+        image.addEventListener("dblclick", function () {
+          openPhotoViewer(url, previewBaseName(path), image.naturalWidth, image.naturalHeight);
+        });
         stage.appendChild(image);
       }).catch(function (error) {
         clear(stage);
