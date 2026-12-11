@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -423,4 +424,193 @@ func TestTraceUnknownSessionIs404(t *testing.T) {
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_missing/trace", nil))
 
 	require.Equal(t, http.StatusNotFound, recorder.Code)
+}
+
+// newTurnFixture writes a session with a known number of user turns, each
+// carrying the given number of model responses.
+func newTurnFixture(t *testing.T, turns, responsesPerTurn int) (*Handler, string) {
+	t.Helper()
+	files := storage.NewFileStore(t.TempDir())
+	writer := storage.NewJSONLSessionWriter(files)
+	const sessionID = "fs_page_fixture"
+	ctx := context.Background()
+
+	appendEvent := func(eventType, turnID string, payload map[string]any) {
+		_, err := writer.Append(ctx, sessionID, storage.LayerFlow, storage.SessionEvent{
+			EventHeader: types.EventHeader{Type: eventType, FlowSessionID: sessionID, FlowTurnID: turnID},
+			Payload:     payload,
+		})
+		require.NoError(t, err)
+	}
+	appendEvent(types.EventFlowSessionCreated, "", map[string]any{
+		"session": types.FlowSession{ID: sessionID, FlowID: "demo", Status: types.SessionIdle},
+	})
+	for i := 0; i < turns; i++ {
+		id := fmt.Sprintf("ft_%d", i+1)
+		turn := types.FlowTurn{
+			ID: id, FlowSessionID: sessionID, Origin: "user",
+			Input: fmt.Sprintf("问题 %d", i+1),
+		}
+		appendEvent(types.EventFlowTurnStarted, id, map[string]any{"input": turn.Input, "turn": turn})
+		for j := 0; j < responsesPerTurn; j++ {
+			appendEvent(types.EventAgentModelResponse, id, map[string]any{
+				"model": "gpt-4o", "text": strings.Repeat("过程", 8), "round": j,
+			})
+		}
+		appendEvent(types.EventFlowTurnEnded, id, map[string]any{
+			"turn": turn, "origin": "user", "reply": fmt.Sprintf("回答 %d", i+1),
+		})
+	}
+
+	handler := NewRuntimeHandlerWithSessionsAndTasks(nil, writer, nil, nil)
+	handler.SetFileStore(files)
+	return handler, sessionID
+}
+
+type recordPagePayload struct {
+	Events []eventView    `json:"events"`
+	Turns  []turnPageView `json:"turns"`
+	Page   struct {
+		OldestFirstSeq int64 `json:"oldest_first_seq"`
+		HasMoreBefore  bool  `json:"has_more_before"`
+		FoldedEvents   int   `json:"folded_events"`
+		SessionEvents  int   `json:"session_events"`
+	} `json:"page"`
+	Truncated int `json:"truncated"`
+}
+
+func getRecordPage(t *testing.T, handler *Handler, sessionID, query string) recordPagePayload {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{id}/record", handler.HandleRecord)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/"+sessionID+"/record"+query, nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var payload recordPagePayload
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	return payload
+}
+
+// The opening page is the newest turns, not the oldest events: a reader who
+// opens a long conversation looks at what just happened.
+func TestRecordPagesByTurnAtTheTail(t *testing.T) {
+	handler, sessionID := newTurnFixture(t, 3, 1)
+
+	payload := getRecordPage(t, handler, sessionID, "?limit_turns=2")
+
+	require.Len(t, payload.Turns, 2)
+	require.Equal(t, "ft_2", payload.Turns[0].ID)
+	require.Equal(t, "ft_3", payload.Turns[1].ID)
+	require.True(t, payload.Page.HasMoreBefore)
+	require.Equal(t, 7, len(payload.Events), "one session event plus three events per selected turn")
+	require.Equal(t, 1, payload.Page.SessionEvents, "the session event belongs to no turn and must survive every page")
+}
+
+// A turn carrying more events than a page allows is folded to its question and
+// answer; the process stays behind the turn endpoint.
+func TestRecordFoldsALongTurn(t *testing.T) {
+	handler, sessionID := newTurnFixture(t, 1, 50)
+
+	payload := getRecordPage(t, handler, sessionID, "?limit_turns=1&max_events=10")
+
+	require.Len(t, payload.Turns, 1)
+	require.True(t, payload.Turns[0].Folded)
+	require.Equal(t, 50, payload.Turns[0].FoldedEvents)
+	require.Equal(t, 3, len(payload.Events), "session event plus the turn's question and answer")
+	require.Equal(t, 50, payload.Truncated, "the flat truncated field keeps reporting what was left out")
+
+	var kept []string
+	for _, event := range payload.Events {
+		kept = append(kept, event.Type)
+	}
+	require.Contains(t, kept, types.EventFlowTurnStarted)
+	require.Contains(t, kept, types.EventFlowTurnEnded)
+	require.NotContains(t, kept, types.EventAgentModelResponse, "the model responses are the process, not the message")
+}
+
+// Walking back uses a sequence cursor, not a turn id: a recall rewrites the
+// turn list but never renumbers the events.
+func TestRecordBeforeCursorWalksBack(t *testing.T) {
+	handler, sessionID := newTurnFixture(t, 4, 1)
+
+	newest := getRecordPage(t, handler, sessionID, "?limit_turns=2")
+	require.Equal(t, "ft_3", newest.Turns[0].ID)
+	require.True(t, newest.Page.HasMoreBefore)
+
+	older := getRecordPage(t, handler, sessionID, fmt.Sprintf("?limit_turns=2&before=%d", newest.Page.OldestFirstSeq))
+	require.Len(t, older.Turns, 2)
+	require.Equal(t, "ft_1", older.Turns[0].ID)
+	require.Equal(t, "ft_2", older.Turns[1].ID)
+	require.False(t, older.Page.HasMoreBefore)
+
+	require.Less(t, older.Turns[0].FirstSeq, newest.Turns[0].FirstSeq,
+		"the older page must sort entirely before the newer one")
+}
+
+// Expanding a folded turn has to return everything the page left out.
+func TestTurnEventsReturnsTheWholeTurn(t *testing.T) {
+	handler, sessionID := newTurnFixture(t, 2, 50)
+
+	folded := getRecordPage(t, handler, sessionID, "?limit_turns=1&max_events=10")
+	require.Len(t, folded.Turns, 1)
+	require.True(t, folded.Turns[0].Folded)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{id}/turns/{turn_id}/events", handler.HandleTurnEvents)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet,
+		"/api/sessions/"+sessionID+"/turns/ft_2/events?limit=100", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var payload struct {
+		TurnID   string      `json:"turn_id"`
+		RootID   string      `json:"root_id"`
+		Events   []eventView `json:"events"`
+		Truncate int         `json:"truncated"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.Equal(t, "ft_2", payload.TurnID)
+	require.Equal(t, "ft_2", payload.RootID)
+	require.Equal(t, 52, len(payload.Events), "50 responses plus the question and the answer")
+	require.Zero(t, payload.Truncate)
+}
+
+// An execution turn is not a message: the page counts turns by the question
+// that caused them, so a dispatch turn never becomes a page of its own.
+func TestTurnPageGroupsExecutionTurnsUnderTheirQuestion(t *testing.T) {
+	events := []storage.SessionEvent{
+		{EventHeader: types.EventHeader{Type: types.EventFlowTurnStarted, FlowSessionID: "fs_x", FlowTurnID: "ft_user"}},
+		{EventHeader: types.EventHeader{Type: types.EventTeamTurnStarted, FlowSessionID: "fs_x", FlowTurnID: "ft_exec", TeamTurnID: "tt_1"}},
+	}
+	facts := &eval.SessionFacts{
+		FlowSessionID: "fs_x",
+		Events:        events,
+		Graph:         eval.NewGraph(events),
+		FlowTurns: []eval.FlowTurnFact{
+			{FlowTurnID: "ft_user", Origin: "user", Input: "查分支"},
+			{FlowTurnID: "ft_exec", Origin: "tool", CausedBy: "ft_user"},
+		},
+	}
+
+	response := buildRecordPageResponse(facts, recordPageOptions{
+		TurnsLimit: 1, MaxEvents: defaultTurnEvents, MaxBytes: defaultTurnBytes,
+	})
+	turns := response["turns"].([]turnPageView)
+	require.Len(t, turns, 1)
+	require.Equal(t, "ft_user", turns[0].ID, "the page counts the question, not the execution turn it started")
+	require.True(t, turns[0].UserTurn)
+	require.Equal(t, 2, len(response["events"].([]eventView)))
+}
+
+func TestRecordRejectsBadTurnPaging(t *testing.T) {
+	handler, sessionID := newTurnFixture(t, 1, 1)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{id}/record", handler.HandleRecord)
+	for _, query := range []string{"?limit_turns=-1", "?before=-2", "?max_events=0", "?max_bytes=abc"} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/"+sessionID+"/record"+query, nil))
+		require.Equal(t, http.StatusBadRequest, recorder.Code, query)
+	}
 }

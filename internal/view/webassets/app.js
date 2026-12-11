@@ -4198,42 +4198,109 @@
     return "";
   }
 
-  /* The record endpoint answers one page at a time and reports how many events
-   * it left behind. Every view reads the same event list — the transcript, the
-   * waterfall and the raw view — so a half-loaded list drops turns from all of
-   * them. Walk after_seq until the server says nothing is left; how large a page
-   * is stays the server's decision. */
-  function fetchRecordPage(sessionID, afterSeq) {
-    var query = "/api/sessions/" + encodeURIComponent(sessionID) + "/record";
-    if (afterSeq > 0) { query += "?after_seq=" + afterSeq; }
-    return apiFetch(query).then(function (response) {
+  /* The record endpoint answers one page of turns at a time. A page carries the
+   * newest turns, each folded down to its question and answer when it is too
+   * large to send whole; a reader walks back with before=<oldest_first_seq>,
+   * which is a turn boundary rather than an event count. */
+  function fetchRecordPage(sessionID, query) {
+    var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/record";
+    if (query) { path += "?" + query; }
+    return apiFetch(path).then(function (response) {
       if (response.status === 404) { throw new Error("\u4f1a\u8bdd\u4e0d\u5b58\u5728"); }
       if (!response.ok) { throw new Error("HTTP " + response.status); }
       return response.json();
     });
   }
 
+  /* Per session, not per response: a refresh returns only the newest page and
+   * replaces the record it was drawn from, so the cursor has to outlive it. */
+  var historyWindows = {};
+
+  function rememberHistory(sessionID, page, direction) {
+    var known = historyWindows[sessionID] || {};
+    var responsePage = page.page || {};
+    var oldest = responsePage.oldest_first_seq || oldestSeqOf(page.events);
+    var state = {
+      oldestSeq: known.oldestSeq ? Math.min(known.oldestSeq, oldest || known.oldestSeq) : oldest,
+      hasMoreBefore: typeof known.hasMoreBefore === "boolean"
+        ? known.hasMoreBefore
+        : responsePage.has_more_before === true
+    };
+    if (direction === "older") {
+      state.oldestSeq = oldest || known.oldestSeq;
+      state.hasMoreBefore = responsePage.has_more_before === true;
+    }
+    historyWindows[sessionID] = state;
+    page.history = state;
+    /* The open record reads its cursor from its own history, so a walk back has
+     * to move it too: leaving it behind asks for the same page again. */
+    if (currentRecord && recordSessionID(currentRecord) === sessionID) {
+      currentRecord.history = state;
+    }
+  }
+
+  /* mergeRecordEvents folds a walked-back page into the open record. Pages meet
+   * at a sequence boundary the client already holds, and a duplicated event
+   * would double a turn. */
+  function mergeRecordEvents(page) {
+    if (!currentRecord) { return; }
+    var seen = {};
+    var merged = [];
+    (page.events || []).concat(currentRecord.events || []).forEach(function (event) {
+      if (!event || typeof event.seq !== "number" || seen[event.seq]) { return; }
+      seen[event.seq] = true;
+      merged.push(event);
+    });
+    merged.sort(function (a, b) { return a.seq - b.seq; });
+    currentRecord.events = merged;
+    currentRecord.turns = mergeTurnPages(currentRecord.turns, page.turns);
+  }
+
   function fetchRecord(sessionID) {
-    function load(record, afterSeq) {
-      return fetchRecordPage(sessionID, afterSeq).then(function (page) {
-        if (!record) {
-          record = page;
-        } else {
-          record.events = (record.events || []).concat(page.events || []);
-        }
-        record.truncated = page.truncated || 0;
-        var next = lastSeqOf(record);
-        // A page that brought no new event would be asked for again forever.
-        if (!record.truncated || next <= afterSeq) { return record; }
-        return load(record, next).catch(function (error) {
-          // The pages already in hand stay usable; the banner reports what is
-          // still missing instead of blanking a conversation that is readable.
-          if (error && error.unauthorized) { throw error; }
-          return record;
+    return fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS)
+      .then(function (record) {
+        rememberHistory(sessionID, record, "tail");
+        return record;
+      });
+  }
+
+  /* mergeTurnPages keeps the boundary data of turns loaded from earlier pages:
+   * a refresh returns only the newest page, and a turn without its boundary
+   * data loses the count of what it left folded. */
+  function mergeTurnPages(previous, incoming) {
+    var seen = {};
+    var merged = [];
+    (previous || []).concat(incoming || []).forEach(function (turn) {
+      if (!turn || !turn.id || seen[turn.id]) { return; }
+      seen[turn.id] = true;
+      merged.push(turn);
+    });
+    return merged;
+  }
+
+  /* One folded turn's process, whole. The endpoint pages too, and a turn longer
+   * than one page is walked the same way a record used to be. */
+  var TURN_EVENT_PAGE = 200;
+
+  function loadTurnEvents(sessionID, turnID) {
+    function load(events, afterSeq) {
+      var query = "/api/sessions/" + encodeURIComponent(sessionID) + "/turns/" +
+        encodeURIComponent(turnID) + "/events?limit=" + TURN_EVENT_PAGE;
+      if (afterSeq > 0) { query += "&after_seq=" + afterSeq; }
+      return apiFetch(query).then(function (response) {
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.json();
+      }).then(function (page) {
+        var merged = events.concat(page.events || []);
+        var next = afterSeq;
+        merged.forEach(function (event) {
+          if (typeof event.seq === "number" && event.seq > next) { next = event.seq; }
         });
+        if (!page.truncated || next <= afterSeq) { return merged; }
+        return load(merged, next);
       });
     }
-    return load(null, 0);
+    return load([], 0);
   }
 
   function recordSessionID(record) {
@@ -4242,9 +4309,9 @@
     return typeof session === "string" ? session : "";
   }
 
-  /* syncTruncatedNotice reports the events the server could not hand over, and
-   * clears the line once a later read has them. It sits above the view tabs next
-   * to where the record starts. */
+  /* syncTruncatedNotice reports the events the server left folded, and clears
+   * the line once a later read has them. It sits above the view tabs next to
+   * where the record starts. */
   function syncTruncatedNotice(record) {
     var note = app.querySelector(".truncated-note");
     var missing = (record && record.truncated) || 0;
@@ -4257,7 +4324,8 @@
       var modes = app.querySelector(".modes");
       if (modes) { app.insertBefore(note, modes); } else { app.appendChild(note); }
     }
-    note.textContent = "\u8fd8\u6709 " + missing + " \u6761\u4e8b\u4ef6\u672a\u80fd\u52a0\u8f7d\u3002";
+    note.textContent = "\u6709 " + missing +
+      " \u6761\u4e8b\u4ef6\u5df2\u6298\u53e0\u5728\u56de\u5408\u91cc\uff0c\u5c55\u5f00\u5bf9\u5e94\u56de\u5408\u7684\u300c\u8fc7\u7a0b\u300d\u53ef\u67e5\u770b\u3002";
   }
 
   /* A refresh that failed leaves the view as it was and says so above it: the
@@ -4314,10 +4382,28 @@
      * for a server that does not send latest_seq: without it the whole page
      * would look newer than the snapshot and every event would double up. */
     var latest = Math.max(record.latest_seq || 0, lastSeqOf(record));
-    var newer = ((currentRecord && currentRecord.events) || []).filter(function (event) {
+    var previous = (currentRecord && currentRecord.events) || [];
+    /* A response is the newest page. Anything below its cursor was walked back
+     * to by the reader and is not in it. The cursor is the server's turn
+     * boundary: the page's own events start above it, session-level ones below. */
+    var pageOldest = (record.page && record.page.oldest_first_seq) || oldestSeqOf(record.events) || 0;
+    var walkedBack = pageOldest ? previous.filter(function (event) {
+      return typeof event.seq === "number" && event.seq < pageOldest;
+    }) : [];
+    var newer = previous.filter(function (event) {
       return typeof event.seq === "number" && event.seq > latest;
     });
-    record.events = (record.events || []).concat(newer);
+    record.events = walkedBack.concat(record.events || []).concat(newer);
+    var loadedWindow = (currentRecord && currentRecord.history) || record.history;
+    if (loadedWindow) {
+      record.history = {
+        // The merged list, not this page: the walk back continues from the
+        // oldest turn on screen, which may have come from an earlier page.
+        oldestSeq: oldestSeqOf(record.events) || pageOldest || loadedWindow.oldestSeq,
+        hasMoreBefore: loadedWindow.hasMoreBefore
+      };
+    }
+    record.turns = mergeTurnPages(currentRecord && currentRecord.turns, record.turns);
 
     currentRecord = record;
     indexCallAgents(record, topologyState);
@@ -4604,6 +4690,12 @@
     currentMode = mode;
     stopSessionStream();
     clear(body);
+    /* Every view but the transcript draws the turns that are loaded. Saying so
+     * keeps a waterfall of the last ten turns from reading like a session that
+     * only had ten. */
+    if (mode !== "chat" && (currentRecord.history || {}).hasMoreBefore) {
+      body.appendChild(historyWindowNote());
+    }
     if (mode === "overview") {
       // The strip is navigation, not a statistic, but it is about the session as
       // a whole: it sat above every view before, taking height from the
@@ -4630,6 +4722,15 @@
     }
     body.appendChild(renderChat(currentRecord));
     attachSessionStream(body);
+  }
+
+  /* The strip that says the current view holds the newest turns, not all of
+   * them. Only the transcript can walk back: the other views read one loaded
+   * window and would otherwise look complete. */
+  function historyWindowNote() {
+    return el("div", { class: "history-note muted" },
+      "\u5f53\u524d\u663e\u793a\u6700\u8fd1 " + HISTORY_PAGE_TURNS +
+      " \u4e2a\u56de\u5408\u3002\u5728\u5bf9\u8bdd\u89c6\u56fe\u5411\u4e0a\u6eda\u52a8\u53ef\u52a0\u8f7d\u66f4\u65e9\u7684\u56de\u5408\u3002");
   }
 
   /* ---------- kpi ---------- */
@@ -5202,6 +5303,22 @@
     return max;
   }
 
+  /* The first sequence of the turns a loaded page holds. Session-level events
+   * (created, renamed) ride along on every page with a sequence far below its
+   * turns, so counting them would send every walk back to the beginning of the
+   * conversation. A page with no turn at all falls back to its lowest seq. */
+  function oldestSeqOf(events) {
+    var oldest = 0;
+    var anySeq = 0;
+    (events || []).forEach(function (event) {
+      if (typeof event.seq !== "number") { return; }
+      if (!anySeq || event.seq < anySeq) { anySeq = event.seq; }
+      if (!event.flow_turn_id) { return; }
+      if (!oldest || event.seq < oldest) { oldest = event.seq; }
+    });
+    return oldest || anySeq;
+  }
+
   function subscribeLive(sessionID, lastSeq, onEvent, onError) {
     var controller = new AbortController();
     var stopped = false;
@@ -5606,7 +5723,7 @@
     // later are created here.
     var turns = liveTurnViews;
     liveTurnViews = {};
-    var lastSeq = lastSeqOf(currentRecord);
+    var lastSeq = Math.max(currentRecord.latest_seq || 0, lastSeqOf(currentRecord));
     var stopped = false;
     var stopFn = null;
     var retry = 1000;
@@ -5736,9 +5853,9 @@
   }
 
   /* ---------- chat ---------- */
-  /* A session with hundreds of turns would otherwise build every node before
-   * the first paint. Older turns stay one click away instead of in the DOM. */
-  var CHAT_PAGE_SIZE = 40;
+  /* Turns per history page. The server decides how much of each turn to send;
+   * this is how many questions one request asks for. */
+  var HISTORY_PAGE_TURNS = 10;
 
   /* ---------- pause requests ---------- */
   /* The page selects sessions by click, not by URL, so the id has to be kept
@@ -6042,6 +6159,8 @@
   function renderChat(record) {
     var wrap = el("div", { class: "chat" });
     var turns = groupByTurn(record.events || []);
+    var turnPages = {};
+    (record.turns || []).forEach(function (pageTurn) { turnPages[pageTurn.id] = pageTurn; });
     // A turn the record still has open is drawn as a live one and handed to the
     // stream, so the events that follow it are appended instead of dropped.
     var open = openTurnIds(record.events || []);
@@ -6055,24 +6174,29 @@
       return wrap;
     }
 
-    /* Older turns arrive in pages, not all at once: a long conversation is read
-     * by scrolling up into it, and rendering every turn to show the last page
-     * is what made opening one slow in the first place. The bar sits at the top
-     * and loads the next page as soon as it comes into view. */
-    var hiddenCount = Math.max(0, turns.length - CHAT_PAGE_SIZE);
+    /* Older turns are not in memory: a walk back asks the server for the page
+     * that ends before the oldest turn already on screen. The bar sits at the
+     * top and loads that page as soon as it comes into view. */
     var loadingOlder = false;
     var older = null;
     var observer = null;
 
+    function historyState() {
+      return (currentRecord && currentRecord.history) || record.history || {};
+    }
+
+    function hasOlder() {
+      return !!historyState().hasMoreBefore;
+    }
+
     function paintOlderBar() {
       if (older) { older.remove(); older = null; }
-      if (hiddenCount <= 0) {
+      if (!hasOlder()) {
         if (observer) { observer.disconnect(); observer = null; }
         return;
       }
       older = el("button", { type: "button", class: "load-older" },
-        "\u52a0\u8f7d\u66f4\u65e9\u7684 " + Math.min(hiddenCount, CHAT_PAGE_SIZE) +
-        " \u4e2a\u56de\u5408\uff08\u8fd8\u6709 " + hiddenCount + " \u4e2a\uff09");
+        "\u52a0\u8f7d\u66f4\u65e9\u7684 " + HISTORY_PAGE_TURNS + " \u4e2a\u56de\u5408");
       older.addEventListener("click", loadOlder);
       wrap.insertBefore(older, wrap.firstChild);
       watchOlderBar();
@@ -6091,35 +6215,46 @@
     }
 
     function loadOlder() {
-      if (loadingOlder || hiddenCount <= 0 || !older) { return; }
+      if (loadingOlder || !hasOlder() || !older) { return; }
+      var sessionID = recordSessionID(currentRecord) || recordSessionID(record);
+      var before = historyState().oldestSeq || oldestSeqOf((currentRecord && currentRecord.events) || record.events);
+      if (!sessionID || !before) { return; }
       loadingOlder = true;
       var label = older.textContent;
       older.textContent = "\u52a0\u8f7d\u4e2d\u2026";
       older.disabled = true;
-      // The turns are already in memory; yielding a frame is what lets the
-      // "loading" state be painted before a large page is inserted.
-      window.requestAnimationFrame(function () {
-        var pane = recordPane();
-        var keepFromBottom = pane ? pane.scrollHeight - pane.scrollTop : 0;
-        var batch = Math.min(hiddenCount, CHAT_PAGE_SIZE);
-        var from = hiddenCount - batch;
-        var fragment = document.createDocumentFragment();
-        turns.slice(from, hiddenCount).forEach(function (turn) {
-          fragment.appendChild(renderTurn(turn));
+
+      fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS + "&before=" + before)
+        .then(function (page) {
+          var pane = recordPane();
+          var keepFromBottom = pane ? pane.scrollHeight - pane.scrollTop : 0;
+          var olderTurns = groupByTurn(page.events || []);
+          var olderPages = {};
+          (page.turns || []).forEach(function (item) { olderPages[item.id] = item; });
+          mergeRecordEvents(page);
+          rememberHistory(sessionID, page, "older");
+          var fragment = document.createDocumentFragment();
+          olderTurns.forEach(function (turn) {
+            fragment.appendChild(renderTurn(turn, olderPages[turn.id]));
+          });
+          wrap.insertBefore(fragment, wrap.firstChild);
+          // Inserting above the viewport must not move what the reader is looking at.
+          if (pane) { pane.scrollTop = pane.scrollHeight - keepFromBottom; }
+        })
+        .catch(function (error) {
+          if (error && error.unauthorized) { return; }
+          syncRefreshNotice("\u8bfb\u53d6\u66f4\u65e9\u7684\u56de\u5408\u5931\u8d25\uff1a" + error.message);
+        })
+        .then(function () {
+          loadingOlder = false;
+          paintOlderBar();
+          if (older) { older.textContent = label; }
         });
-        wrap.insertBefore(fragment, wrap.firstChild);
-        hiddenCount = from;
-        loadingOlder = false;
-        paintOlderBar();
-        // Inserting above the viewport must not move what the reader is looking at.
-        if (pane) { pane.scrollTop = pane.scrollHeight - keepFromBottom; }
-        if (older) { older.textContent = label; }
-      });
     }
 
     paintOlderBar();
 
-    turns.slice(hiddenCount).forEach(function (turn) {
+    turns.forEach(function (turn) {
       if (open[turn.id]) {
         var live = createLiveTurn(turn.id);
         turn.events.forEach(function (past) { live.push(past); });
@@ -6128,7 +6263,7 @@
         dropEmptyHint();
         return;
       }
-      wrap.appendChild(renderTurn(turn));
+      wrap.appendChild(renderTurn(turn, turnPages[turn.id]));
       dropEmptyHint();
     });
     askSlot = el("div", { class: "ask-slot" });
@@ -6540,7 +6675,36 @@
     return button;
   }
 
-  function renderTurn(turn) {
+  /* The control a folded turn owes a reader: the page kept the question and the
+   * answer, and this says how much of the process is behind them. */
+  function turnExpandBar(box, turn, pageTurn) {
+    var label = "\u5c55\u5f00\u8fd9\u4e00\u8f6e\u7684\u8fc7\u7a0b\uff08" + pageTurn.folded_events + " \u6761\u4e8b\u4ef6\uff09";
+    var button = el("button", { type: "button", class: "load-older turn-expand" }, label);
+    button.addEventListener("click", function () {
+      var sessionID = recordSessionID(currentRecord);
+      if (!sessionID) { return; }
+      button.disabled = true;
+      button.textContent = "\u52a0\u8f7d\u4e2d\u2026";
+      loadTurnEvents(sessionID, turn.id).then(function (events) {
+        var expanded = groupByTurn(events);
+        if (!expanded.length) { return; }
+        /* The turn endpoint answers a whole question: the user turn plus every
+         * execution turn it started. Drawing only the first group would drop
+         * the process of the turns that did the work. */
+        var fragment = document.createDocumentFragment();
+        expanded.forEach(function (item) { fragment.appendChild(renderTurn(item, null)); });
+        box.replaceWith(fragment);
+      }).catch(function (error) {
+        if (error && error.unauthorized) { return; }
+        button.disabled = false;
+        button.textContent = label;
+        syncRefreshNotice("\u5c55\u5f00\u8fd9\u4e00\u8f6e\u5931\u8d25\uff1a" + error.message);
+      });
+    });
+    return button;
+  }
+
+  function renderTurn(turn, pageTurn) {
     // A dispatch or resume turn has no words of the user in it: labelling it
     // with its id made one question read as four 回合. The id stays in the
     // tooltip, and the block is indented because it belongs to the turn above.
@@ -6601,6 +6765,12 @@
       head.appendChild(el("span", { class: "turn-usage", title: usageTitle }, usageText));
     }
     box.appendChild(head);
+
+    /* A folded turn carries its question and its answer only. The process it
+     * ran is one request away, so only the reader who wants it pays. */
+    if (pageTurn && pageTurn.folded) {
+      box.appendChild(turnExpandBar(box, turn, pageTurn));
+    }
 
     if (turn.input) {
       var userMessage = el("div", { class: "msg from-user" },

@@ -82,6 +82,38 @@ function emptyRecord(id) {
   };
 }
 
+/* longConversation builds a synthetic conversation of turnCount user turns,
+ * each a copy of the single-turn fixture with its envelope ids made unique.
+ * Split per turn so a paged route can slice it the way the server does. */
+function longConversation(turnCount) {
+  const template = files.single.events;
+  const turns = [];
+  // Seq 1 belongs to the session-level event every page carries.
+  let seq = 1;
+  for (let turn = 1; turn <= turnCount; turn += 1) {
+    const events = template.map((source) => {
+      const copy = JSON.parse(JSON.stringify(source));
+      seq += 1;
+      copy.seq = seq;
+      copy.payload = copy.payload || {};
+      if (copy.payload.input !== undefined) {
+        copy.payload.input = `第 ${turn} 个回合：看看当前目录`;
+      }
+      for (const key of ["turn", "team_turn"]) {
+        const value = copy.payload[key];
+        if (value && typeof value === "object") { value.id = `${value.id}_${turn}`; }
+      }
+      // The page groups events by these envelope ids, not by the payload.
+      for (const key of ["flow_turn_id", "team_turn_id", "call_turn_id"]) {
+        if (copy[key]) { copy[key] = `${copy[key]}_${turn}`; }
+      }
+      return copy;
+    });
+    turns.push({ events });
+  }
+  return turns;
+}
+
 /* ---------- static server: the same three routes HandleWebStatic answers ---------- */
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
@@ -110,6 +142,15 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname === "/api/stream") {
+    // A history-paging case reads a record and nothing else. The stream fixture
+    // carries turns the record never mentioned, which would land beside the
+    // paged turns and make the count under test meaningless.
+    const subscribed = url.searchParams.get("session_id") || "";
+    if (subscribed === "fs_long" || subscribed === "fs_paged_broken") {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      res.end();
+      return;
+    }
     streamServed = true;
     // A session that was already running when the page opened gets its own
     // frames: this is the case where the record is a snapshot of a turn that
@@ -494,85 +535,141 @@ function apiRouter(options = {}) {
         }),
       });
     }
-    /* A conversation longer than one page: the endpoint caps a response and says
-     * how many events it left behind, so the page has to keep asking from the
-     * last seq it holds. The split falls between the tool call and the model
-     * response, which leaves the first page with a question and no answer. */
-    /* The same split, but the second page fails. What the first page holds has
-     * to stay readable: a page that cannot be fetched is a banner, not a blank
-     * conversation. */
+    /* The newest page answers; the older page it points at fails. What the
+     * first page holds has to stay readable: a page that cannot be fetched is a
+     * banner, not a blank conversation. */
     if (url.pathname === "/api/sessions/fs_paged_broken/record") {
-      const afterSeq = parseInt(url.searchParams.get("after_seq") || "0", 10) || 0;
+      const before = parseInt(url.searchParams.get("before") || "0", 10) || 0;
       state.recordRequests.push(url.search || "(no query)");
-      if (afterSeq > 0) { return route.fulfill({ status: 500, body: "boom" }); }
+      if (before > 0) { return route.fulfill({ status: 500, body: "boom" }); }
       const all = files.single.events;
-      const split = 5;
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           ...files.single,
+          session: { id: "fs_paged_broken", status: "completed" },
           after_seq: 0,
-          events: all.slice(0, split),
+          events: all,
           latest_seq: all[all.length - 1].seq,
-          truncated: all.length - split,
+          truncated: 0,
+          page: {
+            turns_limit: 10,
+            oldest_first_seq: all[0].seq,
+            has_more_before: true,
+          },
         }),
       });
     }
-    /* A conversation longer than one render page, answered in a single response
-     * so the page's own paging (40 turns at a time) is what is under test.
-     * Built from the single-turn fixture so the event shapes stay synthetic and
-     * in one place. */
+    /* A conversation longer than one history page, answered the way the server
+     * does it: the newest turns first, and a cursor to walk back with. Built
+     * from the single-turn fixture so the event shapes stay synthetic and in
+     * one place. */
     if (url.pathname === "/api/sessions/fs_long/record") {
       state.recordRequests.push(url.search || "(no query)");
       await new Promise((resolve) => setTimeout(resolve, 900));
-      const template = files.single.events;
-      const events = [];
-      for (let turn = 1; turn <= 60; turn += 1) {
-        for (const source of template) {
-          const copy = JSON.parse(JSON.stringify(source));
-          copy.seq = events.length + 1;
-          copy.payload = copy.payload || {};
-          if (copy.payload.input !== undefined) {
-            copy.payload.input = `第 ${turn} 个回合：看看当前目录`;
-          }
-          for (const key of ["turn", "team_turn"]) {
-            const value = copy.payload[key];
-            if (value && typeof value === "object") { value.id = `${value.id}_${turn}`; }
-          }
-          // The page groups events by these envelope ids, not by the payload.
-          for (const key of ["flow_turn_id", "team_turn_id", "call_turn_id"]) {
-            if (copy[key]) { copy[key] = `${copy[key]}_${turn}`; }
-          }
-          events.push(copy);
-        }
-      }
+      const turns = longConversation(60);
+      const perTurn = turns[0].events.length;
+      const limitTurns = parseInt(url.searchParams.get("limit_turns") || "0", 10) || 10;
+      const before = parseInt(url.searchParams.get("before") || "0", 10) || 0;
+      const endTurn = before > 0 ? Math.floor((before - 1) / perTurn) : turns.length;
+      const startTurn = Math.max(0, endTurn - limitTurns);
+      /* Every page carries the session-level events, whose sequence sits below
+       * every turn: a client that took its cursor from the lowest seq on the
+       * page would ask for the beginning of the conversation again. */
+      const sessionEvent = {
+        seq: 1,
+        type: "session.created",
+        created_at: "2026-11-10T00:00:00.000Z",
+        payload: { session: { id: "fs_long", status: "created" } },
+      };
+      const events = [sessionEvent].concat(
+        turns.slice(startTurn, endTurn).flatMap((turn) => turn.events));
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           ...files.single,
+          session: { id: "fs_long", status: "completed" },
           events,
           truncated: 0,
-          latest_seq: events.length,
+          latest_seq: turns[turns.length - 1].events[perTurn - 1].seq,
+          page: {
+            turns_limit: limitTurns,
+            oldest_first_seq: startTurn * perTurn + 2,
+            has_more_before: startTurn > 0,
+          },
         }),
       });
     }
-    if (url.pathname === "/api/sessions/fs_paged/record") {
-      const afterSeq = parseInt(url.searchParams.get("after_seq") || "0", 10) || 0;
-      state.recordRequests.push(url.search || "(no query)");
+    /* One turn too large to send whole: its question and its answer, plus the
+     * count of what the server folded away. */
+    if (url.pathname === "/api/sessions/fs_folded/record") {
       const all = files.single.events;
-      const split = 5;
-      const last = all[all.length - 1].seq;
+      const kept = all.filter((event) =>
+        event.type === "session.turn.started" || event.type === "session.turn.ended");
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           ...files.single,
-          after_seq: afterSeq,
-          events: afterSeq >= split ? all.slice(split) : all.slice(0, split),
-          latest_seq: last,
-          truncated: afterSeq >= split ? 0 : last - split,
+          session: { id: "fs_folded", status: "completed" },
+          events: kept,
+          truncated: all.length - kept.length,
+          latest_seq: all[all.length - 1].seq,
+          turns: [{
+            id: "ft_single",
+            first_seq: kept[0].seq,
+            last_seq: kept[kept.length - 1].seq,
+            origin: "user",
+            user_turn: true,
+            event_count: all.length,
+            folded: true,
+            folded_events: all.length - kept.length,
+          }],
+          page: {
+            turns_limit: 10,
+            oldest_first_seq: kept[0].seq,
+            has_more_before: false,
+          },
+        }),
+      });
+    }
+    const turnEvents = url.pathname.match(/^\/api\/sessions\/([^/]+)\/turns\/([^/]+)\/events$/);
+    if (turnEvents) {
+      const all = files.single.events;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          turn_id: turnEvents[2],
+          root_id: turnEvents[2],
+          events: all,
+          latest_seq: all[all.length - 1].seq,
+          truncated: 0,
+        }),
+      });
+    }
+    /* The newest page, with a cursor the page walks back by. */
+    if (url.pathname === "/api/sessions/fs_paged/record") {
+      const limitTurns = parseInt(url.searchParams.get("limit_turns") || "0", 10) || 0;
+      state.recordRequests.push(url.search || "(no query)");
+      const all = files.single.events;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...files.single,
+          session: { id: "fs_paged", status: "completed" },
+          after_seq: 0,
+          events: all,
+          latest_seq: all[all.length - 1].seq,
+          truncated: 0,
+          page: {
+            turns_limit: limitTurns,
+            oldest_first_seq: all[0].seq,
+            has_more_before: false,
+          },
         }),
       });
     }
@@ -1272,28 +1369,26 @@ await run("record: single agent", async () => {
   await context.close();
 });
 
-/* ---------- 5b. record: a conversation longer than one page ---------- */
-await run("record: every page loads", async () => {
+/* ---------- 5b. record: one request holds the newest page ---------- */
+await run("record: one request holds the newest page", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_paged`);
-  // The answer sits on the second page, so waiting for it is what proves the
-  // page asked for more than the first response.
   await page.waitForSelector(".msg.from-agent", { timeout: 5000 });
 
-  checkEqual("记录被分成两页取回", state.recordRequests.length, 2);
-  check("第二次请求从最后一页的 seq 继续",
-    state.recordRequests[1].includes("after_seq=5"), state.recordRequests.join(" | "));
-  checkEqual("不再提示事件未加载", await page.locator(".error-box").count(), 0);
-  checkEqual("跨页之后答复只渲染一次", await page.locator(".msg.from-agent").count(), 1);
-  check("第一页的工具输出仍在",
+  checkEqual("只发一次记录请求", state.recordRequests.length, 1);
+  check("请求按回合取页", state.recordRequests[0].includes("limit_turns="),
+    state.recordRequests.join(" | "));
+  checkEqual("没有折叠提示", await page.locator(".truncated-note").count(), 0);
+  checkEqual("答复只渲染一次", await page.locator(".msg.from-agent").count(), 1);
+  check("工具输出仍在",
     (await page.locator(".tool pre.out").first().textContent()).includes("drwxr-xr-x"));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
-/* ---------- 5b2. a conversation longer than one render page ---------- */
+/* ---------- 5b2. a conversation longer than one history page ---------- */
 await run("record: older turns load by scrolling, not all at once", async () => {
-  const { context, page, errors } = await newPage(browser, {});
+  const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`, { waitUntil: "domcontentloaded" });
 
   // The record answer is delayed by 900ms, so the placeholder is observable in
@@ -1303,17 +1398,22 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   check("加载态给出内容形状（骨架条）", await page.locator(".rec-loading .sk-bar").count() >= 3,
     String(await page.locator(".rec-loading .sk-bar").count()));
   await page.waitForSelector(".chat .turn", { timeout: 8000 });
-  checkEqual("第一页只渲染 40 个回合", await page.locator(".chat .turn").count(), 40);
+  checkEqual("第一页只渲染 10 个回合", await page.locator(".chat .turn").count(), 10);
   const bar = await page.locator(".load-older").innerText();
-  check("更早的回合分批提示", bar.includes("还有 20 个"), bar);
+  check("加载条说明还能更早", bar.includes("加载更早"), bar);
 
   const pane = page.locator("#record-body");
-  await pane.evaluate((node) => { node.scrollTop = 0; });
-  await page.waitForFunction(() => {
-    const bar = document.querySelector(".load-older");
-    return !bar || !bar.textContent.includes("还有");
-  }, { timeout: 8000 });
-  checkEqual("滚到顶部后补上剩余回合", await page.locator(".chat .turn").count(), 60);
+  for (let step = 0; step < 6; step += 1) {
+    if ((await page.locator(".load-older").count()) === 0) { break; }
+    const before = await page.locator(".chat .turn").count();
+    await pane.evaluate((node) => { node.scrollTop = 0; });
+    await page.waitForFunction(
+      (expected) => document.querySelectorAll(".chat .turn").length > expected,
+      before, { timeout: 8000 });
+  }
+  const loadedTurns = await page.locator(".chat .turn").count();
+  check("滚到顶部后补上剩余回合", loadedTurns === 60,
+    `loaded=${loadedTurns} requests=${state.recordRequests.join(" | ")}`);
   checkEqual("补完后不再有加载条", await page.locator(".load-older").count(), 0);
   const scrolled = await pane.evaluate((node) => node.scrollTop);
   check("插入更早内容后视口不跳回顶部", scrolled > 0, String(scrolled));
@@ -1321,17 +1421,72 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   await context.close();
 });
 
-/* ---------- 5c. record: a page that cannot be fetched ---------- */
-await run("record: a failed page keeps the rest", async () => {
+/* ---------- 5b3. record: a tab switch keeps the walked-back turns ---------- */
+await run("record: a tab switch keeps the turns loaded above it", async () => {
   const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_long`);
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+
+  const pane = page.locator("#record-body");
+  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelectorAll(".chat .turn").length > 10, null,
+    { timeout: 8000 });
+  const walkedBack = await page.locator(".chat .turn").count();
+
+  // Switching views re-reads the session, which answers with the newest page
+  // only. The turns loaded above it must survive that replacement.
+  await page.click('.seg button[data-mode="raw"]');
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForTimeout(1400);
+  const afterRefresh = await page.locator(".chat .turn").count();
+  check("刷新后仍保留已上拉的回合", afterRefresh >= walkedBack,
+    `walkedBack=${walkedBack} after=${afterRefresh}`);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- 5b4. record: a turn the server folded ---------- */
+await run("record: a folded turn expands on demand", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_folded`);
+  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+
+  checkEqual("折叠的回合只画问答", await page.locator(".chat .turn .tool").count(), 0);
+  const expand = page.locator(".turn-expand");
+  checkEqual("折叠的回合给出展开入口", await expand.count(), 1);
+  const label = await expand.innerText();
+  check("入口写明被折叠的条数", label.includes("7 \u6761\u4e8b\u4ef6"), label);
+
+  await expand.click();
+  // The process arrives inside a collapsed group, so "attached" is what proves
+  // it landed; visibility is the reader's next click.
+  await page.waitForSelector(".chat .turn .tool-group", { state: "attached", timeout: 5000 });
+  check("展开后过程出现在同一轮",
+    await page.locator(".chat .turn .tool").count() >= 1,
+    String(await page.locator(".chat .turn .tool").count()));
+  checkEqual("展开后不再有入口", await page.locator(".turn-expand").count(), 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- 5c. record: an older page that cannot be fetched ---------- */
+await run("record: a failed older page keeps the rest", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_paged_broken`);
   await page.waitForSelector(".chat .turn", { timeout: 5000 });
 
   checkEqual("已取到的回合仍然渲染", await page.locator(".chat .turn").count(), 1);
-  checkEqual("提示还有事件没取到", await page.locator(".error-box").count(), 1);
-  check("提示写明剩余条数",
-    (await page.locator(".error-box").innerText()).includes("还有 4 条"),
-    await page.locator(".error-box").innerText());
+
+  const pane = page.locator("#record-body");
+  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.waitForSelector(".refresh-note", { timeout: 8000 });
+  const notice = await page.locator(".refresh-note").innerText();
+  check("提示写明取更早的回合失败", notice.includes("读取更早的回合失败"), notice);
+  check("失败后留下可重试的加载条", await page.locator(".load-older").count() === 1,
+    String(await page.locator(".load-older").count()));
+  checkEqual("已有回合仍在", await page.locator(".chat .turn").count(), 1);
+  checkEqual("没有把失败当成折叠提示", await page.locator(".truncated-note").count(), 0);
   // A page-level 500 is the expected failure here; the browser logs it too.
   const realErrors = errors.filter((text) => !text.includes("500"));
   check("无 console error（500 除外）", realErrors.length === 0, realErrors.join(" | "));
