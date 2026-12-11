@@ -4352,18 +4352,69 @@
    * which writes cancelled over the very state that could be resumed. The runtime
    * knows the difference; asking it once per session is what turns a stuck screen
    * into a choice. */
-  var interruptedChecked = {};
+  /* Keyed by session: an array means "this many executions are unfinished", null
+   * means "asked, nothing to recover". */
+  var interruptedCache = {};
 
+  /* Asking once is not enough: paintRecord clears the page and rebuilds it, and a
+   * banner inserted by an earlier render goes with the old DOM. Every render
+   * re-applies the cached answer instead of re-asking. */
   function checkInterrupted(sessionID) {
-    if (!sessionID || interruptedChecked[sessionID]) { return; }
-    interruptedChecked[sessionID] = true;
+    if (!sessionID) { return; }
+    var cached = interruptedCache[sessionID];
+    if (cached === null) { return; }
+    if (cached) {
+      showInterruptedBanner(sessionID, cached);
+      applyInterruptedState();
+      return;
+    }
     apiFetch("/api/recovery/status?session_id=" + encodeURIComponent(sessionID))
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (status) {
         var interrupted = (status && status.interrupted) || [];
-        if (interrupted.length) { showInterruptedBanner(sessionID, interrupted); }
+        interruptedCache[sessionID] = interrupted.length ? interrupted : null;
+        if (!interrupted.length) { return; }
+        showInterruptedBanner(sessionID, interrupted);
+        applyInterruptedState();
       })
-      .catch(function () { /* a runtime without the recovery API reports nothing to recover */ });
+      .catch(function () { interruptedCache[sessionID] = null; });
+  }
+
+  function currentInterrupted() {
+    var id = activeSessionID || currentSessionID();
+    return (id && interruptedCache[id]) || null;
+  }
+
+  /* The composer and the header answer "is anything running here" from the event
+   * stream, and a turn that was interrupted left its started event behind — so
+   * both keep saying "running" forever. This is the one place that knows the
+   * difference, and it rewrites the two labels the reader acts on. */
+  function applyInterruptedState() {
+    var on = !!currentInterrupted();
+    document.body.classList.toggle("turn-interrupted", on);
+    var pill = document.querySelector(".live-pill");
+    if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u8fd0\u884c\u4e2d"; }
+  }
+
+  function requestResume(sessionID, interrupted, onError) {
+    var first = (interrupted || [])[0] || {};
+    apiFetch("/api/recovery", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: sessionID,
+        action: "retry",
+        target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
+        allow_side_effect_replay: true,
+      }),
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (body) {
+          throw new Error((body || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      location.reload();
+    }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
   }
 
   function showInterruptedBanner(sessionID, interrupted) {
@@ -4394,25 +4445,7 @@
 
     resume.addEventListener("click", function () {
       pending("\u6b63\u5728\u7ee7\u7eed\u4e0a\u6b21\u4e2d\u65ad\u7684\u6267\u884c\u2026");
-      apiFetch("/api/recovery", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionID,
-          action: "retry",
-          target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
-          allow_side_effect_replay: true,
-        }),
-      }).then(function (response) {
-        if (!response.ok) {
-          return response.text().then(function (body) {
-            throw new Error((body || "").trim() || ("HTTP " + response.status));
-          });
-        }
-        location.reload();
-      }).catch(function (error) {
-        restore("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error));
-      });
+      requestResume(sessionID, interrupted, restore);
     });
 
     drop.addEventListener("click", function () {
@@ -4860,6 +4893,9 @@
     var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
     var sendButton = el("button", { type: "button", class: "composer-send" }, "\u53d1\u9001");
     var stopButton = el("button", { type: "button", class: "composer-stop" }, "\u505c\u6b62");
+    /* Shown instead of 停止 when the runtime says this turn has no runner: the
+     * action a reader wants from a dead turn is "resume", not "stop". */
+    var resumeButton = el("button", { type: "button", class: "composer-resume" }, "\u7ee7\u7eed");
     var status = el("span", { class: "composer-status" }, "");
 
     /* While the input is a bare "@prefix", offer the Team names this Flow binds.
@@ -4878,7 +4914,21 @@
         status,
         el("span", { class: "composer-hint" }, "Enter \u53d1\u9001 \u00b7 Shift+Enter \u6362\u884c"),
         sendButton,
+        resumeButton,
         stopButton));
+
+    resumeButton.addEventListener("click", function () {
+      var interrupted = currentInterrupted();
+      if (!interrupted) { return; }
+      resumeButton.disabled = true;
+      status.textContent = "\u6b63\u5728\u7ee7\u7eed\u4e0a\u6b21\u4e2d\u65ad\u7684\u6267\u884c\u2026";
+      status.dataset.turnHint = "1";
+      requestResume(sessionID, interrupted, function (message) {
+        resumeButton.disabled = false;
+        status.textContent = message;
+        status.dataset.turnHint = "1";
+      });
+    });
 
     function refreshChips() {
       clear(chips);
@@ -5506,6 +5556,7 @@
       status.textContent = "";
       delete status.dataset.turnHint;
     }
+    applyInterruptedState();
   }
 
   function stopSessionStream() {
