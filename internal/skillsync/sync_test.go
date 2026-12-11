@@ -27,7 +27,7 @@ func TestSyncInstallsMissingSkills(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(root, ".agents/skills/heron-meta/SKILL.md"))
 	require.NoError(t, err)
 	require.Equal(t, "v1", string(content))
-	require.FileExists(t, filepath.Join(root, ".agents/skills", stampName))
+	require.FileExists(t, filepath.Join(root, ".agents/skills", StampName("skills")))
 }
 
 // An upgraded engine replaces what it wrote last time.
@@ -99,4 +99,60 @@ func TestSyncWithForceReplacesDriftedCopies(t *testing.T) {
 	require.Contains(t, result.Updated, "skills/heron-meta/SKILL.md")
 	content, _ := os.ReadFile(drifted)
 	require.Equal(t, "v2", string(content))
+}
+
+// Agents and Teams are loaded from the binary, so a workspace copy is optional.
+// A definition nobody copied needs no file; a copy that exists is kept current by
+// the same rules as a skill.
+func TestSyncKindOnlyExistingUpdatesCopiesButCreatesNone(t *testing.T) {
+	root := t.TempDir()
+	source := fstest.MapFS{
+		"meta/AGENT.md": {Data: []byte("shipped v2")},
+		"other/AGENT.md": {Data: []byte("shipped other")},
+	}
+
+	// No copy yet: nothing is written.
+	first, err := SyncKind(root, source, "v2", Options{Kind: "agents", OnlyExisting: true})
+	require.NoError(t, err)
+	require.Empty(t, first.Added)
+	require.NoFileExists(t, filepath.Join(root, ".agents/agents/meta/AGENT.md"))
+
+	// A copy the previous sync wrote is brought forward.
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".agents/agents/meta"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".agents/agents/meta/AGENT.md"), []byte("shipped v1"), 0o644))
+	require.NoError(t, writeStamp(filepath.Join(root, ".agents/agents", StampName("agents")), Stamp{
+		Version: "v1",
+		Files:   map[string]string{"agents/meta/AGENT.md": hash([]byte("shipped v1"))},
+	}))
+
+	second, err := SyncKind(root, source, "v2", Options{Kind: "agents", OnlyExisting: true})
+	require.NoError(t, err)
+	require.Equal(t, []string{"agents/meta/AGENT.md"}, second.Updated)
+
+	content, err := os.ReadFile(filepath.Join(root, ".agents/agents/meta/AGENT.md"))
+	require.NoError(t, err)
+	require.Equal(t, "shipped v2", string(content))
+
+	// And the untouched third definition is still absent.
+	require.NoFileExists(t, filepath.Join(root, ".agents/agents/other/AGENT.md"))
+}
+
+// An edited copy is never replaced, whichever kind it belongs to.
+func TestSyncKindKeepsEditedCopy(t *testing.T) {
+	root := t.TempDir()
+	source := fstest.MapFS{"meta/AGENT.md": {Data: []byte("shipped v2")}}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".agents/agents/meta"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".agents/agents/meta/AGENT.md"), []byte("my edit"), 0o644))
+	require.NoError(t, writeStamp(filepath.Join(root, ".agents/agents", StampName("agents")), Stamp{
+		Version: "v1",
+		Files:   map[string]string{"agents/meta/AGENT.md": hash([]byte("shipped v1"))},
+	}))
+
+	result, err := SyncKind(root, source, "v2", Options{Kind: "agents", OnlyExisting: true})
+	require.NoError(t, err)
+	require.Equal(t, []string{"agents/meta/AGENT.md"}, result.Skipped)
+
+	content, err := os.ReadFile(filepath.Join(root, ".agents/agents/meta/AGENT.md"))
+	require.NoError(t, err)
+	require.Equal(t, "my edit", string(content))
 }

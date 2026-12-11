@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -2306,15 +2307,41 @@ func syncBuiltinSkills(logger *logging.RotatingLogger) {
 		}
 		return
 	}
-	if !result.Changed() {
-		return
-	}
-	if logger != nil {
+	if result.Changed() && logger != nil {
 		logger.Info("builtin skills synced", map[string]any{
 			"version": version,
 			"added":   result.Added,
 			"updated": result.Updated,
 			"skipped": result.Skipped,
 		})
+	}
+	/* Agents and Teams load from the binary, so a workspace copy is optional —
+	 * but when one exists it wins, and an upgrade that never reached it left the
+	 * engine describing itself with a definition it had moved past. OnlyExisting
+	 * is the difference from skills: a definition nobody copied needs no file,
+	 * the built-in one is already what loads. */
+	for _, kind := range []string{"agents", "teams"} {
+		sub, subErr := fs.Sub(builtin.Definitions(), kind)
+		if subErr != nil {
+			continue
+		}
+		synced, syncErr := skillsync.SyncKind(cwd, sub, version, skillsync.Options{
+			Kind:         kind,
+			OnlyExisting: true,
+		})
+		if syncErr != nil {
+			if logger != nil {
+				logger.Warn("builtin definition sync failed", map[string]any{"kind": kind, "error": syncErr.Error()})
+			}
+			continue
+		}
+		if logger != nil && len(synced.Updated) > 0 {
+			logger.Info("builtin definitions synced", map[string]any{
+				"kind":    kind,
+				"version": version,
+				"updated": synced.Updated,
+				"skipped": synced.Skipped,
+			})
+		}
 	}
 }
