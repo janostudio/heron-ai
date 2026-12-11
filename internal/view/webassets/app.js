@@ -1322,6 +1322,35 @@
     }
   }
 
+  var PREVIEW_CLOSED_PREFIX = "heron.preview.closed:";
+
+  function previewClosedKey() {
+    var sid = previewSessionFromPath();
+    return sid ? PREVIEW_CLOSED_PREFIX + sid : "";
+  }
+
+  /* "What the panel showed" and "is it open" are two different facts. The place
+   * outlives a close — the 文件 button goes back to it — while the open state must
+   * not: a refresh resets the module and would otherwise read the remembered file
+   * as a reason to show it again. */
+  function previewWasClosed() {
+    var key = previewClosedKey();
+    if (!key) { return false; }
+    try {
+      return window.localStorage.getItem(key) === "1";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function rememberPreviewClosed(closed) {
+    var key = previewClosedKey();
+    if (!key) { return; }
+    try {
+      window.localStorage.setItem(key, closed ? "1" : "0");
+    } catch (error) { /* storage disabled */ }
+  }
+
   function rememberPreviewPlace(place) {
     var key = previewPlaceKey();
     if (!key) { return; }
@@ -1374,7 +1403,7 @@
      * "hide until I come back", which is not what closing means. The remembered
      * place still drives the 文件 button (openPreviewBrowser), which is a request
      * to look at something — the opposite of closing. */
-    if (previewState.open === false) {
+    if (previewState.open === false || previewWasClosed()) {
       closePreview(true);
       return;
     }
@@ -1415,6 +1444,7 @@
     previewState.target = null;
     previewState.opener = document.activeElement;
     previewState.open = true;
+    rememberPreviewClosed(false);
     panel.hidden = false;
     setPreviewWidth(previewWidth());
     apiFetch("/api/preview/roots").then(function (response) {
@@ -2044,6 +2074,7 @@
     previewState.target = target;
     previewState.opener = document.activeElement;
     previewState.open = true;
+    rememberPreviewClosed(false);
     clear(panel);
     panel.appendChild(previewHandle());
     panel.appendChild(previewHead(target));
@@ -2083,7 +2114,10 @@
       previewState.cleanup = null;
     }
     previewState.codeText = "";
-    if (silent !== true) { previewState.open = false; }
+    if (silent !== true) {
+      previewState.open = false;
+      rememberPreviewClosed(true);
+    }
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
