@@ -1163,7 +1163,7 @@
         path ? previewAction("download", "\u4e0b\u8f7d\u8fd9\u4e2a\u6587\u4ef6", function () {
           previewDownload(path);
         }) : null,
-        previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", closePreview, "p-close")));
+        previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", function () { closePreview(); }, "p-close")));
   }
 
   /* The body is one window of the file, not the file: the answer carries its own
@@ -1267,6 +1267,11 @@
       openPreviewBrowser(wantedDir);
       return;
     }
+    /* Closing the panel is a decision about this conversation, and it outranks
+     * what the panel last showed: reopening it on the next visit made "关闭" mean
+     * "hide until I come back", which is not what closing means. The remembered
+     * place still drives the 文件 button (openPreviewBrowser), which is a request
+     * to look at something — the opposite of closing. */
     if (previewState.open === false) {
       closePreview(true);
       return;
@@ -1976,7 +1981,7 @@
       previewState.cleanup = null;
     }
     previewState.codeText = "";
-    if (!silent) { previewState.open = false; }
+    if (silent !== true) { previewState.open = false; }
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
