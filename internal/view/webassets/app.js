@@ -4371,16 +4371,16 @@
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (status) {
         var interrupted = (status && status.interrupted) || [];
+        if (status && typeof status.running === "boolean") { runningCache[sessionID] = status.running; }
         interruptedCache[sessionID] = interrupted.length ? interrupted : null;
-        if (interrupted.length) {
-          applyInterruptedState();
-          return;
-        }
         /* The record folds every started turn without a terminal as "running", and a
          * process that was killed mid-turn leaves exactly that behind — forever, since
          * no later event closes it. The runtime knows whether anything is actually
-         * running, so an explicit "no" is what clears a stale stop button. */
+         * running, so an explicit "no" clears the stale stop button whether or not
+         * there is also something to recover: a session can be both "nothing running"
+         * and "the last turn never finished". */
         if (status && status.running === false) { clearStaleTurnState(); }
+        if (interrupted.length) { applyInterruptedState(); }
       })
       .catch(function () { interruptedCache[sessionID] = null; });
   }
@@ -5475,6 +5475,13 @@
    * button follows this rather than the composer's sending state: a message
    * that was accepted but whose turn is still running must keep 停止 available. */
   var activeTurns = 0;
+  /* What the runtime last said about "is anything running here", keyed by
+   * session. The event fold cannot answer it: a turn whose process died keeps its
+   * started event and never gets a terminal one, so the fold calls it running
+   * forever. Rendering happens more than once (tab switches, stream reconnects),
+   * and each render re-primes that count — so the answer has to outlive the
+   * render, not just correct it once. */
+  var runningCache = {};
   var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002";
 
   /* The stop button and the running hint follow the turn, not the composer's
@@ -5524,6 +5531,9 @@
    * exists, so the first markTurnActive has no status line to write to. The
    * composer render calls this again. */
   function syncTurnChrome() {
+    /* A stale fold must not outvote the runtime: if it says nothing is running,
+     * nothing is, whatever the record still holds open. */
+    if (activeSessionID && runningCache[activeSessionID] === false) { activeTurns = 0; }
     var active = activeTurns > 0;
     document.body.classList.toggle("turn-active", active);
     // The hint shares the status line with attachment and send errors, so only
@@ -5670,7 +5680,10 @@
       }
       var view = turnFor(id);
       view.push(event);
-      if (event.type === "session.turn.started") { markTurnActive(1); }
+      if (event.type === "session.turn.started") {
+        if (activeSessionID) { runningCache[activeSessionID] = true; }
+        markTurnActive(1);
+      }
       if (isTerminalTurn(event.type)) {
         settleTurn(id);
         view.finish(event);
