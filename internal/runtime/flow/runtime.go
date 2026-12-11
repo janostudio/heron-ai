@@ -2920,3 +2920,59 @@ func recordIDs(records []types.SharedRecord) []string {
 	}
 	return ids
 }
+
+// interruptedReconcileGrace is how recently a session must have changed for this
+// process to leave it alone. Two engines can share one workspace (a second
+// listener on another port is a normal way to try a build), and the one that
+// starts later must not declare the other one's in-flight turns interrupted.
+const interruptedReconcileGrace = 90 * time.Second
+
+// ReconcileInterrupted writes an interrupted status for sessions whose previous
+// process left an execution unfinished.
+//
+// The judgment itself is RecoveryStatus: it already knows how to tell a
+// started-but-never-finished execution from a completed one. What was missing
+// was anyone asking at startup — the calculation is per request, so a session
+// nobody opened kept the "running" status its dead process wrote, and the page
+// showed a turn that could never finish.
+//
+// Only terminal sessions are skipped outright; a recently updated one is left
+// for the grace period above.
+func (r *Runtime) ReconcileInterrupted(ctx context.Context, sessionIDs []string) int {
+	marked := 0
+	cutoff := time.Now().UTC().Add(-interruptedReconcileGrace)
+	for _, sessionID := range sessionIDs {
+		if err := ctx.Err(); err != nil {
+			return marked
+		}
+		session, err := r.loadSession(ctx, sessionID)
+		if err != nil {
+			continue
+		}
+		switch session.Status {
+		case types.SessionCompleted, types.SessionFailed,
+			types.SessionCancelled, types.SessionInterrupted:
+			continue
+		}
+		if session.UpdatedAt.After(cutoff) {
+			continue
+		}
+		status, err := r.RecoveryStatus(ctx, sessionID)
+		if err != nil || len(status.Interrupted) == 0 {
+			continue
+		}
+		session.Status = types.SessionInterrupted
+		session.UpdatedAt = time.Now().UTC()
+		if err := r.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type:          types.EventFlowSessionUpdated,
+				FlowSessionID: sessionID,
+			},
+			Payload: map[string]any{"session": session},
+		}); err != nil {
+			continue
+		}
+		marked += 1
+	}
+	return marked
+}

@@ -850,7 +850,8 @@
    * a blue dot forever. */
   var SESSION_STATE_LABELS = {
     running: "\u6267\u884c\u4e2d",
-    waiting: "\u7b49\u5f85\u786e\u8ba4"
+    waiting: "\u7b49\u5f85\u786e\u8ba4",
+    interrupted: "\u5df2\u4e2d\u65ad"
   };
 
   /* 会话来源标签：引擎只存 "im:wecom:<instance>" 这样的归属串，怎么显示是页面
@@ -1320,6 +1321,16 @@
       var root = roots[0] || { name: "workspace", path: "." };
       previewState.root = root;
       var dir = initialDir || (place && place.root === root.path && place.dir ? place.dir : root.path);
+      /* The panel is not only a directory browser: a reader who left it on a file
+       * expects that file back, not the directory it lives in. */
+      if (!initialDir && place && place.root === root.path && place.file) {
+        openPreview({
+          path: place.file,
+          kind: "file",
+          name: previewBaseName(place.file),
+        }, { focus: false });
+        return;
+      }
       loadPreviewDir(dir, options);
     }).catch(function (error) {
       clear(panel);
@@ -1933,7 +1944,15 @@
     panel.hidden = false;
     setPreviewWidth(previewWidth());
     syncPreviewURL(target.path, "");
-    rememberPreviewPlace({ dir: previewState.dir || "", file: target.path });
+    /* A file remembers the directory it came from as well: reopening should land
+     * on the file itself, and that directory is the fallback when the file is
+     * gone by the next open. */
+    previewState.dir = previewDirOf(target.path);
+    rememberPreviewPlace({
+      root: previewState.root ? previewState.root.path : ".",
+      dir: previewState.dir,
+      file: target.path,
+    });
     // Focus moves in only when a person opened the panel. A link that arrives
     // with ?preview= must not pull the caret out of the transcript.
     if (!options || options.focus !== false) {
@@ -1946,6 +1965,7 @@
     var panel = previewPanel();
     if (!panel || panel.hidden) { return; }
     var openDir = previewState.dir;
+    var openTarget = previewState.target;
     var openList = panel.querySelector(".p-list");
     if (openList && openList.dataset.dir) {
       savePreviewPosition(previewListPlace(openList.dataset.dir), { scroll: openList.scrollTop });
@@ -1960,16 +1980,15 @@
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
-    /* Closing the panel is not a request to forget the directory: the next open
-     * lands where the reader left it. Only the file is dropped, because
-     * reopening a file the reader had already left is what clearing this was
-     * for. A silent close is a route change — the place belongs to the session
+    /* Closing the panel is not a request to forget where the reader was: the next
+     * open lands on the same file, or in the same directory when that is what was
+     * open. A silent close is a route change — the place belongs to the session
      * being left, whose own key already holds it. */
-    if (!silent && openDir) {
+    if (!silent && (openDir || openTarget)) {
       rememberPreviewPlace({
         root: previewState.root ? previewState.root.path : ".",
-        dir: openDir,
-        file: "",
+        dir: openDir || "",
+        file: openTarget && openTarget.path ? openTarget.path : "",
       });
     }
     previewState.dir = "";
@@ -4327,9 +4346,99 @@
     input.select();
   }
 
+  /* ---------- interrupted execution ---------- */
+  /* A restart can leave a turn with no ending event: the page then shows a step
+   * "running" that nobody is running, and the only control it offers is "stop",
+   * which writes cancelled over the very state that could be resumed. The runtime
+   * knows the difference; asking it once per session is what turns a stuck screen
+   * into a choice. */
+  var interruptedChecked = {};
+
+  function checkInterrupted(sessionID) {
+    if (!sessionID || interruptedChecked[sessionID]) { return; }
+    interruptedChecked[sessionID] = true;
+    apiFetch("/api/recovery/status?session_id=" + encodeURIComponent(sessionID))
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (status) {
+        var interrupted = (status && status.interrupted) || [];
+        if (interrupted.length) { showInterruptedBanner(sessionID, interrupted); }
+      })
+      .catch(function () { /* a runtime without the recovery API reports nothing to recover */ });
+  }
+
+  function showInterruptedBanner(sessionID, interrupted) {
+    if (document.querySelector(".recovery-banner")) { return; }
+    var first = interrupted[0] || {};
+    var where = [first.team_id, first.call_id].filter(Boolean).join(" / ") || first.kind || "";
+    var when = first.started_at ? relativeTime(first.started_at) : "";
+    var more = interrupted.length > 1 ? "\u7b49 " + interrupted.length + " \u5904" : "";
+    var text = "\u4e0a\u6b21\u6267\u884c\u88ab\u4e2d\u65ad"
+      + (where ? "\uff1a" + where : "") + more
+      + (when ? "\uff08" + when + "\uff09" : "");
+
+    var resume = el("button", { type: "button", class: "recovery-resume" }, "\u7ee7\u7eed");
+    var drop = el("button", { type: "button", class: "recovery-drop" }, "\u653e\u5f03");
+    var label = el("span", { class: "recovery-text" }, text);
+    var banner = el("div", { class: "recovery-banner" }, label, resume, drop);
+
+    function pending(message) {
+      resume.disabled = true;
+      drop.disabled = true;
+      label.textContent = message;
+    }
+    function restore(message) {
+      label.textContent = message;
+      resume.disabled = false;
+      drop.disabled = false;
+    }
+
+    resume.addEventListener("click", function () {
+      pending("\u6b63\u5728\u7ee7\u7eed\u4e0a\u6b21\u4e2d\u65ad\u7684\u6267\u884c\u2026");
+      apiFetch("/api/recovery", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionID,
+          action: "retry",
+          target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
+          allow_side_effect_replay: true,
+        }),
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.text().then(function (body) {
+            throw new Error((body || "").trim() || ("HTTP " + response.status));
+          });
+        }
+        location.reload();
+      }).catch(function (error) {
+        restore("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error));
+      });
+    });
+
+    drop.addEventListener("click", function () {
+      pending("\u6b63\u5728\u628a\u8fd9\u6b21\u6267\u884c\u6807\u8bb0\u4e3a\u653e\u5f03\u2026");
+      apiFetch("/api/cancel?session_id=" + encodeURIComponent(sessionID), { method: "POST" })
+        .then(function (response) {
+          if (!response.ok) { throw new Error("HTTP " + response.status); }
+          location.reload();
+        })
+        .catch(function (error) {
+          restore("\u653e\u5f03\u5931\u8d25\uff1a" + (error.message || error));
+        });
+    });
+
+    var anchor = app.querySelector(".top");
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(banner, anchor.nextSibling);
+    } else {
+      app.insertBefore(banner, app.firstChild);
+    }
+  }
+
   function paintRecord(sessionID, record, topology) {
     activeSessionID = sessionID;
     currentRecord = record;
+    checkInterrupted(sessionID);
     topologyState = topology || null;
     indexCallAgents(record, topologyState);
     resetRunState(record);

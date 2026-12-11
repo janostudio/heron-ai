@@ -78,3 +78,13 @@ type RecoveryRuntime interface {
 	RecoveryStatus(ctx context.Context, sessionID string) (RecoveryStatus, error)
 	Recover(ctx context.Context, sessionID string, req RecoveryRequest) (FlowTurnResult, error)
 }
+
+// InterruptedReconciler marks the executions a previous process left behind.
+//
+// Without it, a restart leaves the session at whatever status the dead process
+// wrote last — "running" — and every reader (list, page, recovery endpoint)
+// draws its own conclusion from that. Marking once at startup turns it into a
+// state a person can act on.
+type InterruptedReconciler interface {
+	ReconcileInterrupted(ctx context.Context, sessionIDs []string) int
+}

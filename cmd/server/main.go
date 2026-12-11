@@ -375,6 +375,12 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 	mux.HandleFunc("/api/tasks/cancel", handler.HandleTaskCancel)
 	mux.HandleFunc("/api/tasks/stream", handler.HandleTaskStream)
 
+	// A restart leaves the sessions the previous process was running at whatever
+	// status it wrote last, and no reader can tell that apart from a turn in
+	// flight. Marking them once turns "stuck" into "interrupted, with a way
+	// forward". Background on purpose: the listener comes up first.
+	go reconcileInterruptedSessions(bundle.Flow)
+
 	if port == "" {
 		port = os.Getenv("PORT")
 	}
@@ -1117,6 +1123,34 @@ func runTUI(flowPath string, o cliOverrides) {
 
 // historyTurns projects sessionlist's reconstructed turns into the view
 // package's display model, preserving each reply's team/agent identity.
+// reconcileInterruptedSessions asks the runtime to mark what the previous
+// process left unfinished. Deliberately detached from startup: the listener must
+// come up first, and the replay cost is paid once, in the background, instead of
+// on the first request.
+func reconcileInterruptedSessions(runtime types.FlowRuntime) {
+	reconciler, ok := runtime.(types.InterruptedReconciler)
+	if !ok {
+		return
+	}
+	// A short pause keeps the reconciler out of the way of the first requests a
+	// client sends right after the port opens.
+	time.Sleep(2 * time.Second)
+	sessions, err := sessionlist.List(storage.NewFileStore("."), sessionlist.SessionsDir)
+	if err != nil {
+		logging.Warn("startup reconcile could not list sessions", map[string]any{"error": err.Error()})
+		return
+	}
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.ID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if marked := reconciler.ReconcileInterrupted(ctx, ids); marked > 0 {
+		logging.Info("startup reconcile marked interrupted sessions", map[string]any{"count": marked})
+	}
+}
+
 func historyTurns(turns []sessionlist.Turn) []view.HistoryTurn {
 	out := make([]view.HistoryTurn, 0, len(turns))
 	for _, t := range turns {
