@@ -42,6 +42,15 @@ const (
 	// (stop_reason) and who it is waiting for (awaiting) are separate fields in
 	// the payload, so a consumer never has to map event name to status.
 	EventFlowTurnEnded   = "session.turn.ended"
+	// EventTurnRecalled records that a user turn was recalled: it no longer
+	// counts as part of the conversation, and the model must not see it again.
+	//
+	// It is an event rather than a delete because the log is the record: a
+	// reader that drops lines cannot tell "this never happened" from "someone
+	// rewrote history", and a concurrent append may land on a half-read file.
+	// The payload lists every turn it covers, so readers reach the same answer
+	// without re-deriving the parent chain.
+	EventTurnRecalled    = "session.turn.recalled"
 	EventTeamTurnStarted = "session.team_turn.started"
 	// EventTeamTurnEnded mirrors EventFlowTurnEnded one level down.
 	EventTeamTurnEnded         = "session.team_turn.ended"

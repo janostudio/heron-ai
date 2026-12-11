@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/sessionlist"
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -136,6 +137,73 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"session_id": id, "archived": req.Archived})
+}
+
+// HandleRecall serves POST /api/sessions/recall with {"session_id",
+// "flow_turn_id", "recall_id", "reason"}.
+//
+// It takes back the latest user turn: the conversation is rebuilt without it, so
+// the next turn's model call no longer contains it. What it does not do is undo
+// side effects — files written, state saved and messages already delivered stay
+// as they are.
+func (h *Handler) HandleRecall(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	recaller, ok := h.runtime.(types.FlowTurnRecaller)
+	if !ok || h.runtime == nil {
+		http.Error(w, "this runtime cannot recall a turn", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		SessionID  string `json:"session_id"`
+		FlowTurnID string `json:"flow_turn_id"`
+		RecallID   string `json:"recall_id"`
+		Reason     string `json:"reason"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	id := strings.TrimSpace(req.SessionID)
+	if !sessionIDPattern.MatchString(id) {
+		http.Error(w, "invalid session id", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.FlowTurnID) == "" {
+		http.Error(w, "flow_turn_id is required", http.StatusBadRequest)
+		return
+	}
+	result, err := recaller.RecallTurn(r.Context(), id, types.FlowTurnRecallRequest{
+		FlowTurnID: strings.TrimSpace(req.FlowTurnID),
+		RecallID:   strings.TrimSpace(req.RecallID),
+		Reason:     strings.TrimSpace(req.Reason),
+		RecalledBy: "web",
+	})
+	if err != nil {
+		writeRecallError(w, err)
+		return
+	}
+	writeJSON(w, result)
+}
+
+// writeRecallError maps the runtime's refusals to status codes. They are
+// distinct on purpose: "still running" tells the reader to stop the turn first,
+// while "already folded into a summary" says this one cannot be taken back at
+// all.
+func writeRecallError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, types.ErrRecallSessionNotFound), errors.Is(err, types.ErrRecallTurnNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, types.ErrRecallNotUserTurn):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, types.ErrRecallNotLatest), errors.Is(err, types.ErrRecallRunning),
+		errors.Is(err, types.ErrRecallPendingApproval), errors.Is(err, types.ErrRecallCompacted):
+		http.Error(w, err.Error(), http.StatusConflict)
+	default:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 // eventView is one event as the page reads it.
@@ -291,10 +359,17 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 	if limit <= 0 {
 		limit = 500
 	}
+	// A recalled turn is not part of the conversation any more: its events stop
+	// being sent, and the marker event itself goes with them unless the caller
+	// asked for the full history.
+	recalled := agent.RecalledTurnIDs(facts.Events)
 	events := make([]eventView, 0, limit)
 	truncated := 0
 	for _, event := range facts.Events {
 		if event.Seq <= afterSeq {
+			continue
+		}
+		if recalled[event.FlowTurnID] {
 			continue
 		}
 		if len(events) >= limit {
@@ -360,7 +435,61 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 		// and the renderer only has to draw them.
 		"pending_input":    pendingInput(facts.Events),
 		"pending_approval": pendingApproval(facts.Events),
+		// The turn the page may offer to take back, decided here rather than in
+		// the browser: "is it the latest, is it finished, did the summary already
+		// swallow it" is the same rule the endpoint enforces, and two
+		// implementations of it would drift into a button that always fails.
+		"recallable_turn_id": recallableTurnID(facts, recalled),
 	}
+}
+
+// recallableTurnID is the user turn a recall would accept right now, or "".
+//
+// Only the latest user turn qualifies: taking back a turn in the middle leaves
+// every later turn standing on something that no longer exists.
+func recallableTurnID(facts *eval.SessionFacts, recalled map[string]bool) string {
+	// The latest user turn that still exists: after a recall the previous turn
+	// becomes the candidate, so two recalls in a row work.
+	candidate := ""
+	for i := len(facts.FlowTurns) - 1; i >= 0; i-- {
+		turn := facts.FlowTurns[i]
+		if turn.Origin != "" && turn.Origin != "user" {
+			continue
+		}
+		if recalled[turn.FlowTurnID] {
+			continue
+		}
+		candidate = turn.FlowTurnID
+		break
+	}
+	target := findTurnFact(facts.FlowTurns, candidate)
+	if target == nil || target.FinishedAt.IsZero() {
+		return ""
+	}
+	var callTurnIDs []string
+	for _, teamTurn := range target.TeamTurns {
+		if teamTurn.FinishedAt.IsZero() {
+			return ""
+		}
+		for _, call := range teamTurn.Calls {
+			if call.CallTurnID != "" {
+				callTurnIDs = append(callTurnIDs, call.CallTurnID)
+			}
+		}
+	}
+	if agent.CompactionCoversRecall(facts.Events, callTurnIDs, map[string]bool{candidate: true}) {
+		return ""
+	}
+	return candidate
+}
+
+func findTurnFact(turns []eval.FlowTurnFact, flowTurnID string) *eval.FlowTurnFact {
+	for i := range turns {
+		if turns[i].FlowTurnID == flowTurnID {
+			return &turns[i]
+		}
+	}
+	return nil
 }
 
 // pendingInput returns the question the session is paused on, or nil.

@@ -46,6 +46,9 @@ type Runtime struct {
 	// transcripts is the per-Agent conversation store. A finished Team call
 	// enters the caller's conversation through it as a tool result.
 	transcripts types.AgentTranscriptStore
+	// checkpoints holds unfinished agent turns. A recall deletes the ones its
+	// turn left behind; optional, and a runtime without it simply leaves them.
+	checkpoints types.AgentCheckpointStore
 	// resumeLocks serialises the resume entry points of one session. It is
 	// keyed by session rather than held once for the runtime: a runtime serves
 	// every conversation in the process, and one conversation's slow resume
@@ -233,6 +236,13 @@ func (r *Runtime) SetLimits(limits types.RuntimeLimits) {
 
 func (r *Runtime) SetTaskStore(tasks types.ToolTaskStore) {
 	r.tasks = tasks
+}
+
+// SetCheckpointStore gives a recall a way to drop the checkpoints of the turn it
+// takes back. A checkpoint holds that turn's messages; leaving it behind means a
+// later resume can bring the recalled turn back to the model.
+func (r *Runtime) SetCheckpointStore(checkpoints types.AgentCheckpointStore) {
+	r.checkpoints = checkpoints
 }
 
 // SetTaskControl wires the cancel side of durable Tool tasks.
@@ -2410,7 +2420,30 @@ func (r *Runtime) loadHistoricalFlowRecords(ctx context.Context, sessionID strin
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, nil
 	}
-	return records, err
+	if err != nil || len(records) == 0 {
+		return records, err
+	}
+	// A recalled turn's records are invalidated, not deleted: the history keeps
+	// what the turn published, and the next turn must not read it back into
+	// context. Filtering here rather than at each reader keeps the three call
+	// sites of this function from drifting apart.
+	invalid := make(map[string]bool)
+	for _, record := range records {
+		if record.Status == types.RecordInvalidated {
+			invalid[record.RecordID] = true
+		}
+	}
+	if len(invalid) == 0 {
+		return records, nil
+	}
+	live := make([]types.SharedRecord, 0, len(records))
+	for _, record := range records {
+		if invalid[record.RecordID] {
+			continue
+		}
+		live = append(live, record)
+	}
+	return live, nil
 }
 
 func (r *Runtime) appendTeamStartedEvents(

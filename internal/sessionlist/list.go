@@ -145,10 +145,20 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	// awaiting the user, while the Agent turn that owns the question is idle with
 	// pending input. Without this the row would read "at rest" over an open form.
 	questionPending := false
+	// A recalled turn stops counting: its input must not become the row's title,
+	// and its turn must not be counted. The marker is read from flow.jsonl, which
+	// is where the recall event is written.
+	recalled := recalledTurns(flowEvents)
 
 	for _, event := range flowEvents {
 		if !event.CreatedAt.IsZero() {
 			session.UpdatedAt = event.CreatedAt
+		}
+		// A recalled turn happened — it keeps the timestamp — but it no longer
+		// counts: its input must not become the row's title and its turn must not
+		// be counted. The marker is read from flow.jsonl, where a recall writes it.
+		if recalled[event.FlowTurnID] {
+			continue
 		}
 		switch event.Type {
 		case types.EventFlowSessionCreated, types.EventFlowSessionUpdated:
@@ -258,9 +268,10 @@ func sumTeamTokens(fs storage.FileStore, path string) int64 {
 // listing a workspace cost a full parse of every transcript — the summary needs
 // four event types, so it decodes four shapes and skips the rest.
 type event struct {
-	Type      string          `json:"type"`
-	CreatedAt time.Time       `json:"created_at"`
-	Payload   json.RawMessage `json:"payload"`
+	Type       string          `json:"type"`
+	FlowTurnID string          `json:"flow_turn_id"`
+	CreatedAt  time.Time       `json:"created_at"`
+	Payload    json.RawMessage `json:"payload"`
 }
 
 // readEvents parses a jsonl file, skipping blank and malformed lines. A missing
@@ -319,4 +330,34 @@ func sessionStateOf(lastTurnEvent, awaiting string, questionPending bool) Sessio
 		return StateWaiting
 	}
 	return StateDone
+}
+
+// recalledTurns is the set of turns a session has recalled.
+//
+// The list derives its own answer instead of importing the agent package: this
+// package is the cheap path (flow.jsonl only), and pulling the conversation
+// replay in for one payload field would make every row pay for the whole
+// engine.
+func recalledTurns(events []event) map[string]bool {
+	out := make(map[string]bool)
+	for _, item := range events {
+		if item.Type != types.EventTurnRecalled {
+			continue
+		}
+		if item.FlowTurnID != "" {
+			out[item.FlowTurnID] = true
+		}
+		var payload struct {
+			FlowTurnIDs []string `json:"flow_turn_ids"`
+		}
+		if json.Unmarshal(item.Payload, &payload) != nil {
+			continue
+		}
+		for _, id := range payload.FlowTurnIDs {
+			if id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
 }

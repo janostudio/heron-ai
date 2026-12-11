@@ -5667,6 +5667,15 @@
         renderAskInto(askSlot, currentRecord);
       }
 
+      /* A recall changes which turns exist, so the page redraws from the record
+       * instead of patching what is on screen: removing one turn by hand would
+       * leave the pagination cursor and the per-turn indexes describing a
+       * conversation that no longer exists. */
+      if (event.type === "session.turn.recalled") {
+        renderRecord(sessionID);
+        return;
+      }
+
       var id = event.flow_turn_id;
       /* Notices that belong to no turn (session.created, mailbox enqueued and
        * claimed) used to fall back to the id "flow" and open a card of their
@@ -6483,6 +6492,54 @@
     collected.forEach(function (item) { target.appendChild(item); });
   }
 
+  /* Taking a turn back: the row disappears and its text returns to the composer.
+   *
+   * The confirmation reuses the page's existing one (window.confirm) rather than
+   * inventing a dialog: this is one question with one answer, and a bespoke
+   * modal would be a second interaction language for the same decision.
+   *
+   * What it does not undo is stated in the design and nowhere else — the reader
+   * asked for the model to forget the turn, not for a rollback of the files. */
+  function recallControl(turnID, sessionID) {
+    var button = el("button", {
+      type: "button", class: "recall-msg", title: "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd"
+    }, "\u64a4\u56de");
+    button.addEventListener("click", function () {
+      var question = document.querySelector(".composer-input") &&
+        document.querySelector(".composer-input").value.trim()
+        ? "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff08\u5f53\u524d\u8f93\u5165\u7684\u5185\u5bb9\u4f1a\u88ab\u66ff\u6362\uff09\u3002"
+        : "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff0c\u53ef\u4ee5\u6539\u5b8c\u518d\u53d1\u3002";
+      if (!window.confirm(question)) { return; }
+      button.disabled = true;
+      button.textContent = "\u64a4\u56de\u4e2d\u2026";
+      apiFetch("/api/sessions/recall", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionID, flow_turn_id: turnID })
+      })
+        .then(function (response) {
+          if (response.ok) { return response.json(); }
+          return response.text().then(function (text) {
+            throw new Error((text || "").trim() || ("HTTP " + response.status));
+          });
+        })
+        .then(function (result) {
+          /* The text goes to the draft store rather than straight into the box:
+           * the redraw below rebuilds the composer, and the composer reads the
+           * draft. Writing it anywhere else would be lost on the next refresh. */
+          writeDraft(sessionID, (result && result.draft) || "");
+          renderRecord(sessionID);
+        })
+        .catch(function (error) {
+          if (error && error.unauthorized) { return; }
+          button.disabled = false;
+          button.textContent = "\u64a4\u56de";
+          syncRefreshNotice("\u64a4\u56de\u5931\u8d25\uff1a" + error.message);
+        });
+    });
+    return button;
+  }
+
   function renderTurn(turn) {
     // A dispatch or resume turn has no words of the user in it: labelling it
     // with its id made one question read as four 回合. The id stays in the
@@ -6553,6 +6610,12 @@
         el("div", { class: "body" }, turn.input));
       if (turn.attachments && turn.attachments.length) {
         userMessage.appendChild(attachmentChips(turn.attachments));
+      }
+      /* Only the turn the server says is recallable gets the control: the rule
+       * (latest, finished, not already folded into a summary) is decided there,
+       * and a button that always answers 409 is worse than no button. */
+      if (turn.id && currentRecord && turn.id === currentRecord.recallable_turn_id) {
+        userMessage.appendChild(recallControl(turn.id, recordSessionID(currentRecord)));
       }
       box.appendChild(userMessage);
     }
