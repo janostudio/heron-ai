@@ -1255,16 +1255,6 @@ tr.hidden { display: none; }
 /* New-session entry on the list page. One click opens an empty conversation;
    the first message is typed there, so nothing waits on a form. */
 .new-session { display: flex; flex-direction: column; gap: 6px; }
-/* A turn the previous process left unfinished, offered as a choice rather than
-   as a stop button: the accent bar is the only thing that says "not normal". */
-.recovery-banner { display: flex; align-items: center; gap: 8px; margin: 0 0 10px;
-  padding: 8px 12px; font-size: var(--fs-sm); color: var(--text);
-  background: var(--bg-subtle); border-left: 3px solid var(--accent); border-radius: var(--r-ctl); }
-.recovery-banner .recovery-text { flex: 1 1 auto; }
-.recovery-banner button { font: inherit; font-size: var(--fs-sm); padding: 2px 10px; cursor: pointer;
-  color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: var(--r-ctl); }
-.recovery-banner button:disabled { opacity: .55; cursor: default; }
-.recovery-banner .recovery-resume { color: var(--accent); border-color: var(--accent); }
 /* A turn nobody is running: the reader's next action is "resume", so that is the
    button in the composer. Keeping 停止 next to it would offer the one action that
    writes the recoverable state away. */
@@ -1273,7 +1263,6 @@ tr.hidden { display: none; }
   border: 1px solid var(--accent); border-radius: var(--r-ctl); cursor: pointer; }
 .composer-resume:disabled { opacity: .55; cursor: default; }
 body.turn-interrupted .composer-resume { display: inline-flex; align-items: center; }
-body.turn-interrupted .composer-stop { display: none; }
 body.turn-interrupted .live-pill { color: var(--warn); }
 .new-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-sm);
   height: 28px; padding: 0 10px; cursor: pointer; white-space: nowrap;

@@ -4364,7 +4364,6 @@
     var cached = interruptedCache[sessionID];
     if (cached === null) { return; }
     if (cached) {
-      showInterruptedBanner(sessionID, cached);
       applyInterruptedState();
       return;
     }
@@ -4374,7 +4373,6 @@
         var interrupted = (status && status.interrupted) || [];
         interruptedCache[sessionID] = interrupted.length ? interrupted : null;
         if (!interrupted.length) { return; }
-        showInterruptedBanner(sessionID, interrupted);
         applyInterruptedState();
       })
       .catch(function () { interruptedCache[sessionID] = null; });
@@ -4385,24 +4383,45 @@
     return (id && interruptedCache[id]) || null;
   }
 
+  /* The one line the composer shows instead of "正在执行…": what stopped, and the
+   * two things a reader can do about it. The buttons themselves live in the
+   * composer, so repeating them in a banner would be the same choice twice. */
+  function interruptedHint(interrupted) {
+    var list = interrupted || [];
+    var first = list[0] || {};
+    var where = [first.team_id, first.call_id].filter(Boolean).join(" / ") || first.kind || "";
+    var when = first.started_at ? relativeTime(first.started_at) : "";
+    var more = list.length > 1 ? "\u7b49 " + list.length + " \u5904" : "";
+    return "\u4e0a\u6b21\u6267\u884c\u88ab\u4e2d\u65ad"
+      + (where ? "\uff1a" + where : "") + more
+      + (when ? "\uff08" + when + "\uff09" : "")
+      + "\uff0c\u70b9\u300c\u7ee7\u7eed\u300d\u63a5\u7740\u8dd1\uff0c\u6216\u70b9\u300c\u505c\u6b62\u300d\u653e\u5f03\u3002";
+  }
+
   /* The composer and the header answer "is anything running here" from the event
    * stream, and a turn that was interrupted left its started event behind — so
    * both keep saying "running" forever. This is the one place that knows the
    * difference, and it rewrites the two labels the reader acts on. */
   function applyInterruptedState() {
-    var on = !!currentInterrupted();
+    var interrupted = currentInterrupted();
+    var on = !!interrupted;
     document.body.classList.toggle("turn-interrupted", on);
     var pill = document.querySelector(".live-pill");
     if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u8fd0\u884c\u4e2d"; }
+    if (!on) { return; }
+    var status = document.querySelector(".composer-status");
+    if (status) {
+      status.textContent = interruptedHint(interrupted);
+      status.dataset.turnHint = "1";
+    }
   }
 
   function requestResume(sessionID, interrupted, onError) {
     var first = (interrupted || [])[0] || {};
-    apiFetch("/api/recovery", {
+    apiFetch("/api/recovery?session_id=" + encodeURIComponent(sessionID), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        session_id: sessionID,
         action: "retry",
         target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
         allow_side_effect_replay: true,
@@ -4415,57 +4434,6 @@
       }
       location.reload();
     }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
-  }
-
-  function showInterruptedBanner(sessionID, interrupted) {
-    if (document.querySelector(".recovery-banner")) { return; }
-    var first = interrupted[0] || {};
-    var where = [first.team_id, first.call_id].filter(Boolean).join(" / ") || first.kind || "";
-    var when = first.started_at ? relativeTime(first.started_at) : "";
-    var more = interrupted.length > 1 ? "\u7b49 " + interrupted.length + " \u5904" : "";
-    var text = "\u4e0a\u6b21\u6267\u884c\u88ab\u4e2d\u65ad"
-      + (where ? "\uff1a" + where : "") + more
-      + (when ? "\uff08" + when + "\uff09" : "");
-
-    var resume = el("button", { type: "button", class: "recovery-resume" }, "\u7ee7\u7eed");
-    var drop = el("button", { type: "button", class: "recovery-drop" }, "\u653e\u5f03");
-    var label = el("span", { class: "recovery-text" }, text);
-    var banner = el("div", { class: "recovery-banner" }, label, resume, drop);
-
-    function pending(message) {
-      resume.disabled = true;
-      drop.disabled = true;
-      label.textContent = message;
-    }
-    function restore(message) {
-      label.textContent = message;
-      resume.disabled = false;
-      drop.disabled = false;
-    }
-
-    resume.addEventListener("click", function () {
-      pending("\u6b63\u5728\u7ee7\u7eed\u4e0a\u6b21\u4e2d\u65ad\u7684\u6267\u884c\u2026");
-      requestResume(sessionID, interrupted, restore);
-    });
-
-    drop.addEventListener("click", function () {
-      pending("\u6b63\u5728\u628a\u8fd9\u6b21\u6267\u884c\u6807\u8bb0\u4e3a\u653e\u5f03\u2026");
-      apiFetch("/api/cancel?session_id=" + encodeURIComponent(sessionID), { method: "POST" })
-        .then(function (response) {
-          if (!response.ok) { throw new Error("HTTP " + response.status); }
-          location.reload();
-        })
-        .catch(function (error) {
-          restore("\u653e\u5f03\u5931\u8d25\uff1a" + (error.message || error));
-        });
-    });
-
-    var anchor = app.querySelector(".top");
-    if (anchor && anchor.parentNode) {
-      anchor.parentNode.insertBefore(banner, anchor.nextSibling);
-    } else {
-      app.insertBefore(banner, app.firstChild);
-    }
   }
 
   function paintRecord(sessionID, record, topology) {
