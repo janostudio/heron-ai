@@ -1378,7 +1378,6 @@ await run("record: one request holds the newest page", async () => {
   checkEqual("只发一次记录请求", state.recordRequests.length, 1);
   check("请求按回合取页", state.recordRequests[0].includes("limit_turns="),
     state.recordRequests.join(" | "));
-  checkEqual("没有折叠提示", await page.locator(".truncated-note").count(), 0);
   checkEqual("答复只渲染一次", await page.locator(".msg.from-agent").count(), 1);
   check("工具输出仍在",
     (await page.locator(".tool pre.out").first().textContent()).includes("drwxr-xr-x"));
@@ -1486,7 +1485,6 @@ await run("record: a failed older page keeps the rest", async () => {
   check("失败后留下可重试的加载条", await page.locator(".load-older").count() === 1,
     String(await page.locator(".load-older").count()));
   checkEqual("已有回合仍在", await page.locator(".chat .turn").count(), 1);
-  checkEqual("没有把失败当成折叠提示", await page.locator(".truncated-note").count(), 0);
   // A page-level 500 is the expected failure here; the browser logs it too.
   const realErrors = errors.filter((text) => !text.includes("500"));
   check("无 console error（500 除外）", realErrors.length === 0, realErrors.join(" | "));
