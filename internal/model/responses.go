@@ -173,6 +173,11 @@ func (p *ResponsesProvider) Chat(ctx context.Context, messages []types.Message, 
 		modelName = id
 	}
 	effective := MergeProfileDefaults(p.profile, config)
+	if warning, err := ApplyReasoningPolicy(p.profile, &effective); err != nil {
+		return nil, err
+	} else if warning != "" {
+		logging.Warn(warning, map[string]any{"model": modelName})
+	}
 
 	req, err := p.buildRequest(ctx, modelName, messages, tools, effective)
 	if err != nil {
