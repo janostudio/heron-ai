@@ -4367,25 +4367,6 @@
     return typeof session === "string" ? session : "";
   }
 
-  /* syncTruncatedNotice reports the events the server left folded, and clears
-   * the line once a later read has them. It sits above the view tabs next to
-   * where the record starts. */
-  function syncTruncatedNotice(record) {
-    var note = app.querySelector(".truncated-note");
-    var missing = (record && record.truncated) || 0;
-    if (!missing) {
-      if (note) { note.remove(); }
-      return;
-    }
-    if (!note) {
-      note = el("div", { class: "error-box truncated-note" });
-      var modes = app.querySelector(".modes");
-      if (modes) { app.insertBefore(note, modes); } else { app.appendChild(note); }
-    }
-    note.textContent = "\u6709 " + missing +
-      " \u6761\u4e8b\u4ef6\u5df2\u6298\u53e0\u5728\u56de\u5408\u91cc\uff0c\u5c55\u5f00\u5bf9\u5e94\u56de\u5408\u7684\u300c\u8fc7\u7a0b\u300d\u53ef\u67e5\u770b\u3002";
-  }
-
   /* A refresh that failed leaves the view as it was and says so above it: the
    * alternative is showing yesterday's events as if they were today's. */
   function syncRefreshNotice(text) {
@@ -4467,7 +4448,6 @@
     indexCallAgents(record, topologyState);
     resetRunState(record);
     syncRefreshNotice("");
-    syncTruncatedNotice(record);
 
     var heading = sessionHeading(record);
     var title = app.querySelector(".top .session-title");
@@ -4772,10 +4752,6 @@
         modeButton("waterfall", "\u65f6\u5e8f", false),
         modeButton("tree", "\u7ed3\u6784", false),
         modeButton("raw", "\u539f\u59cb", false))));
-
-    /* Every page was asked for, so a remainder means a page that could not be
-     * finished. Say so instead of showing a transcript that looks complete. */
-    syncTruncatedNotice(record);
 
     var body = el("div", { id: "record-body" });
     app.appendChild(body);
