@@ -686,12 +686,14 @@ func TestRuntimeRecoveryRetryRunsContainingTeamAndMarksRecoveryComplete(t *testi
 	/* A retry runs as a turn, so its answer arrives on the session stream rather
 	 * than on this response: wait for the recovery to be recorded instead of
 	 * reading it off the call. */
+	/* While the retry runs, the status is empty by design (a turn this process is
+	 * running is not an interruption), so waiting for "no interrupted entries"
+	 * alone would return before the turn finished. Wait for the turn to settle. */
 	var final types.RecoveryStatus
 	require.Eventually(t, func() bool {
 		final, err = runtime.RecoveryStatus(context.Background(), sessionID)
-		return err == nil && len(final.Interrupted) == 0
+		return err == nil && len(final.Interrupted) == 0 && final.Session.Status == types.SessionIdle
 	}, 5*time.Second, 20*time.Millisecond)
-	require.Equal(t, types.SessionIdle, final.Session.Status)
 }
 
 func appendTestEvent(writer storage.SessionWriter, sessionID string, event storage.SessionEvent) error {

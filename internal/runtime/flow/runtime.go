@@ -645,6 +645,14 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	if err != nil {
 		return types.RecoveryStatus{}, err
 	}
+	/* A turn this process is running is not an interruption: its started event
+	 * has no completion yet simply because it has not finished. Without this,
+	 * the moment after a recovery was accepted the session reported itself as
+	 * interrupted again — the new turn's own start looked like a second leftover
+	 * — and the page kept offering "继续" over a turn that was running fine. */
+	if r.sessionTurnRunning(sessionID) {
+		return types.RecoveryStatus{Session: session}, nil
+	}
 	replay, err := r.sessions.Replay(ctx, sessionID)
 	if err != nil {
 		return types.RecoveryStatus{}, err
@@ -2684,6 +2692,15 @@ func (r *Runtime) markTurnRunning(ctx context.Context, sessionID string) (contex
 		delete(r.turnCancels, sessionID)
 		r.turnMu.Unlock()
 	}
+}
+
+// sessionTurnRunning reports whether this process is running a turn for the
+// session right now. Recovery reads it: "started, no completion" means
+// interrupted only when nobody here is running it.
+func (r *Runtime) sessionTurnRunning(sessionID string) bool {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	return r.runningTurns[sessionID]
 }
 
 // cancelRunningTurn stops the turn this process is running for the session, if
