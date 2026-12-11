@@ -13,19 +13,15 @@ tools:
     - Logs
     - Define
     - ScheduleWakeup
-  # direct 与 builtin 同集且必须含 REPL：REPL 是全局开关，关掉时 Bash / Read /
-  # Write / Grep / Glob 不会回落直连而是随沙箱消失；全列之后两种形态都成立。
+  # 只直连四件事：写程序（REPL）、写定义（Define / Write）、排定时（ScheduleWakeup）。
+  # 取数类（Bash / Read / Grep / Glob）与取证类（Config / Record / Logs）留在沙箱里，
+  # 由 REPL 程序批量调用：11 个全直连会让注入的 schema 变长，模型也更倾向一条条敲，
+  # 而不是写一段程序一次取完。
+  # 代价：settings.tools.repl.enabled 关掉时，沙箱内的工具随之消失，meta 只剩这四个。
   direct:
     - REPL
-    - Bash
-    - Read
-    - Write
-    - Grep
-    - Glob
-    - Config
-    - Record
-    - Logs
     - Define
+    - Write
     - ScheduleWakeup
 skills:
   - heron-ai-config
