@@ -758,14 +758,40 @@
    * in this browser — a reload keeps it, and another browser simply types the
    * prefix itself. */
   var META_SESSION_PREFIX = "heron.meta.session:";
+  var sessionIndex = {};
+
+  /* The list is the authority on which session is the meta one: the runtime
+   * records source="meta" on it, so any browser can find it. The localStorage
+   * mark stays as a fallback for a session created before the source existed. */
+  function rememberSessions(list) {
+    sessionIndex = {};
+    (list || []).forEach(function (session) {
+      if (session && session.id) { sessionIndex[session.id] = session; }
+    });
+  }
 
   function isMetaSession(sessionID) {
     if (!sessionID) { return false; }
+    var known = sessionIndex[sessionID];
+    if (known && known.source === "meta") { return true; }
     try {
       return window.localStorage.getItem(META_SESSION_PREFIX + sessionID) === "1";
     } catch (error) {
       return false;
     }
+  }
+
+  /* existingMetaSession answers "which one is it" for the one-conversation rule:
+   * a workspace has at most one, and the button opens it instead of making a
+   * second. Archived ones are skipped — an archived conversation is one the
+   * reader put away, not the one they are asking to reopen. */
+  function existingMetaSession() {
+    var ids = Object.keys(sessionIndex);
+    for (var i = 0; i < ids.length; i += 1) {
+      var session = sessionIndex[ids[i]];
+      if (session && session.source === "meta" && !session.archived) { return session; }
+    }
+    return null;
   }
 
   function markMetaSession(sessionID) {
@@ -775,12 +801,29 @@
     } catch (error) { /* storage disabled */ }
   }
 
-  /* withMetaTarget points a message at meta and drops any other target it
-   * carries: this conversation has one correspondent, so a leftover "@lead …"
-   * must not quietly dispatch somewhere else. */
-  function withMetaTarget(text) {
-    var body = String(text || "").replace(/^\s*@[^\s]+\s*/, "");
-    return body ? "@meta " + body : "@meta";
+  /* A workspace with no conversations gets the meta one created once, without
+   * navigating away from the welcome page. The guard keeps a list that stays
+   * empty (an older runtime that ignores "source") from creating one per render. */
+  var metaBootstrapStarted = false;
+  function ensureMetaSession() {
+    if (metaBootstrapStarted) { return; }
+    metaBootstrapStarted = true;
+    apiFetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "meta" })
+    })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (payload) {
+        var session = payload && payload.session;
+        if (!session || !session.id) { return; }
+        markMetaSession(session.id);
+        /* The list that was just read is stale: one more read puts the new
+         * conversation in the sidebar without moving the reader off this page. */
+        sidebarReady = false;
+        renderSidebar(currentSessionID());
+      })
+      .catch(function () { metaBootstrapStarted = false; });
   }
   /* POST /api/sessions with no body opens an empty conversation; the first turn
    * is typed into that page's composer. Creating a session and starting a turn
@@ -829,7 +872,13 @@
       /* Reusing an empty session is right for "new conversation, same kind". A
        * meta conversation is a different kind: turning this button into a notice
        * would make it impossible to start one from an empty session. */
-      if (!meta && currentSessionID() && app.querySelector(".badge-new")) {
+      /* "Already in a blank session" is judged by the transcript, not by the
+       * badge: the badge is drawn when the page is rendered and stays there
+       * after the first message arrives over the stream, so trusting it made
+       * this button answer "you are already in a new session" from a
+       * conversation that had messages in it. */
+      var blank = app.querySelector(".badge-new") && !app.querySelector(".chat .msg");
+      if (!meta && currentSessionID() && blank) {
         say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc\uff0c\u76f4\u63a5\u8f93\u5165\u7b2c\u4e00\u53e5\u3002");
         focusComposer();
         return;
@@ -842,7 +891,7 @@
       apiFetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}"
+        body: meta ? JSON.stringify({ source: "meta" }) : "{}"
       })
         .then(function (response) {
           if (response.ok) { return response.json(); }
@@ -869,8 +918,17 @@
         });
     }
 
+    function openMeta() {
+      var existing = existingMetaSession();
+      if (existing) {
+        navigate("/s/" + encodeURIComponent(existing.id));
+        return;
+      }
+      create(true);
+    }
+
     toggle.addEventListener("click", function () { create(false); });
-    metaToggle.addEventListener("click", function () { create(true); });
+    metaToggle.addEventListener("click", openMeta);
     return box;
   }
 
@@ -900,6 +958,7 @@
   var SOURCE_PLATFORMS = { wecom: "\u4f01\u5fae", feishu: "\u98de\u4e66" };
 
   function sourceLabel(source) {
+    if (source === "meta") { return "@meta"; }
     var parts = String(source || "").split(":");
     if (parts[0] === "im") {
       return SOURCE_PLATFORMS[parts[1]] || parts[1] || "IM";
@@ -932,7 +991,9 @@
       titleNode,
       meta);
     return el("a", {
-      class: "row" + (session.id === activeID ? " active" : "") + (session.archived ? " archived" : ""),
+      class: "row" + (session.id === activeID ? " active" : "")
+        + (session.archived ? " archived" : "")
+        + (session.source === "meta" ? " row-meta" : ""),
       href: "/s/" + encodeURIComponent(session.id),
       "data-link": "1",
       "data-id": session.id,
@@ -2191,8 +2252,19 @@
       })
       .then(function (payload) {
         var sessions = payload.sessions || [];
+        rememberSessions(sessions);
         sidebarReady = true;
+        /* The composer was rendered before the list arrived, so it could not
+         * know this is the meta conversation. Now it can. */
+        if (currentSessionID() && isMetaSession(currentSessionID())) {
+          syncAskComposer(!!document.querySelector(".ask-card"));
+        }
         if (sessions.length === 0) {
+          /* A workspace with no conversations gets the meta one for free: it is
+           * the room a reader can always ask in, and creating it here means the
+           * next load shows it in the list. It does not navigate — the welcome
+           * page stays the first thing a new workspace shows. */
+          ensureMetaSession();
           rows.appendChild(el("div", { class: "empty" },
             "\u8fd8\u6ca1\u6709\u4f1a\u8bdd\u3002\u70b9\u4e0a\u9762\u7684\u300c\u65b0\u5efa\u4f1a\u8bdd\u300d\u5f00\u59cb\u7b2c\u4e00\u4e2a\u3002"));
           return;
@@ -4853,7 +4925,7 @@
     }
 
     function targetPrefix() {
-      if (metaSession) { return null; }
+      if (isMetaSession(sessionID)) { return null; }
       var value = input.value;
       if (value.charAt(0) !== "@") { return null; }
       var rest = value.slice(1);
@@ -4890,7 +4962,11 @@
       if (busy) { return; }
       var value = input.value.trim();
       if (!value && pending.length === 0) { return; }
-      var payload = { input: metaSession ? withMetaTarget(value) : value };
+      var payload = { input: value };
+      /* The runtime takes the start binding from the request, so the message the
+       * reader typed is what the transcript shows — no "@meta " prefix to read
+       * past, and a leftover "@lead" cannot address anyone else. */
+      if (isMetaSession(sessionID)) { payload.team = "meta"; }
       if (pending.length) { payload.attachments = pending.slice(); }
 
       var token = ++runToken;
