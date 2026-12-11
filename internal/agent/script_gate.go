@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/tool/script"
@@ -312,9 +313,20 @@ func filterScriptCalls(calls []types.ToolCall) []types.ToolCall {
 // originated inside a script. Keeping it in one place is deliberate: the emit
 // sites are numerous and a missed one produces an event that looks like a
 // top-level tool call, which is invisible until someone tries to group by script.
+//
+// The outer REPL call gets the identical id under `script_id`. Without it the
+// two halves are unlinkable: an inner call says which program it belongs to, but
+// nothing says which REPL call that program was, so a reader still sees
+// `REPL` and `Bash` as unrelated rows.
 func tagScriptEvent(ctx context.Context, payload map[string]any) map[string]any {
 	scriptID, step, ok := script.StepFromContext(ctx)
 	if !ok {
+		if id := scriptCallID(payload); id != "" {
+			if payload == nil {
+				payload = map[string]any{}
+			}
+			payload["script_id"] = id
+		}
 		return payload
 	}
 	if payload == nil {
@@ -323,4 +335,20 @@ func tagScriptEvent(ctx context.Context, payload map[string]any) map[string]any 
 	payload["script_call_id"] = scriptID
 	payload["script_step"] = step
 	return payload
+}
+
+// scriptCallID reads the program identity off a REPL call event. Only the
+// started event carries the arguments; the completion carries the result, so it
+// gets no id and none is needed — grouping happens when a call appears.
+func scriptCallID(payload map[string]any) string {
+	name, _ := payload["tool_name"].(string)
+	if !isScriptTool(name) {
+		return ""
+	}
+	args, _ := payload["arguments"].(map[string]any)
+	code, _ := args["code"].(string)
+	if strings.TrimSpace(code) == "" {
+		return ""
+	}
+	return script.ScriptID(code)
 }

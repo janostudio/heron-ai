@@ -998,6 +998,15 @@ tr.hidden { display: none; }
   font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-x: auto; color: var(--text-2); }
 .tool-body { border-top: 0; border-radius: 0 0 var(--r-block) var(--r-block);
   background: var(--bg-subtle); overflow: hidden; }
+/* A program's inner calls, drawn under the call that ran it: the indent and the
+   rule are what say "these four rows are one REPL call", which a flat list
+   cannot. The badge on the closed row counts them, so the nesting is visible
+   without opening anything. */
+.tool .calls { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums;
+  white-space: nowrap; }
+.tool-children { margin: 0 0 0 12px; padding-left: 6px; border-left: 2px solid var(--border); }
+.tool-children .tool summary { background: transparent; }
+.tool-children .tool summary:hover { background: var(--bg-sunken); }
 
 /* A turn's tool calls behind one header: the transcript stays readable, and the
    individual calls stay one click away. Closed height matches a single row. */

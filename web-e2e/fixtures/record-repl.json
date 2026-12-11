@@ -1,0 +1,303 @@
+{
+  "session": {
+    "id": "fs_repl_calls",
+    "status": "idle",
+    "created_at": "2026-11-10T00:00:00.000Z"
+  },
+  "nodes": [],
+  "facts": {
+    "turns": 1,
+    "team_turns": 1,
+    "calls": 1,
+    "tool_calls": 3,
+    "tool_failures": 0,
+    "input_tokens": 900,
+    "output_tokens": 200,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 1
+  },
+  "events": [
+    {
+      "seq": 10,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T03:00:00.000Z",
+      "payload": {
+        "input": "看日志里有多少条 panic",
+        "turn": {
+          "id": "ft_repl",
+          "flow_session_id": "fs_repl_calls",
+          "origin": "user",
+          "input": "看日志里有多少条 panic",
+          "status": "running",
+          "started_at": "2026-11-04T03:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:01.000Z",
+      "payload": {
+        "team_turn": {
+          "id": "tt_repl",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:02.000Z",
+      "payload": {
+        "reasoning": "先数一遍日志，再看配置文件确认日志路径。",
+        "round": 1
+      }
+    },
+    {
+      "seq": 13,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:03.000Z",
+      "payload": {
+        "round": 1,
+        "tool_name": "REPL",
+        "tool_call_id": "call_repl_one",
+        "script_id": "script-aaaa00000000000000000001",
+        "arguments": {
+          "code": "const hit = tools.Bash({command: \"grep -c panic app.log\"});\nconst cfg = tools.Read({file: \".agents/settings.json\"});\nreturn hit.content + cfg.content;"
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:03.100Z",
+      "payload": {
+        "round": 1,
+        "tool_name": "Bash",
+        "tool_call_id": "script-1001",
+        "script_call_id": "script-aaaa00000000000000000001",
+        "script_step": 0,
+        "arguments": {
+          "command": "grep -c panic app.log"
+        }
+      }
+    },
+    {
+      "seq": 15,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:03.400Z",
+      "payload": {
+        "round": 1,
+        "tool_name": "Bash",
+        "tool_call_id": "script-1001",
+        "script_call_id": "script-aaaa00000000000000000001",
+        "script_step": 0,
+        "content": "7",
+        "stdout": "7",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    {
+      "seq": 16,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:03.500Z",
+      "payload": {
+        "round": 1,
+        "tool_name": "Read",
+        "tool_call_id": "script-1002",
+        "script_call_id": "script-aaaa00000000000000000001",
+        "script_step": 1,
+        "arguments": {
+          "file": ".agents/settings.json"
+        }
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:03.600Z",
+      "payload": {
+        "round": 1,
+        "tool_name": "Read",
+        "tool_call_id": "script-1002",
+        "script_call_id": "script-aaaa00000000000000000001",
+        "script_step": 1,
+        "content": "{\"logging\":{\"dir\":\"app.log\"}}"
+      }
+    },
+    {
+      "seq": 18,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:03.800Z",
+      "payload": {
+        "round": 1,
+        "tool_name": "REPL",
+        "tool_call_id": "call_repl_one",
+        "content": "7\n{\"logging\":{\"dir\":\"app.log\"}}"
+      }
+    },
+    {
+      "seq": 19,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:04.000Z",
+      "payload": {
+        "reasoning": "数量拿到了，再确认日志路径。",
+        "round": 2
+      }
+    },
+    {
+      "seq": 20,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:04.100Z",
+      "payload": {
+        "round": 2,
+        "tool_name": "REPL",
+        "tool_call_id": "call_repl_two",
+        "arguments": {
+          "code": "return tools.Bash({command: \"ls -la\"}).content;"
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:04.200Z",
+      "payload": {
+        "round": 2,
+        "tool_name": "Bash",
+        "tool_call_id": "script-1003",
+        "script_call_id": "script-bbbb00000000000000000002",
+        "script_step": 0,
+        "arguments": {
+          "command": "ls -la"
+        }
+      }
+    },
+    {
+      "seq": 22,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:04.300Z",
+      "payload": {
+        "round": 2,
+        "tool_name": "Bash",
+        "tool_call_id": "script-1003",
+        "script_call_id": "script-bbbb00000000000000000002",
+        "script_step": 0,
+        "content": "app.log",
+        "exit_code": 0
+      }
+    },
+    {
+      "seq": 23,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "tt_repl:work",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:04.400Z",
+      "payload": {
+        "round": 2,
+        "tool_name": "REPL",
+        "tool_call_id": "call_repl_two",
+        "content": "app.log"
+      }
+    },
+    {
+      "seq": 24,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "tt_repl",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-04T03:00:05.000Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_repl",
+            "team_id": "solo",
+            "status": "completed",
+            "started_at": "2026-11-04T03:00:01.000Z"
+          }
+        }
+      }
+    },
+    {
+      "seq": 25,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_repl",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-04T03:00:06.000Z",
+      "payload": {
+        "reply": "日志 `app.log` 里有 7 条 panic。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": "",
+        "contributors": [
+          {
+            "team": "solo",
+            "reply": "日志 app.log 里有 7 条 panic。"
+          }
+        ]
+      }
+    }
+  ]
+}
