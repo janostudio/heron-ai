@@ -67,6 +67,10 @@ const (
 	// StateWaiting: the turn is paused for a person — an approval, or a question
 	// only they can answer.
 	StateWaiting SessionState = "waiting"
+	// StateInterrupted: a turn was started and the process that ran it is gone.
+	// Told apart from StateRunning because the row's advice differs: one is
+	// "wait", the other is "resume or drop it".
+	StateInterrupted SessionState = "interrupted"
 	// StateDone: the turn is over and nothing is pending.
 	StateDone SessionState = "done"
 )
@@ -139,6 +143,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	session := Session{ID: id}
 	var sessionUpdatedAt time.Time
 	var lastTurnEvent string
+	var sessionStatus types.SessionStatus
 	var lastTurnAwaiting string
 	titleSet := false
 	// An unanswered question survives the turn that asked it: the Flow turn ends
@@ -170,6 +175,9 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			if json.Unmarshal(event.Payload, &wrapper) == nil {
 				if !wrapper.Session.UpdatedAt.IsZero() {
 					sessionUpdatedAt = wrapper.Session.UpdatedAt
+				}
+				if status := wrapper.Session.Status; status != "" {
+					sessionStatus = status
 				}
 				if source := strings.TrimSpace(wrapper.Session.Source); source != "" {
 					session.Source = source
@@ -229,7 +237,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	if sessionUpdatedAt.After(session.UpdatedAt) {
 		session.UpdatedAt = sessionUpdatedAt
 	}
-	session.State = sessionStateOf(lastTurnEvent, lastTurnAwaiting, questionPending)
+	session.State = sessionStateOf(lastTurnEvent, lastTurnAwaiting, questionPending, sessionStatus)
 
 	session.Tokens = sumTeamTokens(fs, dir+"/team.jsonl")
 	session.Archived = fs.Exists(dir + "/" + ArchiveMarker)
@@ -313,8 +321,15 @@ func truncateTitle(s string) string {
 // sessionStateOf answers the only question the row asks. A turn with no terminal
 // event, or one that ended waiting for a tool, is still the engine's business;
 // an approval or an open question is the reader's; anything else is at rest.
-func sessionStateOf(lastTurnEvent, awaiting string, questionPending bool) SessionState {
+func sessionStateOf(lastTurnEvent, awaiting string, questionPending bool, status types.SessionStatus) SessionState {
 	if lastTurnEvent == types.EventFlowTurnStarted {
+		/* A turn that was started and never ended reads as running — and after a
+		 * restart that is exactly wrong: nobody is running it. The startup
+		 * reconcile writes interrupted into the session, which is what lets this
+		 * row say "resume it" instead of "wait". */
+		if status == types.SessionInterrupted {
+			return StateInterrupted
+		}
 		return StateRunning
 	}
 	if lastTurnEvent != types.EventFlowTurnEnded {

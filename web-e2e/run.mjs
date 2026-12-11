@@ -399,6 +399,14 @@ function apiRouter(options = {}) {
         }),
       });
     }
+    // The page asks whether the session has an interrupted execution; the
+    // fixtures carry none, so the banner stays out of every existing scenario.
+    if (url.pathname === "/api/recovery/status") {
+      return route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({ session: null, interrupted: [] }),
+      });
+    }
     if (url.pathname === "/api/preview/roots") {
       return route.fulfill({
         status: 200, contentType: "application/json",

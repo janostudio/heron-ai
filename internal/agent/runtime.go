@@ -1676,6 +1676,18 @@ func checkpointCompatibility(agent types.AgentConfig, contextManager *MessageCon
 	}
 }
 
+// incompatibleCheckpoint keeps the reason and the way out in one sentence. The
+// mismatch itself is ordinary — upgrading the engine changes a definition, and a
+// checkpoint belongs to the definition that produced it — but "Agent configuration
+// is incompatible" reads like a bug, and the reader is left with no next step.
+// Resuming would run the rest of a turn under a different tool set, which is the
+// one thing this check exists to prevent.
+func incompatibleCheckpoint(checkpointID, field string) error {
+	return fmt.Errorf(
+		"checkpoint %q was recorded under a different %s: the definition changed after this turn started, which an engine upgrade does. This turn cannot be resumed; start a new one",
+		checkpointID, field)
+}
+
 func validateCheckpointCompatibility(
 	checkpoint *types.AgentCheckpoint,
 	agent types.AgentConfig,
@@ -1698,19 +1710,19 @@ func validateCheckpointCompatibility(
 	}
 	current := checkpointCompatibility(agent, contextManager)
 	if compat.AgentConfigHash != "" && compat.AgentConfigHash != current.AgentConfigHash {
-		return fmt.Errorf("checkpoint %q Agent configuration is incompatible", checkpoint.ID)
+		return incompatibleCheckpoint(checkpoint.ID, "agent definition")
 	}
 	if compat.ModelFingerprint != "" && compat.ModelFingerprint != current.ModelFingerprint {
-		return fmt.Errorf("checkpoint %q model configuration is incompatible", checkpoint.ID)
+		return incompatibleCheckpoint(checkpoint.ID, "model")
 	}
 	if compat.ToolSchemaHash != "" && compat.ToolSchemaHash != current.ToolSchemaHash {
-		return fmt.Errorf("checkpoint %q Tool Schema is incompatible", checkpoint.ID)
+		return incompatibleCheckpoint(checkpoint.ID, "tool schema")
 	}
 	if compat.PromptVersion != "" && compat.PromptVersion != current.PromptVersion {
-		return fmt.Errorf("checkpoint %q prompt version is incompatible", checkpoint.ID)
+		return incompatibleCheckpoint(checkpoint.ID, "prompt version")
 	}
 	if compat.ContextPolicyHash != "" && compat.ContextPolicyHash != current.ContextPolicyHash {
-		return fmt.Errorf("checkpoint %q context policy is incompatible", checkpoint.ID)
+		return incompatibleCheckpoint(checkpoint.ID, "context policy")
 	}
 	return nil
 }

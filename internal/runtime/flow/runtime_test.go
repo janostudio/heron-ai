@@ -675,19 +675,92 @@ func TestRuntimeRecoveryRetryRunsContainingTeamAndMarksRecoveryComplete(t *testi
 		Payload: map[string]any{"input": "retry input"},
 	}))
 
-	result, err := runtime.Recover(context.Background(), sessionID, types.RecoveryRequest{
+	_, err := runtime.Recover(context.Background(), sessionID, types.RecoveryRequest{
 		Action:                types.RecoveryRetry,
 		TargetTurnID:          "tt-retry",
 		AllowSideEffectReplay: true,
 		Input:                 "retry verify",
 	})
 	require.NoError(t, err)
-	require.Equal(t, types.SessionIdle, result.Session.Status)
-	require.Contains(t, result.Reply, "verification passed")
 
-	status, err := runtime.RecoveryStatus(context.Background(), sessionID)
-	require.NoError(t, err)
-	require.Empty(t, status.Interrupted)
+	/* A retry runs as a turn, so its answer arrives on the session stream rather
+	 * than on this response: wait for the recovery to be recorded instead of
+	 * reading it off the call. */
+	/* While the retry runs, the status is empty by design (a turn this process is
+	 * running is not an interruption), so waiting for "no interrupted entries"
+	 * alone would return before the turn finished. Wait for the turn to settle. */
+	var final types.RecoveryStatus
+	require.Eventually(t, func() bool {
+		final, err = runtime.RecoveryStatus(context.Background(), sessionID)
+		return err == nil && len(final.Interrupted) == 0 && final.Session.Status == types.SessionIdle
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// Startup reconciliation has to cover the session the previous process was
+// running when it died: that session is updated seconds before the restart, so a
+// window measured backwards from "now" misses exactly the case it exists for.
+func TestReconcileInterruptedMarksSessionsFromBeforeThisProcess(t *testing.T) {
+	fileStore := storage.NewFileStore(t.TempDir())
+	sessionWriter := storage.NewJSONLSessionWriter(fileStore)
+	runtime := newTestRuntime(testDefinitions(), &fakeTeamRuntime{}, sessionWriter, nil)
+
+	startedAt := runtime.startedAt
+	require.False(t, startedAt.IsZero())
+
+	seed := func(sessionID string, updatedAt time.Time, flowTurnID string) {
+		require.NoError(t, appendTestEvent(sessionWriter, sessionID, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type:          types.EventFlowSessionCreated,
+				FlowSessionID: sessionID,
+			},
+			Payload: map[string]any{"session": types.FlowSession{
+				ID: sessionID, FlowID: "code-fix", Status: types.SessionRunning,
+				CreatedAt: updatedAt, UpdatedAt: updatedAt,
+			}},
+		}))
+		require.NoError(t, appendTestEvent(sessionWriter, sessionID, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type:          types.EventFlowTurnStarted,
+				FlowSessionID: sessionID,
+				FlowTurnID:    flowTurnID,
+			},
+			Payload: map[string]any{"input": "half a turn"},
+		}))
+	}
+
+	// Deliberately one second before the process started: this is the shape of a
+	// session that was running when the previous process was killed.
+	seed("fs-before", startedAt.Add(-time.Second), "ft-before")
+	// Updated after this process took over: someone else is running it.
+	seed("fs-after", startedAt.Add(time.Minute), "ft-after")
+
+	marked := runtime.ReconcileInterrupted(context.Background(), []string{"fs-before", "fs-after"})
+	require.Equal(t, 1, marked)
+
+	// The persisted status is what matters here: RecoveryStatus derives
+	// "interrupted" from the event stream on read, so it reports that for both
+	// sessions. What this test guards is which one got written down.
+	persisted := func(sessionID string) types.SessionStatus {
+		replay, err := sessionWriter.Replay(context.Background(), sessionID)
+		require.NoError(t, err)
+		status := types.SessionStatus("")
+		for _, event := range replay.Events {
+			if event.Type != types.EventFlowSessionUpdated {
+				continue
+			}
+			switch session := event.Payload["session"].(type) {
+			case types.FlowSession:
+				status = session.Status
+			case map[string]any:
+				if value, ok := session["status"].(string); ok {
+					status = types.SessionStatus(value)
+				}
+			}
+		}
+		return status
+	}
+	require.Equal(t, types.SessionInterrupted, persisted("fs-before"))
+	require.NotEqual(t, types.SessionInterrupted, persisted("fs-after"))
 }
 
 func appendTestEvent(writer storage.SessionWriter, sessionID string, event storage.SessionEvent) error {

@@ -143,6 +143,11 @@ type Runtime struct {
 	// short of process exit. Stop cancels it.
 	lifecycle     context.Context
 	stopLifecycle context.CancelFunc
+	// startedAt is when this process took over the workspace. Startup
+	// reconciliation compares against it: anything updated before this moment was
+	// left behind by whoever ran the workspace before us, however recently that
+	// was.
+	startedAt time.Time
 	// wakeupSem bounds how many wake-up turns fire at once. The scheduler used
 	// to launch one goroutine per due record, so a backlog of a thousand due
 	// records became a thousand concurrent turns competing for the same store.
@@ -191,6 +196,7 @@ func NewRuntime(
 		wakeupInflight: make(map[string]bool),
 		lifecycle:      lifecycle,
 		stopLifecycle:  stopLifecycle,
+		startedAt:      time.Now().UTC(),
 		wakeupSem:      make(chan struct{}, maxConcurrentWakeupFires),
 	}
 }
@@ -655,6 +661,14 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	if err != nil {
 		return types.RecoveryStatus{}, err
 	}
+	/* A turn this process is running is not an interruption: its started event
+	 * has no completion yet simply because it has not finished. Without this,
+	 * the moment after a recovery was accepted the session reported itself as
+	 * interrupted again — the new turn's own start looked like a second leftover
+	 * — and the page kept offering "继续" over a turn that was running fine. */
+	if running := r.sessionTurnRunning(sessionID); running {
+		return types.RecoveryStatus{Session: session, Running: true}, nil
+	}
 	replay, err := r.sessions.Replay(ctx, sessionID)
 	if err != nil {
 		return types.RecoveryStatus{}, err
@@ -765,17 +779,37 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		if target.TeamID == "" {
 			return types.FlowTurnResult{}, fmt.Errorf("interrupted %s cannot be retried because no Team was recorded", target.Kind)
 		}
-		result, runErr := r.runTurnWithActivations(ctx, status.Session, recoveryInput(req, target), []activation{{
+		/* A recovery is a turn: it runs for minutes and the reader watches it on
+		 * the session stream, not on this response. Running it on the request
+		 * context meant a reload — or a client that gave up waiting — cancelled
+		 * the very thing it had just asked for. The lifecycle context keeps it
+		 * alive past the request, the same way SubmitInput does for a message. */
+		base := r.lifecycle
+		if base == nil {
+			base = context.Background()
+		}
+		session := status.Session
+		input := recoveryInput(req, target)
+		work := activation{
 			teamID:     target.TeamID,
 			callerTeam: target.CallerTeam,
 			force:      true,
 			attempt:    target.Attempt + 1,
 			recoveryOf: recoveryTargetID(target),
-		}})
-		if runErr != nil {
-			return result, runErr
 		}
-		return result, r.appendRecoveryCompleted(ctx, sessionID, target, req)
+		targetRef := target
+		go func() {
+			result, runErr := r.runTurnWithActivations(base, session, input, []activation{work})
+			if runErr != nil {
+				logging.Warn("recovery retry failed", map[string]any{"session": session.ID, "error": runErr.Error()})
+				return
+			}
+			_ = result
+			if err := r.appendRecoveryCompleted(base, session.ID, targetRef, req); err != nil {
+				logging.Warn("recovery completion could not be recorded", map[string]any{"session": session.ID, "error": err.Error()})
+			}
+		}()
+		return types.FlowTurnResult{Session: session}, nil
 	default:
 		return types.FlowTurnResult{}, fmt.Errorf("unsupported recovery action %q", req.Action)
 	}
@@ -2263,6 +2297,20 @@ func (r *Runtime) finishTurn(
 	}); err != nil {
 		return result, err
 	}
+	/* A turn ending is a session state change, and it is recorded as one. Every
+	 * other reader — the list, the record, a client asking "is this over" — reads
+	 * session.updated; leaving the last of those at "running" is what made a
+	 * finished turn look like it was still executing, and the field only got
+	 * corrected at the next turn's start. */
+	if err := r.appendSessionEvent(ctx, result.Session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowSessionUpdated,
+			FlowSessionID: result.Session.ID,
+		},
+		Payload: map[string]any{"session": result.Session},
+	}); err != nil {
+		return result, err
+	}
 	// Pairs with "flow turn started": the two lines let a reader follow any turn
 	// from the process log alone, at the level a deployment actually runs.
 	logging.Info("flow turn finished", map[string]any{
@@ -2699,6 +2747,15 @@ func (r *Runtime) markTurnRunning(ctx context.Context, sessionID string) (contex
 	}
 }
 
+// sessionTurnRunning reports whether this process is running a turn for the
+// session right now. Recovery reads it: "started, no completion" means
+// interrupted only when nobody here is running it.
+func (r *Runtime) sessionTurnRunning(sessionID string) bool {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	return r.runningTurns[sessionID]
+}
+
 // cancelRunningTurn stops the turn this process is running for the session, if
 // any. Reporting "cancelled" without this leaves the in-flight model call and
 // its answer to arrive afterwards.
@@ -2952,4 +3009,62 @@ func recordIDs(records []types.SharedRecord) []string {
 		}
 	}
 	return ids
+}
+
+
+// ReconcileInterrupted writes an interrupted status for sessions whose previous
+// process left an execution unfinished.
+//
+// The judgment itself is RecoveryStatus: it already knows how to tell a
+// started-but-never-finished execution from a completed one. What was missing
+// was anyone asking at startup — the calculation is per request, so a session
+// nobody opened kept the "running" status its dead process wrote, and the page
+// showed a turn that could never finish.
+//
+// Only terminal sessions are skipped outright. A session touched after this
+// process started belongs to someone else — a second listener on another port is
+// a normal way to try a build — so it is left alone. An earlier fixed grace
+// period got the one case that matters wrong: the session the previous process
+// was running when it died is updated seconds before the restart, and a window
+// measured backwards from "now" never covered it.
+func (r *Runtime) ReconcileInterrupted(ctx context.Context, sessionIDs []string) int {
+	marked := 0
+	cutoff := r.startedAt
+	if cutoff.IsZero() {
+		cutoff = time.Now().UTC()
+	}
+	for _, sessionID := range sessionIDs {
+		if err := ctx.Err(); err != nil {
+			return marked
+		}
+		session, err := r.loadSession(ctx, sessionID)
+		if err != nil {
+			continue
+		}
+		switch session.Status {
+		case types.SessionCompleted, types.SessionFailed,
+			types.SessionCancelled, types.SessionInterrupted:
+			continue
+		}
+		if session.UpdatedAt.After(cutoff) {
+			continue
+		}
+		status, err := r.RecoveryStatus(ctx, sessionID)
+		if err != nil || len(status.Interrupted) == 0 {
+			continue
+		}
+		session.Status = types.SessionInterrupted
+		session.UpdatedAt = time.Now().UTC()
+		if err := r.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type:          types.EventFlowSessionUpdated,
+				FlowSessionID: sessionID,
+			},
+			Payload: map[string]any{"session": session},
+		}); err != nil {
+			continue
+		}
+		marked += 1
+	}
+	return marked
 }

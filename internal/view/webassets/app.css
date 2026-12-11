@@ -789,6 +789,9 @@ body.turn-active .live-pill { display: inline-flex; }
 .row-source { margin-left: 6px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line);
   color: var(--text-3); font-size: var(--fs-xs); line-height: 1.5; white-space: nowrap; }
 .row-state.running { color: var(--accent); }
+/* Not running and not at rest: the work stopped mid-way and can be resumed. */
+.row-state.interrupted { color: var(--warn); }
+.row .dot.interrupted { background: var(--warn); }
 .row-state.waiting { color: var(--warn); }
 .row .dot.active { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .row .title { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
@@ -1242,7 +1245,6 @@ tr.hidden { display: none; }
   border: 1px solid var(--border); background: var(--bg-subtle);
   font-family: inherit; font-size: var(--fs-xs); color: var(--text-2); }
 .composer-target:hover { border-color: var(--accent); color: var(--text); }
-.composer-hint { font-size: var(--fs-xs); color: var(--text-3); }
 .composer-status { font-size: var(--fs-xs); color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
@@ -1261,6 +1263,15 @@ tr.hidden { display: none; }
 /* New-session entry on the list page. One click opens an empty conversation;
    the first message is typed there, so nothing waits on a form. */
 .new-session { display: flex; flex-direction: column; gap: 6px; }
+/* A turn nobody is running: the reader's next action is "resume", so that is the
+   button in the composer. Keeping 停止 next to it would offer the one action that
+   writes the recoverable state away. */
+.composer-resume { margin-left: 8px; height: 28px; padding: 0 11px; display: none;
+  font: inherit; font-size: var(--fs-sm); color: var(--accent); background: transparent;
+  border: 1px solid var(--accent); border-radius: var(--r-ctl); cursor: pointer; }
+.composer-resume:disabled { opacity: .55; cursor: default; }
+body.turn-interrupted .composer-resume { display: inline-flex; align-items: center; }
+body.turn-interrupted .live-pill { color: var(--warn); }
 /* The one conversation with meta: a session in the list, but not a project
    session. The tag carries the accent so it reads as a place, not a label. */
 .row-meta .row-source { color: var(--accent); }

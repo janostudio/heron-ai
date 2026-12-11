@@ -58,7 +58,22 @@ func (r Result) Summary() string {
 	return strings.Join(parts, ", ")
 }
 
-const stampName = ".builtin-skills.json"
+// StampName keeps one ledger per kind, beside the copies it describes.
+func StampName(kind string) string { return ".builtin-" + kind + ".json" }
+
+// Options describe one sync pass over one kind of built-in definition.
+type Options struct {
+	// Kind is the directory under .agents that holds the copies: skills,
+	// agents or teams. It is also the key prefix in the stamp.
+	Kind string
+	// Force replaces copies even when they look edited. For the first run in a
+	// tree written by an older engine, which has no stamp to compare against.
+	Force bool
+	// OnlyExisting leaves definitions the workspace never copied alone. The
+	// built-in one is already what loads, so writing a copy would only create a
+	// file to maintain.
+	OnlyExisting bool
+}
 
 // Sync copies the built-in skills into <workspace>/.agents/skills.
 //
@@ -76,16 +91,28 @@ func Sync(workspaceRoot string, source fs.FS, version string) (Result, error) {
 // answer leaves the drift in place forever. An operator who knows the tree is
 // unmodified asks for it once, with HERON_SKILL_SYNC=force.
 func SyncWith(workspaceRoot string, source fs.FS, version string, force bool) (Result, error) {
+	return SyncKind(workspaceRoot, source, version, Options{Kind: "skills", Force: force})
+}
+
+// SyncKind is SyncWith generalised to any built-in directory: skills, agents or
+// teams. The rules are the same, because the question is the same for all three —
+// "did the previous sync write this, and has anyone touched it since".
+func SyncKind(workspaceRoot string, source fs.FS, version string, opts Options) (Result, error) {
 	var result Result
 	if strings.TrimSpace(workspaceRoot) == "" {
 		return result, fmt.Errorf("skillsync: workspace root is required")
 	}
-	target := filepath.Join(workspaceRoot, ".agents", "skills")
+	kind := opts.Kind
+	if kind == "" {
+		kind = "skills"
+	}
+	force := opts.Force
+	target := filepath.Join(workspaceRoot, ".agents", kind)
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return result, fmt.Errorf("skillsync: create %s: %w", target, err)
 	}
 
-	stampPath := filepath.Join(target, stampName)
+	stampPath := filepath.Join(target, StampName(kind))
 	previous := readStamp(stampPath)
 	next := Stamp{Version: version, Files: map[string]string{}}
 
@@ -97,7 +124,7 @@ func SyncWith(workspaceRoot string, source fs.FS, version string, force bool) (R
 		if entry.IsDir() {
 			return nil
 		}
-		key := path.Join("skills", rel)
+		key := path.Join(kind, rel)
 		content, err := fs.ReadFile(source, rel)
 		if err != nil {
 			return err
@@ -108,6 +135,9 @@ func SyncWith(workspaceRoot string, source fs.FS, version string, force bool) (R
 		existing, readErr := os.ReadFile(destination)
 		switch {
 		case os.IsNotExist(readErr):
+			if opts.OnlyExisting {
+				return nil
+			}
 			if err := writeFile(destination, content); err != nil {
 				return err
 			}
@@ -146,7 +176,7 @@ func SyncWith(workspaceRoot string, source fs.FS, version string, force bool) (R
 		if _, kept := next.Files[key]; kept {
 			continue
 		}
-		rel := strings.TrimPrefix(key, "skills/")
+		rel := strings.TrimPrefix(key, kind+"/")
 		destination := filepath.Join(target, filepath.FromSlash(rel))
 		existing, err := os.ReadFile(destination)
 		if err != nil || hash(existing) != recorded {

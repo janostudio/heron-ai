@@ -879,7 +879,7 @@
        * conversation that had messages in it. */
       var blank = app.querySelector(".badge-new") && !app.querySelector(".chat .msg");
       if (!meta && currentSessionID() && blank) {
-        say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc\uff0c\u76f4\u63a5\u8f93\u5165\u7b2c\u4e00\u53e5\u3002");
+        say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc");
         focusComposer();
         return;
       }
@@ -949,7 +949,8 @@
    * a blue dot forever. */
   var SESSION_STATE_LABELS = {
     running: "\u6267\u884c\u4e2d",
-    waiting: "\u7b49\u5f85\u786e\u8ba4"
+    waiting: "\u7b49\u5f85\u786e\u8ba4",
+    interrupted: "\u5df2\u4e2d\u65ad"
   };
 
   /* 会话来源标签：引擎只存 "im:wecom:<instance>" 这样的归属串，怎么显示是页面
@@ -1264,7 +1265,7 @@
         path ? previewAction("download", "\u4e0b\u8f7d\u8fd9\u4e2a\u6587\u4ef6", function () {
           previewDownload(path);
         }) : null,
-        previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", closePreview, "p-close")));
+        previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", function () { closePreview(); }, "p-close")));
   }
 
   /* The body is one window of the file, not the file: the answer carries its own
@@ -1368,6 +1369,11 @@
       openPreviewBrowser(wantedDir);
       return;
     }
+    /* Closing the panel is a decision about this conversation, and it outranks
+     * what the panel last showed: reopening it on the next visit made "关闭" mean
+     * "hide until I come back", which is not what closing means. The remembered
+     * place still drives the 文件 button (openPreviewBrowser), which is a request
+     * to look at something — the opposite of closing. */
     if (previewState.open === false) {
       closePreview(true);
       return;
@@ -1422,6 +1428,16 @@
       var root = roots[0] || { name: "workspace", path: "." };
       previewState.root = root;
       var dir = initialDir || (place && place.root === root.path && place.dir ? place.dir : root.path);
+      /* The panel is not only a directory browser: a reader who left it on a file
+       * expects that file back, not the directory it lives in. */
+      if (!initialDir && place && place.root === root.path && place.file) {
+        openPreview({
+          path: place.file,
+          kind: "file",
+          name: previewBaseName(place.file),
+        }, { focus: false });
+        return;
+      }
       loadPreviewDir(dir, options);
     }).catch(function (error) {
       clear(panel);
@@ -2035,7 +2051,15 @@
     panel.hidden = false;
     setPreviewWidth(previewWidth());
     syncPreviewURL(target.path, "");
-    rememberPreviewPlace({ dir: previewState.dir || "", file: target.path });
+    /* A file remembers the directory it came from as well: reopening should land
+     * on the file itself, and that directory is the fallback when the file is
+     * gone by the next open. */
+    previewState.dir = previewDirOf(target.path);
+    rememberPreviewPlace({
+      root: previewState.root ? previewState.root.path : ".",
+      dir: previewState.dir,
+      file: target.path,
+    });
     // Focus moves in only when a person opened the panel. A link that arrives
     // with ?preview= must not pull the caret out of the transcript.
     if (!options || options.focus !== false) {
@@ -2048,6 +2072,7 @@
     var panel = previewPanel();
     if (!panel || panel.hidden) { return; }
     var openDir = previewState.dir;
+    var openTarget = previewState.target;
     var openList = panel.querySelector(".p-list");
     if (openList && openList.dataset.dir) {
       savePreviewPosition(previewListPlace(openList.dataset.dir), { scroll: openList.scrollTop });
@@ -2058,20 +2083,19 @@
       previewState.cleanup = null;
     }
     previewState.codeText = "";
-    if (!silent) { previewState.open = false; }
+    if (silent !== true) { previewState.open = false; }
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
-    /* Closing the panel is not a request to forget the directory: the next open
-     * lands where the reader left it. Only the file is dropped, because
-     * reopening a file the reader had already left is what clearing this was
-     * for. A silent close is a route change — the place belongs to the session
+    /* Closing the panel is not a request to forget where the reader was: the next
+     * open lands on the same file, or in the same directory when that is what was
+     * open. A silent close is a route change — the place belongs to the session
      * being left, whose own key already holds it. */
-    if (!silent && openDir) {
+    if (!silent && (openDir || openTarget)) {
       rememberPreviewPlace({
         root: previewState.root ? previewState.root.path : ".",
-        dir: openDir,
-        file: "",
+        dir: openDir || "",
+        file: openTarget && openTarget.path ? openTarget.path : "",
       });
     }
     previewState.dir = "";
@@ -4440,9 +4464,114 @@
     input.select();
   }
 
+  /* ---------- interrupted execution ---------- */
+  /* A restart can leave a turn with no ending event: the page then shows a step
+   * "running" that nobody is running, and the only control it offers is "stop",
+   * which writes cancelled over the very state that could be resumed. The runtime
+   * knows the difference; asking it once per session is what turns a stuck screen
+   * into a choice. */
+  /* Keyed by session: an array means "this many executions are unfinished", null
+   * means "asked, nothing to recover". */
+  var interruptedCache = {};
+
+  /* Asking once is not enough: paintRecord clears the page and rebuilds it, and a
+   * banner inserted by an earlier render goes with the old DOM. Every render
+   * re-applies the cached answer instead of re-asking. */
+  function checkInterrupted(sessionID) {
+    if (!sessionID) { return; }
+    var cached = interruptedCache[sessionID];
+    if (cached === null) { return; }
+    if (cached) {
+      applyInterruptedState();
+      return;
+    }
+    apiFetch("/api/recovery/status?session_id=" + encodeURIComponent(sessionID))
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (status) {
+        var interrupted = (status && status.interrupted) || [];
+        if (status && typeof status.running === "boolean") { runningCache[sessionID] = status.running; }
+        interruptedCache[sessionID] = interrupted.length ? interrupted : null;
+        /* The record folds every started turn without a terminal as "running", and a
+         * process that was killed mid-turn leaves exactly that behind — forever, since
+         * no later event closes it. The runtime knows whether anything is actually
+         * running, so an explicit "no" clears the stale stop button whether or not
+         * there is also something to recover: a session can be both "nothing running"
+         * and "the last turn never finished". */
+        if (status && status.running === false) { clearStaleTurnState(); }
+        if (interrupted.length) { applyInterruptedState(); }
+      })
+      .catch(function () { interruptedCache[sessionID] = null; });
+  }
+
+  function currentInterrupted() {
+    var id = activeSessionID || currentSessionID();
+    return (id && interruptedCache[id]) || null;
+  }
+
+  /* The one line the composer shows instead of "正在执行…": what stopped, and the
+   * two things a reader can do about it. The buttons themselves live in the
+   * composer, so repeating them in a banner would be the same choice twice. */
+  function interruptedHint(interrupted) {
+    var first = (interrupted || [])[0] || {};
+    var when = first.started_at ? relativeTime(first.started_at) : "";
+    return "\u6267\u884c\u88ab\u4e2d\u65ad" + (when ? "\uff08" + when + "\uff09" : "");
+  }
+
+  /* The composer and the header answer "is anything running here" from the event
+   * stream, and a turn that was interrupted left its started event behind — so
+   * both keep saying "running" forever. This is the one place that knows the
+   * difference, and it rewrites the two labels the reader acts on. */
+  /* Used when the runtime says no turn is running: the fold can only say "started,
+   * no terminal", which after a crash stays true forever. */
+  function clearStaleTurnState() {
+    if (!document.querySelector(".composer")) { return; }
+    activeTurns = 0;
+    document.body.classList.remove("turn-active");
+    var status = document.querySelector(".composer-status");
+    if (status && status.dataset.turnHint) {
+      status.textContent = "";
+      delete status.dataset.turnHint;
+    }
+  }
+
+  function applyInterruptedState() {
+    var interrupted = currentInterrupted();
+    var on = !!interrupted;
+    document.body.classList.toggle("turn-interrupted", on);
+    var pill = document.querySelector(".live-pill");
+    if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u8fd0\u884c\u4e2d"; }
+    if (!on) { return; }
+    var status = document.querySelector(".composer-status");
+    if (status) {
+      status.textContent = interruptedHint(interrupted);
+      status.dataset.turnHint = "1";
+    }
+  }
+
+  function requestResume(sessionID, interrupted, onError) {
+    var first = (interrupted || [])[0] || {};
+    apiFetch("/api/recovery?session_id=" + encodeURIComponent(sessionID), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "retry",
+        target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
+        allow_side_effect_replay: true,
+      }),
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (body) {
+          throw new Error((body || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      location.reload();
+    }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
+  }
+
   function paintRecord(sessionID, record, topology) {
     activeSessionID = sessionID;
     currentRecord = record;
+    checkInterrupted(sessionID);
     topologyState = topology || null;
     indexCallAgents(record, topologyState);
     resetRunState(record);
@@ -4888,6 +5017,9 @@
     var attachButton = el("button", { type: "button", class: "composer-attach" }, icon("paperclip", true), "\u9644\u4ef6");
     var sendButton = el("button", { type: "button", class: "composer-send" }, "\u53d1\u9001");
     var stopButton = el("button", { type: "button", class: "composer-stop" }, "\u505c\u6b62");
+    /* Shown instead of 停止 when the runtime says this turn has no runner: the
+     * action a reader wants from a dead turn is "resume", not "stop". */
+    var resumeButton = el("button", { type: "button", class: "composer-resume" }, "\u7ee7\u7eed");
     var status = el("span", { class: "composer-status" }, "");
 
     /* While the input is a bare "@prefix", offer the Team names this Flow binds.
@@ -4904,9 +5036,22 @@
         attachButton,
         filePicker,
         status,
-        el("span", { class: "composer-hint" }, "Enter \u53d1\u9001 \u00b7 Shift+Enter \u6362\u884c"),
         sendButton,
+        resumeButton,
         stopButton));
+
+    resumeButton.addEventListener("click", function () {
+      var interrupted = currentInterrupted();
+      if (!interrupted) { return; }
+      resumeButton.disabled = true;
+      status.textContent = "\u6b63\u5728\u7ee7\u7eed\u4e0a\u6b21\u4e2d\u65ad\u7684\u6267\u884c\u2026";
+      status.dataset.turnHint = "1";
+      requestResume(sessionID, interrupted, function (message) {
+        resumeButton.disabled = false;
+        status.textContent = message;
+        status.dataset.turnHint = "1";
+      });
+    });
 
     function refreshChips() {
       clear(chips);
@@ -5046,7 +5191,7 @@
       targetHints.hidden = true;
       pending = [];
       refreshChips();
-      setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002");
+      setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026");
       chatFollow = true;
       scrollRecordToBottom();
 
@@ -5077,7 +5222,7 @@
           if (token !== runToken) { return; }
           var hint = "";
           if (accepted && accepted.steered) {
-            hint = "\u5df2\u63d2\u5165\u5f53\u524d\u8f6e\u6b21\uff1a\u4e0b\u4e00\u6b65\u51b3\u7b56\u524d\u4f1a\u5e26\u7740\u8fd9\u6761\u6d88\u606f\u91cd\u65b0\u89c4\u5212\u3002";
+            hint = "\u5df2\u63d2\u5165\u5f53\u524d\u8f6e\u6b21";
           } else if (accepted && accepted.queued) {
             hint = "\u5df2\u6392\u961f\uff1a\u5f53\u524d\u8f6e\u7ed3\u675f\u540e\u6267\u884c\u3002";
           }
@@ -5504,7 +5649,14 @@
    * button follows this rather than the composer's sending state: a message
    * that was accepted but whose turn is still running must keep 停止 available. */
   var activeTurns = 0;
-  var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002";
+  /* What the runtime last said about "is anything running here", keyed by
+   * session. The event fold cannot answer it: a turn whose process died keeps its
+   * started event and never gets a terminal one, so the fold calls it running
+   * forever. Rendering happens more than once (tab switches, stream reconnects),
+   * and each render re-primes that count — so the answer has to outlive the
+   * render, not just correct it once. */
+  var runningCache = {};
+  var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026";
 
   /* The stop button and the running hint follow the turn, not the composer's
    * sending state: an accepted message frees the composer at once, while the
@@ -5553,6 +5705,9 @@
    * exists, so the first markTurnActive has no status line to write to. The
    * composer render calls this again. */
   function syncTurnChrome() {
+    /* A stale fold must not outvote the runtime: if it says nothing is running,
+     * nothing is, whatever the record still holds open. */
+    if (activeSessionID && runningCache[activeSessionID] === false) { activeTurns = 0; }
     var active = activeTurns > 0;
     document.body.classList.toggle("turn-active", active);
     // The hint shares the status line with attachment and send errors, so only
@@ -5566,6 +5721,7 @@
       status.textContent = "";
       delete status.dataset.turnHint;
     }
+    applyInterruptedState();
   }
 
   function stopSessionStream() {
@@ -5599,7 +5755,7 @@
     // direction: it means the session is over, whatever the fold holds open
     // (Cancel, for one, returns before the terminal event is written).
     var sessionOver = sessionStatus === "completed" || sessionStatus === "failed" ||
-      sessionStatus === "cancelled";
+      sessionStatus === "cancelled" || sessionStatus === "idle";
     var openIds = Object.keys(openTurnIds(currentRecord.events || []));
     if (!sessionOver) { openIds.forEach(function () { markTurnActive(1); }); }
     // Turns the record left open already have a live view; the ones that end
@@ -5707,7 +5863,10 @@
       }
       var view = turnFor(id);
       view.push(event);
-      if (event.type === "session.turn.started") { markTurnActive(1); }
+      if (event.type === "session.turn.started") {
+        if (activeSessionID) { runningCache[activeSessionID] = true; }
+        markTurnActive(1);
+      }
       if (isTerminalTurn(event.type)) {
         settleTurn(id);
         view.finish(event);
@@ -5890,7 +6049,7 @@
           });
         })
         .then(function () {
-          status.textContent = "\u5df2\u63d0\u4ea4\uff0c\u7ed3\u679c\u4f1a\u5728\u4e0b\u9762\u51fa\u73b0\u3002";
+          status.textContent = "\u5df2\u63d0\u4ea4";
           wrap.classList.add("ask-done");
           Array.prototype.forEach.call(wrap.querySelectorAll("button, input, select"), function (control) {
             control.disabled = true;
@@ -6005,8 +6164,8 @@
     syncAskComposer(Boolean(ask || approval));
   }
 
-  var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
-  var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898\uff1b\u53d1\u9001\u540e\u8868\u5355\u4f1a\u6536\u8d77\u3002";
+  var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\uff0c\u53ef\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
+  var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898";
   var META_COMPOSER_PLACEHOLDER = "\u8fd9\u4e2a\u4f1a\u8bdd\u53ea\u548c meta \u5bf9\u8bdd\uff1a\u63cf\u8ff0\u914d\u7f6e\u3001\u4e3a\u4ec0\u4e48\u8fd9\u6837\u8dd1\u3001\u600e\u4e48\u66f4\u7a33\u3002\u4e0d\u7528\u5199 @meta\u3002";
 
   /* The question card and the composer both send a message: the form is a
@@ -6047,7 +6206,7 @@
     var open = openTurnIds(record.events || []);
     liveTurnViews = {};
     if (turns.length === 0) {
-      wrap.appendChild(el("div", { class: "empty" }, "\u8fd9\u662f\u4e00\u4e2a\u65b0\u4f1a\u8bdd\uff0c\u5728\u4e0b\u9762\u7684\u8f93\u5165\u6846\u8f93\u5165\u7b2c\u4e00\u6761\u6d88\u606f\u3002"));
+      wrap.appendChild(el("div", { class: "empty" }, "\u65b0\u4f1a\u8bdd\uff0c\u8f93\u5165\u7b2c\u4e00\u53e5\u5f00\u59cb\u3002"));
       // The slot exists before the first turn does: a question can be the very
       // first thing that comes back.
       askSlot = el("div", { class: "ask-slot" });
