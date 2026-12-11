@@ -242,30 +242,26 @@ func turnRoots(facts *eval.SessionFacts) map[string]string {
 		}
 	}
 	roots := make(map[string]string, len(facts.FlowTurns))
-	var resolve func(id string) string
-	resolve = func(id string) string {
-		if root, ok := roots[id]; ok {
-			return root
-		}
-		// Walk up with a visited set instead of trusting the cause chain: a
-		// record written by an interrupted process can still hold a loop.
-		seen := map[string]bool{id: true}
-		root := id
-		for {
-			next := parent[root]
-			if next == "" || seen[next] {
-				break
-			}
-			seen[next] = true
-			root = next
-		}
-		roots[id] = root
-		return root
-	}
 	for _, turn := range facts.FlowTurns {
-		resolve(turn.FlowTurnID)
+		roots[turn.FlowTurnID] = rootOf(turn.FlowTurnID, parent)
 	}
 	return roots
+}
+
+// rootOf walks the cause chain up to the turn the user asked for. A record
+// written by an interrupted process can still hold a loop, so the walk stops at
+// the first id it has already seen.
+func rootOf(id string, parent map[string]string) string {
+	seen := map[string]bool{id: true}
+	root := id
+	for {
+		next := parent[root]
+		if next == "" || seen[next] {
+			return root
+		}
+		seen[next] = true
+		root = next
+	}
 }
 
 // foldTurnEvents keeps the question and the answer of a turn that is too large
