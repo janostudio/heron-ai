@@ -239,6 +239,20 @@ type AgentTranscriptStore interface {
 	Load(ctx context.Context, id string) (*AgentTranscript, error)
 }
 
+// AgentTranscriptPruner is the optional half of AgentTranscriptStore that can
+// forget a conversation. A recall drops the cached transcript so the next turn
+// rebuilds it from the event log, which is the only path that knows about the
+// recalled turn.
+//
+// It is separate from AgentTranscriptStore because a store without it still
+// works: recall then leaves the cache alone and the rebuilt history is no
+// worse than the cached one, only later.
+type AgentTranscriptPruner interface {
+	// Prune deletes the named transcripts and returns how many were removed.
+	// A missing transcript is not an error.
+	Prune(ctx context.Context, ids []string) (int, error)
+}
+
 type ToolTaskStore interface {
 	Save(ctx context.Context, task ToolTask) error
 	Load(ctx context.Context, id string) (*ToolTask, error)

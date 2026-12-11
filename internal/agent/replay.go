@@ -254,6 +254,29 @@ func payloadString(payload map[string]any, key string) string {
 	return ""
 }
 
+// payloadStringSlice reads a string list off a payload. Event payloads arrive as
+// decoded JSON, so the values are []any of string; a hand-built fixture may
+// already be []string, and both shapes are accepted rather than forcing every
+// caller to convert.
+func payloadStringSlice(payload map[string]any, key string) []string {
+	if payload == nil {
+		return nil
+	}
+	switch value := payload[key].(type) {
+	case []string:
+		return value
+	case []any:
+		out := make([]string, 0, len(value))
+		for _, item := range value {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 // decodeJSON round-trips a payload value (typically a map[string]any produced
 // by the storage layer's JSON decode) back into a typed target.
 func decodeJSON(value any, target any) error {

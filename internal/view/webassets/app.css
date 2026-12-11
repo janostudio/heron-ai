@@ -1364,6 +1364,17 @@ tr.hidden { display: none; }
 .msg:hover .copy-msg, .copy-msg:focus-visible { opacity: 1; }
 .msg.from-agent .who { padding-right: 52px; }
 
+/* Taking a turn back belongs to the user's own bubble: bottom-right, on hover,
+   the same shape as the copy control above. On a touch screen there is no hover
+   to reveal it, so it stays visible. */
+.recall-msg { position: absolute; bottom: 0; right: 0; opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+  padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: var(--r-ctl);
+  font: inherit; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg); cursor: pointer; }
+.msg:hover .recall-msg, .recall-msg:focus-visible { opacity: 1; }
+.recall-msg:disabled { cursor: default; opacity: .6; }
+@media (hover: none) { .recall-msg { opacity: 1; } }
+
 .msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: flex-start; }
 /* Attachments render at a readable size without letting a screenshot take over
    the transcript: the chip beside it still carries the name and size. */

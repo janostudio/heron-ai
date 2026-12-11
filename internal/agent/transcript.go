@@ -89,6 +89,41 @@ func transcriptPath(id string) string {
 	return filepath.Join(".agents", "data", "agent-transcripts", id+".json")
 }
 
+// Prune deletes the named transcripts.
+//
+// A recall calls this for the conversations the recalled turn took part in, so
+// the next turn rebuilds them from the log — and the rebuild is where the
+// recalled turn is left out. The ids are passed in rather than matched here:
+// which conversations a turn touched is a fact about the turn, and this store
+// has no way to recover it from a file name.
+func (s *FileTranscriptStore) Prune(ctx context.Context, ids []string) (int, error) {
+	if err := contextErr(ctx); err != nil {
+		return 0, err
+	}
+	if s == nil || s.files == nil {
+		return 0, errors.New("transcript file store is not configured")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		err := s.files.Delete(transcriptPath(id))
+		if err == nil {
+			removed++
+			continue
+		}
+		if errors.Is(err, storage.ErrNotFound) {
+			// Already gone: a retried recall must not fail on the second pass.
+			continue
+		}
+		return removed, err
+	}
+	return removed, nil
+}
+
 // transcriptID names one Agent's conversation. It is stable for the whole Flow
 // session: the same Team call in a later turn resolves to the same id, which is
 // what lets the next turn append instead of rebuilding.

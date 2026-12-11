@@ -47,6 +47,9 @@ const files = {
   // Two programs, each with its own inner calls: one tagged with `script_id`,
   // one written before the outer call carried it.
   repl: JSON.parse(await readFile(path.join(fixtures, "record-repl.json"), "utf8")),
+  // Two user turns, the second one recallable: the control belongs to it and
+  // disappears with it.
+  recall: JSON.parse(await readFile(path.join(fixtures, "record-recall.json"), "utf8")),
   topology: JSON.parse(await readFile(path.join(fixtures, "topology.json"), "utf8")),
   topologyMulti: JSON.parse(await readFile(path.join(fixtures, "topology-multi.json"), "utf8")),
   stream: await readFile(path.join(fixtures, "stream.txt"), "utf8"),
@@ -573,6 +576,18 @@ function apiRouter(options = {}) {
         }),
       });
     }
+    // The record after a recall: the recalled turn's events are gone and the
+    // previous turn becomes the recallable one. Derived rather than a second
+    // fixture, so the two states cannot drift apart.
+    const recalledRecord = () => {
+      if (!state.recalled) return files.recall;
+      const target = state.recalled.flow_turn_id;
+      const record = JSON.parse(JSON.stringify(files.recall));
+      record.events = record.events.filter((event) => event.flow_turn_id !== target);
+      record.recallable_turn_id = "ft_recall_one";
+      return record;
+    };
+
     if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
       const id = url.pathname.split("/")[3];
       // A session created from the UI has nothing in it yet: one created event,
@@ -587,12 +602,27 @@ function apiRouter(options = {}) {
         : id === "fs_interleave" ? files.interleave
         : id === "fs_titled" ? files.titled
         : id === "fs_images" ? files.images
+        : id === "fs_recall_calls" ? recalledRecord()
         : id === "fs_repl_calls" ? files.repl
         : id === "fs_ask" ? files.ask
 
         : id === "fs_links" ? files.links
         : files.single;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
+    }
+    if (url.pathname === "/api/sessions/recall" && request.method() === "POST") {
+      const body = JSON.parse(request.postData() || "{}");
+      state.recalled = body;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          recall_id: "rc_e2e",
+          seq: 99,
+          flow_turn_ids: [body.flow_turn_id],
+          draft: "第二问：把结论写成报告",
+        }),
+      });
     }
     // 202 accepted: the turn runs in the background and its events arrive on the
     // session stream, so the reply says "accepted", not "done".
@@ -2298,6 +2328,39 @@ await run("chat: calls a program made render inside the call that ran it", async
   // The process header counts the calls the model made, not the steps inside them.
   const summary = (await page.locator(".chat .turn-process > summary").first().innerText()).trim();
   check("过程统计只数顶层调用", summary.includes("2 次工具"), summary);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- recalling a turn ---------- */
+await run("recall: the control sits on the latest turn and takes it back", async () => {
+  // The button belongs to the user's own message and only to the turn the server
+  // says is recallable; confirming removes the turn, puts its text back in the
+  // box, and leaves the draft there across a reload.
+  const { context, page, state, errors } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_recall_calls`);
+  await page.waitForSelector(".chat .msg.from-user", { timeout: 5000 });
+
+  checkEqual("只有最新一轮带撤回按钮", await page.locator(".recall-msg").count(), 1);
+  const owner = page.locator(".msg.from-user:has(.recall-msg)");
+  check("按钮在最新一轮的气泡里", (await owner.innerText()).includes("第二问"), await owner.innerText());
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator(".recall-msg").click();
+  await page.waitForTimeout(500);
+
+  checkEqual("撤回请求带会话与轮次", JSON.stringify(state.recalled), JSON.stringify({
+    session_id: "fs_recall_calls", flow_turn_id: "ft_recall_two",
+  }));
+
+  const turns = await page.locator(".chat .msg.from-user").allTextContents();
+  check("被撤回的一轮从会话流里消失", !turns.some((text) => text.includes("第二问")), turns.join(" | "));
+  check("更早的一轮还在", turns.some((text) => text.includes("第一问")), turns.join(" | "));
+  checkEqual("文字回到输入框", await page.inputValue(".composer-input"), "第二问：把结论写成报告");
+
+  await page.reload();
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  checkEqual("刷新后回填的文字还在草稿里", await page.inputValue(".composer-input"), "第二问：把结论写成报告");
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
