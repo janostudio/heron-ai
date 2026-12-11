@@ -67,6 +67,11 @@ func allowedMethods(path string) ([]string, bool) {
 	if strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/record") {
 		return []string{http.MethodGet}, true
 	}
+	// One turn's events, read out of the same history.
+	if strings.HasPrefix(path, "/api/sessions/") && strings.Contains(path, "/turns/") &&
+		strings.HasSuffix(path, "/events") {
+		return []string{http.MethodGet}, true
+	}
 	return nil, false
 }
 

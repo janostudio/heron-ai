@@ -561,6 +561,8 @@ body { overflow: hidden; }
   border: 1px dashed var(--border-strong); border-radius: var(--r-block);
   font: inherit; font-size: var(--fs-sm); color: var(--text-2); background: transparent; }
 .load-older:hover { background: var(--bg-subtle); }
+.turn-expand { width: auto; margin: 8px 0 10px; }
+.history-note { margin: 0 0 14px; font-size: var(--fs-sm); }
 
 /* Run board: the Flow's own shape. Teams are nodes, `can_activate` is an edge,
  * and the executing ones are lit. Nothing here describes the past, so a node

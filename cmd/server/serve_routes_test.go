@@ -63,6 +63,18 @@ func TestWithMethodGuard(t *testing.T) {
 			t.Fatalf("handler ran %d times", reached)
 		}
 	})
+
+	t.Run("one turn's events are read only", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/sessions/fs_x/turns/ft_1/events", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+		if reached != 0 {
+			t.Fatalf("handler ran %d times", reached)
+		}
+	})
 }
 
 // TestWithBodyLimit covers the cap that keeps one request from making the engine

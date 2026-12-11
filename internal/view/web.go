@@ -306,6 +306,13 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
+	pageOptions, err := recordPageOptionsFrom(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	pageOptions.AfterSeq = afterSeq
+	pageOptions.Limit = limit
 
 	ctx := r.Context()
 	observer := eval.NewObserver(eval.NewFileFactSource(h.files))
@@ -320,7 +327,73 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := buildRecordResponse(facts, afterSeq, limit)
+	if pageOptions.TurnsLimit > 0 {
+		response = buildRecordPageResponse(facts, pageOptions)
+	}
 	writeJSON(w, response)
+}
+
+// HandleTurnEvents returns the events of one user-visible turn, whole.
+//
+// The record page sends a long turn folded: its question and its answer, with
+// the process left out. This is where the process comes from when a reader asks
+// for it. A turn longer than one response pages here by after_seq.
+func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	turnID := strings.TrimSpace(r.PathValue("turn_id"))
+	if strings.TrimSpace(sessionID) == "" || turnID == "" {
+		http.Error(w, "session id and turn id are required", http.StatusBadRequest)
+		return
+	}
+	if !sessionIDPattern.MatchString(sessionID) || !sessionIDPattern.MatchString(turnID) {
+		http.Error(w, "invalid session or turn id", http.StatusBadRequest)
+		return
+	}
+	if h.files == nil {
+		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	afterSeq, limit, err := turnEventPageFrom(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	facts, err := eval.NewObserver(eval.NewFileFactSource(h.files)).Observe(r.Context(), sessionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(facts.Events) == 0 {
+		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+		return
+	}
+
+	all, root := turnEvents(facts, turnID, agent.RecalledTurnIDs(facts.Events))
+	events := make([]eventView, 0, min(limit, len(all)))
+	truncated := 0
+	for _, event := range all {
+		if event.Seq <= afterSeq {
+			continue
+		}
+		if len(events) >= limit {
+			truncated++
+			continue
+		}
+		events = append(events, projectEvent(event))
+	}
+
+	latest := int64(0)
+	if n := len(all); n > 0 {
+		latest = all[n-1].Seq
+	}
+	writeJSON(w, map[string]any{
+		"turn_id":    turnID,
+		"root_id":    root,
+		"events":     events,
+		"latest_seq": latest,
+		"truncated":  truncated,
+	})
 }
 
 // HandleTrace serves one session's span tree.
@@ -379,6 +452,32 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 		events = append(events, projectEvent(event))
 	}
 
+	response := sessionScopedView(facts, recalled)
+	response["events"] = events
+	response["truncated"] = truncated
+	response["after_seq"] = afterSeq
+	return response
+}
+
+// buildRecordPageResponse is the turn-paged record: the same session-scoped
+// facts, carrying only the turns that fit the page.
+func buildRecordPageResponse(facts *eval.SessionFacts, opts recordPageOptions) map[string]any {
+	recalled := agent.RecalledTurnIDs(facts.Events)
+	response := sessionScopedView(facts, recalled)
+	for key, value := range buildTurnPageView(facts, opts, recalled) {
+		response[key] = value
+	}
+	response["after_seq"] = int64(0)
+	return response
+}
+
+// sessionScopedView is what the record says about the session itself: header,
+// tree, KPIs, and the states a reader can act on.
+//
+// None of it is paginated. A page that dropped the tree would make the
+// waterfall and the raw view describe turns the reader cannot see, and the
+// KPIs are derived from the whole timeline in any case.
+func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool) map[string]any {
 	// A dispatched Team runs as its own FlowTurn, so the tree would otherwise
 	// show one user question as several sibling turns. CausedBy reattaches them.
 	causes := make(map[string]string, len(facts.FlowTurns))
@@ -423,12 +522,9 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 	}
 	return map[string]any{
 		"session":    sessionView(facts),
-		"events":     events,
 		"nodes":      nodes,
 		"facts":      projectFacts(facts),
 		"latest_seq": latest,
-		"truncated":  truncated,
-		"after_seq":  afterSeq,
 		// A session can stop for a person in two ways: a question and an
 		// approval. Neither is derivable from the projected events without
 		// knowing where the request hides, so the projection answers both once
