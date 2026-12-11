@@ -4387,15 +4387,9 @@
    * two things a reader can do about it. The buttons themselves live in the
    * composer, so repeating them in a banner would be the same choice twice. */
   function interruptedHint(interrupted) {
-    var list = interrupted || [];
-    var first = list[0] || {};
-    var where = [first.team_id, first.call_id].filter(Boolean).join(" / ") || first.kind || "";
+    var first = (interrupted || [])[0] || {};
     var when = first.started_at ? relativeTime(first.started_at) : "";
-    var more = list.length > 1 ? "\u7b49 " + list.length + " \u5904" : "";
-    return "\u4e0a\u6b21\u6267\u884c\u88ab\u4e2d\u65ad"
-      + (where ? "\uff1a" + where : "") + more
-      + (when ? "\uff08" + when + "\uff09" : "")
-      + "\uff0c\u70b9\u300c\u7ee7\u7eed\u300d\u63a5\u7740\u8dd1\uff0c\u6216\u70b9\u300c\u505c\u6b62\u300d\u653e\u5f03\u3002";
+    return "\u6267\u884c\u88ab\u4e2d\u65ad" + (when ? "\uff08" + when + "\uff09" : "");
   }
 
   /* The composer and the header answer "is anything running here" from the event
@@ -4880,7 +4874,6 @@
         attachButton,
         filePicker,
         status,
-        el("span", { class: "composer-hint" }, "Enter \u53d1\u9001 \u00b7 Shift+Enter \u6362\u884c"),
         sendButton,
         resumeButton,
         stopButton));

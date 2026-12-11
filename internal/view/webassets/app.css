@@ -1236,7 +1236,6 @@ tr.hidden { display: none; }
   border: 1px solid var(--border); background: var(--bg-subtle);
   font-family: inherit; font-size: var(--fs-xs); color: var(--text-2); }
 .composer-target:hover { border-color: var(--accent); color: var(--text); }
-.composer-hint { font-size: var(--fs-xs); color: var(--text-3); }
 .composer-status { font-size: var(--fs-xs); color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
