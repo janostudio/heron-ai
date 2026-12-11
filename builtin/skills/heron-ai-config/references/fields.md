@@ -272,7 +272,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 选 | `structured_output` | `{type, schema, max_output_tokens, enforce_provider_format}` |
 | 选 | `hitl` | `{enabled, timeout}` 人工审批 |
-| 选 | `hooks` | **列表**，每项 `{event, command, timeout}`；写成映射会解码失败。事件与失败语义见下方 hooks 节 |
+| 选 | `hooks` | **列表**，每项 `{event, command, timeout}`；写成映射会解码失败。见 `hooks.md` |
 | 选 | `skills` / `rules` | 引用的清单 |
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
@@ -456,29 +456,7 @@ scope:
 - 三个位置：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。目录与 `scope` 冲突时加载报错。
 - `status` 可取 `active` / `deprecated` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。
 
-## hooks（`AGENT.md` 的 `hooks` 字段）
+## hooks
 
-```yaml
-hooks:
-  - event: on_tool_start
-    command: 'test -z "$(git status --porcelain)" || exit 1'
-    timeout: "10s"          # Go duration；不写 30s
-```
-
-| `event` | 什么时候跑 |
-|---|---|
-| `on_start` | AgentTurn 开始 |
-| `on_end` | AgentTurn 结束 |
-| `on_tool_start` | 每次工具调用前 |
-| `on_tool_end` | 每次工具调用后 |
-| `on_error` | 出错时 |
-
-- 事件是**闭集**，写别的直接报错
-  `unknown hook event "x": want one of on_start, on_end, on_tool_start, on_tool_end, on_error`；
-  `command` 为空、`timeout` 非法或非正数同样在加载期报错。
-- 命令是 `/bin/sh -c`，跑在**引擎主机**上（不是 workspace backend，远程工作区也一样），
-  并拿到 `HERON_HOOK_EVENT` / `HERON_AGENT_ID` / `HERON_TOOL_NAME` / `HERON_ROUND`，
-  外加 `settings.env` 注入的变量。
-- **非零退出与超时都算失败**：`on_start` / `on_tool_start` 失败会中止该步骤，其余事件只记录。
-  超时会向整个进程组发 SIGTERM，再 SIGKILL，不会留下占着管道的子进程。
-- 它是运维配置而非模型输入：模型无法改它，也不会被压缩丢掉。
+列表，每项 `{event, command, timeout}`；写成映射会解码失败。它是"在固定时刻跑一条
+命令"的机制：5 个事件、与 permissions 的分工、失败语义与执行环境见 `hooks.md`。
