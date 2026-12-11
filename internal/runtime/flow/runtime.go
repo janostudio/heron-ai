@@ -2187,6 +2187,11 @@ func (r *Runtime) finishTurn(
 	now := time.Now().UTC()
 	result.Session.Status = sessionStatusAfterTurn(status)
 	result.Session.UpdatedAt = now
+	/* The Team says who the turn is actually waiting for — AskUserQuestion sets
+	 * user, a running Tool sets tool. turnEndpoint can only derive it from the
+	 * session status, and every idle turn looks like "waiting for user" there,
+	 * so its answer must not overwrite the specific one. */
+	teamAwaiting := result.Turn.Awaiting
 	stopReason, awaiting := turnEndpoint(status, runErr)
 	result.Turn.StopReason = stopReason
 	result.Turn.Awaiting = awaiting
@@ -2259,8 +2264,12 @@ func (r *Runtime) finishTurn(
 		// A turn that stopped to ask has no answer: its reply is the Tool's own
 		// confirmation, and publishing that reads as the assistant repeating a
 		// system line. The question travels in pending_input instead.
+		// Only a turn that stopped to ask drops its reply: there the text is the
+		// Tool's own confirmation, and the question travels in pending_input. An
+		// ordinary answer also ends "waiting for user", which is why this reads
+		// the Team's signal rather than the derived status.
 		"reply": replyPayloadField(replyForCaller,
-			result.Turn.Intermediate || awaiting == types.AwaitingUser),
+			result.Turn.Intermediate || teamAwaiting == types.AwaitingUser),
 		"origin": result.Turn.Origin,
 		// origin says how the turn was woken (a mailbox message), not who
 		// wrote the text. Consumers attributing a message to its producer
