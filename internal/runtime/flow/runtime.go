@@ -140,6 +140,11 @@ type Runtime struct {
 	// short of process exit. Stop cancels it.
 	lifecycle     context.Context
 	stopLifecycle context.CancelFunc
+	// startedAt is when this process took over the workspace. Startup
+	// reconciliation compares against it: anything updated before this moment was
+	// left behind by whoever ran the workspace before us, however recently that
+	// was.
+	startedAt time.Time
 	// wakeupSem bounds how many wake-up turns fire at once. The scheduler used
 	// to launch one goroutine per due record, so a backlog of a thousand due
 	// records became a thousand concurrent turns competing for the same store.
@@ -188,6 +193,7 @@ func NewRuntime(
 		wakeupInflight: make(map[string]bool),
 		lifecycle:      lifecycle,
 		stopLifecycle:  stopLifecycle,
+		startedAt:      time.Now().UTC(),
 		wakeupSem:      make(chan struct{}, maxConcurrentWakeupFires),
 	}
 }
@@ -2958,11 +2964,6 @@ func recordIDs(records []types.SharedRecord) []string {
 	return ids
 }
 
-// interruptedReconcileGrace is how recently a session must have changed for this
-// process to leave it alone. Two engines can share one workspace (a second
-// listener on another port is a normal way to try a build), and the one that
-// starts later must not declare the other one's in-flight turns interrupted.
-const interruptedReconcileGrace = 90 * time.Second
 
 // ReconcileInterrupted writes an interrupted status for sessions whose previous
 // process left an execution unfinished.
@@ -2973,11 +2974,18 @@ const interruptedReconcileGrace = 90 * time.Second
 // nobody opened kept the "running" status its dead process wrote, and the page
 // showed a turn that could never finish.
 //
-// Only terminal sessions are skipped outright; a recently updated one is left
-// for the grace period above.
+// Only terminal sessions are skipped outright. A session touched after this
+// process started belongs to someone else — a second listener on another port is
+// a normal way to try a build — so it is left alone. An earlier fixed grace
+// period got the one case that matters wrong: the session the previous process
+// was running when it died is updated seconds before the restart, and a window
+// measured backwards from "now" never covered it.
 func (r *Runtime) ReconcileInterrupted(ctx context.Context, sessionIDs []string) int {
 	marked := 0
-	cutoff := time.Now().UTC().Add(-interruptedReconcileGrace)
+	cutoff := r.startedAt
+	if cutoff.IsZero() {
+		cutoff = time.Now().UTC()
+	}
 	for _, sessionID := range sessionIDs {
 		if err := ctx.Err(); err != nil {
 			return marked
