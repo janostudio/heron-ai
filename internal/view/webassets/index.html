@@ -7,15 +7,25 @@
 <link rel="icon" type="image/png" href="/static/favicon.png">
 <link rel="stylesheet" href="/static/app.css">
 <script>
-/* Resolved before the first paint, or a dark-system reader sees a white flash.
+/* Resolved before the first paint, or a dark-system reader sees a white flash
+   and a reader on a larger type size sees the page jump once it loads.
    "system" is not a third palette: it is the absence of a choice, resolved here
-   and re-resolved whenever the system preference changes (app.js). */
+   and re-resolved whenever the system preference changes (app.js). The scale is
+   only accepted at the values the stylesheet offers, so a stale or hand-edited
+   localStorage entry cannot set the whole page to a size nobody reviewed. */
 (function () {
   var pref = "system";
-  try { pref = localStorage.getItem("heron.theme") || "system"; } catch (error) { /* storage disabled */ }
+  var scale = "1";
+  try {
+    pref = localStorage.getItem("heron.theme") || "system";
+    scale = localStorage.getItem("heron.scale") || "1";
+  } catch (error) { /* storage disabled */ }
   var dark = pref === "dark" || (pref === "system" &&
     window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  if (scale === "1.08" || scale === "1.16") {
+    document.documentElement.style.setProperty("--fs-scale", scale);
+  }
 })();
 </script>
 </head>
