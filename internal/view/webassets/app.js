@@ -792,7 +792,7 @@
       // drawn from the record that is on screen right now, so the two cannot
       // disagree about whether this conversation is still empty.
       if (currentSessionID() && app.querySelector(".badge-new")) {
-        say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc\uff0c\u76f4\u63a5\u8f93\u5165\u7b2c\u4e00\u53e5\u3002");
+        say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc");
         focusComposer();
         return;
       }
@@ -5044,7 +5044,7 @@
       targetHints.hidden = true;
       pending = [];
       refreshChips();
-      setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002");
+      setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026");
       chatFollow = true;
       scrollRecordToBottom();
 
@@ -5068,7 +5068,7 @@
           if (token !== runToken) { return; }
           var hint = "";
           if (accepted && accepted.steered) {
-            hint = "\u5df2\u63d2\u5165\u5f53\u524d\u8f6e\u6b21\uff1a\u4e0b\u4e00\u6b65\u51b3\u7b56\u524d\u4f1a\u5e26\u7740\u8fd9\u6761\u6d88\u606f\u91cd\u65b0\u89c4\u5212\u3002";
+            hint = "\u5df2\u63d2\u5165\u5f53\u524d\u8f6e\u6b21";
           } else if (accepted && accepted.queued) {
             hint = "\u5df2\u6392\u961f\uff1a\u5f53\u524d\u8f6e\u7ed3\u675f\u540e\u6267\u884c\u3002";
           }
@@ -5487,7 +5487,7 @@
    * and each render re-primes that count — so the answer has to outlive the
    * render, not just correct it once. */
   var runningCache = {};
-  var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026\u8fc7\u7a0b\u4f1a\u5b9e\u65f6\u51fa\u73b0\u5728\u5bf9\u8bdd\u91cc\u3002";
+  var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026";
 
   /* The stop button and the running hint follow the turn, not the composer's
    * sending state: an accepted message frees the composer at once, while the
@@ -5871,7 +5871,7 @@
           });
         })
         .then(function () {
-          status.textContent = "\u5df2\u63d0\u4ea4\uff0c\u7ed3\u679c\u4f1a\u5728\u4e0b\u9762\u51fa\u73b0\u3002";
+          status.textContent = "\u5df2\u63d0\u4ea4";
           wrap.classList.add("ask-done");
           Array.prototype.forEach.call(wrap.querySelectorAll("button, input, select"), function (control) {
             control.disabled = true;
@@ -5986,8 +5986,8 @@
     syncAskComposer(Boolean(ask || approval));
   }
 
-  var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\u3002Enter \u53d1\u9001\uff0cShift+Enter \u6362\u884c\uff1b\u53ef\u76f4\u63a5\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
-  var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898\uff1b\u53d1\u9001\u540e\u8868\u5355\u4f1a\u6536\u8d77\u3002";
+  var COMPOSER_PLACEHOLDER = "\u53d1\u6d88\u606f\u7ed9\u8fd9\u4e2a\u4f1a\u8bdd\uff0c\u53ef\u7c98\u8d34\u56fe\u7247\u6216\u62d6\u5165\u6587\u4ef6\u3002";
+  var ASK_PLACEHOLDER = "\u4e5f\u53ef\u4ee5\u76f4\u63a5\u7528\u6587\u5b57\u56de\u7b54\u4e0a\u9762\u7684\u95ee\u9898";
 
   /* The question card and the composer both send a message: the form is a
    * structured way to answer, the composer a free-text one. Saying so is the
@@ -6021,7 +6021,7 @@
     var open = openTurnIds(record.events || []);
     liveTurnViews = {};
     if (turns.length === 0) {
-      wrap.appendChild(el("div", { class: "empty" }, "\u8fd9\u662f\u4e00\u4e2a\u65b0\u4f1a\u8bdd\uff0c\u5728\u4e0b\u9762\u7684\u8f93\u5165\u6846\u8f93\u5165\u7b2c\u4e00\u6761\u6d88\u606f\u3002"));
+      wrap.appendChild(el("div", { class: "empty" }, "\u65b0\u4f1a\u8bdd\uff0c\u8f93\u5165\u7b2c\u4e00\u53e5\u5f00\u59cb\u3002"));
       // The slot exists before the first turn does: a question can be the very
       // first thing that comes back.
       askSlot = el("div", { class: "ask-slot" });
