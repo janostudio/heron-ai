@@ -1064,6 +1064,7 @@
   // session switch so a panel closed in A does not come back in B.
   var previewState = { target: null, opener: null, open: null,
     cleanup: null, codeText: "", imageSeq: null };
+  var previewPagehideBound = false;
 
   function previewPanel() { return document.getElementById("preview"); }
 
@@ -1226,12 +1227,6 @@
     } catch (error) { /* storage disabled */ }
   }
 
-  function forgetPreviewPlace() {
-    var key = previewPlaceKey();
-    if (!key) { return; }
-    try { window.localStorage.removeItem(key); } catch (error) { /* storage disabled */ }
-  }
-
   function previewDirName(dir) {
     var value = String(dir || "");
     // The workspace root is spelled "." in every request; as a title it reads
@@ -1303,6 +1298,12 @@
   function openPreviewBrowser(initialDir, options) {
     var panel = previewPanel();
     if (!panel) { return; }
+    if (!previewPagehideBound) {
+      /* A reload is the one exit that does not pass through closePreview, so the
+       * list offset is saved here too — bound once, on the first open. */
+      previewPagehideBound = true;
+      window.addEventListener("pagehide", saveCurrentListScroll);
+    }
     previewState.target = null;
     previewState.opener = document.activeElement;
     previewState.open = true;
@@ -1331,11 +1332,23 @@
 
   function loadPreviewDir(dir, options) {
     var panel = previewPanel();
+    /* Every navigation rebuilds the list, so the offset of the one being left is
+     * saved first: a scroll followed by a click within the debounce window would
+     * otherwise be lost, and a directory read back from the "up" button would
+     * start at the top. */
+    var previousList = panel ? panel.querySelector(".p-list") : null;
+    if (previousList && previousList.dataset.dir) {
+      savePreviewPosition(previewListPlace(previousList.dataset.dir), { scroll: previousList.scrollTop });
+    }
     clear(panel);
     panel.appendChild(previewHandle());
     panel.appendChild(previewHead({ kind: "folder", name: previewDirName(dir), path: dir }));
     var body = el("div", { class: "p-body" });
     var list = el("div", { class: "p-list" }, el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
+    /* Saving inside the click handler is too late: focusing the row scrolls the
+     * list to bring it into view, so scrollTop has already changed by then.
+     * mousedown runs before that default action. */
+    list.addEventListener("mousedown", saveCurrentListScroll, true);
     body.appendChild(list);
     panel.appendChild(body);
     /* Only a navigation the reader made belongs in the address. A panel that
@@ -1357,8 +1370,14 @@
       clear(list);
       renderDirRows(list, data);
       previewState.dir = data.path || dir;
+      var restore = trackListScroll(list, previewState.dir);
+      if (restore) { list.scrollTop = restore; }
       if (!options || options.rememberPlace !== false) {
-        rememberPreviewPlace({ dir: previewState.dir, file: "" });
+        rememberPreviewPlace({
+          root: previewState.root ? previewState.root.path : ".",
+          dir: previewState.dir,
+          file: "",
+        });
       }
     }).catch(function (error) {
       var root = previewState.root ? previewState.root.path : ".";
@@ -1441,6 +1460,34 @@
     try {
       window.localStorage.setItem(PREVIEW_POS_PREFIX + key, JSON.stringify(all));
     } catch (error) { /* storage disabled */ }
+  }
+
+  /* A directory keeps its own offset, separated from a file's line by a prefix:
+   * "a/b" and "list:a/b" are different places even though both are paths. */
+  function previewListPlace(dir) {
+    return "list:" + String(dir || ".");
+  }
+
+  /* trackListScroll records which directory a list belongs to and returns the
+   * offset to restore once the rows are rendered.
+   *
+   * The offset is saved at the moments the list is about to disappear — a
+   * navigation, a close, or the page going away — rather than from a scroll
+   * listener. A debounced listener outlives the node it belongs to: a navigation
+   * detaches the list, a detached node reports scrollTop 0, and that zero then
+   * overwrites the offset the navigation had just saved. */
+  function trackListScroll(list, dir) {
+    list.dataset.dir = dir;
+    var saved = previewPosition(previewListPlace(dir));
+    return saved && typeof saved.scroll === "number" ? saved.scroll : 0;
+  }
+
+  function saveCurrentListScroll() {
+    var panel = previewPanel();
+    var list = panel ? panel.querySelector(".p-list") : null;
+    if (list && list.dataset.dir) {
+      savePreviewPosition(previewListPlace(list.dataset.dir), { scroll: list.scrollTop });
+    }
   }
 
   function previewDirOf(path) {
@@ -1898,6 +1945,11 @@
   function closePreview(silent) {
     var panel = previewPanel();
     if (!panel || panel.hidden) { return; }
+    var openDir = previewState.dir;
+    var openList = panel.querySelector(".p-list");
+    if (openList && openList.dataset.dir) {
+      savePreviewPosition(previewListPlace(openList.dataset.dir), { scroll: openList.scrollTop });
+    }
     previewState.target = null;
     if (typeof previewState.cleanup === "function") {
       previewState.cleanup();
@@ -1908,7 +1960,18 @@
     panel.hidden = true;
     clear(panel);
     syncPreviewURL("", "");
-    forgetPreviewPlace();
+    /* Closing the panel is not a request to forget the directory: the next open
+     * lands where the reader left it. Only the file is dropped, because
+     * reopening a file the reader had already left is what clearing this was
+     * for. A silent close is a route change — the place belongs to the session
+     * being left, whose own key already holds it. */
+    if (!silent && openDir) {
+      rememberPreviewPlace({
+        root: previewState.root ? previewState.root.path : ".",
+        dir: openDir,
+        file: "",
+      });
+    }
     previewState.dir = "";
     previewState.root = null;
     if (!silent && previewState.opener && document.contains(previewState.opener)) {
