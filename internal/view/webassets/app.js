@@ -4372,8 +4372,15 @@
       .then(function (status) {
         var interrupted = (status && status.interrupted) || [];
         interruptedCache[sessionID] = interrupted.length ? interrupted : null;
-        if (!interrupted.length) { return; }
-        applyInterruptedState();
+        if (interrupted.length) {
+          applyInterruptedState();
+          return;
+        }
+        /* The record folds every started turn without a terminal as "running", and a
+         * process that was killed mid-turn leaves exactly that behind — forever, since
+         * no later event closes it. The runtime knows whether anything is actually
+         * running, so an explicit "no" is what clears a stale stop button. */
+        if (status && status.running === false) { clearStaleTurnState(); }
       })
       .catch(function () { interruptedCache[sessionID] = null; });
   }
@@ -4396,6 +4403,19 @@
    * stream, and a turn that was interrupted left its started event behind — so
    * both keep saying "running" forever. This is the one place that knows the
    * difference, and it rewrites the two labels the reader acts on. */
+  /* Used when the runtime says no turn is running: the fold can only say "started,
+   * no terminal", which after a crash stays true forever. */
+  function clearStaleTurnState() {
+    if (!document.querySelector(".composer")) { return; }
+    activeTurns = 0;
+    document.body.classList.remove("turn-active");
+    var status = document.querySelector(".composer-status");
+    if (status && status.dataset.turnHint) {
+      status.textContent = "";
+      delete status.dataset.turnHint;
+    }
+  }
+
   function applyInterruptedState() {
     var interrupted = currentInterrupted();
     var on = !!interrupted;

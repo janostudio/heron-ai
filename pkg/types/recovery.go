@@ -59,6 +59,12 @@ type RecoveryStatus struct {
 	Session         FlowSession            `json:"session"`
 	Interrupted     []InterruptedExecution `json:"interrupted,omitempty"`
 	RecoveryHistory []RecoveryEvent        `json:"recovery_history,omitempty"`
+	// Running says this process is running a turn for the session right now.
+	// Without it a caller cannot tell "nothing interrupted" from "busy" — both
+	// return an empty Interrupted list, and the page needs the difference to
+	// decide whether a started-but-unfinished turn is a leftover or the turn in
+	// front of it.
+	Running bool `json:"running"`
 }
 
 type RecoveryEvent struct {

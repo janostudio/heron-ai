@@ -650,8 +650,8 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	 * the moment after a recovery was accepted the session reported itself as
 	 * interrupted again — the new turn's own start looked like a second leftover
 	 * — and the page kept offering "继续" over a turn that was running fine. */
-	if r.sessionTurnRunning(sessionID) {
-		return types.RecoveryStatus{Session: session}, nil
+	if running := r.sessionTurnRunning(sessionID); running {
+		return types.RecoveryStatus{Session: session, Running: true}, nil
 	}
 	replay, err := r.sessions.Replay(ctx, sessionID)
 	if err != nil {
