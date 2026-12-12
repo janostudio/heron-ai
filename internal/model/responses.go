@@ -343,7 +343,7 @@ func (p *ResponsesProvider) convertContent(ctx context.Context, msg types.Messag
 				return nil, err
 			}
 			if payload.URL != "" {
-				return nil, fmt.Errorf("Responses file content requires inline bytes, not a URL")
+				return nil, fmt.Errorf("file content for the Responses API requires inline bytes, not a URL")
 			}
 			content = append(content, responsesContent{
 				Type:     "input_file",
