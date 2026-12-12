@@ -6814,6 +6814,21 @@
     var turns = groupByTurn(record.events || []);
     var turnPages = {};
     (record.turns || []).forEach(function (pageTurn) { turnPages[pageTurn.id] = pageTurn; });
+    /* A folded turn arrives without its agent events, so the sum the transcript
+     * would do itself comes up empty. The page carries what each turn spent,
+     * keyed by turn id; fill it in only where the events had nothing to say. */
+    var turnUsageIndex = record.turn_usage || {};
+    turns.forEach(function (turn) {
+      var extra = turnUsageIndex[turn.id];
+      if (!extra) { return; }
+      if (!turn.promptTokens && !turn.completionTokens && extra.usage) {
+        turn.promptTokens = extra.usage.prompt_tokens || 0;
+        turn.completionTokens = extra.usage.completion_tokens || 0;
+        turn.cacheHitTokens = extra.usage.cache_hit_tokens || 0;
+        turn.cacheMissTokens = extra.usage.cache_miss_tokens || 0;
+      }
+      if (!turn.models.length && extra.models) { turn.models = extra.models; }
+    });
     // A turn the record still has open is drawn as a live one and handed to the
     // stream, so the events that follow it are appended instead of dropped.
     var open = openTurnIds(record.events || []);
@@ -7583,7 +7598,7 @@
     foldProcess(box);
     /* What the turn cost closes it, not opens it: the reader asks "what did this
        answer cost" after reading the answer. */
-    var foot = turnFoot(turnSpan, turn, pageTurn);
+    var foot = turnFoot(turnSpan, turn);
     if (foot) { box.appendChild(foot); }
     return box;
   }
@@ -7591,22 +7606,16 @@
   /* turnFoot is the turn's closing line: how long it ran, which model answered,
      what it spent, and how much of that the cache covered.
    *
-   * A folded turn arrives without its events, so its numbers are the page's turn
-   * record (usage / models). An expanded turn has the events, and the client sums
-   * them — the two agree because both cover the same model responses. */
-  function turnFoot(turnSpan, turn, pageTurn) {
+   * A folded turn arrives without its events; renderChat fills its numbers from
+   * the page's turn_usage before this runs. An expanded turn has the events and
+   * the client sums them — the two agree because both cover the same model
+   * responses. */
+  function turnFoot(turnSpan, turn) {
     var usage = {
       prompt: turn.promptTokens || 0, completion: turn.completionTokens || 0,
       hit: turn.cacheHitTokens || 0, miss: turn.cacheMissTokens || 0,
       models: (turn.models || []).slice()
     };
-    if (pageTurn && pageTurn.usage && !usage.prompt && !usage.completion) {
-      usage.prompt = pageTurn.usage.prompt_tokens || 0;
-      usage.completion = pageTurn.usage.completion_tokens || 0;
-      usage.hit = pageTurn.usage.cache_hit_tokens || 0;
-      usage.miss = pageTurn.usage.cache_miss_tokens || 0;
-    }
-    if (!usage.models.length && pageTurn && pageTurn.models) { usage.models = pageTurn.models; }
 
     var hasUsage = usage.prompt || usage.completion;
     if (!turnSpan && !hasUsage) { return null; }

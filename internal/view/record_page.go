@@ -168,13 +168,15 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 		events = append(events, projectEvent(event))
 	}
 	turns := make([]turnPageView, 0, len(selected))
+	turnUsage := make(map[string]any)
 	for _, group := range selected {
 		kept, folded := foldTurnEvents(group.events, opts.MaxEvents, opts.MaxBytes)
 		foldedEvents += folded
 		for _, event := range kept {
 			events = append(events, projectEvent(event))
 		}
-		turns = append(turns, projectTurnPages(facts, group, len(group.events), folded)...)
+		turns = append(turns, projectTurnPage(facts, group, len(group.events), folded))
+		collectTurnUsage(facts, group, turnUsage)
 	}
 
 	oldest := int64(0)
@@ -194,6 +196,10 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 		// shape: events the server did not hand over.
 		"truncated": foldedEvents,
 		"events":    events,
+		// One entry per FlowTurn inside the page, keyed by id: the client draws a
+		// dispatch or a continuation as its own block, and a folded page sends no
+		// events for either of them to sum.
+		"turn_usage": turnUsage,
 	}
 }
 
@@ -324,24 +330,35 @@ func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, fold
 	return view
 }
 
-// projectTurnPages adds the other turns of a group: a dispatch or a continuation
-// is drawn as its own block, and each block needs its own cost.
-func projectTurnPages(facts *eval.SessionFacts, group *turnPage, eventCount, folded int) []turnPageView {
-	views := []turnPageView{projectTurnPage(facts, group, eventCount, folded)}
-	seen := map[string]bool{group.root: true}
+// collectTurnUsage records what each FlowTurn inside a group spent, keyed by id.
+//
+// The page's `turns` list is one entry per group; the transcript draws the turns
+// inside a group as their own blocks, so each needs its cost under its own id.
+func collectTurnUsage(facts *eval.SessionFacts, group *turnPage, out map[string]any) {
+	seen := make(map[string]bool, 4)
 	for _, event := range group.events {
 		id := event.FlowTurnID
 		if id == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
-		view := turnPageView{ID: id}
-		if turn := findTurnFact(facts.FlowTurns, id); turn != nil {
-			applyTurnFacts(&view, *turn, group.events)
+		turn := findTurnFact(facts.FlowTurns, id)
+		if turn == nil {
+			continue
 		}
-		views = append(views, view)
+		var view turnPageView
+		applyTurnFacts(&view, *turn, group.events)
+		entry := make(map[string]any, 2)
+		if view.Usage != nil {
+			entry["usage"] = view.Usage
+		}
+		if len(view.Models) > 0 {
+			entry["models"] = view.Models
+		}
+		if len(entry) > 0 {
+			out[id] = entry
+		}
 	}
-	return views
 }
 
 // applyTurnFacts fills what the page shows for one FlowTurn: when it ran, what
