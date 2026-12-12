@@ -40,6 +40,10 @@ var parentWatchInterval = 2 * time.Second
 type serveLifecycle struct {
 	server *http.Server
 	bundle *app.RuntimeBundle
+	// cancelStreams ends responses that never finish on their own (the event
+	// stream). Shutdown only waits for idle connections, so releasing these
+	// first is what lets the drain complete inside the deadline.
+	cancelStreams context.CancelFunc
 
 	stopOnce     sync.Once
 	stopRequest  chan struct{}
@@ -49,13 +53,14 @@ type serveLifecycle struct {
 	exit func(code int)
 }
 
-func newServeLifecycle(server *http.Server, bundle *app.RuntimeBundle) *serveLifecycle {
+func newServeLifecycle(server *http.Server, bundle *app.RuntimeBundle, cancelStreams context.CancelFunc) *serveLifecycle {
 	return &serveLifecycle{
-		server:       server,
-		bundle:       bundle,
-		stopRequest:  make(chan struct{}),
-		shutdownDone: make(chan struct{}),
-		exit:         os.Exit,
+		server:        server,
+		bundle:        bundle,
+		cancelStreams: cancelStreams,
+		stopRequest:   make(chan struct{}),
+		shutdownDone:  make(chan struct{}),
+		exit:          os.Exit,
 	}
 }
 
@@ -77,6 +82,12 @@ func (l *serveLifecycle) exitProcess(code int) {
 func (l *serveLifecycle) requestStop(reason string) {
 	l.stopOnce.Do(func() {
 		logging.Info("serve: shutting down", map[string]any{"reason": reason})
+		// Release the long-lived responses before Shutdown starts waiting on
+		// them: a followed stream has no terminal event, so it would otherwise
+		// hold the drain until the deadline kills the process.
+		if l.cancelStreams != nil {
+			l.cancelStreams()
+		}
 		close(l.stopRequest)
 	})
 }

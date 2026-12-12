@@ -20,6 +20,13 @@ import (
 // without any side-channel.
 const mailboxPayloadKey = "message"
 
+// mailboxDeltaKey carries the payload keys a state event adds. Only the
+// enqueued event writes the whole message: every later transition changes the
+// status and adds at most a result or a reason, so repeating the payload (the
+// dispatched prompt, the produced result) on each of them stores the same bytes
+// three times per message and makes every replay read them again.
+const mailboxDeltaKey = "payload_delta"
+
 // mailboxMessageKind identifies the two message flavours: dispatched work and
 // its result.
 const (
@@ -75,7 +82,7 @@ func (r *Runtime) enqueueMessage(
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
-	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageEnqueued, session, causeTurn, msg); err != nil {
+	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageEnqueued, session, causeTurn, msg, nil); err != nil {
 		return types.MailboxMessage{}, err
 	}
 	// The payload is deliberately not logged: it can carry dispatched prompts.
@@ -101,7 +108,7 @@ func (r *Runtime) claimMessage(
 	msg.Status = types.MailboxClaimed
 	msg.Revision++
 	msg.UpdatedAt = time.Now().UTC()
-	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageClaimed, session, types.FlowTurn{}, msg); err != nil {
+	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageClaimed, session, types.FlowTurn{}, msg, map[string]any{}); err != nil {
 		return types.MailboxMessage{}, err
 	}
 	logging.Debug("mailbox message claimed", map[string]any{
@@ -126,13 +133,15 @@ func (r *Runtime) deliverMessage(
 	msg.Status = types.MailboxDelivered
 	msg.Revision++
 	msg.UpdatedAt = time.Now().UTC()
+	delta := map[string]any{}
 	if result != nil {
 		if msg.Payload == nil {
 			msg.Payload = map[string]any{}
 		}
 		msg.Payload["result"] = result
+		delta["result"] = result
 	}
-	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageDelivered, session, types.FlowTurn{}, msg); err != nil {
+	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageDelivered, session, types.FlowTurn{}, msg, delta); err != nil {
 		return types.MailboxMessage{}, err
 	}
 	logging.Debug("mailbox message delivered", map[string]any{
@@ -157,13 +166,15 @@ func (r *Runtime) markMessageDead(
 	msg.Status = types.MailboxDead
 	msg.Revision++
 	msg.UpdatedAt = time.Now().UTC()
+	delta := map[string]any{}
 	if strings.TrimSpace(reason) != "" {
 		if msg.Payload == nil {
 			msg.Payload = map[string]any{}
 		}
 		msg.Payload["dead_reason"] = reason
+		delta["dead_reason"] = reason
 	}
-	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageDead, session, types.FlowTurn{}, msg); err != nil {
+	if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageDead, session, types.FlowTurn{}, msg, delta); err != nil {
 		return types.MailboxMessage{}, err
 	}
 	logging.Debug("mailbox message dead", map[string]any{
@@ -180,13 +191,25 @@ func (r *Runtime) markMessageDead(
 // appendMailboxEvent writes one mailbox event. The address-derived header fields
 // (TeamID) come from the message; claimed/delivered/dead carry an empty cause
 // turn this step (a later step fills in the acting team/turn).
+// delta nil writes the whole message (the enqueued event, which no earlier
+// event carries); a non-nil delta writes the state without the payload and the
+// payload keys this transition added.
 func (r *Runtime) appendMailboxEvent(
 	ctx context.Context,
 	eventType string,
 	session types.FlowSession,
 	causeTurn types.FlowTurn,
 	msg types.MailboxMessage,
+	delta map[string]any,
 ) error {
+	written := msg
+	if delta != nil {
+		written.Payload = nil
+	}
+	payload := map[string]any{mailboxPayloadKey: written}
+	if len(delta) > 0 {
+		payload[mailboxDeltaKey] = delta
+	}
 	return r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
 			Type:          eventType,
@@ -194,7 +217,7 @@ func (r *Runtime) appendMailboxEvent(
 			FlowTurnID:    causeTurn.ID,
 			TeamID:        msg.To.TeamID,
 		},
-		Payload: map[string]any{mailboxPayloadKey: msg},
+		Payload: payload,
 	})
 }
 
@@ -345,13 +368,20 @@ var mailboxStateEventTypes = map[string]bool{
 // foldMailbox folds a globally-ordered event slice into the per-message current
 // state. It is the pure core of loadMailbox: given the same multiset of events
 // it returns the same result no matter what order they are presented in.
+//
+// The payload is accumulated across a message's events instead of being taken
+// from the latest one: only the enqueued event carries the whole payload, and
+// each later transition adds its own keys. A message written by an older build
+// carries the whole payload on every event, and merging those in Revision order
+// yields the same map the newest one held.
 func foldMailbox(events []storage.SessionEvent) map[string]types.MailboxMessage {
-	type winner struct {
-		msg types.MailboxMessage
-		rev int
-		seq int64
+	type state struct {
+		msg     types.MailboxMessage
+		rev     int
+		seq     int64
+		payload map[string]any
 	}
-	best := map[string]winner{}
+	grouped := map[string][]state{}
 	for _, event := range events {
 		if !mailboxStateEventTypes[event.Type] {
 			continue
@@ -360,26 +390,56 @@ func foldMailbox(events []storage.SessionEvent) map[string]types.MailboxMessage 
 		if !ok || msg.MessageID == "" {
 			continue
 		}
-		cur, seen := best[msg.MessageID]
-		if !seen || betterMailboxState(cur.rev, cur.seq, msg.Revision, event.Seq) {
-			best[msg.MessageID] = winner{msg: msg, rev: msg.Revision, seq: event.Seq}
+		payload := msg.Payload
+		if delta, hasDelta := decodeMailboxDelta(event.Payload); hasDelta {
+			payload = delta
 		}
+		grouped[msg.MessageID] = append(grouped[msg.MessageID], state{
+			msg: msg, rev: msg.Revision, seq: event.Seq, payload: payload,
+		})
 	}
-	out := make(map[string]types.MailboxMessage, len(best))
-	for id, w := range best {
-		out[id] = w.msg
+	out := make(map[string]types.MailboxMessage, len(grouped))
+	for id, states := range grouped {
+		sort.SliceStable(states, func(i, j int) bool {
+			if states[i].rev != states[j].rev {
+				return states[i].rev < states[j].rev
+			}
+			return states[i].seq < states[j].seq
+		})
+		payload := map[string]any{}
+		for _, item := range states {
+			for key, value := range item.payload {
+				payload[key] = value
+			}
+		}
+		msg := states[len(states)-1].msg
+		if len(payload) > 0 {
+			msg.Payload = payload
+		}
+		out[id] = msg
 	}
 	return out
 }
 
-// betterMailboxState reports whether the candidate (candRev, candSeq) beats the
-// incumbent (curRev, curSeq): higher Revision wins, and a Revision tie is broken
-// by the larger Seq.
-func betterMailboxState(curRev int, curSeq int64, candRev int, candSeq int64) bool {
-	if candRev != curRev {
-		return candRev > curRev
+// decodeMailboxDelta reads the payload keys a state event adds. The second
+// result is false for an event written before deltas existed; those carry the
+// whole payload on the message itself.
+func decodeMailboxDelta(payload map[string]any) (map[string]any, bool) {
+	if payload == nil {
+		return nil, false
 	}
-	return candSeq > curSeq
+	raw, ok := payload[mailboxDeltaKey]
+	if !ok {
+		return nil, false
+	}
+	switch value := raw.(type) {
+	case map[string]any:
+		return value, true
+	case nil:
+		return nil, true
+	default:
+		return nil, true
+	}
 }
 
 // decodeMailboxMessage pulls the MailboxMessage out of an event payload. The

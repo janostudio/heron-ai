@@ -332,9 +332,23 @@ func (s *scriptRun) eval(code string) (goja.Value, error) {
 		if errors.As(runErr, &interrupted) {
 			return nil, s.interruptedErr()
 		}
-		return nil, fmt.Errorf("script error: %w", runErr)
+		return nil, fmt.Errorf("script error: %s", thrownMessage(runErr))
 	}
 	return value, nil
+}
+
+// thrownMessage renders a thrown JavaScript value without goja's stack frame.
+// A ToolCallError already carries the tool and the reason, so the frame only
+// adds a Go package path that the model cannot act on and pays for again on
+// every later round of the same turn.
+func thrownMessage(err error) string {
+	var exception *goja.Exception
+	if errors.As(err, &exception) {
+		if value := exception.Value(); value != nil {
+			return value.String()
+		}
+	}
+	return err.Error()
 }
 
 func (s *scriptRun) interruptedErr() error {

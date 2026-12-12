@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"testing"
@@ -12,7 +13,7 @@ import (
 // A stop request is one shutdown regardless of how many reasons arrive: a
 // signal racing a parent death must not close the runtime twice.
 func TestServeLifecycleStopIsIdempotent(t *testing.T) {
-	lifecycle := newServeLifecycle(&http.Server{}, nil)
+	lifecycle := newServeLifecycle(&http.Server{}, nil, nil)
 
 	lifecycle.requestStop("first")
 	lifecycle.requestStop("second")
@@ -36,7 +37,7 @@ func TestServeLifecycleShutsDownAndExits(t *testing.T) {
 			_, _ = w.Write([]byte("ok"))
 		}),
 	}
-	lifecycle := newServeLifecycle(server, nil)
+	lifecycle := newServeLifecycle(server, nil, nil)
 	exitCode := make(chan int, 1)
 	lifecycle.exit = func(code int) { exitCode <- code }
 
@@ -59,4 +60,20 @@ func TestServeLifecycleShutsDownAndExits(t *testing.T) {
 	rebound, err := net.Listen("tcp", listener.Addr().String())
 	require.NoError(t, err, "the port must be free after shutdown")
 	require.NoError(t, rebound.Close())
+}
+
+// A followed stream has no terminal event, so Shutdown alone cannot drain it.
+// The stop request must release it first: that is what keeps a restart inside
+// the shutdown deadline instead of killing the process.
+func TestServeLifecycleReleasesLongLivedResponses(t *testing.T) {
+	streamCtx, cancelStreams := context.WithCancel(context.Background())
+	lifecycle := newServeLifecycle(&http.Server{}, nil, cancelStreams)
+
+	lifecycle.requestStop("test")
+
+	select {
+	case <-streamCtx.Done():
+	default:
+		t.Fatal("a stop request must cancel the responses that never finish on their own")
+	}
 }

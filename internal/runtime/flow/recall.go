@@ -496,7 +496,7 @@ func (r *Runtime) killRecalledMailbox(ctx context.Context, session types.FlowSes
 		}
 		msg.Status = types.MailboxDead
 		msg.UpdatedAt = time.Now().UTC()
-		if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageDead, session, cause, msg); err != nil {
+		if err := r.appendMailboxEvent(ctx, types.EventMailboxMessageDead, session, cause, msg, map[string]any{}); err != nil {
 			return err
 		}
 	}

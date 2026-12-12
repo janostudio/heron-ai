@@ -3,6 +3,7 @@ package tool
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -55,10 +56,21 @@ func ValidateParameters(schema map[string]any, params map[string]any) error {
 	}
 	for name := range params {
 		if _, declared := schema[name]; !declared {
-			return fmt.Errorf("unexpected parameter %q", name)
+			return fmt.Errorf("unexpected parameter %q (accepted: %s)", name, strings.Join(declaredNames(schema), ", "))
 		}
 	}
 	return nil
+}
+
+// declaredNames lists the parameter names a tool publishes, sorted so the same
+// rejected call always reads the same way.
+func declaredNames(schema map[string]any) []string {
+	names := make([]string, 0, len(schema))
+	for name := range schema {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func validateValue(name string, value any, property map[string]any) error {

@@ -279,3 +279,79 @@ func withStatus(m types.MailboxMessage, status types.MailboxMessageStatus) types
 	m.Status = status
 	return m
 }
+
+// TestFoldMailboxAccumulatesPayloadDeltas verifies the split write: the enqueued
+// event carries the payload, later transitions carry only the keys they add, and
+// the fold still returns the payload a reader had before the split.
+func TestFoldMailboxAccumulatesPayloadDeltas(t *testing.T) {
+	base := types.MailboxMessage{
+		MessageID:     "mb_1",
+		FlowSessionID: "fs_1",
+		To:            addr("default", "worker"),
+		Kind:          mailboxKindWork,
+		Payload:       map[string]any{"prompt": "review the change"},
+	}
+	enqueued := storage.SessionEvent{
+		EventHeader: types.EventHeader{Seq: 1, Type: types.EventMailboxMessageEnqueued},
+		Payload:     map[string]any{mailboxPayloadKey: base},
+	}
+
+	claimedMsg := withStatus(base, types.MailboxClaimed)
+	claimedMsg.Revision = 1
+	claimedMsg.Payload = nil
+	claimed := storage.SessionEvent{
+		EventHeader: types.EventHeader{Seq: 2, Type: types.EventMailboxMessageClaimed},
+		Payload:     map[string]any{mailboxPayloadKey: claimedMsg},
+	}
+
+	deliveredMsg := withStatus(base, types.MailboxDelivered)
+	deliveredMsg.Revision = 2
+	deliveredMsg.Payload = nil
+	delivered := storage.SessionEvent{
+		EventHeader: types.EventHeader{Seq: 3, Type: types.EventMailboxMessageDelivered},
+		Payload: map[string]any{
+			mailboxPayloadKey: deliveredMsg,
+			mailboxDeltaKey:   map[string]any{"result": map[string]any{"reply": "done"}},
+		},
+	}
+
+	for _, events := range [][]storage.SessionEvent{
+		{enqueued, claimed, delivered},
+		{delivered, claimed, enqueued},
+		{claimed, delivered, enqueued},
+	} {
+		box := foldMailbox(events)
+		require.Len(t, box, 1)
+		got := box["mb_1"]
+		assert.Equal(t, types.MailboxDelivered, got.Status)
+		assert.Equal(t, 2, got.Revision)
+		assert.Equal(t, "review the change", got.Payload["prompt"], "the enqueued payload must survive the state events")
+		assert.Equal(t, map[string]any{"reply": "done"}, got.Payload["result"], "the delta must be folded in")
+	}
+}
+
+// TestFoldMailboxKeepsWholePayloadFromOlderEvents verifies that a session
+// written before the split (every event carrying the payload) still folds to the
+// same state: merging in Revision order ends on the newest payload.
+func TestFoldMailboxKeepsWholePayloadFromOlderEvents(t *testing.T) {
+	base := types.MailboxMessage{
+		MessageID: "mb_old",
+		To:        addr("default", "worker"),
+		Payload:   map[string]any{"prompt": "first"},
+	}
+	older := storage.SessionEvent{
+		EventHeader: types.EventHeader{Seq: 1, Type: types.EventMailboxMessageEnqueued},
+		Payload:     map[string]any{mailboxPayloadKey: base},
+	}
+	newerMsg := withStatus(base, types.MailboxDelivered)
+	newerMsg.Revision = 1
+	newerMsg.Payload = map[string]any{"prompt": "first", "result": "done"}
+	newer := storage.SessionEvent{
+		EventHeader: types.EventHeader{Seq: 2, Type: types.EventMailboxMessageDelivered},
+		Payload:     map[string]any{mailboxPayloadKey: newerMsg},
+	}
+
+	box := foldMailbox([]storage.SessionEvent{newer, older})
+	require.Len(t, box, 1)
+	assert.Equal(t, map[string]any{"prompt": "first", "result": "done"}, box["mb_old"].Payload)
+}

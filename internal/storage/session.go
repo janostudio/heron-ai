@@ -1,12 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +76,10 @@ type JSONLSessionWriter struct {
 	fileStore FileStore
 	mu        sync.Mutex
 	nextSeq   map[string]int64
+	// replays is what makes a repeated read cheap: per session it keeps the
+	// merged timeline and the byte offset each layer file was read up to, so a
+	// request after the first one parses only what was appended since.
+	replays   map[string]*replayState
 	subs      map[string]map[int]chan SessionEvent
 	nextSubID int
 }
@@ -85,6 +89,7 @@ func NewJSONLSessionWriter(fileStore FileStore) *JSONLSessionWriter {
 		fileStore: fileStore,
 		nextSeq:   make(map[string]int64),
 		subs:      make(map[string]map[int]chan SessionEvent),
+		replays:   make(map[string]*replayState),
 	}
 }
 
@@ -224,43 +229,150 @@ func (w *JSONLSessionWriter) Replay(ctx context.Context, sessionID string) (*Ses
 }
 
 func (w *JSONLSessionWriter) replayLocked(sessionID string) (*SessionReplay, error) {
-	replay := &SessionReplay{SessionID: sessionID}
-
-	// Read every layer file and merge into one globally-ordered timeline. A
-	// layer file that has not been written yet simply contributes no events.
-	layers := []EventLayer{LayerFlow, LayerTeam, LayerAgent}
-	found := false
-	for _, layer := range layers {
+	state := w.replays[sessionID]
+	if state == nil {
+		state = &replayState{offsets: make(map[EventLayer]int64, 3)}
+		w.replays[sessionID] = state
+	}
+	for _, layer := range []EventLayer{LayerFlow, LayerTeam, LayerAgent} {
 		path := filepath.Join(".agents", "data", "sessions", sessionID, layerFile(layer))
-		data, err := w.fileStore.Read(path)
-		if errors.Is(err, ErrNotFound) {
-			continue
-		}
+		data, start, present, err := w.readLayer(path, state.offsets[layer])
 		if err != nil {
 			return nil, err
 		}
-		found = true
-		if err := decodeEventLines(data, replay); err != nil {
+		if !present {
+			continue
+		}
+		consumed := completeLineBytes(data)
+		if consumed == 0 {
+			continue
+		}
+		snapshot := &SessionReplay{}
+		if err := decodeEventLines(data[:consumed], snapshot); err != nil {
 			return nil, err
 		}
+		// Layers advance independently, so the appended events interleave with
+		// the ones already read: merge by Seq instead of appending to the tail.
+		state.events = mergeEvents(state.events, snapshot.Events)
+		if snapshot.LastSeq > state.lastSeq {
+			state.lastSeq = snapshot.LastSeq
+		}
+		state.skipped += snapshot.Skipped
+		state.offsets[layer] = start + int64(consumed)
 	}
 
-	if !found || len(replay.Events) == 0 {
+	if len(state.events) == 0 {
 		return nil, ErrNotFound
 	}
-	if replay.Skipped > 0 {
+	if state.skipped > 0 {
 		// Visible, not silent: the session still works, but whoever reads the
 		// log should know a line is missing from it.
 		logging.Warn("session event log has undecodable lines", map[string]any{
 			"session_id": sessionID,
-			"skipped":    replay.Skipped,
-			"last_seq":   replay.LastSeq,
+			"skipped":    state.skipped,
+			"last_seq":   state.lastSeq,
 		})
 	}
-	sort.SliceStable(replay.Events, func(i, j int) bool {
-		return replay.Events[i].Seq < replay.Events[j].Seq
-	})
-	return replay, nil
+	// The slice is shared with the cache and with every caller that keeps it,
+	// so callers must treat Events as read-only. Appends go past the returned
+	// length, which leaves what they are holding unchanged.
+	return &SessionReplay{
+		SessionID: sessionID,
+		Events:    state.events,
+		LastSeq:   state.lastSeq,
+		Skipped:   state.skipped,
+	}, nil
+}
+
+// mergeEvents merges two Seq-ordered event slices, keeping one copy of a Seq
+// that appears in both. The common case — one layer appending past everything
+// already read — takes the append path.
+func mergeEvents(sorted, appended []SessionEvent) []SessionEvent {
+	if len(appended) == 0 {
+		return sorted
+	}
+	if len(sorted) == 0 {
+		return appended
+	}
+	if sorted[len(sorted)-1].Seq < appended[0].Seq {
+		return append(sorted, appended...)
+	}
+	merged := make([]SessionEvent, 0, len(sorted)+len(appended))
+	left, right := 0, 0
+	for left < len(sorted) && right < len(appended) {
+		switch {
+		case sorted[left].Seq < appended[right].Seq:
+			merged = append(merged, sorted[left])
+			left++
+		case sorted[left].Seq > appended[right].Seq:
+			merged = append(merged, appended[right])
+			right++
+		default:
+			merged = append(merged, appended[right])
+			left++
+			right++
+		}
+	}
+	merged = append(merged, sorted[left:]...)
+	merged = append(merged, appended[right:]...)
+	return merged
+}
+
+// replayState is the incremental replay position of one session.
+type replayState struct {
+	offsets map[EventLayer]int64
+	events  []SessionEvent
+	lastSeq int64
+	skipped int
+}
+
+// readLayer returns the bytes appended to one layer file since offset. start is
+// where those bytes begin (0 when the layer has to be read again from the top
+// because it shrank), and present is false when the file does not exist yet.
+func (w *JSONLSessionWriter) readLayer(path string, offset int64) (data []byte, start int64, present bool, err error) {
+	if reader, ok := w.fileStore.(FileReaderAt); ok {
+		size, sizeErr := reader.Size(path)
+		if errors.Is(sizeErr, ErrNotFound) {
+			return nil, 0, false, nil
+		}
+		if sizeErr != nil {
+			return nil, 0, false, sizeErr
+		}
+		if size < offset {
+			offset = 0
+		}
+		if size == offset {
+			return nil, offset, true, nil
+		}
+		appended, readErr := reader.ReadFrom(path, offset)
+		if errors.Is(readErr, ErrNotFound) {
+			return nil, 0, false, nil
+		}
+		if readErr != nil {
+			return nil, 0, false, readErr
+		}
+		return appended, offset, true, nil
+	}
+	whole, readErr := w.fileStore.Read(path)
+	if errors.Is(readErr, ErrNotFound) {
+		return nil, 0, false, nil
+	}
+	if readErr != nil {
+		return nil, 0, false, readErr
+	}
+	return whole, 0, true, nil
+}
+
+// completeLineBytes returns the length of the prefix that ends at the last
+// newline. A torn final line stays unread until the next replay: decoding it now
+// would either drop an event or read half of one, and moving the offset past it
+// would lose it for good.
+func completeLineBytes(data []byte) int {
+	index := bytes.LastIndexByte(data, '\n')
+	if index < 0 {
+		return 0
+	}
+	return index + 1
 }
 
 // decodeEventLines fills replay from one layer file.

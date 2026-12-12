@@ -43,6 +43,11 @@ type ToolResult struct {
 	PendingInput    *AgentPendingInput    `json:"pending_input,omitempty"`
 	WorkspaceOps    []WorkspaceOperation  `json:"workspace_ops,omitempty"`
 	RecordRefs      []string              `json:"record_refs,omitempty"`
+	// Refused marks a call a policy declined without the runtime failing: no
+	// answer exists for it, so a program that reaches one skips the step
+	// instead of dying on it. It is still a refusal — a caller must not treat
+	// the result as a success or retry the same call unchanged.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // JSONSchema represents a JSON Schema for tool parameters

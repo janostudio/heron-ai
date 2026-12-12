@@ -40,6 +40,14 @@ type Handler struct {
 	// means the package default; tests set a small value rather than waiting
 	// fifteen seconds to observe one frame.
 	streamHeartbeat time.Duration
+	// serviceCtx ends long-lived responses when the process is going away.
+	// http.Server.Shutdown waits for active handlers and a followed stream never
+	// ends on its own, so without this every restart waits out the shutdown
+	// deadline and the process is killed instead of drained.
+	serviceCtx context.Context
+	// records keeps the last replay of a session: a record request rebuilds the
+	// same graph the previous one did while the event files stand still.
+	records *recordCache
 	// modelDefault/modelPool publish the model registry the process built.
 	// They are only meaningful when hasModelPool is set; a handler built
 	// without one has the config snapshot read models.json instead.
@@ -120,8 +128,18 @@ func (h *Handler) SetBuildInfo(info BuildInfo) {
 	h.build = info
 }
 
+// SetServiceContext wires the process lifetime into the handlers that hold a
+// connection open. Cancelling ctx ends those responses so a shutdown drains
+// instead of waiting out its deadline.
+func (h *Handler) SetServiceContext(ctx context.Context) {
+	if h == nil {
+		return
+	}
+	h.serviceCtx = ctx
+}
+
 func NewHandler() *Handler {
-	return &Handler{runtime: &unconfiguredRuntime{}}
+	return &Handler{runtime: &unconfiguredRuntime{}, records: newRecordCache()}
 }
 
 // processStartedAt is when this binary began serving. A turn whose last event is
@@ -149,11 +167,11 @@ func (u *unconfiguredRuntime) Status(context.Context, string) (types.FlowSession
 }
 
 func NewRuntimeHandler(runtime types.FlowRuntime) *Handler {
-	return &Handler{runtime: runtime}
+	return &Handler{runtime: runtime, records: newRecordCache()}
 }
 
 func NewRuntimeHandlerWithSessions(runtime types.FlowRuntime, sessions storage.SessionWriter) *Handler {
-	return &Handler{runtime: runtime, sessions: sessions}
+	return &Handler{runtime: runtime, sessions: sessions, records: newRecordCache()}
 }
 
 // NewRuntimeHandlerWithSessionsAndTasks wires the Flow APIs together with
@@ -170,6 +188,7 @@ func NewRuntimeHandlerWithSessionsAndTasks(
 		sessions: sessions,
 		tasks:    tasks,
 		cancel:   canceller,
+		records:  newRecordCache(),
 	}
 }
 
@@ -507,6 +526,10 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	streamCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	if h.serviceCtx != nil {
+		stopOnExit := context.AfterFunc(h.serviceCtx, cancel)
+		defer stopOnExit()
+	}
 	lastID := int64(0)
 	if value := r.Header.Get("Last-Event-ID"); value != "" {
 		_, _ = fmt.Sscanf(value, "%d", &lastID)

@@ -93,7 +93,28 @@ func (o *Observer) Observe(ctx context.Context, flowSessionID string) (*SessionF
 	if err != nil {
 		return nil, fmt.Errorf("read evidence: %w", err)
 	}
+	return factsFrom(flowSessionID, events, records), nil
+}
 
+// ObserveEvents derives the same facts from a timeline the caller already holds.
+// The event log is read incrementally by the storage layer, so a caller that
+// re-reads it on every request would pay for the merge twice; this is how it
+// hands the timeline over instead.
+func (o *Observer) ObserveEvents(ctx context.Context, flowSessionID string, events []storage.SessionEvent) (*SessionFacts, error) {
+	if strings.TrimSpace(flowSessionID) == "" {
+		return nil, errors.New("flow session id is required")
+	}
+	records, err := o.source.Records(ctx, flowSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("read evidence: %w", err)
+	}
+	return factsFrom(flowSessionID, events, records), nil
+}
+
+// factsFrom builds the derived view of one session. Everything here is a
+// function of the events and the evidence, which is what lets callers cache the
+// result against the session's last sequence number.
+func factsFrom(flowSessionID string, events []storage.SessionEvent, records []types.SharedRecord) *SessionFacts {
 	graph := NewGraph(events)
 	facts := &SessionFacts{
 		FlowSessionID: flowSessionID,
@@ -102,5 +123,5 @@ func (o *Observer) Observe(ctx context.Context, flowSessionID string) (*SessionF
 		Evidence:      records,
 	}
 	facts.FlowTurns = deriveFlowTurns(graph, events)
-	return facts, nil
+	return facts
 }
