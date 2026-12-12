@@ -101,6 +101,15 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 			return types.FlowTurnResult{}, err
 		}
 	}
+	// Attachments are stored before the message is queued: the mailbox is a log,
+	// and writing a whole base64 payload into it would keep a second copy of every
+	// upload in the session history — while the archive under the workspace is
+	// the one place a file is supposed to live.
+	persisted, err := r.persistContextBlocks(ctx, in.Blocks)
+	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	in.Blocks = persisted
 	blocks := withInputBlock(deliveryText(in), in.Blocks)
 	message, queued, err := r.enqueueUserInput(ctx, session, in)
 	if err != nil {
