@@ -1001,7 +1001,12 @@ tr.hidden { display: none; }
 .turn-process-body { margin-top: 6px; padding: 6px 0 0 14px; border-left: 2px solid var(--bg-sunken); }
 .turn-process-body > * + * { margin-top: 8px; }
 .turn-head .t { font-size: var(--fs-xs); color: var(--text-2); font-family: var(--mono); }
-.turn-head .turn-span { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* The turn's closing line: how long it ran, which model answered, what it spent.
+   It closes the turn because that is when the reader wants the number. */
+.turn-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s3);
+  margin-top: var(--s3); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.turn-foot .turn-span { color: var(--text-3); }
 /* width: auto on the agent side is what makes it a document: fit-content made
    the block collapse onto its widest child, so a code block inside a short reply
    was squeezed to the words above it. Only the user's own message hugs its text. */
@@ -1364,7 +1369,7 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 
 /* Live turn: the one the event stream is still writing into. */
 .turn.live .turn-head .t { color: var(--accent); }
-.turn.live > .turn-head .turn-span { color: var(--accent); }
+.turn.live > .turn-foot .turn-span { color: var(--accent); }
 /* Team dispatch. It arrives as a tool call in the data, but it starts a whole
    subtree, so it gets its own row instead of hiding among the Bash calls. */
 .step { display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 4px 10px;

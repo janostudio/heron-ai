@@ -330,22 +330,65 @@ func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, fold
 			finished := turn.FinishedAt
 			view.EndedAt = &finished
 		}
+		if usage := turn.Usage; usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
+			view.Usage = &turnUsageView{
+				PromptTokens:     usage.PromptTokens,
+				CompletionTokens: usage.CompletionTokens,
+				CacheHitTokens:   usage.CacheHitTokens(),
+				CacheMissTokens:  usage.PromptCacheMissTokens,
+			}
+		}
+		view.Models = turnModels(group.events)
 	}
 	return view
 }
 
+// turnModels lists the models a turn called, in first-seen order.
+//
+// Read from the turn's events rather than from its fact, because the fact does
+// not keep them — and a folded turn sends no events to the page, so the client
+// cannot work this out on its own either.
+func turnModels(events []storage.SessionEvent) []string {
+	seen := make(map[string]bool, 2)
+	var models []string
+	for _, event := range events {
+		if event.Type != types.EventAgentModelResponse {
+			continue
+		}
+		model, _ := event.Payload["model"].(string)
+		if model == "" || seen[model] {
+			continue
+		}
+		seen[model] = true
+		models = append(models, model)
+	}
+	return models
+}
+
+// turnUsageView is what one turn spent, carried on the page rather than summed
+// by the client: a folded turn sends only its question and answer, so the events
+// the client would sum never arrive.
+type turnUsageView struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	CacheHitTokens   int `json:"cache_hit_tokens"`
+	CacheMissTokens  int `json:"cache_miss_tokens"`
+}
+
 // turnPageView is one turn in the page's own shape.
 type turnPageView struct {
-	ID           string     `json:"id"`
-	FirstSeq     int64      `json:"first_seq"`
-	LastSeq      int64      `json:"last_seq"`
-	Origin       string     `json:"origin,omitempty"`
-	UserTurn     bool       `json:"user_turn,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
-	EventCount   int        `json:"event_count"`
-	Folded       bool       `json:"folded,omitempty"`
-	FoldedEvents int        `json:"folded_events,omitempty"`
+	ID           string         `json:"id"`
+	FirstSeq     int64          `json:"first_seq"`
+	LastSeq      int64          `json:"last_seq"`
+	Origin       string         `json:"origin,omitempty"`
+	UserTurn     bool           `json:"user_turn,omitempty"`
+	StartedAt    *time.Time     `json:"started_at,omitempty"`
+	EndedAt      *time.Time     `json:"ended_at,omitempty"`
+	EventCount   int            `json:"event_count"`
+	Folded       bool           `json:"folded,omitempty"`
+	FoldedEvents int            `json:"folded_events,omitempty"`
+	Usage        *turnUsageView `json:"usage,omitempty"`
+	Models       []string       `json:"models,omitempty"`
 }
 
 // turnEvents returns every event of one user-visible turn, oldest first.

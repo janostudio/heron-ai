@@ -7407,18 +7407,6 @@
     }
     if (turn.limit) { head.appendChild(tag("\u88ab " + turn.limit.name + " \u7ec8\u6b62", "danger")); }
     var turnSpan = elapsed(turn.startedAt, turn.endedAt);
-    if (turnSpan) { head.appendChild(el("span", { class: "turn-span" }, turnSpan)); }
-    if (turn.promptTokens || turn.completionTokens) {
-      var usageTitle = "\u8f93\u5165 / \u8f93\u51fa token";
-      var usageText = (turn.models.length ? turn.models.join(", ") + " \u00b7 " : "") +
-        tokenCount(turn.promptTokens) + " / " + tokenCount(turn.completionTokens);
-      var turnRate = cacheRate(turn.cacheHitTokens, turn.cacheMissTokens, turn.promptTokens);
-      if (turnRate) {
-        usageTitle += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(turn.cacheHitTokens);
-        usageText += " \u00b7 \u7f13\u5b58 " + turnRate;
-      }
-      head.appendChild(el("span", { class: "turn-usage", title: usageTitle }, usageText));
-    }
     box.appendChild(head);
 
     /* A folded turn carries its question and its answer only. The process it
@@ -7593,7 +7581,48 @@
     renderContributors(box, turn.contributors);
     renderTurnOutcome(box, turn.stopReason, turn.awaiting);
     foldProcess(box);
+    /* What the turn cost closes it, not opens it: the reader asks "what did this
+       answer cost" after reading the answer. */
+    var foot = turnFoot(turnSpan, turn, pageTurn);
+    if (foot) { box.appendChild(foot); }
     return box;
+  }
+
+  /* turnFoot is the turn's closing line: how long it ran, which model answered,
+     what it spent, and how much of that the cache covered.
+   *
+   * A folded turn arrives without its events, so its numbers are the page's turn
+   * record (usage / models). An expanded turn has the events, and the client sums
+   * them — the two agree because both cover the same model responses. */
+  function turnFoot(turnSpan, turn, pageTurn) {
+    var usage = {
+      prompt: turn.promptTokens || 0, completion: turn.completionTokens || 0,
+      hit: turn.cacheHitTokens || 0, miss: turn.cacheMissTokens || 0,
+      models: (turn.models || []).slice()
+    };
+    if (pageTurn && pageTurn.usage && !usage.prompt && !usage.completion) {
+      usage.prompt = pageTurn.usage.prompt_tokens || 0;
+      usage.completion = pageTurn.usage.completion_tokens || 0;
+      usage.hit = pageTurn.usage.cache_hit_tokens || 0;
+      usage.miss = pageTurn.usage.cache_miss_tokens || 0;
+    }
+    if (!usage.models.length && pageTurn && pageTurn.models) { usage.models = pageTurn.models; }
+
+    var hasUsage = usage.prompt || usage.completion;
+    if (!turnSpan && !hasUsage) { return null; }
+    var foot = el("div", { class: "turn-foot" });
+    if (turnSpan) { foot.appendChild(el("span", { class: "turn-span" }, turnSpan)); }
+    if (!hasUsage) { return foot; }
+    var title = "\u8f93\u5165 / \u8f93\u51fa token";
+    var text = (usage.models.length ? usage.models.join(", ") + " \u00b7 " : "") +
+      tokenCount(usage.prompt) + " / " + tokenCount(usage.completion);
+    var rate = cacheRate(usage.hit, usage.miss, usage.prompt);
+    if (rate) {
+      title += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(usage.hit);
+      text += " \u00b7 \u7f13\u5b58 " + rate;
+    }
+    foot.appendChild(el("span", { class: "turn-usage", title: title }, text));
+    return foot;
   }
 
   /* A tool call reads better as "what did it act on" than as a JSON blob: Bash

@@ -1,0 +1,42 @@
+{
+  "session": "fs_folded_usage",
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_folded",
+      "created_at": "2026-12-12T10:00:00.000Z",
+      "payload": { "input": "折叠轮的问题" }
+    },
+    {
+      "seq": 2,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_folded",
+      "created_at": "2026-12-12T10:00:30.000Z",
+      "payload": { "origin": "user", "reply": "折叠轮的回答" }
+    }
+  ],
+  "turns": [
+    {
+      "id": "ft_folded",
+      "first_seq": 1,
+      "last_seq": 2,
+      "origin": "user",
+      "user_turn": true,
+      "started_at": "2026-12-12T10:00:00.000Z",
+      "ended_at": "2026-12-12T10:00:30.000Z",
+      "event_count": 14,
+      "folded": true,
+      "folded_events": 12,
+      "usage": {
+        "prompt_tokens": 12345,
+        "completion_tokens": 244,
+        "cache_hit_tokens": 9000,
+        "cache_miss_tokens": 3345
+      },
+      "models": ["demo-model"]
+    }
+  ],
+  "nodes": [],
+  "facts": { "turns": 1, "input_tokens": 12345, "output_tokens": 244, "models": ["demo-model"] }
+}

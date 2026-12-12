@@ -35,6 +35,7 @@ const files = {
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
   images: JSON.parse(await readFile(path.join(fixtures, "record-images.json"), "utf8")),
   titled: JSON.parse(await readFile(path.join(fixtures, "record-titled.json"), "utf8")),
+  foldedUsage: JSON.parse(await readFile(path.join(fixtures, "record-folded-usage.json"), "utf8")),
   titleFromServer: JSON.parse(await readFile(path.join(fixtures, "record-title-from-server.json"), "utf8")),
   ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
 
@@ -733,6 +734,7 @@ function apiRouter(options = {}) {
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
         : id === "fs_titled" ? files.titled
+        : id === "fs_folded_usage" ? files.foldedUsage
         : id === "fs_title_server" ? files.titleFromServer
         : id === "fs_images" ? files.images
         : id === "fs_recall_calls" ? recalledRecord()
@@ -1411,7 +1413,7 @@ await run("record: single agent", async () => {
     (await page.locator(".row.active").getAttribute("href")).includes("fs_single_agent"));
   // The numbers alone: the unit is in the label above them, and "12k / 244 tok"
   // was longer than the row it sat in.
-  check("回合头显示模型与用量",
+  check("回合末尾显示模型与用量",
     /12k \/ 244/.test(await page.locator(".turn-usage").first().innerText()),
     await page.locator(".turn-usage").first().innerText());
 
@@ -2822,6 +2824,23 @@ await run("config: the sidebar entry closes the page it opened", async () => {
   await page.click(".side-foot-link");
   await page.waitForFunction(() => location.pathname === "/", null, { timeout: 3000 });
   checkEqual("再次点击关闭配置", new URL(page.url()).pathname, "/");
+  await context.close();
+});
+
+/* ---------- a folded turn says what it cost, at its own end ---------- */
+await run("record: a folded turn carries its own usage, at the turn's end", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_folded_usage`);
+  await page.waitForSelector(".turn", { timeout: 5000 });
+  // The turn arrived without its agent events, so the numbers can only come from
+  // the page's turn record — that is the whole point of carrying them there.
+  const foot = await page.locator(".turn .turn-foot .turn-usage").innerText();
+  check("折叠轮有用量", /demo-model/.test(foot) && /12k \/ 244/.test(foot), foot);
+  check("折叠轮有缓存命中", /缓存 73%/.test(foot), foot);
+  const last = await page.locator(".turn").first().evaluate((node) => node.lastElementChild.className);
+  check("用量在回合末尾", last.includes("turn-foot"), last);
+  const head = await page.locator(".turn-head").first().innerText();
+  check("回合头不再带用量", !/demo-model/.test(head) && !/\d+k \//.test(head), head);
   await context.close();
 });
 
