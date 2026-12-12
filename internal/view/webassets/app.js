@@ -5002,7 +5002,7 @@
     var on = !!interrupted;
     document.body.classList.toggle("turn-interrupted", on);
     var pill = document.querySelector(".live-pill");
-    if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u8fd0\u884c\u4e2d"; }
+    if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u6267\u884c\u4e2d"; }
     if (!on) { return; }
     var status = document.querySelector(".composer-status");
     if (status) {
@@ -5129,7 +5129,7 @@
     // Named live-pill, not live: a running turn carries `turn live`, and a global
     // `.live` rule reached it too — the whole turn became an inline-flex row a
     // third of the column wide.
-    stats.appendChild(el("span", { class: "live-pill" }, "\u8fd0\u884c\u4e2d"));
+    stats.appendChild(el("span", { class: "live-pill" }, "\u6267\u884c\u4e2d"));
     top.appendChild(stats);
     /* The panel opens from a path in the transcript, and nothing else on the
      * page says it exists — so the reader who never clicks a path never learns
@@ -6011,16 +6011,18 @@
       box: el("div", { class: "turn live" }),
       head: el("div", { class: "turn-head" }),
       tags: el("span", { class: "tags" }),
-      timing: el("span", { class: "turn-span", title: "\u8fd0\u884c\u4e2d" }, "\u8fd0\u884c\u4e2d\u2026"),
+      timing: el("span", { class: "turn-span" }, "\u6267\u884c\u4e2d"),
       body: el("div", null),
       tools: {},
+      toolStarts: {},
       spans: {},
       lastSeqOfCall: {},
       lastText: "",
       startedAt: "",
       endedAt: "",
       reply: "",
-      error: ""
+      error: "",
+      runningTools: []
     };
     /* The turn id is engine bookkeeping; cards replayed from the record label
      * themselves by origin instead. Keep the id in the tooltip only. */
@@ -6029,7 +6031,71 @@
     view.head.appendChild(view.timing);
     view.box.appendChild(view.head);
     view.box.appendChild(view.body);
-    view.run = toolRun(view.body);
+    view.run = toolRun(view.body, { live: true });
+
+    /* What is running right now, in the turn header. The header otherwise says
+       only that the turn is executing; the reader has to open folds to find out
+       whether it is waiting on a model or on a command. */
+    view.now = el("span", { class: "turn-now", hidden: "hidden" });
+    view.head.appendChild(view.now);
+
+    /* How long a call has been running. Past an hour the number stops describing
+       work and starts describing a record with no end in it, which is a thing to
+       say plainly rather than as 52337m28s. */
+    function runningTook(startISO) {
+      var start = new Date(startISO).getTime();
+      if (isNaN(start)) { return ""; }
+      if (Date.now() - start > 3600000) { return "1 \u5c0f\u65f6\u4ee5\u4e0a"; }
+      return elapsed(startISO, new Date().toISOString());
+    }
+
+    view.refreshNow = function () {
+      if (!view.runningTools.length) {
+        view.now.hidden = true;
+        view.now.textContent = "";
+        return;
+      }
+      var latest = view.runningTools[view.runningTools.length - 1];
+      var took = runningTook(latest.start);
+      var detail = [latest.name, latest.arg].filter(Boolean).join(" ");
+      var many = view.runningTools.length > 1 ? view.runningTools.length + " \u4e2a\u5728\u8dd1 \u00b7 " : "";
+      view.now.hidden = false;
+      view.now.textContent = many + detail + (took ? " \u00b7 \u5df2 " + took : "");
+    };
+
+    /* How long the turn has been running, next to how it ended. A finished turn
+       shows its duration; without the same number while it runs, "执行中" says
+       only that something is happening, not whether it is still moving. */
+    var timingTimer = 0;
+    function paintTiming() {
+      var start = new Date(view.startedAt).getTime();
+      var now = Date.now();
+      if (isNaN(start) || now < start) {
+        view.timing.textContent = "\u6267\u884c\u4e2d";
+        return;
+      }
+      /* Past an hour the number stops being a duration and starts being a
+         suspicion: a turn whose process died keeps its started event and never
+         gets a terminal one, and "已 53525m" would present that as work in
+         progress. */
+      view.timing.textContent = now - start > 3600000
+        ? "\u6267\u884c\u4e2d \u00b7 \u5df2 1 \u5c0f\u65f6\u4ee5\u4e0a"
+        : "\u6267\u884c\u4e2d \u00b7 \u5df2 " + elapsed(view.startedAt, new Date(now).toISOString());
+      view.refreshNow();
+    }
+    view.startTiming = function () {
+      paintTiming();
+      if (timingTimer) { return; }
+      timingTimer = setInterval(function () {
+        // A rebuild drops the view without finishing it, so the timer has to
+        // notice its node is gone rather than paint forever.
+        if (!view.box.isConnected) { view.stopTiming(); return; }
+        paintTiming();
+      }, 1000);
+    };
+    view.stopTiming = function () {
+      if (timingTimer) { clearInterval(timingTimer); timingTimer = 0; }
+    };
 
     view.push = function (event) {
       var payload = event.payload || {};
@@ -6037,6 +6103,7 @@
 
       if (event.type === "session.turn.started") {
         view.startedAt = event.created_at || "";
+        view.startTiming();
         if (payload.input || turnAttachments(payload).length) {
           var liveMessage = el("div", { class: "msg from-user" },
             el("div", { class: "who" }, "\u4f60", stamp(event.created_at)),
@@ -6073,6 +6140,9 @@
       if (event.type === "session.team_turn.started") {
         var team = (payload.team_turn && payload.team_turn.team_id) || event.team_id || "";
         var teamID = (payload.team_turn && payload.team_turn.id) || "";
+        // Calls belong to the Team that made them: a second dispatch while the
+        // first is still working must not be folded in with it.
+        view.run.setTeam(team);
         var row = el("div", { class: "step team-step", "data-team-turn": teamID },
           el("span", { class: "step-kind" }, "\u6d3e\u53d1"),
           el("span", { class: "step-target" }, team || "team"),
@@ -6118,12 +6188,17 @@
             el("pre", null, reply.raw)));
         }
         var speaker = speakerLabel(event);
-        var message = el("div", { class: "msg from-agent" },
+        /* Marked as a step while the turn runs: the model says things on the
+           way to the answer, and at this point the page cannot tell the reader
+           which of them will turn out to be the answer. `finish` promotes the
+           last one. */
+        var message = el("div", { class: "msg from-agent interim" },
           el("div", { class: "who" },
             speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
             speaker.agent || "\u52a9\u624b",
             stamp(event.created_at),
-            el("span", { class: "took-slot", "data-call": call })),
+            el("span", { class: "took-slot", "data-call": call }),
+            el("span", { class: "interim-tag" }, "\u8fc7\u7a0b")),
           body);
         var copy = el("button", { type: "button", class: "copy-msg",
           title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
@@ -6139,15 +6214,36 @@
         var key = payload.tool_call_id || ("seq-" + event.seq);
         var tool = buildTool(payload);
         tool.classList.add("running");
+        /* Its arguments are the answer to "what is doing": a call that is
+           running is open, and the fold it sits in closes once everything has
+           finished. Replayed calls that already finished stay closed. */
+        tool.open = view.replaying ? tool.classList.contains("running") : true;
         view.tools[key] = view.run.add(tool, payload, event);
+        view.toolStarts[key] = event.created_at || "";
+        view.runningTools.push({
+          id: key,
+          name: payload.tool_name || "tool",
+          arg: toolSummary(payload.tool_name, payload.arguments || {}),
+          start: event.created_at || ""
+        });
+        view.refreshNow();
         return;
       }
       if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
         var target = view.tools[payload.tool_call_id || ""];
         if (!target) { return; }
+        var doneKey = payload.tool_call_id || "";
         target.classList.remove("running");
         var label = target.querySelector(".state");
-        if (label) { label.textContent = event.type === "session.tool_call.failed" ? "\u5931\u8d25" : "\u6210\u529f"; }
+        /* How long this call took: the start is the event that opened it, so the
+           number is the call's own, not the turn's. */
+        var callTook = elapsed(view.toolStarts[doneKey] || "", event.created_at || "");
+        if (label) {
+          label.textContent = (event.type === "session.tool_call.failed" ? "\u5931\u8d25" : "\u6210\u529f") +
+            (callTook ? " \u00b7 " + callTook : "");
+        }
+        view.runningTools = view.runningTools.filter(function (item) { return item.id !== doneKey; });
+        view.refreshNow();
         var pre = target.querySelector("pre.out");
         if (pre) {
           pre.textContent = event.type === "session.tool_call.failed"
@@ -6155,9 +6251,12 @@
             : (typeof payload.content === "string" ? payload.content : JSON.stringify(payload.content || "", null, 2));
         }
         if (event.type === "session.tool_call.failed") {
+          target.classList.add("failed");
           target.open = true;
           view.run.failure();
         }
+        // The fold stays open only while something in it is still running.
+        view.run.settled();
         return;
       }
 
@@ -6187,6 +6286,10 @@
 
     view.finish = function (event) {
       var payload = event.payload || {};
+      view.stopTiming();
+      // Nothing is running any more, so the header stops naming a current call.
+      view.runningTools = [];
+      view.refreshNow();
       view.endedAt = event.created_at || "";
       view.origin = payload.origin || "";
       view.reply = payload.reply || "";
@@ -6196,7 +6299,10 @@
         view.body.appendChild(el("div", { class: "error-box" },
           "\u9650\u5236 " + payload.limit.name + " \u89e6\u53d1\uff08\u9608\u503c " + payload.limit.value +
           "\uff0c\u5b9e\u9645 " + payload.limit.observed + "\uff09"));
-      } else if (view.error) {
+      } else if (view.error && payload.stop_reason !== "cancelled") {
+        /* A cancelled turn carries the reason "turn cancelled", which is the
+           outcome the person asked for, not a failure to report in red. The
+           outcome line already says 结束：已取消. */
         view.body.appendChild(el("div", { class: "error-box" }, view.error));
       } else if (view.reply && view.reply.trim() !== view.lastText.trim()) {
         view.body.appendChild(el("div", { class: "msg from-agent" },
@@ -6211,6 +6317,15 @@
       renderDeliveries(view.body, payload.deliveries);
       renderContributors(view.body, payload.contributors);
       renderTurnOutcome(view.body, payload.stop_reason, payload.awaiting);
+      /* Whatever the agent said last is the answer; everything before it was a
+         step and gets folded below. Only the answer loses its 过程 mark. */
+      var interimAnswers = view.body.querySelectorAll(".msg.from-agent.interim");
+      if (interimAnswers.length) {
+        var answer = interimAnswers[interimAnswers.length - 1];
+        answer.classList.remove("interim");
+        var interimTag = answer.querySelector(".interim-tag");
+        if (interimTag) { interimTag.remove(); }
+      }
       foldProcess(view.body);
       // Durations land once the call actually has an end; until then the
       // per-message slot stays empty rather than guessing.
@@ -6966,7 +7081,12 @@
     turns.forEach(function (turn) {
       if (open[turn.id]) {
         var live = createLiveTurn(turn.id);
+        /* Replaying a record is not the same as watching it happen: the calls it
+           already finished are history and stay folded, while the one still in
+           flight is opened. */
+        live.replaying = true;
         turn.events.forEach(function (past) { live.push(past); });
+        live.replaying = false;
         liveTurnViews[turn.id] = live;
         wrap.appendChild(live.box);
         dropEmptyHint();
@@ -6974,6 +7094,13 @@
       }
       wrap.appendChild(renderTurn(turn, turnPages[turn.id]));
       dropEmptyHint();
+    });
+    /* A folded turn is the record keeping its response small, not a question to
+       the reader: the process is one request away, so fetch it as the page
+       renders. The control stays until that request lands, and stays put if it
+       fails. */
+    Array.prototype.forEach.call(wrap.querySelectorAll(".turn-expand"), function (bar) {
+      if (bar.expandNow) { bar.expandNow(); }
     });
     /* The slot is not part of the transcript. A card placed after the last turn
      * moves as the conversation grows — the same question would appear at a
@@ -7309,6 +7436,9 @@
    * process of the turn, and a fold per paragraph turned three steps into three
    * collapsible boxes the reader has to open one by one to follow one thought. */
   function thinkingText(text) {
+    /* The 思考 tag is drawn by CSS (see .think-text::before): the paragraph keeps
+       exactly the text the model produced, so what is copied and what is read is
+       the same string. */
     return el("div", { class: "think-text" }, text);
   }
 
@@ -7410,17 +7540,31 @@
 
   /* The control a folded turn owes a reader: the page kept the question and the
    * answer, and this says how much of the process is behind them. */
+  /* A turn the record folded arrives as its question and its answer, plus the
+   * count of what the server left out. The control that brings the process back
+   * is the same fold the live renderer closes at the end of a turn — same shape,
+   * same place — and the record's folding is a size decision, not a question for
+   * the reader, so the process is fetched as soon as the page renders. The
+   * control stays as the fallback when that request fails. */
   function turnExpandBar(box, turn, pageTurn) {
     var label = "\u5c55\u5f00\u8fd9\u4e00\u8f6e\u7684\u8fc7\u7a0b\uff08" + pageTurn.folded_events + " \u6761\u4e8b\u4ef6\uff09";
-    var button = el("button", { type: "button", class: "load-older turn-expand" }, label);
-    button.addEventListener("click", function () {
+    var summary = el("summary", null, label);
+    var details = el("details", { class: "turn-process turn-expand" }, summary);
+    var loading = false;
+
+    function load() {
+      if (loading) { return; }
       var sessionID = recordSessionID(currentRecord);
       if (!sessionID) { return; }
-      button.disabled = true;
-      button.textContent = "\u52a0\u8f7d\u4e2d\u2026";
+      loading = true;
+      summary.textContent = "\u52a0\u8f7d\u4e2d\u2026";
       loadTurnEvents(sessionID, turn.id).then(function (events) {
         var expanded = groupByTurn(events);
         if (!expanded.length) { return; }
+        /* The record already knows what the turn cost; the events are the better
+           source when they carry it, and the record is what keeps the numbers
+           from dropping to zero when an older recording does not. */
+        fillTurnUsage(expanded, currentRecord && currentRecord.turn_usage);
         /* The turn endpoint answers a whole question: the user turn plus every
          * execution turn it started. Drawing only the first group would drop
          * the process of the turns that did the work. */
@@ -7428,13 +7572,17 @@
         expanded.forEach(function (item) { fragment.appendChild(renderTurn(item, null)); });
         box.replaceWith(fragment);
       }).catch(function (error) {
+        loading = false;
+        details.open = false;
+        summary.textContent = label;
         if (error && error.unauthorized) { return; }
-        button.disabled = false;
-        button.textContent = label;
         syncRefreshNotice("\u5c55\u5f00\u8fd9\u4e00\u8f6e\u5931\u8d25\uff1a" + error.message);
       });
-    });
-    return button;
+    }
+
+    details.addEventListener("toggle", function () { if (details.open) { load(); } });
+    details.expandNow = load;
+    return details;
   }
 
   function renderTurn(turn, pageTurn) {
@@ -7448,7 +7596,10 @@
     var cls = "turn";
     if (!userTurn) { cls += " exec"; }
     if (turn.origin === "wakeup") { cls += " wakeup"; }
-    if (turn.error) { cls += " failed"; }
+    /* A cancelled turn carries an error string ("turn cancelled") but is not a
+       failure: the person asked for it to stop. Marking it failed painted the
+       whole turn in the error style and put the engine's wording in a red box. */
+    if (turn.error && turn.stopReason !== "cancelled") { cls += " failed"; }
     var box = el("div", { class: cls });
 
     /* Per-call spans, so a message can say how long its agent actually ran.
@@ -7480,7 +7631,10 @@
     if (turn.intermediate) {
       head.appendChild(tag("已派发", null, "这一轮只是把活派下去，结果稍后回到这里"));
     }
-    if (turn.error && String(turn.error).toLowerCase().indexOf("cancel") >= 0) {
+    /* stop_reason is the field that says how a turn ended; matching the error
+       text for "cancel" was a stand-in for it and would miss the label the day
+       that wording changes. */
+    if (turn.stopReason === "cancelled") {
       head.appendChild(tag("\u5df2\u4e2d\u65ad", "warn"));
     }
     if (turn.limit) { head.appendChild(tag("\u88ab " + turn.limit.name + " \u7ec8\u6b62", "danger")); }
@@ -7489,9 +7643,7 @@
 
     /* A folded turn carries its question and its answer only. The process it
      * ran is one request away, so only the reader who wants it pays. */
-    if (pageTurn && pageTurn.folded) {
-      box.appendChild(turnExpandBar(box, turn, pageTurn));
-    }
+    var expandBar = (pageTurn && pageTurn.folded) ? turnExpandBar(box, turn, pageTurn) : null;
 
     if (turn.input) {
       var userMessage = el("div", { class: "msg from-user" },
@@ -7510,8 +7662,13 @@
       }
       box.appendChild(userMessage);
     }
+    /* After the question, where the live renderer puts the fold it closes at the
+       end of a turn: the process belongs between the question and the answer,
+       not above the question. */
+    if (expandBar) { box.appendChild(expandBar); }
 
     var tools = {};
+    var toolStarts = {};
     var teamRows = {};
     var lastText = "";
     var run = toolRun(box);
@@ -7569,13 +7726,20 @@
       if (event.type === "session.tool_call.started") {
         var key = payload.tool_call_id || ("seq-" + event.seq);
         tools[key] = run.add(buildTool(payload), payload, event);
+        toolStarts[key] = event.created_at || "";
         return;
       }
       if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
         var node = tools[payload.tool_call_id || ""];
         if (!node) { return; }
         var state = node.querySelector(".state");
-        if (state) { state.textContent = event.type === "session.tool_call.failed" ? "\u5931\u8d25" : "\u6210\u529f"; }
+        /* The same per-call duration the live renderer writes, taken from the
+           same pair of events: a reload must not lose it. */
+        var staticTook = elapsed(toolStarts[payload.tool_call_id || ""] || "", event.created_at || "");
+        if (state) {
+          state.textContent = (event.type === "session.tool_call.failed" ? "\u5931\u8d25" : "\u6210\u529f") +
+            (staticTook ? " \u00b7 " + staticTook : "");
+        }
         var pre = node.querySelector("pre.out");
         if (pre) {
           var output = event.type === "session.tool_call.failed"
@@ -7598,6 +7762,8 @@
         var teamTurn = payload.team_turn || {};
         var teamTurnID = teamTurn.id || "";
         if (!teamTurnID) { return; }
+        // Same boundary as the live renderer: a fold belongs to one Team.
+        run.setTeam(teamTurn.team_id || event.team_id || "");
         var teamRow = el("div", { class: "step team-step", "data-team-turn": teamTurnID },
           el("span", { class: "step-kind" }, "\u6d3e\u53d1"),
           el("span", { class: "step-target" }, teamTurn.team_id || event.team_id || "team"),
@@ -7645,7 +7811,7 @@
         "\uff0c\u5b9e\u9645 " + turn.limit.observed + "\uff09\n" +
         "\u6700\u9891\u7e41\u7684\u8fb9\uff1a" + (turn.limit.top_pairs || []).join("\u3001") + "\n" +
         "\u6700\u8fd1\uff1a" + (turn.limit.recent || []).join(" \u2192 ")));
-    } else if (turn.error) {
+    } else if (turn.error && turn.stopReason !== "cancelled") {
       box.appendChild(el("div", { class: "error-box" }, turn.error));
     } else if (turn.reply && turn.reply.trim() !== lastText.trim()) {
       // The turn's reply is often the last model response restated. Rendering
@@ -7758,8 +7924,13 @@
    * A fold that holds a single call still folds, and names that call on its
    * header line: a bare row among folded groups breaks the rhythm, and the
    * header would otherwise hide the only thing it holds. */
-  function toolRun(parent) {
-    var run = { group: null, body: null, cards: [], failures: 0, count: null, fails: null };
+  function toolRun(parent, options) {
+    var run = { group: null, body: null, cards: [], failures: 0, count: null, fails: null, team: "" };
+    /* A live fold is shown while its calls run: the reader watching a turn needs
+       to see the command and what it returned, not a summary line that hides
+       both. A finished turn keeps the folds closed — the process is history
+       there, one click away. */
+    var live = Boolean(options && options.live);
 
     /* The REPL rows of this fold, by the program they run. An inner call names
      * the program it belongs to (`script_call_id`) and the REPL call names the
@@ -7813,7 +7984,12 @@
 
     function paint() {
       if (!run.group) { return; }
-      var label = "\u5de5\u5177\u8c03\u7528 " + run.cards.length + " \u6b21";
+      /* Which team the calls belong to, while a turn runs: two Teams dispatch in
+       * parallel, and an unlabelled fold of two calls cannot say which call went
+       * with which. A finished turn is folded away anyway, so it keeps the short
+       * label. */
+      var label = (live && run.team ? run.team + " \u00b7 " : "") +
+        "\u5de5\u5177\u8c03\u7528 " + run.cards.length + " \u6b21";
       // A fold that holds one call would otherwise hide the only thing it has:
       // name that call on the header line.
       if (run.cards.length === 1) {
@@ -7839,6 +8015,10 @@
      * it appeared — stays at the top level rather than disappearing. */
     run.add = function (node, payload, event) {
       var inner = Boolean(payload && payload.script_call_id);
+      /* A running call opens the fold it lands in, including a fold that closed
+       * when its previous call finished: the reader is looking at the call that
+       * is happening now. */
+      if (live && run.group && node.classList.contains("running")) { run.group.open = true; }
       var owner = chains[chainKey(payload && payload.script_call_id, event)];
       if (!owner && inner) { owner = openByCall[openKey(event)]; }
       var slot = owner && owner.querySelector(":scope > .tool-body > .tool-children");
@@ -7856,6 +8036,10 @@
         run.body = el("div", { class: "tool-group-body" });
         run.group.appendChild(run.body);
         parent.appendChild(run.group);
+        /* Open while the call is in flight, so the command and its output are
+           readable as they arrive. Calls replayed from a record are already
+           finished, and a finished call opens nothing. */
+        if (live && node.classList.contains("running")) { run.group.open = true; }
       }
       run.body.appendChild(node);
       run.cards.push(node);
@@ -7883,6 +8067,25 @@
       run.failures = 0;
       run.count = null;
       run.fails = null;
+    };
+
+    /* A Team change closes the fold too: two Teams dispatch in parallel, and
+     * their calls landing in one fold is what turned "Read login.ts" into an
+     * anonymous "工具调用 2 次" the reader cannot attribute to either. */
+    run.setTeam = function (name) {
+      var next = name || "";
+      if (next === run.team) { return; }
+      run.team = next;
+      run.segment();
+    };
+
+    /* The fold closes itself once nothing in it is running, which is the moment
+     * its content stops being "what is happening" and becomes history. A failed
+     * call stays open: that is the one the reader has to look at. */
+    run.settled = function () {
+      if (!live || !run.group) { return; }
+      if (run.group.querySelector(".tool.running, .tool.failed")) { return; }
+      run.group.open = false;
     };
 
     return run;

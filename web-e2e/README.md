@@ -32,7 +32,7 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | record: single agent | 发送者标签、正文取 `reply` 而非信封、原始输出折叠默认收起、每条消息时间、agent 耗时、回合耗时、工具行状态与输出、回合答复不重复 |
 | record: one request holds the newest page | 一次请求拿到最新的一页回合（`limit_turns`），不再按 `after_seq` 串行拉全量 |
 | record: older turns load by scrolling | 首屏只渲染最新一页回合；滚到顶部按 `before` 取更早的一页，插入后视口不跳，取完不再有加载条 |
-| record: a folded turn expands on demand | 折叠的回合只画问答与展开入口，点开后从轮次端点取回过程 |
+| record: a folded turn brings its own process | 记录里被折叠的回合不等人点：页面自己从轮次端点取回过程，入口只在取回失败时留下 |
 | record: a failed older page keeps the rest | 更早的一页取不到时保留已加载的回合，提示失败并留下可重试的加载条 |
 | record: switching views re-reads the open session | 切 tab 重新读当前会话并用新答案重绘（新事件不刷新页面就能看到）、只读当前会话不重新拉列表、连续切 tab 只发一次请求 |
 | record: multiple agents | 发送者同时给出 team 与 agent（`default / coordinator`、`probe / terrain`、`facts / inspect`、`repo-info / inspect`、`analyze / analyst`）、工具按消息边界分成默认收起的折叠组（单个工具也折叠，摘要写出那次调用） |

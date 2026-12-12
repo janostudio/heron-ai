@@ -52,6 +52,12 @@ const files = {
   // Two user turns, the second one recallable: the control belongs to it and
   // disappears with it.
   recall: JSON.parse(await readFile(path.join(fixtures, "record-recall.json"), "utf8")),
+  // A turn that was stopped: the terminal event says stop_reason=cancelled, so
+  // the turn has to read as stopped rather than as one that never ended.
+  cancelled: JSON.parse(await readFile(path.join(fixtures, "record-cancelled.json"), "utf8")),
+  // A turn still running with two Teams working at once: what the page has to
+  // show while the work is happening, not after it.
+  process: JSON.parse(await readFile(path.join(fixtures, "record-process.json"), "utf8")),
   topology: JSON.parse(await readFile(path.join(fixtures, "topology.json"), "utf8")),
   topologyMulti: JSON.parse(await readFile(path.join(fixtures, "topology-multi.json"), "utf8")),
   stream: await readFile(path.join(fixtures, "stream.txt"), "utf8"),
@@ -686,7 +692,16 @@ function apiRouter(options = {}) {
     }
     const turnEvents = url.pathname.match(/^\/api\/sessions\/([^/]+)\/turns\/([^/]+)\/events$/);
     if (turnEvents) {
-      const all = files.single.events;
+      // The folded-usage session carries one turn that also reports a cache hit:
+      // the same numbers the record folded into the turn, so the usage line reads
+      // the same before and after the page fetches the process.
+      const all = turnEvents[1] !== "fs_folded_usage" ? files.single.events
+        : files.single.events.map((event) => {
+          if (event.type !== "session.agent.model_response") { return event; }
+          const copy = JSON.parse(JSON.stringify(event));
+          copy.payload.usage = { prompt_tokens: 12345, completion_tokens: 244, prompt_cache_hit_tokens: 9000, prompt_cache_miss_tokens: 3345 };
+          return copy;
+        });
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -751,6 +766,8 @@ function apiRouter(options = {}) {
         : id === "fs_title_server" ? files.titleFromServer
         : id === "fs_images" ? files.images
         : id === "fs_recall_calls" ? recalledRecord()
+        : id === "fs_cancelled" ? files.cancelled
+        : id === "fs_process" ? files.process
         : id === "fs_repl_calls" ? files.repl
         : id === "fs_ask" ? files.ask
 
@@ -1457,7 +1474,8 @@ await run("record: single agent", async () => {
 
   checkEqual("工具行数量", await page.locator(".tool").count(), 1);
   checkEqual("单个工具也折叠成组", await page.locator(".tool-group").count(), 1);
-  checkEqual("工具状态", (await page.locator(".tool .state").first().textContent()).trim(), "成功");
+  const toolState = (await page.locator(".tool .state").first().textContent()).trim();
+  check("工具状态", toolState.startsWith("成功"), toolState);
   check("工具输出已填入", (await page.locator(".tool pre.out").first().textContent()).includes("drwxr-xr-x"));
   checkEqual("工具摘要显示命令而非 JSON", (await page.locator(".tool .arg").first().textContent()).trim(), "ls -la");
   check("完整参数保留在展开区", (await page.locator(".tool pre.args").first().textContent()).includes("\"command\""));
@@ -1609,25 +1627,19 @@ await run("record: switching back restores the reader's place", async () => {
 });
 
 /* ---------- 5b4. record: a turn the server folded ---------- */
-await run("record: a folded turn expands on demand", async () => {
+await run("record: a folded turn brings its own process", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_folded`);
   await page.waitForSelector(".chat .turn", { timeout: 5000 });
 
-  checkEqual("折叠的回合只画问答", await page.locator(".chat .turn .tool").count(), 0);
-  const expand = page.locator(".turn-expand");
-  checkEqual("折叠的回合给出展开入口", await expand.count(), 1);
-  const label = await expand.innerText();
-  check("入口写明被折叠的条数", label.includes("7 \u6761\u4e8b\u4ef6"), label);
-
-  await expand.click();
-  // The process arrives inside a collapsed group, so "attached" is what proves
-  // it landed; visibility is the reader's next click.
-  await page.waitForSelector(".chat .turn .tool-group", { state: "attached", timeout: 5000 });
-  check("展开后过程出现在同一轮",
+  // The record folds a long turn to keep the response small. That is a size
+  // decision, not a question for the reader: the page fetches the process by
+  // itself, and the entry is only what stays behind when the fetch fails.
+  await page.waitForSelector(".chat .turn .tool-group", { state: "attached", timeout: 8000 });
+  check("折叠的回合自动带出过程",
     await page.locator(".chat .turn .tool").count() >= 1,
     String(await page.locator(".chat .turn .tool").count()));
-  checkEqual("展开后不再有入口", await page.locator(".turn-expand").count(), 0);
+  checkEqual("带出之后不再留入口", await page.locator(".turn-expand").count(), 0);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -1863,9 +1875,10 @@ await run("live stream", async () => {
   await page.waitForSelector(".turn.live .tool", { state: "attached", timeout: 5000 });
   await page.waitForFunction(() => {
     const states = [...document.querySelectorAll(".turn.live .tool .state")];
-    return states.length > 0 && states[states.length - 1].textContent.trim() === "成功";
+    return states.length > 0 && states[states.length - 1].textContent.trim().startsWith("成功");
   }, null, { timeout: 5000 });
-  checkEqual("实时工具行状态", (await page.locator(".turn.live .tool .state").last().textContent()).trim(), "成功");
+  const liveToolState = (await page.locator(".turn.live .tool .state").last().textContent()).trim();
+  check("实时工具行状态", liveToolState.startsWith("成功"), liveToolState);
   await page.waitForFunction(() => {
     const outs = [...document.querySelectorAll(".turn.live .tool pre.out")];
     return outs.length > 0 && outs[outs.length - 1].textContent.includes("drwxr-xr-x");
@@ -2503,6 +2516,11 @@ await run("live: an open turn keeps growing", async () => {
     String(await page.locator(".chat .tool").count()));
   check("记录里的消息已渲染", (await page.locator(".chat").innerText()).includes("已经开始执行"));
 
+  // A running turn has to say how long it has been running: "执行中" alone
+  // cannot tell a slow turn from a stuck one.
+  const runningSpan = await page.locator(".chat .turn.live .turn-span").first().innerText();
+  check("执行中的回合带上已运行时长", runningSpan.includes("执行中 · 已"), runningSpan);
+
   await page.waitForFunction(() => {
     const chat = document.querySelector(".chat");
     return Boolean(chat) && chat.innerText.includes("第二个工具也回来了");
@@ -2518,6 +2536,53 @@ await run("live: an open turn keeps growing", async () => {
     null, { timeout: 5000 });
   check("回合结束后不再显示运行中",
     await page.locator(".composer-stop").isVisible() === false);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a turn that was stopped ---------- */
+await run("cancelled: the turn says how it ended", async () => {
+  // finishTurn writes stop_reason on the terminal event. The turn has to read as
+  // stopped there, not as one that ended normally.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_cancelled`);
+  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+
+  const head = await page.locator(".chat .turn-head").first().innerText();
+  check("回合头标出已中断", head.includes("已中断"), head);
+  const outcome = await page.locator(".chat .turn-outcome").first().innerText().catch(() => "");
+  check("写清结束原因是取消", outcome.includes("已取消"), outcome);
+  checkEqual("取消的回合不算失败", await page.locator(".chat .turn.failed").count(), 0);
+  checkEqual("不把取消当错误弹红框", await page.locator(".chat .turn .error-box").count(), 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- what a running turn shows while it runs ---------- */
+await run("process: the running work stays visible", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_process`);
+  await page.waitForSelector(".chat .turn.live", { timeout: 5000 });
+
+  const groups = await page.locator(".chat .tool-group > summary .count").allTextContents();
+  checkEqual("两个 Team 的工具各成一组", groups.length, 2);
+  check("组头写出归属的 Team",
+    groups[0].includes("default") && groups[1].includes("probe"), groups.join(" | "));
+  check("在跑的调用写在组头上", groups[1].includes("Bash"), groups[1]);
+  checkEqual("执行中的组是展开的",
+    await page.locator(".chat .tool-group").evaluateAll((nodes) => nodes.every((node) => node.open)), true);
+  checkEqual("执行中的工具行展开到参数",
+    await page.locator(".chat .tool.running").evaluateAll((nodes) => nodes.every((node) => node.open)), true);
+
+  const thinkTag = await page.locator(".chat .think-text").first()
+    .evaluate((node) => getComputedStyle(node, "::before").content);
+  check("思考带标识", thinkTag.includes("思考"), thinkTag);
+  const nowLabel = await page.locator(".chat .turn.live .turn-now").innerText();
+  check("回合头写出在跑的动作", nowLabel.includes("Bash") && nowLabel.includes("个在跑"), nowLabel);
+  const firstState = await page.locator(".chat .tool .state").first().innerText();
+  check("工具行给出自己的耗时", /成功 · \d/.test(firstState), firstState);
+  checkEqual("中间回复标出是过程",
+    await page.locator(".chat .msg.from-agent.interim .interim-tag").count(), 1);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

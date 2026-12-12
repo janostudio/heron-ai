@@ -1,0 +1,180 @@
+{
+  "session": {
+    "id": "fs_process",
+    "status": "running"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:00:00.000Z",
+      "payload": {
+        "input": "重构登录模块",
+        "turn": {
+          "id": "ft_process",
+          "flow_session_id": "fs_process",
+          "origin": "user",
+          "input": "重构登录模块",
+          "status": "running",
+          "started_at": "2026-11-06T07:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_a",
+      "call_turn_id": "",
+      "team_id": "default",
+      "created_at": "2026-11-06T07:00:01.000Z",
+      "payload": {
+        "team_turn": {
+          "id": "tt_process_a",
+          "team_id": "default",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_a",
+      "call_turn_id": "tt_process_a:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-06T07:00:02.000Z",
+      "payload": {
+        "call": "coordinator"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_a",
+      "call_turn_id": "tt_process_a:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-06T07:00:03.000Z",
+      "payload": {
+        "reasoning": "先把登录相关的文件找出来，再决定改哪几个。",
+        "reply": "先看主实现。",
+        "model": "demo-model",
+        "structured": true,
+        "usage": {
+          "prompt_tokens": 900,
+          "completion_tokens": 30
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_a",
+      "call_turn_id": "tt_process_a:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-06T07:00:04.000Z",
+      "payload": {
+        "tool_call_id": "tp1",
+        "tool_name": "Grep",
+        "arguments": {
+          "pattern": "login",
+          "glob": "**/*.ts"
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_a",
+      "call_turn_id": "tt_process_a:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-06T07:00:05.000Z",
+      "payload": {
+        "tool_call_id": "tp1",
+        "tool_name": "Grep",
+        "content": "src/auth/login.ts:12\nsrc/auth/login.test.ts:1"
+      }
+    },
+    {
+      "seq": 7,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_a",
+      "call_turn_id": "tt_process_a:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-06T07:00:06.000Z",
+      "payload": {
+        "tool_call_id": "tp2",
+        "tool_name": "Read",
+        "arguments": {
+          "file_path": "src/auth/login.ts"
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_b",
+      "call_turn_id": "",
+      "team_id": "probe",
+      "created_at": "2026-11-06T07:00:07.000Z",
+      "payload": {
+        "team_turn": {
+          "id": "tt_process_b",
+          "team_id": "probe",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_b",
+      "call_turn_id": "tt_process_b:scout",
+      "team_id": "probe",
+      "created_at": "2026-11-06T07:00:08.000Z",
+      "payload": {
+        "call": "scout"
+      }
+    },
+    {
+      "seq": 10,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_process",
+      "team_turn_id": "tt_process_b",
+      "call_turn_id": "tt_process_b:scout",
+      "team_id": "probe",
+      "created_at": "2026-11-06T07:00:09.000Z",
+      "payload": {
+        "tool_call_id": "tp3",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "npm test -- login"
+        }
+      }
+    }
+  ],
+  "nodes": [],
+  "facts": {
+    "turns": 1,
+    "team_turns": 2,
+    "calls": 2,
+    "tool_calls": 3,
+    "tool_failures": 0,
+    "input_tokens": 900,
+    "output_tokens": 30,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 0
+  }
+}

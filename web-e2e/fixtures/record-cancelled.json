@@ -1,0 +1,101 @@
+{
+  "session": "fs_cancelled",
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_cancelled",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T06:00:00.000Z",
+      "payload": {
+        "input": "跑一个长任务",
+        "turn": {
+          "id": "ft_cancelled",
+          "flow_session_id": "fs_cancelled",
+          "attempt": 1,
+          "input": "跑一个长任务",
+          "status": "running",
+          "started_at": "2026-11-05T06:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_cancelled",
+      "team_turn_id": "tt_cancelled",
+      "call_turn_id": "",
+      "team_id": "default",
+      "created_at": "2026-11-05T06:00:00.500Z",
+      "payload": {
+        "input": "跑一个长任务",
+        "team_turn": {
+          "id": "tt_cancelled",
+          "team_id": "default",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_cancelled",
+      "team_turn_id": "tt_cancelled",
+      "call_turn_id": "tt_cancelled:runner",
+      "team_id": "default",
+      "created_at": "2026-11-05T06:00:01.000Z",
+      "payload": {
+        "call": "runner"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_cancelled",
+      "team_turn_id": "tt_cancelled",
+      "call_turn_id": "tt_cancelled:runner",
+      "team_id": "default",
+      "created_at": "2026-11-05T06:00:02.000Z",
+      "payload": {
+        "tool_call_id": "c_cancelled",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "sleep 30"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_cancelled",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T06:00:12.000Z",
+      "payload": {
+        "reply": "",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "cancelled",
+        "awaiting": "",
+        "error": "turn cancelled"
+      }
+    }
+  ],
+  "nodes": [],
+  "facts": {
+    "turns": 1,
+    "team_turns": 1,
+    "calls": 1,
+    "tool_calls": 1,
+    "tool_failures": 0,
+    "input_tokens": 100,
+    "output_tokens": 0,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 0
+  }
+}
