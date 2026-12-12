@@ -174,7 +174,7 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 		for _, event := range kept {
 			events = append(events, projectEvent(event))
 		}
-		turns = append(turns, projectTurnPage(facts, group, len(group.events), folded))
+		turns = append(turns, projectTurnPages(facts, group, len(group.events), folded)...)
 	}
 
 	oldest := int64(0)
@@ -318,29 +318,88 @@ func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, fold
 		Folded:       folded > 0,
 		FoldedEvents: folded,
 	}
-	turn := findTurnFact(facts.FlowTurns, group.root)
-	if turn != nil {
-		view.Origin = turn.Origin
-		view.UserTurn = isUserTurn(*turn)
-		if !turn.StartedAt.IsZero() {
-			started := turn.StartedAt
-			view.StartedAt = &started
-		}
-		if !turn.FinishedAt.IsZero() {
-			finished := turn.FinishedAt
-			view.EndedAt = &finished
-		}
-		if usage := turn.Usage; usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
-			view.Usage = &turnUsageView{
-				PromptTokens:     usage.PromptTokens,
-				CompletionTokens: usage.CompletionTokens,
-				CacheHitTokens:   usage.CacheHitTokens(),
-				CacheMissTokens:  usage.PromptCacheMissTokens,
-			}
-		}
-		view.Models = turnModels(group.events)
+	if turn := findTurnFact(facts.FlowTurns, group.root); turn != nil {
+		applyTurnFacts(&view, *turn, group.events)
 	}
 	return view
+}
+
+// projectTurnPages adds the other turns of a group: a dispatch or a continuation
+// is drawn as its own block, and each block needs its own cost.
+func projectTurnPages(facts *eval.SessionFacts, group *turnPage, eventCount, folded int) []turnPageView {
+	views := []turnPageView{projectTurnPage(facts, group, eventCount, folded)}
+	seen := map[string]bool{group.root: true}
+	for _, event := range group.events {
+		id := event.FlowTurnID
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		view := turnPageView{ID: id}
+		if turn := findTurnFact(facts.FlowTurns, id); turn != nil {
+			applyTurnFacts(&view, *turn, group.events)
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
+// applyTurnFacts fills what the page shows for one FlowTurn: when it ran, what
+// it spent, which models answered.
+//
+// The fact's usage is summed from the CallResults the session published. A
+// session that talks to the model without going through a Team publishes none —
+// its usage exists only on the model_response events, so read those as the
+// fallback. A folded page sends no events at all, which is why the numbers have
+// to travel with the page instead of being summed by the client.
+func applyTurnFacts(view *turnPageView, turn eval.FlowTurnFact, events []storage.SessionEvent) {
+	view.Origin = turn.Origin
+	view.UserTurn = isUserTurn(turn)
+	if !turn.StartedAt.IsZero() {
+		started := turn.StartedAt
+		view.StartedAt = &started
+	}
+	if !turn.FinishedAt.IsZero() {
+		finished := turn.FinishedAt
+		view.EndedAt = &finished
+	}
+	usage := turn.Usage
+	if usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		usage = eventUsage(events, turn.FlowTurnID)
+	}
+	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
+		view.Usage = &turnUsageView{
+			PromptTokens:     usage.PromptTokens,
+			CompletionTokens: usage.CompletionTokens,
+			CacheHitTokens:   usage.CacheHitTokens(),
+			CacheMissTokens:  usage.PromptCacheMissTokens,
+		}
+	}
+	view.Models = turnModels(events, turn.FlowTurnID)
+}
+
+// eventUsage sums the usage the provider reported for one turn's model calls.
+func eventUsage(events []storage.SessionEvent, turnID string) types.TokenUsage {
+	var total types.TokenUsage
+	for _, event := range events {
+		if event.FlowTurnID != turnID || event.Type != types.EventAgentModelResponse {
+			continue
+		}
+		encoded, err := json.Marshal(event.Payload["usage"])
+		if err != nil {
+			continue
+		}
+		var usage types.TokenUsage
+		if json.Unmarshal(encoded, &usage) != nil {
+			continue
+		}
+		total.PromptTokens += usage.PromptTokens
+		total.CompletionTokens += usage.CompletionTokens
+		total.PromptCacheHitTokens += usage.PromptCacheHitTokens
+		total.PromptCacheMissTokens += usage.PromptCacheMissTokens
+		total.CacheReadInputTokens += usage.CacheReadInputTokens
+	}
+	return total
 }
 
 // turnModels lists the models a turn called, in first-seen order.
@@ -348,11 +407,11 @@ func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, fold
 // Read from the turn's events rather than from its fact, because the fact does
 // not keep them — and a folded turn sends no events to the page, so the client
 // cannot work this out on its own either.
-func turnModels(events []storage.SessionEvent) []string {
+func turnModels(events []storage.SessionEvent, turnID string) []string {
 	seen := make(map[string]bool, 2)
 	var models []string
 	for _, event := range events {
-		if event.Type != types.EventAgentModelResponse {
+		if event.FlowTurnID != turnID || event.Type != types.EventAgentModelResponse {
 			continue
 		}
 		model, _ := event.Payload["model"].(string)
