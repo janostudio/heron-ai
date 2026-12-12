@@ -127,11 +127,37 @@ func matchesAnyPrefix(relative string, prefixes []string) bool {
 			// worse failure than ignoring it.
 			continue
 		}
-		if relative == candidate || strings.HasPrefix(relative, candidate+"/") {
+		if prefixMatch(relative, candidate) {
 			return true
 		}
 	}
 	return false
+}
+
+// prefixMatch reports whether relative is candidate or sits underneath it.
+//
+// candidate may carry "*" as a whole path segment. That is how "someone else's
+// knowledge" is written: the owner ids do not exist when the restriction is
+// built, and listing the disk to find them would make the filter depend on the
+// state of the filesystem.
+func prefixMatch(relative, candidate string) bool {
+	if !strings.Contains(candidate, "*") {
+		return relative == candidate || strings.HasPrefix(relative, candidate+"/")
+	}
+	want := strings.Split(candidate, "/")
+	got := strings.Split(relative, "/")
+	if len(got) < len(want) {
+		return false
+	}
+	for i, segment := range want {
+		if segment == "*" {
+			continue
+		}
+		if got[i] != segment {
+			return false
+		}
+	}
+	return true
 }
 
 // isPrefixOfAllowed reports whether an Allowed entry lives under relative —

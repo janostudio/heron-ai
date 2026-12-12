@@ -254,7 +254,7 @@ func TestOrdinaryFilesUnaffectedByRestriction(t *testing.T) {
 // directory last. Written out here so a future addition to the list has to be
 // acknowledged by the tests that pin the shape rather than slipping in.
 func deniedPrefixes() []string {
-	return []string{".agents/agents", ".agents/teams", ".agents/data"}
+	return []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge", ".agents/data"}
 }
 
 func TestToolPathRestrictionShape(t *testing.T) {
@@ -305,14 +305,14 @@ func TestDenyListMatchesWorkspaceFixture(t *testing.T) {
 
 	// internal/workspace/restrict_test.go, agentARestriction()
 	require.Equal(t, workspace.Restriction{
-		Denied:  []string{".agents/agents", ".agents/teams", ".agents/data"},
+		Denied:  []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge", ".agents/data"},
 		Allowed: []string{".agents/agents/a/knowledge", ".agents/teams/t1/knowledge"},
 	}, derived, "the workspace test fixture no longer mirrors the derivation")
 
 	// And the identity-less row, which the workspace's
 	// useDerivedRestriction mirror must agree with too.
 	require.Equal(t,
-		workspace.Restriction{Denied: []string{".agents/agents", ".agents/teams", ".agents/data"}},
+		workspace.Restriction{Denied: []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge", ".agents/data"}},
 		ToolPathRestriction(context.Background()),
 		"the workspace test fixture for an unscoped caller no longer mirrors the derivation")
 }

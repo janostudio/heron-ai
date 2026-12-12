@@ -37,6 +37,10 @@ func knowledgeFixture(t *testing.T) string {
 	writeFixtureFile(t, root, ".agents/teams/t1/knowledge/team.md", "TEAM_T1_SECRET\n")
 	writeFixtureFile(t, root, ".agents/teams/t2/knowledge/team.md", "TEAM_T2_SECRET\n")
 	writeFixtureFile(t, root, ".agents/knowledge/global.md", "GLOBAL_FACT\n")
+	// Definitions next to the knowledge trees: readable, because a definition is
+	// configuration and reading one is how anyone maintains the tree.
+	writeFixtureFile(t, root, ".agents/agents/b/AGENT.md", "name: b\n")
+	writeFixtureFile(t, root, ".agents/teams/t2/TEAM.md", "id: t2\n")
 	// Segment-aware neighbours: these exist so a naive strings.HasPrefix on
 	// the deny list would wrongly hide them. They are NOT private knowledge
 	// of anyone.
@@ -91,8 +95,8 @@ func agentARestriction(t *testing.T) Restriction {
 	t.Helper()
 	return Restriction{
 		Denied: []string{
-			".agents/agents",
-			".agents/teams",
+			".agents/agents/*/knowledge",
+			".agents/teams/*/knowledge",
 			".agents/data",
 		},
 		Allowed: []string{
@@ -165,6 +169,45 @@ func TestSearchStillReachesGlobalKnowledge(t *testing.T) {
 	// The shared tree is the whole point of the layout: restriction must not
 	// quietly turn knowledge reading off.
 	require.Contains(t, matchPaths(result.Matches), ".agents/knowledge/global.md")
+}
+
+// A definition is configuration, not private data. Someone maintaining the tree
+// has to read other agents' definitions; the private thing is their knowledge,
+// and that stays separated by owner.
+func TestOwnerDirectoryIsConfigurationExceptKnowledge(t *testing.T) {
+	root := knowledgeFixture(t)
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	read, err := service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/agents/b/AGENT.md",
+		Restrict: agentARestriction(t),
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, "name: b")
+
+	read, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/teams/t2/TEAM.md",
+		Restrict: agentARestriction(t),
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, "id: t2")
+
+	// The knowledge trees stay apart, by owner.
+	_, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/agents/b/knowledge/private.md",
+		Restrict: agentARestriction(t),
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+
+	// And a sibling whose name merely starts with "knowledge" is not caught by
+	// the wildcard: the segment has to match whole.
+	read, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/agents/b/knowledgeable/decoy.md",
+		Restrict: agentARestriction(t),
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, "DECOY_KNOWLEDGEABLE")
 }
 
 func TestReadCannotReachOtherAgentsPrivateKnowledge(t *testing.T) {
