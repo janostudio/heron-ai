@@ -586,7 +586,8 @@ body { overflow: hidden; }
   border: 1px dashed var(--border-strong); border-radius: var(--r-block);
   font: inherit; font-size: var(--fs-sm); color: var(--text-2); background: transparent; }
 .load-older:hover { background: var(--bg-subtle); }
-.turn-expand { width: auto; margin: 8px 0 10px; }
+/* .turn-expand is a hook, not a look: the control wears .turn-process, the same
+   fold the live renderer closes when a turn ends. */
 .history-note { margin: 0 0 14px; font-size: var(--fs-sm); }
 
 /* Run board: the Flow's own shape. Teams are nodes, `can_activate` is an edge,
@@ -992,6 +993,20 @@ tr.hidden { display: none; }
    the reader is reading a draft, not a result. */
 .think-text { white-space: pre-wrap; color: var(--text-2);
   font-size: var(--fs-sm); line-height: 1.65; }
+/* A step and a thought are both plain paragraphs next to the answer; the tag is
+   the only thing that says which is which while the turn is still running. The
+   think tag is generated content so the paragraph stays the model's own text. */
+.think-text::before, .interim-tag { display: inline-block; margin-right: 6px; padding: 0 6px;
+  border-radius: var(--r-ctl); background: var(--bg-subtle); color: var(--text-3);
+  font-size: var(--fs-xs); font-weight: 500; }
+.think-text::before { content: "思考"; }
+.interim-tag { margin: 0 0 0 6px; }
+.msg.from-agent.interim .body { color: var(--text-2); }
+/* The call running right now, named in the turn header: a long turn otherwise
+   says only that it is executing, and the reader has to open folds to find out
+   what it is waiting on. */
+.turn-now { margin-left: 8px; font-size: var(--fs-xs); color: var(--text-3);
+  max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn-process { margin: var(--s2) 0; }
 .turn-process > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
   padding: 2px 8px; border-radius: var(--r-ctl); font-size: var(--fs-xs); color: var(--text-3);
@@ -1398,7 +1413,10 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   color: var(--danger); background: var(--danger-bg); border-radius: var(--r-ctl); }
 .md > *:first-child { margin-top: 0; }
 .md > *:last-child { margin-bottom: 0; }
-.md p { margin: 0 0 var(--s2); white-space: pre-wrap; }
+/* Paragraphs of one message run on: the model writes one thought per paragraph,
+   and the line height already separates them. A gap on top of that reads as a
+   break the message never made. */
+.md p { margin: 0; white-space: pre-wrap; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: var(--s4) 0 var(--s2);
   font-weight: 600; line-height: 1.35; letter-spacing: -.01em; }
 .md h1 { font-size: var(--fs-lg); }
