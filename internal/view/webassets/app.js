@@ -202,9 +202,24 @@
     return elapsed(new Date(start).toISOString(), new Date(end).toISOString()) || "";
   }
 
+  // A count is a magnitude, not an accounting figure: "23976.3k" is harder to
+  // read than "24m", and the digits after the point are never what the reader is
+  // comparing. One unit step per three digits; a decimal only below 10.
+  function shortNumber(value) {
+    var n = Number(value) || 0;
+    var units = [[1e9, "b"], [1e6, "m"], [1e3, "k"]];
+    for (var index = 0; index < units.length; index += 1) {
+      if (n < units[index][0]) { continue; }
+      var scaled = n / units[index][0];
+      var text = scaled >= 10 ? String(Math.round(scaled)) : scaled.toFixed(1).replace(/\.0$/, "");
+      return text + units[index][1];
+    }
+    return String(Math.round(n));
+  }
+
   function tokenCount(value) {
     if (!value) { return "0"; }
-    return value >= 1000 ? (value / 1000).toFixed(1) + "k" : String(value);
+    return shortNumber(value);
   }
 
   // cacheRate 把命中量换成一个百分比。分母优先用 miss（网关亲口说"这部分
@@ -215,7 +230,8 @@
     var total = (miss || 0) > 0 ? hit + miss : (input || 0);
     if (!hit && !total) { return ""; }
     if (!total) { return ""; }
-    return (hit / total * 100).toFixed(1) + "%";
+    var pct = hit / total * 100;
+    return (pct >= 10 ? String(Math.round(pct)) : pct.toFixed(1).replace(/\.0$/, "")) + "%";
   }
 
   // cacheKpi 是 KPI 里那一格：命中率 + 命中量。百分比是判断"前缀有没有被复用"
@@ -586,6 +602,12 @@
   function copyText(value, button) {
     function done() {
       if (!button) { return; }
+      // An icon button has no room for a word: it answers with a colour instead.
+      if (button.dataset.icon === "1") {
+        button.classList.add("copied");
+        setTimeout(function () { button.classList.remove("copied"); }, 1200);
+        return;
+      }
       if (!button.dataset.original) { button.dataset.original = button.textContent; }
       button.textContent = "\u5df2\u590d\u5236";
       setTimeout(function () { button.textContent = button.dataset.original; }, 1200);
@@ -983,7 +1005,7 @@
     var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
     var state = session.state || "done";
     var meta = el("div", { class: "meta" },
-      session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " tok \u00b7 " + relativeTime(session.updated_at));
+      session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at));
     if (session.source) {
       var sourceTitle = session.source + (session.source_ref ? "\n" + session.source_ref : "");
       meta.appendChild(el("span", { class: "row-source", title: sourceTitle }, sourceLabel(session.source)));
@@ -2283,9 +2305,17 @@
     } else {
       loadServeVersion(version);
     }
-    return el("div", { class: "side-foot" },
-      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
-        icon("settings", true), "\u914d\u7f6e", version));
+    var entry = el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
+      icon("settings", true), "\u914d\u7f6e", version);
+    // The entry doubles as the page's close: on the config page itself a second
+    // click goes back to the list instead of re-navigating to the same page.
+    entry.addEventListener("click", function (event) {
+      if (location.pathname !== "/config") { return; }
+      event.preventDefault();
+      event.stopPropagation();
+      navigate("/");
+    });
+    return el("div", { class: "side-foot" }, entry);
   }
 
   /* The entry's own highlight, kept apart from renderSidebarFoot so switching
@@ -2449,8 +2479,10 @@
     clear(app);
     setRecordView(false);
     app.appendChild(el("div", { class: "welcome" },
+      el("img", { class: "welcome-mark", src: "/static/brand-mark.png", alt: "" }),
       el("h1", null, "heron-ai"),
-      el("p", { class: "muted" }, "\u4ece\u5de6\u4fa7\u9009\u4e00\u4e2a\u4f1a\u8bdd\uff0c\u6216\u65b0\u5efa\u4e00\u4e2a\u3002")));
+      el("p", null, "\u4ece\u5de6\u4fa7\u9009\u4e00\u4e2a\u4f1a\u8bdd\uff0c\u6216\u65b0\u5efa\u4e00\u4e2a\u3002"),
+      el("p", { class: "welcome-hint" }, "\u56de\u8f66\u53d1\u9001 \u00b7 Shift+\u56de\u8f66\u6362\u884c")));
   }
 
   /* ---------- config ---------- */
@@ -4642,11 +4674,14 @@
   function bumpHeaderStat(key, delta) {
     if (!headerStats || !delta) { return; }
     headerStats.values[key] = (headerStats.values[key] || 0) + delta;
-    var node = headerStats.nodes[key];
-    if (!node) { return; }
     var value = headerStats.values[key];
-    node.querySelector("b").textContent =
-      key === "input" || key === "output" ? tokenCount(value) : String(value);
+    var node = headerStats.nodes[key];
+    // A total the header does not show has no node; only an open card does.
+    if (node) {
+      node.querySelector("b").textContent =
+        key === "input" || key === "output" ? tokenCount(value) : String(value);
+    }
+    if (headerStats.refresh) { headerStats.refresh(); }
   }
 
   /* What this page already built for a conversation: the accumulated record
@@ -5020,22 +5055,30 @@
      * switching to 概览. They are reads of facts the record already carries. */
     var facts = record.facts || {};
     var stats = el("div", { class: "stats" });
-    /* Four counters always present, including at zero: a turn in flight adds
-     * events the record snapshot predates, and a counter with no node could not
-     * be updated in place. */
+    /* The header carries the two numbers a reader checks while reading — what went
+     * in, what came back. The rest of the session's totals are one click away in
+     * a card: a title, a file button and a back link already share this row, and
+     * four more counters pushed the title into an ellipsis on a phone. */
     var statNodes = {};
-    function statItem(key, label, value) {
-      var node = el("span", { class: "stat", "data-stat": key }, label, el("b", null, value));
+    function statItem(key, label, value, tag) {
+      var node = el(tag || "span", { class: "stat", "data-stat": key },
+        el("span", { class: "stat-label" }, label), el("b", null, value));
       statNodes[key] = node;
       return node;
     }
-    stats.appendChild(statItem("turns", "\u56de\u5408", String(facts.turns || 0)));
-    stats.appendChild(statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)));
-    stats.appendChild(statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)));
-    stats.appendChild(statItem("tools", "\u5de5\u5177", String(facts.tool_calls || 0)));
+    var statsToggle = el("button", { type: "button", class: "stats-toggle",
+      "aria-expanded": "false", "aria-haspopup": "dialog",
+      title: "\u4f1a\u8bdd\u7528\u91cf\uff1a\u70b9\u5f00\u770b\u5168\u90e8" },
+      statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)),
+      statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)),
+      icon("caret", true));
+    stats.appendChild(statsToggle);
     headerStats = {
       root: stats,
       nodes: statNodes,
+      /* A running turn keeps a card that is already open in step with the header;
+         a closed card is rebuilt when it opens. */
+      refresh: function () { if (statsOpen) { fillStatsPop(); } },
       values: {
         turns: facts.turns || 0,
         input: facts.input_tokens || 0,
@@ -5060,6 +5103,52 @@
     panelToggle.addEventListener("click", function () { openPreviewBrowser(); });
     top.appendChild(panelToggle);
     app.appendChild(top);
+
+    /* Everything the header no longer shows: a popover, not a row. Opening it must
+       not move the tabs or the transcript, and it must close as easily as it
+       opened. Turns and tool calls stay counted here even while collapsed. */
+    var statsPop = el("div", { class: "stats-pop hidden", role: "dialog",
+      "aria-label": "\u4f1a\u8bdd\u7528\u91cf" });
+    function fillStatsPop() {
+      clear(statsPop);
+      function row(label, value) {
+        statsPop.appendChild(el("span", { class: "pop-row" },
+          el("span", { class: "pop-label" }, label), el("b", null, value)));
+      }
+      var values = headerStats.values;
+      row("\u56de\u5408", String(values.turns || 0));
+      row("\u8f93\u5165", tokenCount(values.input || 0));
+      row("\u8f93\u51fa", tokenCount(values.output || 0));
+      row("\u5de5\u5177", String(values.tools || 0));
+      row("\u7f13\u5b58\u547d\u4e2d", cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens) || "\u2014");
+      row("\u547d\u4e2d / \u672a\u547d\u4e2d",
+        tokenCount(facts.cache_hit_tokens || 0) + " / " + tokenCount(facts.cache_miss_tokens || 0));
+    }
+    stats.appendChild(statsPop);
+    var statsOpen = false;
+    function setStatsPop(open) {
+      statsOpen = open;
+      statsToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) { fillStatsPop(); }
+      statsPop.classList.toggle("hidden", !open);
+      if (open) {
+        document.addEventListener("mousedown", onStatsOutside, true);
+        document.addEventListener("keydown", onStatsKey, true);
+        return;
+      }
+      document.removeEventListener("mousedown", onStatsOutside, true);
+      document.removeEventListener("keydown", onStatsKey, true);
+    }
+    function onStatsOutside(event) {
+      if (statsPop.contains(event.target) || statsToggle.contains(event.target)) { return; }
+      setStatsPop(false);
+    }
+    function onStatsKey(event) {
+      if (event.key !== "Escape") { return; }
+      setStatsPop(false);
+      statsToggle.focus();
+    }
+    statsToggle.addEventListener("click", function () { setStatsPop(!statsOpen); });
 
     app.appendChild(el("div", { class: "modes" },
       el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
@@ -5394,7 +5483,10 @@
     if (!bytes) { return "0B"; }
     if (bytes < 1024) { return bytes + "B"; }
     if (bytes < 1024 * 1024) { return Math.round(bytes / 1024) + "KB"; }
-    return (bytes / 1024 / 1024).toFixed(1) + "MB";
+    if (bytes < 1024 * 1024 * 1024) {
+      return (bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, "") + "MB";
+    }
+    return (bytes / 1024 / 1024 / 1024).toFixed(1).replace(/\.0$/, "") + "GB";
   }
 
   function readBase64(file) {
@@ -5989,7 +6081,10 @@
             stamp(event.created_at),
             el("span", { class: "took-slot", "data-call": call })),
           body);
-        var copy = el("button", { type: "button", class: "copy-msg", title: "\u590d\u5236\u8fd9\u6761\u56de\u590d" }, "\u590d\u5236");
+        var copy = el("button", { type: "button", class: "copy-msg",
+          title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
+          icon("copy", true));
+        copy.dataset.icon = "1";
         copy.addEventListener("click", function () { copyText(reply.body, copy); });
         message.appendChild(copy);
         view.body.appendChild(message);
@@ -6728,6 +6823,7 @@
     var turns = groupByTurn(record.events || []);
     var turnPages = {};
     (record.turns || []).forEach(function (pageTurn) { turnPages[pageTurn.id] = pageTurn; });
+    fillTurnUsage(turns, record.turn_usage);
     // A turn the record still has open is drawn as a live one and handed to the
     // stream, so the events that follow it are appended instead of dropped.
     var open = openTurnIds(record.events || []);
@@ -6795,6 +6891,7 @@
           var pane = recordPane();
           var keepFromBottom = pane ? pane.scrollHeight - pane.scrollTop : 0;
           var olderTurns = groupByTurn(page.events || []);
+          fillTurnUsage(olderTurns, page.turn_usage);
           var olderPages = {};
           (page.turns || []).forEach(function (item) { olderPages[item.id] = item; });
           mergeRecordEvents(page);
@@ -6839,6 +6936,24 @@
     askSlot = el("div", { class: "ask-slot" });
     renderAskInto(askSlot, record);
     return wrap;
+  }
+
+  /* A folded turn arrives without its agent events, so the sum the transcript
+   * would do itself comes up empty. The page carries what each turn spent, keyed
+   * by turn id; fill it in only where the events had nothing to say. */
+  function fillTurnUsage(turns, index) {
+    if (!index) { return; }
+    turns.forEach(function (turn) {
+      var extra = index[turn.id];
+      if (!extra) { return; }
+      if (!turn.promptTokens && !turn.completionTokens && extra.usage) {
+        turn.promptTokens = extra.usage.prompt_tokens || 0;
+        turn.completionTokens = extra.usage.completion_tokens || 0;
+        turn.cacheHitTokens = extra.usage.cache_hit_tokens || 0;
+        turn.cacheMissTokens = extra.usage.cache_miss_tokens || 0;
+      }
+      if (!turn.models.length && extra.models) { turn.models = extra.models; }
+    });
   }
 
   function groupByTurn(events) {
@@ -7321,18 +7436,6 @@
     }
     if (turn.limit) { head.appendChild(tag("\u88ab " + turn.limit.name + " \u7ec8\u6b62", "danger")); }
     var turnSpan = elapsed(turn.startedAt, turn.endedAt);
-    if (turnSpan) { head.appendChild(el("span", { class: "turn-span" }, turnSpan)); }
-    if (turn.promptTokens || turn.completionTokens) {
-      var usageTitle = "\u8f93\u5165 / \u8f93\u51fa token";
-      var usageText = (turn.models.length ? turn.models.join(", ") + " \u00b7 " : "") +
-        tokenCount(turn.promptTokens) + " / " + tokenCount(turn.completionTokens) + " tok";
-      var turnRate = cacheRate(turn.cacheHitTokens, turn.cacheMissTokens, turn.promptTokens);
-      if (turnRate) {
-        usageTitle += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(turn.cacheHitTokens) + " token";
-        usageText += " \u00b7 \u7f13\u5b58 " + turnRate;
-      }
-      head.appendChild(el("span", { class: "turn-usage", title: usageTitle }, usageText));
-    }
     box.appendChild(head);
 
     /* A folded turn carries its question and its answer only. The process it
@@ -7404,7 +7507,10 @@
               stamp(event.created_at),
               took ? el("span", { class: "took", title: "\u8fd9\u4e2a agent \u8fd9\u4e00\u8f6e\u7684\u8017\u65f6" }, took) : null),
             body);
-          var copy = el("button", { type: "button", class: "copy-msg", title: "\u590d\u5236\u8fd9\u6761\u56de\u590d" }, "\u590d\u5236");
+          var copy = el("button", { type: "button", class: "copy-msg",
+            title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
+            icon("copy", true));
+          copy.dataset.icon = "1";
           copy.addEventListener("click", function () { copyText(view.body, copy); });
           message.appendChild(copy);
           box.appendChild(message);
@@ -7507,7 +7613,42 @@
     renderContributors(box, turn.contributors);
     renderTurnOutcome(box, turn.stopReason, turn.awaiting);
     foldProcess(box);
+    /* What the turn cost closes it, not opens it: the reader asks "what did this
+       answer cost" after reading the answer. */
+    var foot = turnFoot(turnSpan, turn);
+    if (foot) { box.appendChild(foot); }
     return box;
+  }
+
+  /* turnFoot is the turn's closing line: how long it ran, which model answered,
+     what it spent, and how much of that the cache covered.
+   *
+   * A folded turn arrives without its events; renderChat fills its numbers from
+   * the page's turn_usage before this runs. An expanded turn has the events and
+   * the client sums them — the two agree because both cover the same model
+   * responses. */
+  function turnFoot(turnSpan, turn) {
+    var usage = {
+      prompt: turn.promptTokens || 0, completion: turn.completionTokens || 0,
+      hit: turn.cacheHitTokens || 0, miss: turn.cacheMissTokens || 0,
+      models: (turn.models || []).slice()
+    };
+
+    var hasUsage = usage.prompt || usage.completion;
+    if (!turnSpan && !hasUsage) { return null; }
+    var foot = el("div", { class: "turn-foot" });
+    if (turnSpan) { foot.appendChild(el("span", { class: "turn-span" }, turnSpan)); }
+    if (!hasUsage) { return foot; }
+    var title = "\u8f93\u5165 / \u8f93\u51fa token";
+    var text = (usage.models.length ? usage.models.join(", ") + " \u00b7 " : "") +
+      tokenCount(usage.prompt) + " / " + tokenCount(usage.completion);
+    var rate = cacheRate(usage.hit, usage.miss, usage.prompt);
+    if (rate) {
+      title += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(usage.hit);
+      text += " \u00b7 \u7f13\u5b58 " + rate;
+    }
+    foot.appendChild(el("span", { class: "turn-usage", title: title }, text));
+    return foot;
   }
 
   /* A tool call reads better as "what did it act on" than as a JSON blob: Bash

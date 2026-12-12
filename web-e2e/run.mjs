@@ -35,6 +35,7 @@ const files = {
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
   images: JSON.parse(await readFile(path.join(fixtures, "record-images.json"), "utf8")),
   titled: JSON.parse(await readFile(path.join(fixtures, "record-titled.json"), "utf8")),
+  foldedUsage: JSON.parse(await readFile(path.join(fixtures, "record-folded-usage.json"), "utf8")),
   titleFromServer: JSON.parse(await readFile(path.join(fixtures, "record-title-from-server.json"), "utf8")),
   ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
 
@@ -733,6 +734,7 @@ function apiRouter(options = {}) {
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
         : id === "fs_titled" ? files.titled
+        : id === "fs_folded_usage" ? files.foldedUsage
         : id === "fs_title_server" ? files.titleFromServer
         : id === "fs_images" ? files.images
         : id === "fs_recall_calls" ? recalledRecord()
@@ -981,14 +983,26 @@ await run("header: counters follow the stream, not just the record", async () =>
   await page.goto(`${base}/s/fs_created_from_ui`);
   await page.waitForSelector(".composer-input", { timeout: 5000 });
 
-  const counter = (key) => page.locator(`.stat[data-stat="${key}"] b`).innerText();
-  checkEqual("空会话从 0 开始", (await counter("tools")).trim(), "0");
+  // The header only shows input/output now; 回合 and 工具 live in the card, which
+  // is rebuilt each time it opens.
+  const cardValue = async (label) => {
+    const text = (await page.locator(".stats-pop").innerText()).replace(/\s+/g, " ");
+    const match = text.match(new RegExp(label + "\\s+([0-9.,kmb%]+)"));
+    return match ? match[1] : "";
+  };
+  const openCard = async () => {
+    if (await page.locator(".stats-pop").isHidden()) { await page.locator(".stats-toggle").click(); }
+  };
+  await openCard();
+  checkEqual("空会话从 0 开始", await cardValue("工具"), "0");
+  await page.locator(".stats-toggle").click();
 
   await page.waitForSelector(".turn.live", { timeout: 8000 });
   await page.waitForFunction(() => document.querySelectorAll(".turn.live").length === 0, null, { timeout: 8000 });
 
-  check("回合计数跟着流增加", Number((await counter("turns")).trim()) > 0, await counter("turns"));
-  check("工具计数跟着流增加", Number((await counter("tools")).trim()) > 0, await counter("tools"));
+  await openCard();
+  check("回合计数跟着流增加", Number(await cardValue("回合")) > 0, await cardValue("回合"));
+  check("工具计数跟着流增加", Number(await cardValue("工具")) > 0, await cardValue("工具"));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -1397,8 +1411,10 @@ await run("record: single agent", async () => {
   checkEqual("侧栏高亮当前会话", await page.locator(".row.active").count(), 1);
   check("高亮的是当前会话",
     (await page.locator(".row.active").getAttribute("href")).includes("fs_single_agent"));
-  check("回合头显示模型与 token",
-    (await page.locator(".turn-usage").first().innerText()).includes("tok"),
+  // The numbers alone: the unit is in the label above them, and "12k / 244 tok"
+  // was longer than the row it sat in.
+  check("回合末尾显示模型与用量",
+    /12k \/ 244/.test(await page.locator(".turn-usage").first().innerText()),
     await page.locator(".turn-usage").first().innerText());
 
   checkEqual("工具行数量", await page.locator(".tool").count(), 1);
@@ -2794,6 +2810,87 @@ await run("links: a URL in a message is clickable", async () => {
   await context.close();
 });
 
+/* ---------- the config entry opens and closes the page it names ---------- */
+await run("config: the sidebar entry closes the page it opened", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".row", { timeout: 5000 });
+  const metas = await page.locator(".row .meta").evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
+  check("列表元信息不再带 tok", metas.every((text) => !/\btok\b/.test(text)), metas[0]);
+
+  await page.click(".side-foot-link");
+  await page.waitForFunction(() => location.pathname === "/config");
+  checkEqual("首次点击进入配置", new URL(page.url()).pathname, "/config");
+  await page.click(".side-foot-link");
+  await page.waitForFunction(() => location.pathname === "/", null, { timeout: 3000 });
+  checkEqual("再次点击关闭配置", new URL(page.url()).pathname, "/");
+  await context.close();
+});
+
+/* ---------- every agent reply ends with a copy icon ---------- */
+await run("record: every agent reply ends with a copy icon", async () => {
+  const { context, page, errors } = await newPage(browser, { token: TOKEN });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".msg.from-agent", { timeout: 5000 });
+  const last = page.locator(".msg.from-agent").last();
+  const copy = last.locator(".copy-msg");
+  checkEqual("每条回复一个复制按钮", await copy.count(), 1);
+  check("复制按钮在消息末尾",
+    await last.evaluate((node) => node.lastElementChild === node.querySelector(".copy-msg")));
+  check("复制按钮是图标", (await copy.innerText()).trim() === "", await copy.innerText());
+  await copy.click();
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  check("复制的是回复原文", clip.includes("**要点**") && clip.includes("```bash"), clip.slice(0, 60));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a folded turn says what it cost, at its own end ---------- */
+await run("record: a folded turn carries its own usage, at the turn's end", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_folded_usage`);
+  await page.waitForSelector(".turn", { timeout: 5000 });
+  // The turn arrived without its agent events, so the numbers can only come from
+  // the page's turn record — that is the whole point of carrying them there.
+  const foot = await page.locator(".turn .turn-foot .turn-usage").innerText();
+  check("折叠轮有用量", /demo-model/.test(foot) && /12k \/ 244/.test(foot), foot);
+  check("折叠轮有缓存命中", /缓存 73%/.test(foot), foot);
+  const last = await page.locator(".turn").first().evaluate((node) => node.lastElementChild.className);
+  check("用量在回合末尾", last.includes("turn-foot"), last);
+  const head = await page.locator(".turn-head").first().innerText();
+  check("回合头不再带用量", !/demo-model/.test(head) && !/\d+k \//.test(head), head);
+  await context.close();
+});
+
+/* ---------- the header totals open a card with the rest ---------- */
+await run("record: the header totals open a card with the rest", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".stats-toggle", { timeout: 5000 });
+  const shown = await page.locator(".stats-toggle .stat")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-stat")));
+  checkEqual("页头只留输入与输出", JSON.stringify(shown), JSON.stringify(["input", "output"]));
+  check("卡片默认收起", await page.locator(".stats-pop").isHidden());
+  const modesBefore = await page.locator(".modes").boundingBox();
+  await page.locator(".stats-toggle").click();
+  check("点击后展开卡片", await page.locator(".stats-pop").isVisible());
+  const modesAfter = await page.locator(".modes").boundingBox();
+  check("展开不推动下方内容", Math.abs(modesAfter.y - modesBefore.y) < 1,
+    `${modesBefore.y} → ${modesAfter.y}`);
+  check("卡片是浮层", await page.locator(".stats-pop").evaluate(
+    (node) => getComputedStyle(node).position) === "absolute");
+  const card = (await page.locator(".stats-pop").innerText()).replace(/\s+/g, " ");
+  check("卡片含回合与工具", /回合/.test(card) && /工具/.test(card), card);
+  check("卡片含缓存命中与明细", /缓存命中/.test(card) && /命中 \/ 未命中/.test(card), card);
+  await page.mouse.click(20, 600);
+  check("点外部关闭", await page.locator(".stats-pop").isHidden());
+  await page.locator(".stats-toggle").click();
+  await page.keyboard.press("Escape");
+  check("Esc 关闭", await page.locator(".stats-pop").isHidden());
+  await context.close();
+});
+
 /* ---------- the page title is the conversation's, not the loaded page's ---------- */
 await run("record: the title is the server's, not the loaded page's", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
@@ -2835,7 +2932,9 @@ await run("mobile: touch targets and the composer field", async () => {
   check("会话行 ≥ 56", row.height >= 56, String(row.height));
   const archive = page.locator(".row-archive").first();
   const archiveStyle = await archive.evaluate((node) => getComputedStyle(node).opacity);
-  check("归档入口在触屏上常显", Number(archiveStyle) === 1, archiveStyle);
+  // Reachable without hover, but held back so a bin on every row does not shout
+  // louder than the titles beside it.
+  check("归档入口在触屏上可见且不抢眼", Number(archiveStyle) > 0.3 && Number(archiveStyle) < 0.6, archiveStyle);
   const archiveBox = await archive.boundingBox();
   check("归档入口 ≥ 40", archiveBox.width >= 40 && archiveBox.height >= 40,
     `${archiveBox.width}x${archiveBox.height}`);
@@ -2899,6 +2998,12 @@ await run("mobile: one panel at a time", async () => {
     `${record.appDisplay}/${record.appHeight}/${record.viewport}`);
   check("会话页左上角有返回", record.backVisible && record.backLeft < 40, JSON.stringify(record));
   check("会话页仍有标题", record.title.trim().length > 0, record.title);
+  const visibleStats = await page.evaluate(() => [...document.querySelectorAll(".stats-toggle .stat")]
+    .filter((node) => getComputedStyle(node).display !== "none")
+    .map((node) => node.getAttribute("data-stat")));
+  check("移动端页头留输入与输出",
+    JSON.stringify(visibleStats) === JSON.stringify(["input", "output"]),
+    JSON.stringify(visibleStats));
 
   await page.locator(".back-link.back-left").click();
   await page.waitForFunction(() => location.pathname === "/");

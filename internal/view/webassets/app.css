@@ -457,9 +457,20 @@ body { overflow: hidden; }
 /* The active session is marked by a rail and a fill, not by an accent wash: the
    accent belongs to actions, and a list of ten rows all washed in it reads as
    ten buttons. */
-.side-rows .row { padding: 6px 8px; border-radius: var(--r-ctl); }
+.side-rows .row { padding: 9px 10px; border-radius: var(--r-ctl); }
+/* A row's title is content, not a link. The accent belongs to the state mark and
+   to the selected row; painting every title blue turned the list into a page of
+   links and left the eye with nowhere to land. */
+.side-rows .row .title { color: var(--text); font-weight: 500; }
+.side-rows .row:hover { text-decoration: none; }
+/* Rows are told apart by a hairline, not by a box each. Drawn as a straight rule
+   inside the row's padding: an inset shadow would follow the corner radius and
+   read as a card outline. */
+.side-rows .row + .row::before { content: ""; position: absolute; left: 10px; right: 10px;
+  top: 0; height: 1px; background: var(--border); }
 .side-rows .row.active { background: var(--bg-subtle); box-shadow: inset 2px 0 0 var(--accent); }
 .side-rows .row.active .title { font-weight: 600; }
+.side-rows .row.active::before, .side-rows .row:hover::before { background: transparent; }
 /* Footer: one row, the same height and rhythm as a session row, with the build
    at the far end so the row reads as chrome rather than as an orphan label. */
 .side-foot { flex: 0 0 auto; padding-top: var(--s2); border-top: 1px solid var(--border); }
@@ -562,8 +573,14 @@ body { overflow: hidden; }
   .spinner { animation-duration: 2.4s; }
   .sk-bar { animation: none; background: var(--bg-subtle); }
 }
+/* Empty state: a mark, a sentence, and the two keys that do anything here. A
+   lone wordmark floating in the pane reads as a page that failed to load. */
 .welcome { padding: 18vh 0 0; text-align: center; }
-.welcome h1 { font-size: var(--fs-display); margin: 0 0 6px; letter-spacing: -.02em; }
+.welcome-mark { width: 44px; height: 44px; margin: 0 auto 14px; border-radius: 12px;
+  display: block; }
+.welcome h1 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
+.welcome p { margin: 0; font-size: var(--fs-md); color: var(--text-2); }
+.welcome .welcome-hint { margin-top: 10px; font-size: var(--fs-xs); color: var(--text-3); }
 .turn-usage { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .load-older { display: block; width: 100%; margin-bottom: 14px; padding: 6px; cursor: pointer;
   border: 1px dashed var(--border-strong); border-radius: var(--r-block);
@@ -714,6 +731,9 @@ body { overflow: hidden; }
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .app.record-view { padding-bottom: 8px; }
   .app.record-view > .top { padding-bottom: 2px; }
+  /* The page title was sized for a 1180-wide column; on a phone the header has a
+     back link and a file button beside it, so it drops one step. */
+  .session-title { font-size: var(--fs-lg); }
   /* A collapsed sidebar is a wide-screen state; the list is already the drawer
      here, and a collapsed one would hide the way back. */
   .side-toggle { display: none; }
@@ -728,7 +748,8 @@ body { overflow: hidden; }
 }
 
 /* header */
-.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+  position: relative; }
 .top h1 { font-size: var(--fs-display); font-weight: 600; letter-spacing: -.02em; margin: 0; line-height: 1.3; }
 /* Rename sits next to the title, quiet until wanted: double-clicking the title
    also works, but nothing on screen says so. */
@@ -760,7 +781,8 @@ body { overflow: hidden; }
 .crumb { color: var(--text-3); font-size: var(--fs-md); }
 /* Session totals: label in the small size, number one step up and tabular, so a
    column of them can be scanned instead of read. */
-.stats { margin-left: auto; display: flex; align-items: baseline; gap: var(--s5); }
+.stats { margin-left: auto; display: flex; align-items: baseline; gap: var(--s5);
+  position: relative; }
 /* The panel's only visible entry: without it the reader has to discover that a
    path in a reply is clickable. */
 .top-action { display: inline-flex; align-items: center; gap: 5px; height: 26px;
@@ -774,6 +796,29 @@ body { overflow: hidden; }
   font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .stat b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
   font-variant-numeric: tabular-nums; }
+/* The header's two numbers are a button; everything else about the session is in
+   the card behind it. Bare, like the other controls in this row. */
+.stats-toggle { display: inline-flex; align-items: baseline; gap: var(--s5);
+  margin: 0; padding: 0; border: 0; background: transparent; color: inherit;
+  font: inherit; cursor: pointer; }
+.stats-toggle:hover .stat b { color: var(--text); }
+.stats-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px;
+  border-radius: var(--r-ctl); }
+.stats-toggle .i { align-self: center; color: var(--text-3); }
+.stats-toggle[aria-expanded="true"] .i { color: var(--accent); }
+/* The card: label/value pairs with right-aligned numbers, so a column of them can
+   be compared at a glance. It floats — opening it moves nothing below. */
+.stats-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  display: grid; grid-template-columns: auto auto; gap: 6px var(--s4);
+  min-width: 200px; padding: 10px 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-surface);
+  background: var(--bg); box-shadow: var(--shadow-pop);
+  font-size: var(--fs-xs); color: var(--text-3); }
+[data-theme="dark"] .stats-pop { background: var(--bg-subtle); }
+.pop-row { display: contents; }
+.pop-label { color: var(--text-3); }
+.stats-pop b { font-size: var(--fs-sm); font-weight: 600; color: var(--text);
+  text-align: right; font-variant-numeric: tabular-nums; }
 /* A live indicator is a property of the stream, not of a redraw: the class is on
    <body> and only the stream sets it.
    Scoped to .live-pill: a running turn carries `turn live`, and the bare `.live`
@@ -783,7 +828,15 @@ body { overflow: hidden; }
 body.turn-active .live-pill { display: inline-flex; }
 .live-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-@media (max-width: 900px) { .stats { display: none; } }
+/* A phone header keeps the two numbers and drops their labels: "输入 / 输出" plus a
+   title plus a file button does not fit, and the card behind the caret spells
+   them out anyway. */
+@media (max-width: 900px) {
+  .stats-toggle { gap: var(--s3); }
+  .stats-toggle .stat-label { display: none; }
+  .stats-toggle .stat + .stat::before { content: "/"; margin-right: var(--s1);
+    color: var(--text-3); }
+}
 
 /* list */
 .rows { display: flex; flex-direction: column; gap: 2px; }
@@ -812,7 +865,7 @@ body.turn-active .live-pill { display: inline-flex; }
 .row .dot.active { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .row .title { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.row .meta { color: var(--text-3); font-size: var(--fs-xs); margin-top: 2px; }
+.row .meta { color: var(--text-3); font-size: var(--fs-xs); margin-top: 4px; }
 .row .right { text-align: right; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .row .right .id { font-family: var(--mono); }
 
@@ -948,7 +1001,12 @@ tr.hidden { display: none; }
 .turn-process-body { margin-top: 6px; padding: 6px 0 0 14px; border-left: 2px solid var(--bg-sunken); }
 .turn-process-body > * + * { margin-top: 8px; }
 .turn-head .t { font-size: var(--fs-xs); color: var(--text-2); font-family: var(--mono); }
-.turn-head .turn-span { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
+/* The turn's closing line: how long it ran, which model answered, what it spent.
+   It closes the turn because that is when the reader wants the number. */
+.turn-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s3);
+  margin-top: var(--s3); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.turn-foot .turn-span { color: var(--text-3); }
 /* width: auto on the agent side is what makes it a document: fit-content made
    the block collapse onto its widest child, so a code block inside a short reply
    was squeezed to the words above it. Only the user's own message hugs its text. */
@@ -1311,7 +1369,7 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 
 /* Live turn: the one the event stream is still writing into. */
 .turn.live .turn-head .t { color: var(--accent); }
-.turn.live > .turn-head .turn-span { color: var(--accent); }
+.turn.live > .turn-foot .turn-span { color: var(--accent); }
 /* Team dispatch. It arrives as a tool call in the data, but it starts a whole
    subtree, so it gets its own row instead of hiding among the Bash calls. */
 .step { display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 4px 10px;
@@ -1388,11 +1446,18 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .copy-area { position: fixed; left: -9999px; top: 0; }
 
 /* Message copy appears on hover so it never competes with the text. */
-.copy-msg { position: absolute; top: 2px; right: 0; opacity: 0; transition: opacity var(--t-fast) var(--ease);
-  padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: var(--r-ctl);
-  font: inherit; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg); cursor: pointer; }
+/* The copy control sits at the end of the message it copies: having read the
+   reply, taking it away is the next thing the reader wants. An icon rather than
+   a word, so the transcript keeps its rhythm. */
+.copy-msg { display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; margin: 2px 0 0 auto; padding: 0;
+  border: 0; border-radius: var(--r-ctl); background: transparent;
+  color: var(--text-3); cursor: pointer; opacity: 0;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+              color var(--t-fast) var(--ease); }
 .msg:hover .copy-msg, .copy-msg:focus-visible { opacity: 1; }
-.msg.from-agent .who { padding-right: 52px; }
+.copy-msg:hover { background: var(--bg-subtle); color: var(--text); }
+.copy-msg.copied { color: var(--ok); opacity: 1; }
 
 /* Taking a turn back belongs to the user's own bubble: bottom-right, on hover,
    the same shape as the copy control above. On a touch screen there is no hover
@@ -1405,8 +1470,13 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .recall-msg:disabled { cursor: default; opacity: .6; }
 /* On a touch screen :hover sticks after a tap, so a tapped row keeps its
    highlight and controls that only appear on hover are unreachable. */
+/* On a touch screen :hover sticks after a tap, so controls that only appear on
+   hover are unreachable. They stay visible, but held back: a copy button at full
+   strength on every message competes with the text it copies. */
 @media (hover: none) {
-  .recall-msg, .copy-msg, .row-archive, .session-rename { opacity: 1; }
+  .recall-msg, .copy-msg, .session-rename { opacity: .5; }
+  .copy-msg:focus-visible, .recall-msg:focus-visible, .session-rename:focus-visible,
+  .msg:active .copy-msg, .msg:active .recall-msg { opacity: 1; }
 }
 
 /* A finger is not a pointer: it lands within ~10px and it cannot hover. Sizes
@@ -1424,6 +1494,12 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   .row { padding: 14px 12px; }
   .side-rows .row, .archive-rows .row { padding-right: 48px; }
   .row-archive { right: 2px; top: 8px; width: 40px; height: 40px; }
+  /* Reachable without hover, but quiet: a bin on every row shouts louder than the
+     titles it sits beside. It comes up to full strength on the row being handled. */
+  .side-rows .row .row-archive, .archive-rows .row .row-archive { opacity: .38; }
+  .side-rows .row:hover .row-archive, .side-rows .row:focus-within .row-archive,
+  .archive-rows .row:hover .row-archive, .archive-rows .row:focus-within .row-archive,
+  .row-archive:active { opacity: 1; }
   .ask-input, .ask-submit, .ask-approve, .ask-deny { height: 42px; }
   .ask-option { min-height: 44px; }
   .load-older { padding: 12px 6px; }
