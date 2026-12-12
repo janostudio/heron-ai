@@ -4758,6 +4758,20 @@
     pane.scrollTop = entry.scrollTop;
   }
 
+  /* reloadRecord drops the cached copy and asks for the record again.
+   *
+   * A recall removes turns, and the delta path (after_seq=...) can only describe
+   * what was appended — a deletion is invisible to it. Redrawing from the cache
+   * therefore repainted the conversation that no longer exists, which is why the
+   * recalled turn stayed on screen until a refresh forced a full load. */
+  function reloadRecord(sessionID) {
+    delete recordCache[sessionID];
+    return fetchRecord(sessionID).then(function (record) {
+      paintRecord(sessionID, record, null);
+      return record;
+    });
+  }
+
   function renderRecord(sessionID) {
     var cached = recordCache[sessionID];
     if (cached) {
@@ -6413,7 +6427,9 @@
        * leave the pagination cursor and the per-turn indexes describing a
        * conversation that no longer exists. */
       if (event.type === "session.turn.recalled") {
-        renderRecord(sessionID);
+        reloadRecord(sessionID).catch(function () {
+          /* The next event or refresh retries; nothing to show here. */
+        });
         return;
       }
 
@@ -7347,7 +7363,10 @@
            * the redraw below rebuilds the composer, and the composer reads the
            * draft. Writing it anywhere else would be lost on the next refresh. */
           writeDraft(sessionID, (result && result.draft) || "");
-          renderRecord(sessionID);
+          reloadRecord(sessionID).catch(function (error) {
+            if (error && error.unauthorized) { return; }
+            syncRefreshNotice("\u64a4\u56de\u540e\u5237\u65b0\u5931\u8d25\uff1a" + ((error && error.message) || String(error)));
+          });
         })
         .catch(function (error) {
           if (error && error.unauthorized) { return; }

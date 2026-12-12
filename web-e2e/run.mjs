@@ -743,6 +743,23 @@ function apiRouter(options = {}) {
 
         : id === "fs_links" ? files.links
         : files.single;
+      /* Honour after_seq the way the server does: it returns what was appended
+       * after that point, not the whole record again. Returning everything here
+       * would make a deletion look like an append, and a page that only ever
+       * asked for deltas would appear to notice a recall it cannot actually
+       * see — which is exactly the bug this suite is supposed to catch. */
+      const afterSeq = Number(url.searchParams.get("after_seq") || 0);
+      if (afterSeq > 0) {
+        const appended = (record.events || []).filter((event) => (event.seq || 0) > afterSeq);
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(Object.assign({}, record, {
+            events: appended,
+            page: Object.assign({}, record.page || {}, { latest_seq: afterSeq }),
+          })),
+        });
+      }
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
     }
     if (url.pathname === "/api/sessions/recall" && request.method() === "POST") {
