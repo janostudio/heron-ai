@@ -436,11 +436,21 @@ function apiRouter(options = {}) {
       });
     }
     if (url.pathname === "/api/preview") {
-      state.previewPaths.push(url.searchParams.get("path") || "");
+      const previewPath = url.searchParams.get("path") || "";
+      state.previewPaths.push(previewPath);
+      // The panel picks its viewer from kind, so an image path has to say so —
+      // otherwise every preview renders as text and the image viewer is never
+      // reachable from a test.
+      if (/\.(png|jpe?g|gif|webp)$/i.test(previewPath)) {
+        return route.fulfill({
+          status: 200, contentType: "application/json",
+          body: JSON.stringify({ path: previewPath, kind: "image", width: 4, height: 8, bytes: 96 }),
+        });
+      }
       return route.fulfill({
         status: 200, contentType: "application/json",
         body: JSON.stringify({
-          path: url.searchParams.get("path") || "", kind: "text", content: "note",
+          path: previewPath, kind: "text", content: "note",
           line_start: 1, line_end: 1, total_lines: 1, total_bytes: 4, truncated: false,
         }),
       });
@@ -2277,6 +2287,29 @@ await run("markdown: bold renders, images load from the workspace and are bounde
     return Boolean(img);
   });
   check("外链图片直连", remote);
+
+  /* Clicking the image is how a reader asks for 1:1 inside the panel. Lifting it
+   * onto the whole window is a different intent, so it gets its own control —
+   * a double-click used to do that, which made an ordinary click on a picture
+   * feel like it had left the panel. */
+  await page.locator(".chat .md-img").first().click();
+  await page.waitForSelector(".p-stage .p-img", { timeout: 5000 });
+  await page.locator(".p-stage .p-img").click();
+  check("单击在面板内切到 1:1",
+    await page.locator(".p-stage.actual").count() === 1);
+
+  /* dispatchEvent, not dblclick(): the viewer closes on its own click, so a
+   * synthetic double-click"s second click lands on the viewer it just opened and
+   * dismisses it — the assertion would then pass whether or not the handler is
+   * still bound. */
+  await page.locator(".p-stage .p-img").dispatchEvent("dblclick");
+  await page.waitForTimeout(300);
+  checkEqual("双击不再全屏", await page.locator(".photo-viewer").count(), 0);
+
+  await page.locator('.p-imgbar .p-imgstep[title="\u5168\u5c4f\u67e5\u770b"]').click();
+  await page.waitForTimeout(150);
+  checkEqual("工具栏按钮才全屏", await page.locator(".photo-viewer").count(), 1);
+  await page.keyboard.press("Escape");
 
   // A path link is not an outbound link: it opens the panel beside the
   // conversation, the same door the image uses.

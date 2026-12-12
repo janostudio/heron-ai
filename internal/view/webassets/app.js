@@ -2028,11 +2028,22 @@
     var size = el("span", { class: "p-imgsize" });
     var forward = el("button", { type: "button", class: "p-imgstep next", title: "\u4e0b\u4e00\u5f20\uff08\u2192\uff09" },
       icon("back", true));
+    /* Full screen is a deliberate choice, not what a click on the image means.
+     * Typing on an image is how a reader asks for 1:1; lifting it out of the
+     * panel is a different intent and gets a control of its own. */
+    var expand = el("button", { type: "button", class: "p-imgstep", title: "\u5168\u5c4f\u67e5\u770b" },
+      icon("external", true));
+    expand.addEventListener("click", function () {
+      var picture = stage.querySelector(".p-img");
+      if (!picture) { return; }
+      openPhotoViewer(picture.src, picture.alt || "", picture.naturalWidth, picture.naturalHeight);
+    });
     var stage = el("div", { class: "p-stage" });
     bar.appendChild(back);
     bar.appendChild(counter);
     bar.appendChild(size);
     bar.appendChild(forward);
+    bar.appendChild(expand);
     host.appendChild(bar);
     host.appendChild(stage);
 
@@ -2060,12 +2071,6 @@
           size.textContent = image.naturalWidth + " \u00d7 " + image.naturalHeight;
         });
         image.addEventListener("click", function () { stage.classList.toggle("actual"); });
-        /* Browsing a directory and studying one screenshot are different jobs.
-         * Double-click lifts the picture out of the panel and onto the page,
-         * where it is bounded by the window instead of by the panel's width. */
-        image.addEventListener("dblclick", function () {
-          openPhotoViewer(url, previewBaseName(path), image.naturalWidth, image.naturalHeight);
-        });
         stage.appendChild(image);
       }).catch(function (error) {
         clear(stage);
