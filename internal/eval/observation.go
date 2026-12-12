@@ -172,6 +172,13 @@ func newFactIndex(events []storage.SessionEvent) *factIndex {
 		switch event.Type {
 		case types.EventFlowTurnStarted, types.EventFlowTurnEnded:
 			if turn, ok := payloadAs[types.FlowTurn](event.Payload, "turn"); ok && turn.ID != "" {
+				// The terminal event does not repeat the input snapshot: it is
+				// written once with the start event, which this fold has already
+				// seen. Keep it, or the last write would silently drop the blocks
+				// the record renders.
+				if existing, seen := index.flowTurns[turn.ID]; seen && len(turn.ContextBlocks) == 0 {
+					turn.ContextBlocks = existing.ContextBlocks
+				}
 				index.flowTurns[turn.ID] = turn
 			}
 		case types.EventTeamTurnStarted:
