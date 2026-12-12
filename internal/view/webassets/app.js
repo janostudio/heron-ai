@@ -6814,21 +6814,7 @@
     var turns = groupByTurn(record.events || []);
     var turnPages = {};
     (record.turns || []).forEach(function (pageTurn) { turnPages[pageTurn.id] = pageTurn; });
-    /* A folded turn arrives without its agent events, so the sum the transcript
-     * would do itself comes up empty. The page carries what each turn spent,
-     * keyed by turn id; fill it in only where the events had nothing to say. */
-    var turnUsageIndex = record.turn_usage || {};
-    turns.forEach(function (turn) {
-      var extra = turnUsageIndex[turn.id];
-      if (!extra) { return; }
-      if (!turn.promptTokens && !turn.completionTokens && extra.usage) {
-        turn.promptTokens = extra.usage.prompt_tokens || 0;
-        turn.completionTokens = extra.usage.completion_tokens || 0;
-        turn.cacheHitTokens = extra.usage.cache_hit_tokens || 0;
-        turn.cacheMissTokens = extra.usage.cache_miss_tokens || 0;
-      }
-      if (!turn.models.length && extra.models) { turn.models = extra.models; }
-    });
+    fillTurnUsage(turns, record.turn_usage);
     // A turn the record still has open is drawn as a live one and handed to the
     // stream, so the events that follow it are appended instead of dropped.
     var open = openTurnIds(record.events || []);
@@ -6896,6 +6882,7 @@
           var pane = recordPane();
           var keepFromBottom = pane ? pane.scrollHeight - pane.scrollTop : 0;
           var olderTurns = groupByTurn(page.events || []);
+          fillTurnUsage(olderTurns, page.turn_usage);
           var olderPages = {};
           (page.turns || []).forEach(function (item) { olderPages[item.id] = item; });
           mergeRecordEvents(page);
@@ -6940,6 +6927,24 @@
     askSlot = el("div", { class: "ask-slot" });
     renderAskInto(askSlot, record);
     return wrap;
+  }
+
+  /* A folded turn arrives without its agent events, so the sum the transcript
+   * would do itself comes up empty. The page carries what each turn spent, keyed
+   * by turn id; fill it in only where the events had nothing to say. */
+  function fillTurnUsage(turns, index) {
+    if (!index) { return; }
+    turns.forEach(function (turn) {
+      var extra = index[turn.id];
+      if (!extra) { return; }
+      if (!turn.promptTokens && !turn.completionTokens && extra.usage) {
+        turn.promptTokens = extra.usage.prompt_tokens || 0;
+        turn.completionTokens = extra.usage.completion_tokens || 0;
+        turn.cacheHitTokens = extra.usage.cache_hit_tokens || 0;
+        turn.cacheMissTokens = extra.usage.cache_miss_tokens || 0;
+      }
+      if (!turn.models.length && extra.models) { turn.models = extra.models; }
+    });
   }
 
   function groupByTurn(events) {
