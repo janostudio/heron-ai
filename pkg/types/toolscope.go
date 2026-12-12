@@ -43,6 +43,18 @@ type ToolScope struct {
 	// .agents/data and never to write it — an open write there would let a turn
 	// append to the record it is being audited by.
 	SessionDataRead bool
+	// FlowTurnID names the user-visible turn this call belongs to. A turn id
+	// spans the whole cascade, which is what a script writing to an external
+	// log wants when it needs to correlate with the engine's record.
+	FlowTurnID string
+	// AgentTurnID names this agent's own turn. It is narrower than FlowTurnID:
+	// one user turn can run several agent turns, and a script that reports
+	// progress wants the unit it is executing in, not the one the user asked.
+	AgentTurnID string
+	// TeamSessionID names the Team instance this turn belongs to. Two isolated
+	// instances of one Team get separate conversations under the same TeamID,
+	// so a script that keys anything by "which team run" needs this, not TeamID.
+	TeamSessionID string
 	// FlowSessionID names the session this turn belongs to. A tool that reads
 	// session data uses it to stay inside the session it is part of: without it
 	// the tool would have to take an id from the model, and "read some other
@@ -93,4 +105,30 @@ func ToolScopeFromContext(ctx context.Context) (ToolScope, bool) {
 	}
 	scope, ok := ctx.Value(toolScopeKey{}).(ToolScope)
 	return scope, ok
+}
+
+// ToolEnv is the environment a Tool may hand to a process it starts.
+//
+// It exists because two things are true at once: the engine knows who is
+// calling (this scope), and a shell does not. A script that has to answer "which
+// session am I in" would otherwise read a pointer file written by whoever ran
+// last — which is wrong the moment two sessions overlap.
+//
+// Empty fields are omitted rather than exported as empty strings. An unset
+// variable is a variable a script can test for; an empty one is indistinguishable
+// from "the engine did not know", which is the ambiguity this is meant to remove.
+func (s ToolScope) ToolEnv() map[string]string {
+	env := make(map[string]string, 6)
+	put := func(name, value string) {
+		if value != "" {
+			env[name] = value
+		}
+	}
+	put("HERON_FLOW_SESSION_ID", s.FlowSessionID)
+	put("HERON_FLOW_TURN_ID", s.FlowTurnID)
+	put("HERON_TEAM_ID", s.TeamID)
+	put("HERON_TEAM_SESSION_ID", s.TeamSessionID)
+	put("HERON_AGENT_ID", s.AgentID)
+	put("HERON_AGENT_TURN_ID", s.AgentTurnID)
+	return env
 }

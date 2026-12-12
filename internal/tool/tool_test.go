@@ -642,3 +642,62 @@ func TestBashToolRefusesVirtualScheme(t *testing.T) {
 	require.NotContains(t, result.Error, "No such file",
 		"the shell must not have run at all")
 }
+
+// A tool call knows who it is; a shell does not. Without this the only way for a
+// script to learn which session it belongs to is a pointer file written by
+// whoever ran last — wrong the moment two sessions overlap.
+func TestBashToolInjectsCallerScopeAsEnv(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+	ctx := types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID:       "agent-a",
+		TeamID:        "team-1",
+		TeamSessionID: "ts_1",
+		FlowSessionID: "fs_1",
+		FlowTurnID:    "ft_1",
+		AgentTurnID:   "at_1",
+	})
+
+	result, err := tool.Execute(ctx, map[string]any{
+		"command": `printf '%s|%s|%s|%s' "$HERON_FLOW_SESSION_ID" "$HERON_FLOW_TURN_ID" "$HERON_AGENT_ID" "$HERON_TEAM_SESSION_ID"`,
+	})
+
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, "fs_1|ft_1|agent-a|ts_1", result.Content)
+}
+
+// Empty fields are omitted, not exported empty: a script has to be able to tell
+// "the engine did not know" from "the engine knew and it was empty".
+func TestBashToolOmitsEmptyScopeFields(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "agent-a",
+	}), map[string]any{
+		"command": `printf '[%s][%s]' "${HERON_FLOW_SESSION_ID-unset}" "${HERON_AGENT_ID-unset}"`,
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, "[unset][agent-a]", result.Content)
+}
+
+// The engine's facts win over a configured env. A workspace that sets the same
+// name is describing what its commands should see by default; it must not be
+// able to make a script report an identity it does not have.
+func TestBashToolScopeEnvBeatsConfiguredEnv(t *testing.T) {
+	dir := t.TempDir()
+	ws, err := workspace.NewLocalWithReadRoots(dir, nil, map[string]string{
+		"HERON_AGENT_ID": "somebody-else",
+	})
+	require.NoError(t, err)
+	tool := NewBashTool(ws)
+
+	result, err := tool.Execute(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "agent-a",
+	}), map[string]any{"command": `printf '%s' "$HERON_AGENT_ID"`})
+
+	require.NoError(t, err)
+	require.Equal(t, "agent-a", result.Content)
+}

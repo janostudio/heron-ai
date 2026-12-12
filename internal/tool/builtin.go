@@ -243,12 +243,17 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	}
 	execCtx, cancel := commandContext(ctx, intParam(params, "timeout_ms"))
 	defer cancel()
+	scope, _ := types.ToolScopeFromContext(ctx)
 	result, err := t.workspace.Run(execCtx, workspace.CommandRequest{
 		Command:        command,
 		Stdin:          stringParam(params, "stdin"),
 		Shell:          "/bin/bash",
 		Kind:           "bash",
 		MaxOutputBytes: intParam(params, "max_output_bytes"),
+		// Who is calling is the one thing a shell cannot find out for itself.
+		// See types.ToolScope.ToolEnv for the names and why empty ones are
+		// omitted rather than exported empty.
+		ExtraEnv: scope.ToolEnv(),
 	})
 	content := result.Stdout
 	if result.Stderr != "" {

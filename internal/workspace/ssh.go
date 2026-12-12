@@ -391,6 +391,10 @@ func (s *sshWorkspace) Run(ctx context.Context, req CommandRequest) (CommandResu
 			}
 		}
 	}
+	// After req.Env, same order as the local backend: the engine's facts win.
+	for name, value := range req.ExtraEnv {
+		_ = session.Setenv(name, value)
+	}
 	if req.Stdin != "" {
 		session.Stdin = strings.NewReader(req.Stdin)
 	}
