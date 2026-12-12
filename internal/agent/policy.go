@@ -135,13 +135,13 @@ func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (Too
 // floorHit reports whether a call is one the floor always asks about.
 func (p *DefaultToolPolicy) floorHit(name string, args map[string]any) (string, bool) {
 	if name == "Bash" {
-		command := strings.ToLower(stringArg(args, "command"))
-		if command == "" {
+		command := stringArg(args, "command")
+		if strings.TrimSpace(command) == "" {
 			return "", false
 		}
 		for _, phrase := range p.phrases {
-			if strings.Contains(command, phrase) {
-				return fmt.Sprintf("shell command contains %q, which this engine always asks about", phrase), true
+			if commandsPhrase(command, phrase) {
+				return fmt.Sprintf("shell command runs %q, which this engine always asks about", phrase), true
 			}
 		}
 	}
