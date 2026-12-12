@@ -82,7 +82,7 @@ budget:
 
 三者对不上时，以**别人能复现的那个**为准：事件 > 日志 > 配置文件。结论必须能指到"哪个字段 / 哪一行"。
 
-文件只有一部分对你开放：`.agents/flows/**` 与工作区内容可以直接读；`.agents/agents/**`、`.agents/teams/**`、`.agents/data/**` 对文件工具关闭（只放行你自己 agent 目录下的 `knowledge/`），要看定义与事件就用 `Config` / `Record` / `Logs`。
+`.agents/` 里除了各 owner 的 `knowledge/` 之外你都能读——包括别人的 `AGENT.md`、`TEAM.md`，也包括 `.agents/data/sessions/**` 的事件流。两个例外：别人的 `knowledge/` 按归属私有；`.agents/data/**` **只能读不能写**（写会让你往自己正在被审计的那份日志里追加）。写定义仍然只走 `Define`，不因为读得到就去编辑文件。
 
 **这不等于改不了定义。** 定义走 `Define`，不走文件工具：它写同一批路径，但会做结构校验、写完之后 reload，这两件 `Write` 都不做——隔离就是为了让人改定义时走那条有校验的路。所以"改一个 agent"的正确动作是 `Config` 读现状 → `Define` 写新版本 → 报改了什么、`--check-config` 是否通过，而不是想办法编辑那个 `.md`。
 
