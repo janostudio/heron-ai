@@ -57,7 +57,10 @@ func withSpawnIdentity(ctx context.Context, agent types.AgentConfig, req types.A
 	ctx = types.WithToolScope(ctx, types.ToolScope{
 		AgentID:         agentIDOf(agent, req),
 		TeamID:          req.TeamID,
+		TeamSessionID:   req.TeamSessionID,
 		FlowSessionID:   req.FlowSessionID,
+		FlowTurnID:      req.FlowTurnID,
+		AgentTurnID:     req.AgentTurnID,
 		SessionDataRead: holdsWorkspaceFacts(agent),
 	})
 	return context.WithValue(ctx, spawnIdentityKey{}, &spawnIdentity{agent: agent, req: req})

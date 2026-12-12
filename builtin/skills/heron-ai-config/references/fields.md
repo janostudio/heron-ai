@@ -123,6 +123,27 @@ command 不读对话，只能靠 `inputs` 声明 + 模板取值（`internal/runt
 | agent | schema 字段（已展开到顶层） | `${...Data.<schema字段>}` |
 | command | `{exit_code, stdout, stderr, passed}` | 业务 JSON 在 `stdout` **字符串**里，取出来再解析 |
 
+### 脚本怎么知道自己在哪个会话（`HERON_*` 环境变量）
+
+`${flow_session_id}` 这类占位符是**配置层**的插值，只在 `command` 的 `command` / `args` / `env` 里生效。agent 自己用 `Bash` 跑脚本时没有配置层——所以引擎把调用者身份放进子进程环境：
+
+| 变量 | 值 |
+|---|---|
+| `HERON_FLOW_SESSION_ID` | 会话 id |
+| `HERON_FLOW_TURN_ID` | 用户可见的那一轮 id（一次用户输入连带的所有调用共用） |
+| `HERON_TEAM_ID` | team id |
+| `HERON_TEAM_SESSION_ID` | team 实例 id；同一个 team 的两个 `isolated` 实例在这里分开，`HERON_TEAM_ID` 分不开 |
+| `HERON_AGENT_ID` | 发起这次工具调用的 agent |
+| `HERON_AGENT_TURN_ID` | 这个 agent 自己的那一轮（比 `HERON_FLOW_TURN_ID` 窄，一次用户输入可能跑好几轮） |
+
+三条性质：
+
+- **空的字段不导出**。没设的变量是 unset，不是空串——脚本用 `${HERON_FLOW_TURN_ID-unset}` 能区分"引擎没给"和"给了空值"。这是 `command` 的 `${...}` 插值做不到的（那里解析不到就是空串）。
+- **引擎注入的覆盖 `settings.json` 的 `env` 同名项**。它们是事实而不是配置：一个能改 `HERON_AGENT_ID` 的配置会让脚本报告一个自己没有的身份。
+- 只对**起子进程的工具**成立（`Bash`、`CodeNav`）。`Read` / `Grep` / `Glob` 由引擎直接实现，不经过 shell。
+
+有了这组变量，`command` 那套"写指针文件 → agent 读指针文件 → agent 再读面板"的绕行可以去掉：脚本直接 `os.environ["HERON_FLOW_SESSION_ID"]`，不需要猜，也不会在多会话并发时读到别人的。
+
 ### `inputs` 的三种写法（高频坑）
 
 | 写法 | 匹配范围 | 什么时候用 |

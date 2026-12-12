@@ -506,10 +506,15 @@ func (s *localWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResu
 }
 
 type CommandRequest struct {
-	TurnID         string
-	Command        string
-	Args           []string
-	Env            []string
+	TurnID  string
+	Command string
+	Args    []string
+	Env     []string
+	// ExtraEnv is the caller's own overlay, applied last and therefore winning
+	// over both Env and the workspace's configured env. It carries facts the
+	// engine knows and the process cannot derive — the session and turn a tool
+	// call belongs to — so a configured env must not be able to shadow them.
+	ExtraEnv       map[string]string
 	Stdin          string
 	Shell          string
 	Kind           string
@@ -567,7 +572,7 @@ func (s *localWorkspace) Run(ctx context.Context, req CommandRequest) (CommandRe
 	if len(base) == 0 {
 		base = os.Environ()
 	}
-	cmd.Env = osenv.Merge(base, s.injectEnv)
+	cmd.Env = osenv.Merge(osenv.Merge(base, s.injectEnv), req.ExtraEnv)
 	cmd.Stdin = strings.NewReader(req.Stdin)
 	var stdout, stderr limitedBuffer
 	outputLimit := req.MaxOutputBytes
