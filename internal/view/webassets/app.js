@@ -4445,10 +4445,10 @@
    * A truncated answer stops short of latest_seq, so the cursor stops at the
    * last event actually merged: moving it to latest_seq would skip the events
    * the server left out, and every later catch-up would start past them. */
-  function applyRecordDelta(sessionID, delta) {
+  function applyRecordDelta(sessionID, delta, after) {
     if (!currentRecord || recordSessionID(currentRecord) !== sessionID) { return false; }
     if (!delta || typeof delta.latest_seq !== "number") { return false; }
-    var before = currentRecord.latest_seq || 0;
+    var before = typeof after === "number" ? after : (currentRecord.latest_seq || 0);
     mergeRecordEvents(delta);
     ["session", "nodes", "facts", "pending_input", "pending_approval", "recallable_turn_id"]
       .forEach(function (key) {
@@ -4464,19 +4464,19 @@
 
   /* drainRecordDelta keeps asking until the server stops truncating. A long
    * catch-up is bounded by pages, not by one response. */
-  function drainRecordDelta(sessionID) {
-    function step(changed) {
-      var after = currentRecord && currentRecord.latest_seq ? currentRecord.latest_seq : 0;
+  function drainRecordDelta(sessionID, afterSeq) {
+    function step(after, changed) {
       return fetchRecordDelta(sessionID, after).then(function (delta) {
-        var applied = applyRecordDelta(sessionID, delta);
+        var applied = applyRecordDelta(sessionID, delta, after);
         changed = changed || applied;
-        if (delta && delta.truncated > 0 && applied && (currentRecord.latest_seq || 0) > after) {
-          return step(changed);
+        var next = currentRecord && currentRecord.latest_seq ? currentRecord.latest_seq : after;
+        if (delta && delta.truncated > 0 && applied && next > after) {
+          return step(next, changed);
         }
         return changed;
       });
     }
-    return step(false);
+    return step(afterSeq || 0, false);
   }
 
   /* mergeTurnPages keeps the boundary data of turns loaded from earlier pages:
@@ -4712,6 +4712,29 @@
       currentRecord = cached.record;
       paintRecord(sessionID, cached.record, cached.topology);
       restoreRecordView(cached);
+      /* The conversation is already on screen, so ask for what was appended
+       * instead of for the conversation: `seq` is where the stored copy ends,
+       * and the delta either confirms it or patches it. */
+      var after = cached.seq || 0;
+      if (after > 0) {
+        drainRecordDelta(sessionID, after)
+          .then(function (changed) {
+            if (!changed) { return; }
+            var pane = recordPane();
+            var fromBottom = 0;
+            var atBottom = true;
+            if (pane) {
+              fromBottom = pane.scrollHeight - pane.scrollTop;
+              atBottom = (fromBottom - pane.clientHeight) < 160;
+            }
+            paintRecord(sessionID, currentRecord, cached.topology || null);
+            if (pane && !atBottom) {
+              pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
+            }
+          })
+          .catch(function () { /* the stored copy is the conversation */ });
+        return;
+      }
     } else {
       currentRecord = null;
       clear(app);
@@ -4722,23 +4745,6 @@
       // A long conversation can take a moment to arrive; an empty pane in the
       // meantime is indistinguishable from a session with nothing in it.
       app.appendChild(recordLoading());
-    }
-
-    /* Returning to a conversation that is still in memory paints it at once and
-     * asks only for what was appended. The cached copy is what the reader was
-     * looking at a moment ago, so showing it is not stale — it is the same
-     * conversation, and the delta either confirms it or patches it. */
-    var cached = currentRecord && recordSessionID(currentRecord) === sessionID ? currentRecord : null;
-    if (cached && typeof cached.latest_seq === "number" && cached.latest_seq > 0) {
-      paintRecord(sessionID, cached, cached.topology || null);
-      drainRecordDelta(sessionID)
-        .then(function (changed) {
-          if (changed) {
-            paintRecord(sessionID, currentRecord, currentRecord.topology || null);
-          }
-        })
-        .catch(function () { /* what is on screen is the record as of latest_seq */ });
-      return;
     }
 
     fetchRecord(sessionID)
