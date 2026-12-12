@@ -678,3 +678,19 @@ func TestTurnLoop_SpawnUndeclaredIsFiltered(t *testing.T) {
 		assert.NotEqual(t, "Spawn", schema.Name)
 	}
 }
+
+// The widening is decided by the tool grant, not by the agent's name: an agent
+// that already holds every workspace-wide fact through Config/Record/Logs is
+// asking for the same data when it opens the files those tools are built on,
+// and the file tools refusing it only sends it to a shell.
+func TestHoldsWorkspaceFactsRequiresTheThreeFactTools(t *testing.T) {
+	withTools := func(tools ...string) types.AgentConfig {
+		return types.AgentConfig{Tools: types.ToolConfig{Builtin: tools}}
+	}
+
+	require.True(t, holdsWorkspaceFacts(withTools(ConfigToolName, RecordToolName, LogsToolName, "Read")))
+	require.False(t, holdsWorkspaceFacts(withTools(ConfigToolName, RecordToolName)),
+		"two of the three is not the maintaining role")
+	require.False(t, holdsWorkspaceFacts(withTools("Read", "Write", "Bash")),
+		"an ordinary agent keeps the default: .agents/data unreachable")
+}

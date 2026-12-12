@@ -210,6 +210,44 @@ func TestOwnerDirectoryIsConfigurationExceptKnowledge(t *testing.T) {
 	require.Contains(t, read.Content, "DECOY_KNOWLEDGEABLE")
 }
 
+// A read-only prefix is readable and not writable. That combination is what
+// lets a maintaining role read the engine's own session data without gaining
+// the ability to append to the log it is audited by.
+func TestReadOnlyPrefixReadsButDoesNotWrite(t *testing.T) {
+	root := knowledgeFixture(t)
+	writeFixtureFile(t, root, ".agents/data/sessions/s1/flow.jsonl", "{\"type\":\"x\"}\n")
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	restrict := Restriction{
+		Denied:   []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge"},
+		ReadOnly: []string{".agents/data"},
+	}
+
+	read, err := service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Restrict: restrict,
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, `"type":"x"`)
+
+	_, err = service.Write(context.Background(), WriteRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Content:  "{}",
+		Restrict: restrict,
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+
+	// Without the read-only entry the same path is neither readable nor
+	// writable — that is the default every other caller gets.
+	denied := Restriction{Denied: []string{".agents/data"}}
+	_, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Restrict: denied,
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+}
+
 func TestReadCannotReachOtherAgentsPrivateKnowledge(t *testing.T) {
 	root := knowledgeFixture(t)
 	service, err := NewLocal(root)

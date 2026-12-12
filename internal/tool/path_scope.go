@@ -132,7 +132,13 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 	// because no caller is entitled to it. Appended after the knowledge
 	// denies so the two groups stay visually separate — one is a rule about
 	// ownership, the other is a rule about the path being the engine's own.
-	restriction.Denied = append(restriction.Denied, dataDirectory)
+	if scope.SessionDataRead {
+		// Readable, never writable: the write side would let a turn append to
+		// the event log it is being audited by (see dataDirectory).
+		restriction.ReadOnly = append(restriction.ReadOnly, dataDirectory)
+	} else {
+		restriction.Denied = append(restriction.Denied, dataDirectory)
+	}
 	return restriction
 }
 

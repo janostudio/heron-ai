@@ -274,7 +274,7 @@ func (s *sshWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResult
 	// disagree about who may write where, or the restriction would hold only
 	// for workspaces configured as "local". See the local backend for why
 	// the denial is an error rather than a silent no-op.
-	if !req.Restrict.permits(relative) {
+	if !req.Restrict.permitsWrite(relative) {
 		return WriteResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 

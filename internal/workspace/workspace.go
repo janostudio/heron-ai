@@ -414,7 +414,7 @@ func (s *localWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResu
 		// that was never written.
 		return WriteResult{}, fmt.Errorf("%w: %s (read-only root)", ErrPathOutsideWorkspace, relative)
 	}
-	if !req.Restrict.permits(relative) {
+	if !req.Restrict.permitsWrite(relative) {
 		return WriteResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	if err := contextErr(ctx); err != nil {

@@ -317,6 +317,23 @@ func TestDenyListMatchesWorkspaceFixture(t *testing.T) {
 		"the workspace test fixture for an unscoped caller no longer mirrors the derivation")
 }
 
+// The maintaining role reads .agents/data through the file tools and never
+// writes it. ReadOnly is what expresses that; putting the directory in Denied
+// would take the read away, and in Allowed the write.
+func TestToolPathRestrictionGivesWorkspaceFactsReaderDataReadOnly(t *testing.T) {
+	plain := ToolPathRestriction(agentAContext())
+	require.Contains(t, plain.Denied, ".agents/data")
+	require.Empty(t, plain.ReadOnly)
+
+	maintainer := ToolPathRestriction(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "a", TeamID: "t1", SessionDataRead: true,
+	}))
+	require.NotContains(t, maintainer.Denied, ".agents/data")
+	require.Contains(t, maintainer.ReadOnly, ".agents/data")
+	// Everything else about the filter is unchanged.
+	require.Contains(t, maintainer.Denied, ".agents/agents/*/knowledge")
+}
+
 func TestCodeNavToolAppliesToolPathRestriction(t *testing.T) {
 	dir := knowledgeTree(t)
 	// `echo` stands in for the language server: if the helper runs at all,

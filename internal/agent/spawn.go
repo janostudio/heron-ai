@@ -55,11 +55,34 @@ type spawnIdentityKey struct{}
 // drifting into disagreement about who is calling.
 func withSpawnIdentity(ctx context.Context, agent types.AgentConfig, req types.AgentRequest) context.Context {
 	ctx = types.WithToolScope(ctx, types.ToolScope{
-		AgentID:       agentIDOf(agent, req),
-		TeamID:        req.TeamID,
-		FlowSessionID: req.FlowSessionID,
+		AgentID:         agentIDOf(agent, req),
+		TeamID:          req.TeamID,
+		FlowSessionID:   req.FlowSessionID,
+		SessionDataRead: holdsWorkspaceFacts(agent),
 	})
 	return context.WithValue(ctx, spawnIdentityKey{}, &spawnIdentity{agent: agent, req: req})
+}
+
+// holdsWorkspaceFacts reports whether this agent was built to maintain the
+// tree rather than to do one job in it.
+//
+// The test is the tool grant, not the agent's name: an agent that declares
+// Config, Record and Logs holds every workspace-wide fact already, through
+// tools that read one layer each. The file tools refusing it the same data only
+// makes it take a longer route — a shell, which leaves a command string behind
+// instead of a path in a tool call. Reading a record and reading the file it is
+// written to are the same permission; this says so.
+func holdsWorkspaceFacts(agent types.AgentConfig) bool {
+	have := make(map[string]struct{}, len(agent.Tools.Builtin))
+	for _, name := range agent.Tools.Builtin {
+		have[name] = struct{}{}
+	}
+	for _, required := range []string{ConfigToolName, RecordToolName, LogsToolName} {
+		if _, ok := have[required]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // agentIDOf resolves the agent id the way currentAgentID does: the request's
