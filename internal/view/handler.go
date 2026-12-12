@@ -876,6 +876,14 @@ func writeRuntimeError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	/* A state refusal is not a request-shape error: there is no field the
+	 * caller can repair, it has to recover or undo an earlier turn first.
+	 * Answering 400 made every such refusal indistinguishable from a typo,
+	 * and the browser had nothing to show but the number. */
+	if errors.Is(err, types.ErrReplayBlocked) || errors.Is(err, types.ErrUnfinishedExecution) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	http.Error(w, err.Error(), http.StatusBadRequest)
 }
 

@@ -429,7 +429,8 @@ func (r *Runtime) checkNewTurnAllowed(ctx context.Context, session types.FlowSes
 	// resume fails on the missing record. Reporting it as an unfinished
 	// execution points at the one path that does work — recovery.
 	if interrupted, err := r.RecoveryStatus(ctx, session.ID); err == nil && len(interrupted.Interrupted) > 0 {
-		return fmt.Errorf("flow session %q has unfinished execution; use recovery status first", session.ID)
+		return fmt.Errorf("flow session %q cannot start a new turn: %w; use recovery status or undo the turn first",
+			session.ID, types.ErrUnfinishedExecution)
 	}
 	// waiting_tool is rejected for the same reason waiting_approval is: this
 	// entry point starts a brand-new FlowTurn from the Flow entry team and
@@ -481,7 +482,8 @@ func (r *Runtime) ResumeWithContext(ctx context.Context, sessionID, input string
 		return types.FlowTurnResult{}, fmt.Errorf("flow session %q is not waiting for input or tool", session.ID)
 	}
 	if interrupted, err := r.RecoveryStatus(ctx, sessionID); err == nil && len(interrupted.Interrupted) > 0 {
-		return types.FlowTurnResult{}, fmt.Errorf("flow session %q has unfinished execution; use recovery status first", sessionID)
+		return types.FlowTurnResult{}, fmt.Errorf("flow session %q cannot resume: %w; use recovery status or undo the turn first",
+			sessionID, types.ErrUnfinishedExecution)
 	}
 	persistedBlocks, err := r.persistContextBlocks(ctx, blocks)
 	if err != nil {
@@ -682,6 +684,7 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	// nothing to recover.
 	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, replay.Events)...)
 	sortInterrupted(interrupted)
+	r.markReplayBlocked(r.definitions.Snapshot(), interrupted)
 	history := recoveryHistory(replay.Events)
 	if len(interrupted) > 0 &&
 		session.Status != types.SessionCompleted &&
@@ -779,6 +782,16 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		if target.TeamID == "" {
 			return types.FlowTurnResult{}, fmt.Errorf("interrupted %s cannot be retried because no Team was recorded", target.Kind)
 		}
+		/* Refused here rather than inside the turn: the retry runs on the
+		 * lifecycle context and its failure is only logged, so a definition
+		 * that forbids replay would leave the reader with a button that does
+		 * nothing. The snapshot taken for this check is the one the turn runs
+		 * against, so a reload in between cannot make the two disagree. */
+		defs := r.definitions.Snapshot()
+		if callID, policy := replayBlocker(defs, target.TeamID); callID != "" {
+			return types.FlowTurnResult{}, fmt.Errorf("%w: %s",
+				types.ErrReplayBlocked, replayBlockedReason(target.TeamID, callID, policy))
+		}
 		/* A recovery is a turn: it runs for minutes and the reader watches it on
 		 * the session stream, not on this response. Running it on the request
 		 * context meant a reload — or a client that gave up waiting — cancelled
@@ -799,7 +812,7 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		}
 		targetRef := target
 		go func() {
-			result, runErr := r.runTurnWithActivations(base, session, input, []activation{work})
+			result, runErr := r.runTurnWithActivationsAndContext(base, defs, session, input, nil, []activation{work})
 			if runErr != nil {
 				logging.Warn("recovery retry failed", map[string]any{"session": session.ID, "error": runErr.Error()})
 				return
