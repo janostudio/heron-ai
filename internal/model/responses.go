@@ -332,16 +332,27 @@ func (p *ResponsesProvider) convertContent(ctx context.Context, msg types.Messag
 			}
 			content = append(content, responsesContent{Type: "input_image", ImageURL: url})
 		case "document", "file":
-			// The API accepts the file inline (input_file) and reads it itself;
-			// there is no remote-URL form, so a resolved URL is a contract error
-			// rather than something to send and hope for.
 			if !capabilityEnabled(p.profile.SupportsDocuments, true) {
-				return nil, unsupportedMedia(kind)
+				return nil, unsupportedAttachment(part.Media, modelName(p.profile))
 			}
 			payload, err := resolveMediaPayload(ctx, p.media, *part.Media)
 			if err != nil {
 				return nil, err
 			}
+			// A text attachment goes in as text here too: input_file would work,
+			// but the model reads a .txt better as the text it is, and all three
+			// protocols then behave the same way for the same file.
+			inlined, ok, inlineErr := inlineDocumentText(part.Media, payload, p.profile)
+			if inlineErr != nil {
+				return nil, inlineErr
+			}
+			if ok {
+				content = append(content, responsesContent{Type: "input_text", Text: inlined})
+				continue
+			}
+			// The API accepts the file inline (input_file) and reads it itself;
+			// there is no remote-URL form, so a resolved URL is a contract error
+			// rather than something to send and hope for.
 			if payload.URL != "" {
 				return nil, fmt.Errorf("file content for the Responses API requires inline bytes, not a URL")
 			}

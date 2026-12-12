@@ -699,12 +699,16 @@ func (p *OpenAIProvider) convertContent(ctx context.Context, msg types.Message) 
 			// text block; the `file` block is implemented by only some of them
 			// (one in use answers 400 "unsupported content type … file"), and a
 			// .txt loses nothing by arriving as the text it already is.
-			if inlined, ok := inlineDocumentText(part.Media, payload); ok {
+			inlined, ok, inlineErr := inlineDocumentText(part.Media, payload, p.profile)
+			if inlineErr != nil {
+				return nil, inlineErr
+			}
+			if ok {
 				parts = append(parts, openAIContentPart{Type: "text", Text: inlined})
 				continue
 			}
 			if !capabilityEnabled(p.profile.SupportsDocuments, false) {
-				return nil, unsupportedMedia(kind)
+				return nil, unsupportedAttachment(part.Media, modelName(p.profile))
 			}
 			if payload.URL != "" {
 				return nil, fmt.Errorf("OpenAI file content requires inline bytes, not a URL")
@@ -726,10 +730,33 @@ func (p *OpenAIProvider) convertContent(ctx context.Context, msg types.Message) 
 	return parts, nil
 }
 
-// maxInlineDocumentBytes bounds what is pasted into the prompt as text. A larger
-// text file would crowd out the conversation itself; beyond this the attachment
-// has to go as a file block, which is the gateway's call to support.
-const maxInlineDocumentBytes = 256 * 1024
+// inlineTextBudget is how many bytes of attachment this model can take as text.
+//
+// It follows the model, not a constant: a 200k-window model can hold a longer
+// file than an 8k one, and the limit exists so the attachment cannot crowd out
+// the conversation. A quarter of the input window is the share set aside for
+// one attachment; without a declared window the conservative default applies.
+func inlineTextBudget(profile types.ModelProfile) int {
+	const (
+		minBudget     = 8 * 1024
+		maxBudget     = 512 * 1024
+		defaultBudget = 64 * 1024
+	)
+	if profile.MaxInputTokens <= 0 {
+		return defaultBudget
+	}
+	// One token is about four bytes of English and about one of CJK; taking the
+	// token count as the byte budget keeps the CJK case honest while staying a
+	// quarter of the window for the English one.
+	budget := profile.MaxInputTokens
+	if budget < minBudget {
+		return minBudget
+	}
+	if budget > maxBudget {
+		return maxBudget
+	}
+	return budget
+}
 
 // isTextDocument reports whether an attachment is text the model can read as-is.
 func isTextDocument(mimeType string) bool {
@@ -747,25 +774,51 @@ func isTextDocument(mimeType string) bool {
 
 // inlineDocumentText renders a text attachment as one prompt block.
 //
-// It carries the file's name and type so the answer can refer to "the file",
-// and it wraps the body so the boundary between instruction and attachment is
-// visible in the transcript as well as to the model.
-func inlineDocumentText(attachment *types.MediaAttachment, payload mediaPayload) (string, bool) {
+// It carries the file's name and type so the answer can refer to "the file", and
+// wraps the body so the boundary between instruction and attachment is visible
+// in the transcript as well as to the model. A text file larger than the model's
+// budget is an error rather than something to send as a document block: the
+// gateway either rejects the block or the model gets a file it cannot read, and
+// neither tells the reader what actually went wrong.
+func inlineDocumentText(attachment *types.MediaAttachment, payload mediaPayload, profile types.ModelProfile) (string, bool, error) {
 	if attachment == nil || payload.URL != "" || len(payload.Data) == 0 {
-		return "", false
+		return "", false, nil
 	}
-	if len(payload.Data) > maxInlineDocumentBytes || !isTextDocument(attachment.MIMEType) {
-		return "", false
+	if !isTextDocument(attachment.MIMEType) {
+		return "", false, nil
 	}
 	if !utf8.Valid(payload.Data) || bytes.IndexByte(payload.Data, 0) >= 0 {
-		return "", false
+		return "", false, nil
+	}
+	budget := inlineTextBudget(profile)
+	if len(payload.Data) > budget {
+		name := attachment.Name
+		if name == "" {
+			name = "attachment"
+		}
+		return "", false, fmt.Errorf(
+			"attachment %q (%s, %d bytes) exceeds the %d bytes this model takes inline; send a smaller file or split it",
+			name, attachment.MIMEType, len(payload.Data), budget)
 	}
 	name := attachment.Name
 	if name == "" {
 		name = "attachment"
 	}
 	return fmt.Sprintf("<document name=%q mime=%q>\n%s\n</document>",
-		name, attachment.MIMEType, string(payload.Data)), true
+		name, attachment.MIMEType, string(payload.Data)), true, nil
+}
+
+// unsupportedAttachment names the type and the model: "not supported" without
+// either leaves the reader guessing which of the two refused.
+func unsupportedAttachment(attachment *types.MediaAttachment, model string) error {
+	mime := ""
+	if attachment != nil {
+		mime = attachment.MIMEType
+	}
+	if mime == "" {
+		mime = "unknown"
+	}
+	return fmt.Errorf("attachment type %q is not supported by model %q", mime, model)
 }
 
 func convertOpenAIToolCalls(toolCalls []types.ToolCall) []openAIToolCall {

@@ -358,5 +358,5 @@ func TestAnthropicTextAttachmentBecomesTextBlock(t *testing.T) {
 		{Type: "document", Media: &docx},
 	})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "application/pdf or text")
+	require.Contains(t, err.Error(), "not supported by model")
 }
