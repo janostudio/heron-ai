@@ -201,7 +201,7 @@ func (fs *FileStoreImpl) ReadFrom(path string, offset int64) ([]byte, error) {
 		}
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if offset > 0 {
 		if _, err := file.Seek(offset, io.SeekStart); err != nil {
 			return nil, err
