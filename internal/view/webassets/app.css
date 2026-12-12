@@ -781,7 +781,8 @@ body { overflow: hidden; }
 .crumb { color: var(--text-3); font-size: var(--fs-md); }
 /* Session totals: label in the small size, number one step up and tabular, so a
    column of them can be scanned instead of read. */
-.stats { margin-left: auto; display: flex; align-items: baseline; gap: var(--s5); }
+.stats { margin-left: auto; display: flex; align-items: baseline; gap: var(--s5);
+  position: relative; }
 /* The panel's only visible entry: without it the reader has to discover that a
    path in a reply is clickable. */
 .top-action { display: inline-flex; align-items: center; gap: 5px; height: 26px;
@@ -795,24 +796,29 @@ body { overflow: hidden; }
   font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .stat b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
   font-variant-numeric: tabular-nums; }
-/* The cache total is a control, not a reading: it opens the two counts the
-   percentage is computed from. */
-.stat-cache { cursor: pointer; border-radius: var(--r-ctl); padding: 0 2px; }
-.stat-cache:hover b { color: var(--text); }
-.stat-cache:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.stat-cache[aria-expanded="true"] b { color: var(--accent); }
-/* A popover, not a row: the two counts explain the percentage without moving the
-   header, the tabs or the transcript below them. Anchored to the header's right
-   edge, where the total it belongs to sits. */
-.cache-detail { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
-  display: flex; flex-wrap: wrap; gap: var(--s3); align-items: baseline;
-  width: max-content; max-width: min(300px, calc(100vw - 24px));
-  padding: 8px 12px; border: 1px solid var(--border-strong);
-  border-radius: var(--r-surface); background: var(--bg); box-shadow: var(--shadow-pop);
+/* The header's two numbers are a button; everything else about the session is in
+   the card behind it. Bare, like the other controls in this row. */
+.stats-toggle { display: inline-flex; align-items: baseline; gap: var(--s5);
+  margin: 0; padding: 0; border: 0; background: transparent; color: inherit;
+  font: inherit; cursor: pointer; }
+.stats-toggle:hover .stat b { color: var(--text); }
+.stats-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px;
+  border-radius: var(--r-ctl); }
+.stats-toggle .i { align-self: center; color: var(--text-3); }
+.stats-toggle[aria-expanded="true"] .i { color: var(--accent); }
+/* The card: label/value pairs with right-aligned numbers, so a column of them can
+   be compared at a glance. It floats — opening it moves nothing below. */
+.stats-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  display: grid; grid-template-columns: auto auto; gap: 6px var(--s4);
+  min-width: 200px; padding: 10px 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-surface);
+  background: var(--bg); box-shadow: var(--shadow-pop);
   font-size: var(--fs-xs); color: var(--text-3); }
-[data-theme="dark"] .cache-detail { background: var(--bg-subtle); }
-.cache-detail b { color: var(--text); font-weight: 600; margin-left: 2px;
-  font-variant-numeric: tabular-nums; }
+[data-theme="dark"] .stats-pop { background: var(--bg-subtle); }
+.pop-row { display: contents; }
+.pop-label { color: var(--text-3); }
+.stats-pop b { font-size: var(--fs-sm); font-weight: 600; color: var(--text);
+  text-align: right; font-variant-numeric: tabular-nums; }
 /* A live indicator is a property of the stream, not of a redraw: the class is on
    <body> and only the stream sets it.
    Scoped to .live-pill: a running turn carries `turn live`, and the bare `.live`
@@ -822,13 +828,14 @@ body { overflow: hidden; }
 body.turn-active .live-pill { display: inline-flex; }
 .live-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-/* A phone header keeps only the cache total: the four counters need the width the
-   title is using, and this is the one number the transcript cannot tell you. The
-   label goes too — a bare percent reads as the same kind of thing as the title. */
+/* A phone header keeps the two numbers and drops their labels: "输入 / 输出" plus a
+   title plus a file button does not fit, and the card behind the caret spells
+   them out anyway. */
 @media (max-width: 900px) {
-  .stats { gap: var(--s3); }
-  .stats .stat:not([data-stat="cache"]) { display: none; }
-  .stat-cache .stat-label { display: none; }
+  .stats-toggle { gap: var(--s3); }
+  .stats-toggle .stat-label { display: none; }
+  .stats-toggle .stat + .stat::before { content: "/"; margin-right: var(--s1);
+    color: var(--text-3); }
 }
 
 /* list */

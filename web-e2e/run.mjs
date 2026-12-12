@@ -981,14 +981,26 @@ await run("header: counters follow the stream, not just the record", async () =>
   await page.goto(`${base}/s/fs_created_from_ui`);
   await page.waitForSelector(".composer-input", { timeout: 5000 });
 
-  const counter = (key) => page.locator(`.stat[data-stat="${key}"] b`).innerText();
-  checkEqual("空会话从 0 开始", (await counter("tools")).trim(), "0");
+  // The header only shows input/output now; 回合 and 工具 live in the card, which
+  // is rebuilt each time it opens.
+  const cardValue = async (label) => {
+    const text = (await page.locator(".stats-pop").innerText()).replace(/\s+/g, " ");
+    const match = text.match(new RegExp(label + "\\s+([0-9.,kmb%]+)"));
+    return match ? match[1] : "";
+  };
+  const openCard = async () => {
+    if (await page.locator(".stats-pop").isHidden()) { await page.locator(".stats-toggle").click(); }
+  };
+  await openCard();
+  checkEqual("空会话从 0 开始", await cardValue("工具"), "0");
+  await page.locator(".stats-toggle").click();
 
   await page.waitForSelector(".turn.live", { timeout: 8000 });
   await page.waitForFunction(() => document.querySelectorAll(".turn.live").length === 0, null, { timeout: 8000 });
 
-  check("回合计数跟着流增加", Number((await counter("turns")).trim()) > 0, await counter("turns"));
-  check("工具计数跟着流增加", Number((await counter("tools")).trim()) > 0, await counter("tools"));
+  await openCard();
+  check("回合计数跟着流增加", Number(await cardValue("回合")) > 0, await cardValue("回合"));
+  check("工具计数跟着流增加", Number(await cardValue("工具")) > 0, await cardValue("工具"));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -2813,29 +2825,31 @@ await run("config: the sidebar entry closes the page it opened", async () => {
   await context.close();
 });
 
-/* ---------- the cache total opens the counts behind it ---------- */
-await run("record: the cache total opens the counts behind it", async () => {
+/* ---------- the header totals open a card with the rest ---------- */
+await run("record: the header totals open a card with the rest", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
   await page.goto(`${base}/s/fs_single_agent`);
-  await page.waitForSelector(".stat-cache", { timeout: 5000 });
-  const pct = (await page.locator(".stat-cache b").innerText()).trim();
-  check("页头显示缓存命中率", /%$/.test(pct), pct);
-  check("明细默认收起", await page.locator(".cache-detail").isHidden());
+  await page.waitForSelector(".stats-toggle", { timeout: 5000 });
+  const shown = await page.locator(".stats-toggle .stat")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-stat")));
+  checkEqual("页头只留输入与输出", JSON.stringify(shown), JSON.stringify(["input", "output"]));
+  check("卡片默认收起", await page.locator(".stats-pop").isHidden());
   const modesBefore = await page.locator(".modes").boundingBox();
-  await page.locator(".stat-cache").click();
-  check("点击后展开明细", await page.locator(".cache-detail").isVisible());
+  await page.locator(".stats-toggle").click();
+  check("点击后展开卡片", await page.locator(".stats-pop").isVisible());
   const modesAfter = await page.locator(".modes").boundingBox();
   check("展开不推动下方内容", Math.abs(modesAfter.y - modesBefore.y) < 1,
     `${modesBefore.y} → ${modesAfter.y}`);
-  check("明细是浮层", await page.locator(".cache-detail").evaluate(
+  check("卡片是浮层", await page.locator(".stats-pop").evaluate(
     (node) => getComputedStyle(node).position) === "absolute");
-  const detail = (await page.locator(".cache-detail").innerText()).replace(/\s+/g, " ");
-  check("明细含命中与未命中", /命中/.test(detail) && /未命中/.test(detail), detail);
-  await page.mouse.click(20, 500);
-  check("点外部关闭", await page.locator(".cache-detail").isHidden());
-  await page.locator(".stat-cache").click();
+  const card = (await page.locator(".stats-pop").innerText()).replace(/\s+/g, " ");
+  check("卡片含回合与工具", /回合/.test(card) && /工具/.test(card), card);
+  check("卡片含缓存命中与明细", /缓存命中/.test(card) && /命中 \/ 未命中/.test(card), card);
+  await page.mouse.click(20, 600);
+  check("点外部关闭", await page.locator(".stats-pop").isHidden());
+  await page.locator(".stats-toggle").click();
   await page.keyboard.press("Escape");
-  check("Esc 关闭", await page.locator(".cache-detail").isHidden());
+  check("Esc 关闭", await page.locator(".stats-pop").isHidden());
   await context.close();
 });
 
@@ -2946,10 +2960,11 @@ await run("mobile: one panel at a time", async () => {
     `${record.appDisplay}/${record.appHeight}/${record.viewport}`);
   check("会话页左上角有返回", record.backVisible && record.backLeft < 40, JSON.stringify(record));
   check("会话页仍有标题", record.title.trim().length > 0, record.title);
-  const visibleStats = await page.evaluate(() => [...document.querySelectorAll(".stats .stat")]
+  const visibleStats = await page.evaluate(() => [...document.querySelectorAll(".stats-toggle .stat")]
     .filter((node) => getComputedStyle(node).display !== "none")
     .map((node) => node.getAttribute("data-stat")));
-  check("移动端页头只留缓存", JSON.stringify(visibleStats) === JSON.stringify(["cache"]),
+  check("移动端页头留输入与输出",
+    JSON.stringify(visibleStats) === JSON.stringify(["input", "output"]),
     JSON.stringify(visibleStats));
 
   await page.locator(".back-link.back-left").click();

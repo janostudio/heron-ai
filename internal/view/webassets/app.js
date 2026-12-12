@@ -4668,11 +4668,14 @@
   function bumpHeaderStat(key, delta) {
     if (!headerStats || !delta) { return; }
     headerStats.values[key] = (headerStats.values[key] || 0) + delta;
-    var node = headerStats.nodes[key];
-    if (!node) { return; }
     var value = headerStats.values[key];
-    node.querySelector("b").textContent =
-      key === "input" || key === "output" ? tokenCount(value) : String(value);
+    var node = headerStats.nodes[key];
+    // A total the header does not show has no node; only an open card does.
+    if (node) {
+      node.querySelector("b").textContent =
+        key === "input" || key === "output" ? tokenCount(value) : String(value);
+    }
+    if (headerStats.refresh) { headerStats.refresh(); }
   }
 
   /* What this page already built for a conversation: the accumulated record
@@ -5046,31 +5049,30 @@
      * switching to 概览. They are reads of facts the record already carries. */
     var facts = record.facts || {};
     var stats = el("div", { class: "stats" });
-    /* Four counters always present, including at zero: a turn in flight adds
-     * events the record snapshot predates, and a counter with no node could not
-     * be updated in place. */
+    /* The header carries the two numbers a reader checks while reading — what went
+     * in, what came back. The rest of the session's totals are one click away in
+     * a card: a title, a file button and a back link already share this row, and
+     * four more counters pushed the title into an ellipsis on a phone. */
     var statNodes = {};
-    function statItem(key, label, value) {
-      var node = el("span", { class: "stat", "data-stat": key }, label, el("b", null, value));
+    function statItem(key, label, value, tag) {
+      var node = el(tag || "span", { class: "stat", "data-stat": key },
+        el("span", { class: "stat-label" }, label), el("b", null, value));
       statNodes[key] = node;
       return node;
     }
-    stats.appendChild(statItem("turns", "\u56de\u5408", String(facts.turns || 0)));
-    stats.appendChild(statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)));
-    stats.appendChild(statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)));
-    stats.appendChild(statItem("tools", "\u5de5\u5177", String(facts.tool_calls || 0)));
-    /* Cache hit is the one total that needs a second number to mean anything
-       ("76%" of what), so it opens into a line of its own instead of widening
-       the header. It reads the whole conversation, not the loaded page. */
-    var cacheText = cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens);
-    var cacheNode = el("span", { class: "stat stat-cache", "data-stat": "cache", role: "button",
-      tabindex: "0", "aria-expanded": "false",
-      title: "\u5168\u5c40\u7f13\u5b58\u547d\u4e2d\u7387\uff0c\u70b9\u5f00\u770b\u547d\u4e2d\u4e0e\u672a\u547d\u4e2d" },
-      el("span", { class: "stat-label" }, "\u7f13\u5b58"), el("b", null, cacheText || "\u2014"));
-    stats.appendChild(cacheNode);
+    var statsToggle = el("button", { type: "button", class: "stats-toggle",
+      "aria-expanded": "false", "aria-haspopup": "dialog",
+      title: "\u4f1a\u8bdd\u7528\u91cf\uff1a\u70b9\u5f00\u770b\u5168\u90e8" },
+      statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)),
+      statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)),
+      icon("caret", true));
+    stats.appendChild(statsToggle);
     headerStats = {
       root: stats,
       nodes: statNodes,
+      /* A running turn keeps a card that is already open in step with the header;
+         a closed card is rebuilt when it opens. */
+      refresh: function () { if (statsOpen) { fillStatsPop(); } },
       values: {
         turns: facts.turns || 0,
         input: facts.input_tokens || 0,
@@ -5096,41 +5098,51 @@
     top.appendChild(panelToggle);
     app.appendChild(top);
 
-    /* The counts behind the percentage: a popover, not a row. Opening it must not
-       move the tabs or the transcript, and it must close as easily as it opened. */
-    var cacheDetail = el("div", { class: "cache-detail hidden", role: "dialog",
-      "aria-label": "\u5168\u5c40\u7f13\u5b58\u547d\u4e2d" },
-      el("span", null, "\u5168\u5c40\u547d\u4e2d ", el("b", null, tokenCount(facts.cache_hit_tokens || 0))),
-      el("span", null, "\u672a\u547d\u4e2d ", el("b", null, tokenCount(facts.cache_miss_tokens || 0))),
-      el("span", null, "\u8f93\u5165 ", el("b", null, tokenCount(facts.input_tokens || 0))));
-    top.appendChild(cacheDetail);
-    function setCacheDetail(open) {
-      cacheDetail.classList.toggle("hidden", !open);
-      cacheNode.setAttribute("aria-expanded", open ? "true" : "false");
+    /* Everything the header no longer shows: a popover, not a row. Opening it must
+       not move the tabs or the transcript, and it must close as easily as it
+       opened. Turns and tool calls stay counted here even while collapsed. */
+    var statsPop = el("div", { class: "stats-pop hidden", role: "dialog",
+      "aria-label": "\u4f1a\u8bdd\u7528\u91cf" });
+    function fillStatsPop() {
+      clear(statsPop);
+      function row(label, value) {
+        statsPop.appendChild(el("span", { class: "pop-row" },
+          el("span", { class: "pop-label" }, label), el("b", null, value)));
+      }
+      var values = headerStats.values;
+      row("\u56de\u5408", String(values.turns || 0));
+      row("\u8f93\u5165", tokenCount(values.input || 0));
+      row("\u8f93\u51fa", tokenCount(values.output || 0));
+      row("\u5de5\u5177", String(values.tools || 0));
+      row("\u7f13\u5b58\u547d\u4e2d", cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens) || "\u2014");
+      row("\u547d\u4e2d / \u672a\u547d\u4e2d",
+        tokenCount(facts.cache_hit_tokens || 0) + " / " + tokenCount(facts.cache_miss_tokens || 0));
+    }
+    stats.appendChild(statsPop);
+    var statsOpen = false;
+    function setStatsPop(open) {
+      statsOpen = open;
+      statsToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) { fillStatsPop(); }
+      statsPop.classList.toggle("hidden", !open);
       if (open) {
-        document.addEventListener("mousedown", onCacheOutside, true);
-        document.addEventListener("keydown", onCacheKey, true);
+        document.addEventListener("mousedown", onStatsOutside, true);
+        document.addEventListener("keydown", onStatsKey, true);
         return;
       }
-      document.removeEventListener("mousedown", onCacheOutside, true);
-      document.removeEventListener("keydown", onCacheKey, true);
+      document.removeEventListener("mousedown", onStatsOutside, true);
+      document.removeEventListener("keydown", onStatsKey, true);
     }
-    function onCacheOutside(event) {
-      if (cacheDetail.contains(event.target) || cacheNode.contains(event.target)) { return; }
-      setCacheDetail(false);
+    function onStatsOutside(event) {
+      if (statsPop.contains(event.target) || statsToggle.contains(event.target)) { return; }
+      setStatsPop(false);
     }
-    function onCacheKey(event) {
+    function onStatsKey(event) {
       if (event.key !== "Escape") { return; }
-      setCacheDetail(false);
-      cacheNode.focus();
+      setStatsPop(false);
+      statsToggle.focus();
     }
-    function toggleCacheDetail() { setCacheDetail(cacheDetail.classList.contains("hidden")); }
-    cacheNode.addEventListener("click", toggleCacheDetail);
-    cacheNode.addEventListener("keydown", function (event) {
-      if (event.key !== "Enter" && event.key !== " ") { return; }
-      event.preventDefault();
-      toggleCacheDetail();
-    });
+    statsToggle.addEventListener("click", function () { setStatsPop(!statsOpen); });
 
     app.appendChild(el("div", { class: "modes" },
       el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
