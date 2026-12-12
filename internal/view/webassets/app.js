@@ -1107,6 +1107,50 @@
     if (old) { old.parentNode.removeChild(old); }
   }
 
+  /* A session's state in the list comes from the server when the list loads and
+   * from the event stream afterwards. Refetching the list on every turn would
+   * drop the search term and reorder rows under the reader's cursor, so the row
+   * is updated where it stands. */
+  function applyRowState(sessionID, state) {
+    var session = sessionIndex[sessionID];
+    if (session) { session.state = state; }
+    if (!sidebar) { return; }
+    var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
+    if (!row) { return; }
+    row.setAttribute("data-state", state);
+    var dot = row.querySelector(".dot");
+    if (dot) {
+      dot.className = "dot " + state;
+      dot.title = SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f";
+    }
+    var badge = row.querySelector(".row-state");
+    if (!badge) { return; }
+    if (SESSION_STATE_LABELS[state]) {
+      badge.className = "row-state " + state;
+      badge.textContent = SESSION_STATE_LABELS[state];
+    } else {
+      badge.parentNode.removeChild(badge);
+    }
+  }
+
+  /* A session this page created has no row until the list is refetched. Its
+   * first turn is when the reader expects to see it, so the row is built from
+   * what the stream already said and refined when the list next lands. */
+  function ensureSessionRow(sessionID) {
+    if (!sidebar || !sessionID) { return; }
+    if (sidebar.querySelector('.row[data-id="' + sessionID + '"]')) { return; }
+    var session = sessionIndex[sessionID] || {
+      id: sessionID,
+      title: "",
+      state: "running",
+      turns: 0,
+      tokens: 0,
+      updated_at: new Date().toISOString()
+    };
+    sessionIndex[sessionID] = session;
+    placeRow(session);
+  }
+
   function updateArchiveCount() {
     if (!sidebarArchive || !sidebarArchiveRows || !sidebarArchiveCount) { return; }
     var count = sidebarArchiveRows.querySelectorAll(".row").length;
@@ -4520,15 +4564,37 @@
       key === "input" || key === "output" ? tokenCount(value) : String(value);
   }
 
+  /* Records visited in this page, keyed by session. A switch repaints from the
+   * cache and the request behind it only exists to notice a change: the reader
+   * asked to see the conversation now, and re-reading it from the server is the
+   * visible delay this removes. The sequence of the last painted event is what
+   * decides whether a second paint is owed. */
+  var recordCache = {};
+  var RECORD_CACHE_LIMIT = 8;
+
+  function rememberRecord(sessionID, record, topology) {
+    recordCache[sessionID] = { record: record, topology: topology, seq: lastSeqOf(record) };
+    var ids = Object.keys(recordCache);
+    while (ids.length > RECORD_CACHE_LIMIT) {
+      var oldest = ids.shift();
+      if (oldest !== sessionID) { delete recordCache[oldest]; }
+    }
+  }
+
   function renderRecord(sessionID) {
-    clear(app);
-    // The sidebar is the way back to the list: a second link in the header was
-    // one more thing to read on every page and pointed at the same place.
-    app.appendChild(el("div", { class: "top" },
-      el("h1", { class: "session-title" }, "")));
-    // A long conversation can take a moment to arrive; an empty pane in the
-    // meantime is indistinguishable from a session with nothing in it.
-    app.appendChild(recordLoading());
+    var cached = recordCache[sessionID];
+    if (cached) {
+      paintRecord(sessionID, cached.record, cached.topology);
+    } else {
+      clear(app);
+      // The sidebar is the way back to the list: a second link in the header was
+      // one more thing to read on every page and pointed at the same place.
+      app.appendChild(el("div", { class: "top" },
+        el("h1", { class: "session-title" }, "")));
+      // A long conversation can take a moment to arrive; an empty pane in the
+      // meantime is indistinguishable from a session with nothing in it.
+      app.appendChild(recordLoading());
+    }
 
     fetchRecord(sessionID)
       .then(function (record) {
@@ -4539,10 +4605,20 @@
             return response.ok ? response.json() : null;
           })
           .catch(function () { return null; })
-          .then(function (topology) { paintRecord(sessionID, record, topology); });
+          .then(function (topology) {
+            var unchanged = cached && lastSeqOf(record) === cached.seq;
+            rememberRecord(sessionID, record, topology);
+            // Nothing arrived, or the reader moved on: this answer belongs to a
+            // page that is no longer the one on screen.
+            if (unchanged || currentSessionID() !== sessionID) { return; }
+            paintRecord(sessionID, record, topology);
+          });
       })
       .catch(function (error) {
         if (error && error.unauthorized) { return; }
+        // A stale copy is still the conversation the reader opened; replacing it
+        // with an error message would be the worse outcome.
+        if (cached) { return; }
         fail("\u8bfb\u53d6\u4f1a\u8bdd\u8bb0\u5f55\u5931\u8d25\uff1a" + error.message);
       });
   }
@@ -5240,11 +5316,22 @@
           status.textContent = "\u300c" + file.name + "\u300d \u8d85\u8fc7 " + humanSize(MAX_ATTACHMENT_BYTES) + "\uff0c\u672a\u6dfb\u52a0\u3002";
           return;
         }
+        /* The runtime hands a provider two kinds of payload: images and PDFs.
+         * Anything else reaches the provider and comes back as a failed turn,
+         * which also takes the text typed beside it — so the refusal belongs
+         * here, where the file was chosen and nothing else is lost yet. */
+        var kind = attachmentKind(file.type);
+        var mime = String(file.type || "").toLowerCase();
+        var carryable = kind === "image" || mime === "application/pdf";
+        if (!carryable) {
+          status.textContent = "\u300c" + file.name + "\u300d \u65e0\u6cd5\u643a\u5e26\uff1a\u5f53\u524d\u53ea\u652f\u6301\u56fe\u7247\u4e0e PDF\u3002";
+          return;
+        }
         readBase64(file).then(function (data) {
           pending.push({
             name: file.name || "pasted",
             mime_type: file.type || "application/octet-stream",
-            kind: attachmentKind(file.type),
+            kind: kind,
             size_bytes: file.size || 0,
             data_base64: data
           });
@@ -5352,6 +5439,10 @@
       // box is emptied the moment the turn starts.
       writeDraft(sessionID, typed);
       targetHints.hidden = true;
+      // Kept aside so a rejected send puts the files back with the text. The
+      // chips used to clear before the POST and stay cleared, which made a
+      // failure cost the reader everything they had attached.
+      var sentAttachments = pending.slice();
       pending = [];
       refreshChips();
       setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026");
@@ -5400,9 +5491,12 @@
           if (error && error.unauthorized) { return; }
           if (token !== runToken) { return; }
           // The send did not land, so the text goes back where it came from
-          // instead of only into the error line.
+          // instead of only into the error line — and so do the attachments,
+          // which are the part the reader cannot retype.
           input.value = typed;
           autosize();
+          pending = sentAttachments;
+          refreshChips();
           setBusy(false, "\u53d1\u9001\u5931\u8d25\uff1a" + error.message);
         });
     }
@@ -5952,6 +6046,10 @@
       if (settled[id]) { return; }
       settled[id] = true;
       markTurnActive(-1);
+      // The list is not refetched for this, so the row's state has to settle
+      // here: a session that finished keeping its "running" badge is the state
+      // the reader complains about, and the stream is the only source that knows.
+      applyRowState(sessionID, "done");
     }
 
     function turnFor(id) {
@@ -6057,6 +6155,8 @@
       if (event.type === "session.turn.started") {
         if (activeSessionID) { runningCache[activeSessionID] = true; }
         markTurnActive(1);
+        ensureSessionRow(sessionID);
+        applyRowState(sessionID, "running");
       }
       if (isTerminalTurn(event.type)) {
         settleTurn(id);

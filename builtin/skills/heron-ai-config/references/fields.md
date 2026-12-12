@@ -276,6 +276,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `skills` / `rules` | 引用的清单 |
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
+- **`hitl.require`**：按**工具名**匹配，不是按副作用。声明 `REPL` 或用 `Bash` 写文件时，那一脚的工具名是 `Bash`，`require: [Write]` 拦不住它；要拦只能 `require: [Bash]`，代价是读也一起拦。`--check-config` 对"声明了程序工具又只 require 写工具"这种组合给 warning。
 - **`knowledge`**：只注入"可读哪些知识目录"的指路块，不注入条目内容；读法是 `Glob` + `Read`。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。
 
 ### ScheduleWakeup / CancelWakeup（自唤醒）
