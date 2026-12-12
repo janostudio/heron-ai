@@ -21,6 +21,16 @@ tools:
 
 **写之前先定一件事：这段话会被读几次。** 判据与取舍见 `references/layers.md`。
 
+三类产物的**写入通道不一样**，选错工具会白跑一趟：
+
+| 产物 | 怎么落盘 | 为什么是这条 |
+|---|---|---|
+| agent 的 `AGENT.md` | `Define({action: "create_agent", mode: "upsert", spec: {name, body, ...}})` | 文件工具对 `.agents/agents/**` 只读；`Define` 带结构校验与写完 reload |
+| rule | `Write` 到 `.agents/rules/<name>.md` | 这条路径没被限制，也没有对应的结构化工具 |
+| skill 的 `SKILL.md` 与 `references/*` | `Write` 到 `.agents/skills/<name>/` | 同上 |
+
+`Define` 的 `action` 只有 `create_agent` / `create_team`——它管不了 rule 和 skill。反过来，agent 的 body **不要**用 `Write` 或 `Bash` 去改，那会绕过校验。
+
 ## 先选情形
 
 | 情形 | 读这份 | 交什么 |

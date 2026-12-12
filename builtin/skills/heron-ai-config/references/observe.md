@@ -109,7 +109,7 @@
 | 成品与依据 | `evidence.jsonl` | `summary` / `basis[]` |
 | 工具过程 | `agent.jsonl` `session.tool_call.*` | `tool_name` / `arguments` / `content` |
 
-**下面这些命令要用 `Bash` 跑，不是 `Read`。** `.agents/data/**` 对文件工具是关闭的（`Read` 会报 `path is outside what this tool can read`），但 `Bash` 不受路径限制——它是这套日志的**唯一**读法。同样地，`heron://` 只有文件工具认，别写进 shell。
+下面这些是 `Bash` + `jq` 的写法，**任何角色都能跑**（`Bash` 不受路径限制）。能不能换成 `Read` 取决于你是谁：`.agents/data/**` 默认对文件工具关闭（报 `path is outside what this tool can read`），只有同时声明了 `Config` + `Record` + `Logs` 三个工具的运维角色拿到只读——那种情况下 `Read` 也读得到，而且它在事件流里留一条带路径的 `tool_call`，比 `Bash` 的命令字符串更好追溯。反过来，`heron://` 只有文件工具认，别写进 shell。
 
 ```bash
 S=.agents/data/sessions/<fs_id>
