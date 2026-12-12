@@ -2813,6 +2813,23 @@ await run("config: the sidebar entry closes the page it opened", async () => {
   await context.close();
 });
 
+/* ---------- the cache total opens the counts behind it ---------- */
+await run("record: the cache total opens the counts behind it", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".stat-cache", { timeout: 5000 });
+  const pct = (await page.locator(".stat-cache b").innerText()).trim();
+  check("页头显示缓存命中率", /%$/.test(pct), pct);
+  check("明细默认收起", await page.locator(".cache-detail").isHidden());
+  await page.locator(".stat-cache").click();
+  check("点击后展开明细", await page.locator(".cache-detail").isVisible());
+  const detail = (await page.locator(".cache-detail").innerText()).replace(/\s+/g, " ");
+  check("明细含命中与未命中", /命中/.test(detail) && /未命中/.test(detail), detail);
+  await page.locator(".stat-cache").click();
+  check("再点一次收起", await page.locator(".cache-detail").isHidden());
+  await context.close();
+});
+
 /* ---------- the page title is the conversation's, not the loaded page's ---------- */
 await run("record: the title is the server's, not the loaded page's", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
@@ -2920,6 +2937,11 @@ await run("mobile: one panel at a time", async () => {
     `${record.appDisplay}/${record.appHeight}/${record.viewport}`);
   check("会话页左上角有返回", record.backVisible && record.backLeft < 40, JSON.stringify(record));
   check("会话页仍有标题", record.title.trim().length > 0, record.title);
+  const visibleStats = await page.evaluate(() => [...document.querySelectorAll(".stats .stat")]
+    .filter((node) => getComputedStyle(node).display !== "none")
+    .map((node) => node.getAttribute("data-stat")));
+  check("移动端页头只留缓存", JSON.stringify(visibleStats) === JSON.stringify(["cache"]),
+    JSON.stringify(visibleStats));
 
   await page.locator(".back-link.back-left").click();
   await page.waitForFunction(() => location.pathname === "/");

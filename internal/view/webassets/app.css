@@ -794,6 +794,21 @@ body { overflow: hidden; }
   font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .stat b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
   font-variant-numeric: tabular-nums; }
+/* The cache total is a control, not a reading: it opens the two counts the
+   percentage is computed from. */
+.stat-cache { cursor: pointer; border-radius: var(--r-ctl); padding: 0 2px; }
+.stat-cache:hover b { color: var(--text); }
+.stat-cache:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stat-cache[aria-expanded="true"] b { color: var(--accent); }
+/* Its own line under the header, outside the scrolling body: opening it cannot
+   push the transcript around. */
+.cache-detail { display: flex; flex-wrap: wrap; gap: var(--s4); align-items: baseline;
+  width: 100%; max-width: 46rem; margin: 0 auto var(--s3);
+  padding: 6px 10px; border-radius: var(--r-ctl); background: var(--bg-subtle);
+  font-size: var(--fs-xs); color: var(--text-3); }
+.cache-detail b { color: var(--text); font-weight: 600; margin-left: 2px;
+  font-variant-numeric: tabular-nums; }
+.app.record-view > .cache-detail { flex: 0 0 auto; }
 /* A live indicator is a property of the stream, not of a redraw: the class is on
    <body> and only the stream sets it.
    Scoped to .live-pill: a running turn carries `turn live`, and the bare `.live`
@@ -803,7 +818,14 @@ body { overflow: hidden; }
 body.turn-active .live-pill { display: inline-flex; }
 .live-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-@media (max-width: 900px) { .stats { display: none; } }
+/* A phone header keeps only the cache total: the four counters need the width the
+   title is using, and this is the one number the transcript cannot tell you. The
+   label goes too — a bare percent reads as the same kind of thing as the title. */
+@media (max-width: 900px) {
+  .stats { gap: var(--s3); }
+  .stats .stat:not([data-stat="cache"]) { display: none; }
+  .stat-cache .stat-label { display: none; }
+}
 
 /* list */
 .rows { display: flex; flex-direction: column; gap: 2px; }

@@ -230,7 +230,8 @@
     var total = (miss || 0) > 0 ? hit + miss : (input || 0);
     if (!hit && !total) { return ""; }
     if (!total) { return ""; }
-    return (hit / total * 100).toFixed(1) + "%";
+    var pct = hit / total * 100;
+    return (pct >= 10 ? String(Math.round(pct)) : pct.toFixed(1).replace(/\.0$/, "")) + "%";
   }
 
   // cacheKpi 是 KPI 里那一格：命中率 + 命中量。百分比是判断"前缀有没有被复用"
@@ -5058,6 +5059,15 @@
     stats.appendChild(statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)));
     stats.appendChild(statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)));
     stats.appendChild(statItem("tools", "\u5de5\u5177", String(facts.tool_calls || 0)));
+    /* Cache hit is the one total that needs a second number to mean anything
+       ("76%" of what), so it opens into a line of its own instead of widening
+       the header. It reads the whole conversation, not the loaded page. */
+    var cacheText = cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens);
+    var cacheNode = el("span", { class: "stat stat-cache", "data-stat": "cache", role: "button",
+      tabindex: "0", "aria-expanded": "false",
+      title: "\u5168\u5c40\u7f13\u5b58\u547d\u4e2d\u7387\uff0c\u70b9\u5f00\u770b\u547d\u4e2d\u4e0e\u672a\u547d\u4e2d" },
+      el("span", { class: "stat-label" }, "\u7f13\u5b58"), el("b", null, cacheText || "\u2014"));
+    stats.appendChild(cacheNode);
     headerStats = {
       root: stats,
       nodes: statNodes,
@@ -5085,6 +5095,25 @@
     panelToggle.addEventListener("click", function () { openPreviewBrowser(); });
     top.appendChild(panelToggle);
     app.appendChild(top);
+
+    /* The cache total needs a line of its own: "76%" of what is the question the
+       number raises, and the header has no room for both counts. It reads the
+       whole conversation, so it answers while the reader is anywhere on the page. */
+    var cacheDetail = el("div", { class: "cache-detail hidden" },
+      el("span", null, "\u5168\u5c40\u547d\u4e2d ", el("b", null, tokenCount(facts.cache_hit_tokens || 0))),
+      el("span", null, "\u672a\u547d\u4e2d ", el("b", null, tokenCount(facts.cache_miss_tokens || 0))),
+      el("span", null, "\u8f93\u5165 ", el("b", null, tokenCount(facts.input_tokens || 0))));
+    function toggleCacheDetail() {
+      var closed = cacheDetail.classList.toggle("hidden");
+      cacheNode.setAttribute("aria-expanded", closed ? "false" : "true");
+    }
+    cacheNode.addEventListener("click", toggleCacheDetail);
+    cacheNode.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") { return; }
+      event.preventDefault();
+      toggleCacheDetail();
+    });
+    app.appendChild(cacheDetail);
 
     app.appendChild(el("div", { class: "modes" },
       el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
