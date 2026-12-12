@@ -62,15 +62,16 @@ func TestQueue6RestartKeepsQueuedInputUntilRecovery(t *testing.T) {
 	}
 
 	// New input is refused until the interrupted execution is dealt with: the
-	// session cannot answer while its state is unknown.
+	// session cannot answer while its state is unknown. 409, not 400 — the
+	// request is well formed and the state is what refuses it.
 	newBody, newStatus, err := e.do(http.MethodPost, "/api/run", map[string]any{
 		"flow_session_id": sessionID, "input": "重启后新问题",
 	})
 	if err != nil {
 		t.Fatalf("POST /api/run after restart: %v", err)
 	}
-	if newStatus != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400 (body=%s): a session with unfinished execution must ask for recovery first",
+	if newStatus != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body=%s): a session with unfinished execution must ask for recovery first",
 			newStatus, strings.TrimSpace(string(newBody)))
 	}
 	if !strings.Contains(strings.ToLower(string(newBody)), "recovery") {

@@ -166,6 +166,95 @@ func interruptedFromEvent(kind string, event storage.SessionEvent, input string)
 	}
 }
 
+// replayBlocker names the first call a retry would re-execute although its
+// definition forbids replay, together with the policy it carries.
+//
+// Retry restarts the Team turn from its first call, so every command and
+// webhook on the way runs again under RecoveryOf. Those two executors refuse
+// unless the call opted in, and that refusal arrives after the retry was
+// accepted — the new turn dies at once with a message about replay policy
+// rather than anything a reader can act on. Knowing it beforehand is what lets
+// the refusal name the call and the way out.
+//
+// The check is over the whole Team definition, not only the calls the
+// interrupted turn had reached: the retry replays the turn from its start, so a
+// command further down the sequence runs too. A call guarded by a branch that
+// this turn would not take is therefore reported as well — offering a retry
+// that dies is the worse error, since the reader cannot tell it apart from a
+// hang.
+func replayBlocker(defs *types.Definitions, teamID string) (string, string) {
+	if teamID == "" || defs == nil {
+		return "", ""
+	}
+	team, ok := defs.Teams[teamID]
+	if !ok {
+		return "", ""
+	}
+	// Sorted, so the same Team always names the same call: walking the map
+	// would report a different one per request.
+	ids := make([]string, 0, len(team.Calls))
+	for id := range team.Calls {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		call := team.Calls[id]
+		switch call.Type {
+		case types.CallCommand:
+			if call.Command != nil && !callReplayable(call.Command.ReplayPolicy, call.Command.IdempotencyKey) {
+				return id, call.Command.ReplayPolicy
+			}
+		case types.CallWebhook:
+			if call.Webhook != nil && !callReplayable(call.Webhook.ReplayPolicy, call.Webhook.IdempotencyKey) {
+				return id, call.Webhook.ReplayPolicy
+			}
+		}
+	}
+	return "", ""
+}
+
+// callReplayable mirrors what the two executors accept for a replayed call:
+// allow always passes, idempotent needs a key to deduplicate on, and anything
+// else — including the empty default — is refused.
+func callReplayable(policy, idempotencyKey string) bool {
+	switch policy {
+	case types.ReplayAllow:
+		return true
+	case types.ReplayIdempotent:
+		return strings.TrimSpace(idempotencyKey) != ""
+	}
+	return false
+}
+
+// replayBlockedReason says what forbids the retry and what works instead.
+func replayBlockedReason(teamID, callID, policy string) string {
+	stated := `"" (defaults to never)`
+	switch policy {
+	case types.ReplayIdempotent:
+		stated = `"idempotent" without an idempotency_key`
+	case "":
+	default:
+		stated = fmt.Sprintf("%q", policy)
+	}
+	return fmt.Sprintf(
+		"retrying re-runs Team %q from its start and would re-execute call %q; its replay_policy is %s, so the engine refuses the replay. Undo the interrupted turn and send the message again, or set replay_policy: allow (or idempotent with an idempotency_key) on that call",
+		teamID, callID, stated)
+}
+
+// markReplayBlocked withdraws "safe to retry" from the turns a retry cannot
+// actually run. Without it the status promises a recovery the definition
+// forbids, and the retry fails milliseconds later with a policy message.
+func (r *Runtime) markReplayBlocked(defs *types.Definitions, items []types.InterruptedExecution) {
+	for index := range items {
+		callID, policy := replayBlocker(defs, items[index].TeamID)
+		if callID == "" {
+			continue
+		}
+		items[index].SafeToRetry = false
+		items[index].RetryReason = replayBlockedReason(items[index].TeamID, callID, policy)
+	}
+}
+
 func payloadString(payload map[string]any, key string) string {
 	if payload == nil {
 		return ""

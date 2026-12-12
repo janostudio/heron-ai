@@ -54,6 +54,10 @@
 
 模板照 `heron-ai-config` 的 `references/minimal.md` 抄，字段含义查 `references/fields.md`；需要在工具调用前后跑检查（hooks）时看那份 skill 的 `references/hooks.md`。正文写法只有一条要求：**写清"什么算完成"**，否则模型会用自己的标准收尾。这一句怎么落成可自测的判据、职责句和边界怎么写，见 `heron-prompt` 的 `references/agent.md`。
 
+有一组组合在写文件时就要排掉，它不会在 `AGENT.md` 里报任何错，只在任务跑到一半时失败：
+
+- **私有 knowledge + 能跑 shell 的工具**：`.agents/agents/<agent>/knowledge/` 里有可加载条目时，该 agent 的 `Bash`（以及 `REPL` 隐含的那个）在运行期被直接禁用——shell 绕得开路径隔离，两者只能留一个。要它跑 shell，就把材料放 `.agents/knowledge/`；材料必须私有，就别给它 `Bash` / `REPL`。`--check-config` 对这种组合给 warning。
+
 ## 4. 交付前三件事
 
 ```bash

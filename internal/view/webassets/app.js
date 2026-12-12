@@ -5013,6 +5013,24 @@
 
   function requestResume(sessionID, interrupted, onError) {
     var first = (interrupted || [])[0] || {};
+    /* Retry takes one target and the server refuses when several executions are
+     * unfinished, so retrying the first of them would act on a turn the reader
+     * did not pick. */
+    if ((interrupted || []).length > 1) {
+      onError("\u6709 " + interrupted.length +
+        " \u5904\u672a\u5b8c\u6210\u7684\u6267\u884c\uff0c\u65e0\u6cd5\u4e00\u952e\u7ee7\u7eed\uff1a\u8bf7\u5148\u64a4\u9500\u8fd9\u4e00\u8f6e\uff0c\u518d\u91cd\u65b0\u53d1\u9001\u6d88\u606f\u3002");
+      return;
+    }
+    /* safe_to_retry=false means the turn contains a command or webhook whose
+     * replay policy forbids re-running it. Sending the request anyway buys a
+     * refusal the reader cannot act on, so the reason is paired with the one
+     * path that works: undo the turn, then send the message again. */
+    if (first.safe_to_retry === false) {
+      onError("\u8fd9\u4e00\u8f6e\u65e0\u6cd5\u91cd\u8bd5\uff1a" +
+        (first.retry_reason || "\u542b\u6709\u4e0d\u53ef\u91cd\u653e\u7684\u547d\u4ee4\u6216\u56de\u8c03") +
+        "\u3002\u8bf7\u5148\u64a4\u9500\u8fd9\u4e00\u8f6e\uff0c\u518d\u91cd\u65b0\u53d1\u9001\u6d88\u606f\u3002");
+      return;
+    }
     apiFetch("/api/recovery?session_id=" + encodeURIComponent(sessionID), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -5802,7 +5820,14 @@
           autosize();
           pending = sentAttachments;
           refreshChips();
-          setBusy(false, "\u53d1\u9001\u5931\u8d25\uff1a" + error.message);
+          /* The refusal is a state, not a bad request: the message will land
+           * once the unfinished turn is dealt with, so name the two ways to
+           * deal with it instead of quoting the runtime error. */
+          var refusal = "\u53d1\u9001\u5931\u8d25\uff1a" + error.message;
+          if (String(error.message || "").indexOf("unfinished execution") >= 0) {
+            refusal = "\u4e0a\u4e00\u8f6e\u6ca1\u6709\u6536\u5c3e\uff1a\u5148\u64a4\u9500\u90a3\u4e00\u8f6e\u518d\u91cd\u65b0\u53d1\u9001\uff0c\u6216\u70b9\u300c\u7ee7\u7eed\u300d\u91cd\u653e\u8fd9\u4e00\u8f6e\u3002";
+          }
+          setBusy(false, refusal);
         });
     }
 

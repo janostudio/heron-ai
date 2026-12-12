@@ -2,7 +2,19 @@ package types
 
 import (
 	"context"
+	"errors"
 	"time"
+)
+
+// Errors a recovery refusal can be classified by, so a caller can tell "your
+// request was malformed" apart from "the session is in a state that forbids it".
+var (
+	// ErrReplayBlocked refuses a retry whose Team turn would re-execute a
+	// command or webhook that did not opt into replay.
+	ErrReplayBlocked = errors.New("retry not allowed")
+	// ErrUnfinishedExecution refuses new input while an earlier turn was never
+	// finished. Recovering or undoing that turn is the only way forward.
+	ErrUnfinishedExecution = errors.New("session has an unfinished execution")
 )
 
 // RecoveryAction is explicit because a crashed call must never be

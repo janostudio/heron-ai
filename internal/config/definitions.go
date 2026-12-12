@@ -625,6 +625,53 @@ func isWriteTool(name string) bool {
 	}
 }
 
+// PrivateKnowledgeBashWarnings reports Agents that will lose Bash at run time,
+// one line each: they declare a shell and keep a private knowledge tree.
+//
+// The two are mutually exclusive by construction (internal/agent/bash_gate.go):
+// Bash is `shell -c` and no path restriction can apply to an opaque program, so
+// an Agent with knowledge to hide does not get it. Nothing in the definition
+// says so, and the cost of finding out is a round that fails in the middle, so
+// it is reported at load time. A warning rather than an error: removing the
+// tree, moving the entries to the shared one, and dropping the shell are all
+// legitimate answers, and the definition may never call Bash anyway.
+//
+// hasPrivate comes from the caller because answering it needs a file store:
+// knowledge.HasPrivateEntries is the same oracle the run-time gate uses.
+func PrivateKnowledgeBashWarnings(defs *types.Definitions, hasPrivate map[string]bool) []string {
+	if defs == nil || len(hasPrivate) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(defs.Agents))
+	for name := range defs.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var out []string
+	for _, name := range names {
+		if !hasPrivate[name] {
+			continue
+		}
+		agent := defs.Agents[name]
+		declared := ""
+		switch {
+		case agent.Tools.DeclaresREPL():
+			declared = "REPL"
+		case declaresBuiltin(agent, "Bash"):
+			declared = "Bash"
+		default:
+			continue
+		}
+		out = append(out, fmt.Sprintf(
+			"agent %q declares %s and has private knowledge (.agents/agents/%s/knowledge): "+
+				"Bash is withheld at run time because a shell cannot be confined to the rest of the workspace, "+
+				"so any step that shells out fails. Move those entries to .agents/knowledge, or drop %s",
+			name, declared, name, declared))
+	}
+	return out
+}
+
 func declaresBuiltin(agent types.AgentConfig, name string) bool {
 	for _, tool := range agent.Tools.Builtin {
 		if tool == name {
