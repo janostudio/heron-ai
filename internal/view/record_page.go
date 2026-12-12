@@ -342,18 +342,23 @@ func collectTurnUsage(facts *eval.SessionFacts, group *turnPage, out map[string]
 			continue
 		}
 		seen[id] = true
-		turn := findTurnFact(facts.FlowTurns, id)
-		if turn == nil {
-			continue
+		usage := eventUsage(group.events, id)
+		if turn := findTurnFact(facts.FlowTurns, id); turn != nil {
+			if turn.Usage.PromptTokens > 0 || turn.Usage.CompletionTokens > 0 {
+				usage = turn.Usage
+			}
 		}
-		var view turnPageView
-		applyTurnFacts(&view, *turn, group.events)
 		entry := make(map[string]any, 2)
-		if view.Usage != nil {
-			entry["usage"] = view.Usage
+		if usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
+			entry["usage"] = turnUsageView{
+				PromptTokens:     usage.PromptTokens,
+				CompletionTokens: usage.CompletionTokens,
+				CacheHitTokens:   usage.CacheHitTokens(),
+				CacheMissTokens:  usage.PromptCacheMissTokens,
+			}
 		}
-		if len(view.Models) > 0 {
-			entry["models"] = view.Models
+		if models := turnModels(group.events, id); len(models) > 0 {
+			entry["models"] = models
 		}
 		if len(entry) > 0 {
 			out[id] = entry
