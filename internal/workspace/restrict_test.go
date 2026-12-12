@@ -37,6 +37,10 @@ func knowledgeFixture(t *testing.T) string {
 	writeFixtureFile(t, root, ".agents/teams/t1/knowledge/team.md", "TEAM_T1_SECRET\n")
 	writeFixtureFile(t, root, ".agents/teams/t2/knowledge/team.md", "TEAM_T2_SECRET\n")
 	writeFixtureFile(t, root, ".agents/knowledge/global.md", "GLOBAL_FACT\n")
+	// Definitions next to the knowledge trees: readable, because a definition is
+	// configuration and reading one is how anyone maintains the tree.
+	writeFixtureFile(t, root, ".agents/agents/b/AGENT.md", "name: b\n")
+	writeFixtureFile(t, root, ".agents/teams/t2/TEAM.md", "id: t2\n")
 	// Segment-aware neighbours: these exist so a naive strings.HasPrefix on
 	// the deny list would wrongly hide them. They are NOT private knowledge
 	// of anyone.
@@ -91,8 +95,8 @@ func agentARestriction(t *testing.T) Restriction {
 	t.Helper()
 	return Restriction{
 		Denied: []string{
-			".agents/agents",
-			".agents/teams",
+			".agents/agents/*/knowledge",
+			".agents/teams/*/knowledge",
 			".agents/data",
 		},
 		Allowed: []string{
@@ -167,6 +171,83 @@ func TestSearchStillReachesGlobalKnowledge(t *testing.T) {
 	require.Contains(t, matchPaths(result.Matches), ".agents/knowledge/global.md")
 }
 
+// A definition is configuration, not private data. Someone maintaining the tree
+// has to read other agents' definitions; the private thing is their knowledge,
+// and that stays separated by owner.
+func TestOwnerDirectoryIsConfigurationExceptKnowledge(t *testing.T) {
+	root := knowledgeFixture(t)
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	read, err := service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/agents/b/AGENT.md",
+		Restrict: agentARestriction(t),
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, "name: b")
+
+	read, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/teams/t2/TEAM.md",
+		Restrict: agentARestriction(t),
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, "id: t2")
+
+	// The knowledge trees stay apart, by owner.
+	_, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/agents/b/knowledge/private.md",
+		Restrict: agentARestriction(t),
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+
+	// And a sibling whose name merely starts with "knowledge" is not caught by
+	// the wildcard: the segment has to match whole.
+	read, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/agents/b/knowledgeable/decoy.md",
+		Restrict: agentARestriction(t),
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, "DECOY_KNOWLEDGEABLE")
+}
+
+// A read-only prefix is readable and not writable. That combination is what
+// lets a maintaining role read the engine's own session data without gaining
+// the ability to append to the log it is audited by.
+func TestReadOnlyPrefixReadsButDoesNotWrite(t *testing.T) {
+	root := knowledgeFixture(t)
+	writeFixtureFile(t, root, ".agents/data/sessions/s1/flow.jsonl", "{\"type\":\"x\"}\n")
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	restrict := Restriction{
+		Denied:   []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge"},
+		ReadOnly: []string{".agents/data"},
+	}
+
+	read, err := service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Restrict: restrict,
+	})
+	require.NoError(t, err)
+	require.Contains(t, read.Content, `"type":"x"`)
+
+	_, err = service.Write(context.Background(), WriteRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Content:  "{}",
+		Restrict: restrict,
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+
+	// Without the read-only entry the same path is neither readable nor
+	// writable — that is the default every other caller gets.
+	denied := Restriction{Denied: []string{".agents/data"}}
+	_, err = service.Read(context.Background(), ReadRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Restrict: denied,
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+}
+
 func TestReadCannotReachOtherAgentsPrivateKnowledge(t *testing.T) {
 	root := knowledgeFixture(t)
 	service, err := NewLocal(root)
@@ -179,7 +260,7 @@ func TestReadCannotReachOtherAgentsPrivateKnowledge(t *testing.T) {
 	require.Error(t, err)
 	// Reported as absent rather than as "denied": a distinct error would
 	// confirm the file exists, which is the fact being withheld.
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 
 	// Positive control: A's own private knowledge is readable.
 	read, err := service.Read(context.Background(), ReadRequest{
@@ -273,7 +354,7 @@ func TestDenyListAppliesToNestedFiles(t *testing.T) {
 		Path:     ".agents/agents/b/knowledge/deep/nested/leaf.md",
 		Restrict: restriction,
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 
 	result, err := service.Search(context.Background(), SearchRequest{
 		Pattern:  "AGENT_B_DEEP_SECRET",
@@ -348,7 +429,7 @@ func TestAllowsOverrideDeniedAncestor(t *testing.T) {
 		Path:     ".agents/agents/b/knowledge/private.md",
 		Restrict: restriction,
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 }
 
 func TestOwnerDirectoryIsNotTheKnowledgeSubdirectory(t *testing.T) {
@@ -376,7 +457,7 @@ func TestOwnerDirectoryIsNotTheKnowledgeSubdirectory(t *testing.T) {
 		Path:     ".agents/agents/b/knowledge/private.md",
 		Restrict: correct,
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 }
 
 func TestEmptyDenyPrefixDeniesNothing(t *testing.T) {
@@ -409,7 +490,7 @@ func TestDenyPrefixTolerantOfPathSpelling(t *testing.T) {
 			Path:     ".agents/agents/b/knowledge/private.md",
 			Restrict: Restriction{Denied: []string{denied}},
 		})
-		require.ErrorIs(t, err, ErrFileNotFound, "spelling %q must deny", denied)
+		require.ErrorIs(t, err, ErrPathNotReadable, "spelling %q must deny", denied)
 	}
 }
 
@@ -438,7 +519,7 @@ func TestWriteCannotReachOtherAgentsPrivateKnowledge(t *testing.T) {
 		Restrict: agentARestriction(t),
 	})
 	require.Error(t, err, "a foreign agent's private tree must not be writable")
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 	require.NoFileExists(t, filepath.Join(root, ".agents/agents/b/knowledge/planted.md"))
 
 	// Positive control: a's OWN private tree is writable. Without this, the
@@ -465,7 +546,7 @@ func TestWriteCannotReachOtherTeamsPrivateKnowledge(t *testing.T) {
 		Mode:     "create",
 		Restrict: agentARestriction(t),
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 	require.NoFileExists(t, filepath.Join(root, ".agents/teams/t2/knowledge/planted.md"))
 
 	// Positive control: the caller's own team tree is writable.
@@ -502,7 +583,7 @@ func TestWriteRestrictionCoversAllModes(t *testing.T) {
 			Mode:     "create",
 			Restrict: agentARestriction(t),
 		})
-		require.ErrorIs(t, err, ErrFileNotFound)
+		require.ErrorIs(t, err, ErrPathNotReadable)
 		require.NoFileExists(t, filepath.Join(root, ".agents/agents/b/knowledge/new.md"))
 	})
 
@@ -513,7 +594,7 @@ func TestWriteRestrictionCoversAllModes(t *testing.T) {
 			Mode:     "replace",
 			Restrict: agentARestriction(t),
 		})
-		require.ErrorIs(t, err, ErrFileNotFound)
+		require.ErrorIs(t, err, ErrPathNotReadable)
 		// The existing file must be byte-identical: a denial that let the
 		// write through and reported an error afterwards would still be a
 		// leak, and only the content check catches that.
@@ -531,7 +612,7 @@ func TestWriteRestrictionCoversAllModes(t *testing.T) {
 			BaseRevision: revisionOf(before),
 			Restrict:     agentARestriction(t),
 		})
-		require.ErrorIs(t, err, ErrFileNotFound)
+		require.ErrorIs(t, err, ErrPathNotReadable)
 		// Notably NOT ErrRevisionConflict: the denial must come before the
 		// revision comparison, or a correct base_revision would let an edit
 		// through a path that replace-mode denies.
@@ -629,7 +710,7 @@ func TestDataDirectoryIsNotReadable(t *testing.T) {
 		".agents/data/sessions/fs-1/agents/team/call/state.md",
 	} {
 		_, err := service.Read(context.Background(), ReadRequest{Path: target, Restrict: restriction})
-		require.ErrorIs(t, err, ErrFileNotFound, "%s must not be readable", target)
+		require.ErrorIs(t, err, ErrPathNotReadable, "%s must not be readable", target)
 	}
 
 	// Search: the raw model output and the state marker must not surface,
@@ -687,7 +768,7 @@ func TestDataDirectoryIsNotWritable(t *testing.T) {
 		_, err := service.Write(context.Background(), WriteRequest{
 			Path: target, Content: "FORGED\n", Mode: "replace", Restrict: restriction,
 		})
-		require.ErrorIs(t, err, ErrFileNotFound, "%s must not be writable", target)
+		require.ErrorIs(t, err, ErrPathNotReadable, "%s must not be writable", target)
 	}
 
 	// Nothing was created or modified.
@@ -700,7 +781,7 @@ func TestDataDirectoryIsNotWritable(t *testing.T) {
 	_, err = service.Write(context.Background(), WriteRequest{
 		Path: ".agents/data/uploads/forged", Content: "FORGED\n", Mode: "create", Restrict: restriction,
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 	require.NoFileExists(t, filepath.Join(root, ".agents/data/uploads/forged"))
 }
 
@@ -725,13 +806,13 @@ func TestDataDenialAppliesWithoutIdentity(t *testing.T) {
 	_, err = service.Read(context.Background(), ReadRequest{
 		Path: ".agents/data/sessions/fs-1/agent.jsonl", Restrict: anonymous,
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 
 	_, err = service.Write(context.Background(), WriteRequest{
 		Path: ".agents/data/sessions/fs-1/agent.jsonl", Content: "FORGED\n",
 		Mode: "replace", Restrict: anonymous,
 	})
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 
 	// And a zero restriction — no restriction at all — still reaches it,
 	// which is the honest statement of what this batch changes: the deny

@@ -55,6 +55,11 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 - 工作区根 = 进程 cwd = `.agents/` 的上一级；继承顺序 Agent > Team > Flow。
 - `read_roots` 相对**进程 cwd** 解析，不按配置文件位置；条目失效被**跳过**（不报错），代价是读不到。
 - **Bash 不受路径限制**（它是 `shell -c`，无法约束）——所以"放行读取"不等于"限制执行"。
+- **对文件工具关闭的是两处**（与 `read_roots` 无关，改配置也打不开）：每个 owner 的私有 knowledge 子树（`.agents/agents/*/knowledge/`、`.agents/teams/*/knowledge/`，自己那份除外），以及整个 `.agents/data/`。`Read`/`Write`/`Grep`/`Glob`/`CodeNav` 对它们报 `path is outside what this tool can read: <path>`——**不是** `file not found`，这个措辞是为了让调用方去换工具，而不是去改路径。
+- **定义不是私有的**：`.agents/agents/*/AGENT.md`、`.agents/teams/*/TEAM.md` 对文件工具可读——维护这棵树的人需要看别人怎么写的。写仍然走 `Define`（结构化 + 校验 + 写完 reload），不是 `Write`。
+- `.agents/data/**` 默认读写都关。**声明了 `Config` + `Record` + `Logs` 三个工具的 agent 例外**：它们已经通过工具持有全库事实（本会话事件、跨会话终态、全库日志），文件工具对它们开**只读**——`Read`/`Grep`/`Glob` 读得进 `*.jsonl`，写仍然拒绝，因为写会让一个回合往它正被审计的那份事件日志里追加。判定看工具声明，不看 agent 名：三个少一个就回到默认。
+- 其余角色读 data 只有 `Record` / `Logs` 两条路；`Bash` 也能读，但那条路在事件流里只留一条命令字符串，不像 `Read` 会留带路径的 `tool_call`。
+- `heron://` 是**文件工具专有**的虚拟路径（指向编进二进制的内置树）；写进 `Bash` 命令会被当普通字符串传给 shell，`stat` 把 `://` 当分隔符，报出一个 `<cwd>/heron:/...` 的"文件不存在"。
 
 ```yaml
 workspace:
@@ -454,6 +459,7 @@ scope:
 - **内容不进 prompt**：注入的只是"可读哪些知识目录"的指路块，模型用 `Glob` / `Read` 自己取。
 - 三个位置：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。目录与 `scope` 冲突时加载报错。
 - `status` 可取 `active` / `deprecated` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。
+- **写权限跟着位置走**：`.agents/knowledge/`（Flow 共享）任何 agent 都能写；`.agents/agents/<自己>/knowledge/` 与 `.agents/teams/<自己的 team>/knowledge/` 只有归属方能写；别人的写不了，`Write` 报 `path is outside what this tool can read`。所以"替别人改知识"没有合法路径——要么让它自己改，要么把这条挪进共享目录。
 
 ## hooks
 

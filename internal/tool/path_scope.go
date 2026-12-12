@@ -119,7 +119,11 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 	// below appends an entry that is not an owner tree and gets no allow.
 	restriction := workspace.Restriction{Denied: make([]string, 0, len(knowledgeOwnerDirs)+1)}
 	for _, ownerDir := range knowledgeOwnerDirs {
-		restriction.Denied = append(restriction.Denied, ownerDirectory(ownerDir))
+		// Only the knowledge trees are private. The rest of the owner directory
+		// is configuration: reading another agent's AGENT.md teaches you how it
+		// is built, which is what anyone maintaining the tree needs, and denying
+		// the whole directory made the meta role work around its own filter.
+		restriction.Denied = append(restriction.Denied, knowledgeOfAnyOwner(ownerDir))
 		if ownerID := ownerIDs[ownerDir]; ownerID != "" {
 			restriction.Allowed = append(restriction.Allowed, knowledgePrefixOf(ownerDir, ownerID))
 		}
@@ -128,7 +132,13 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 	// because no caller is entitled to it. Appended after the knowledge
 	// denies so the two groups stay visually separate — one is a rule about
 	// ownership, the other is a rule about the path being the engine's own.
-	restriction.Denied = append(restriction.Denied, dataDirectory)
+	if scope.SessionDataRead {
+		// Readable, never writable: the write side would let a turn append to
+		// the event log it is being audited by (see dataDirectory).
+		restriction.ReadOnly = append(restriction.ReadOnly, dataDirectory)
+	} else {
+		restriction.Denied = append(restriction.Denied, dataDirectory)
+	}
 	return restriction
 }
 
@@ -164,24 +174,12 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 // directory through an agent's tool call.
 const dataDirectory = ".agents/data"
 
-// ownerDirectory is ".agents/<ownerDir>" — the directory whose children are
-// knowledge owners. This is the prefix the deny list uses, and it must NOT be
-// confused with knowledgePrefix below.
-//
-// The distinction is the whole correctness of the filter:
-//
-//	.agents/agents              children are owners (a, b, …)   ← denied
-//	.agents/agents/knowledge    a global-style tree named
-//	                            "knowledge" that happens to sit
-//	                            inside agents/ — NOT an owner
-//	                            directory, and denying it would
-//	                            not hide any owner's tree
-//
-// Denying ".agents/agents/knowledge" instead of ".agents/agents" looks right
-// and is silently useless: no owner's private file lives under it, so the
-// filter denies nothing while appearing to be configured.
-func ownerDirectory(ownerDir string) string {
-	return path.Join(".agents", ownerDir)
+// knowledgeOfAnyOwner builds ".agents/<ownerDir>/*/knowledge": every owner's
+// private tree, whoever the owner is. The ids are not known here — and listing
+// the disk to learn them would make the filter depend on filesystem state — so
+// the owner segment is a wildcard.
+func knowledgeOfAnyOwner(ownerDir string) string {
+	return path.Join(".agents", ownerDir, "*", "knowledge")
 }
 
 // knowledgePrefixOf builds ".agents/<ownerDir>/<ownerID>/knowledge", the

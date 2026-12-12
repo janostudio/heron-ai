@@ -76,6 +76,13 @@ type Restriction struct {
 	// Allowed paths are reachable even when a Denied entry is their
 	// ancestor. Checked first.
 	Allowed []string
+	// ReadOnly paths are readable and not writable. They exist because the
+	// read and write sides of one path can need different answers: the engine's
+	// own session data is what a role that maintains the tree has to read, and
+	// an open write there would let a turn append to the event log it is being
+	// audited by. Listing it in Denied would take the read away too; listing it
+	// in Allowed would grant the write.
+	ReadOnly []string
 }
 
 // permits reports whether the workspace-relative path may be read by the
@@ -110,7 +117,23 @@ func (r Restriction) permits(relative string) bool {
 	if isPrefixOfAllowed(cleaned, r.Allowed) {
 		return true
 	}
+	if matchesAnyPrefix(cleaned, r.ReadOnly) {
+		return true
+	}
 	return !matchesAnyPrefix(cleaned, r.Denied)
+}
+
+// permitsWrite is permits with the read-only prefixes taken back out. Every
+// write path uses this one; every read path uses permits.
+func (r Restriction) permitsWrite(relative string) bool {
+	cleaned := cleanRelative(relative)
+	if cleaned == "" {
+		return true
+	}
+	if matchesAnyPrefix(cleaned, r.ReadOnly) {
+		return false
+	}
+	return r.permits(cleaned)
 }
 
 // matchesAnyPrefix reports whether relative is one of the prefixes or sits
@@ -127,11 +150,37 @@ func matchesAnyPrefix(relative string, prefixes []string) bool {
 			// worse failure than ignoring it.
 			continue
 		}
-		if relative == candidate || strings.HasPrefix(relative, candidate+"/") {
+		if prefixMatch(relative, candidate) {
 			return true
 		}
 	}
 	return false
+}
+
+// prefixMatch reports whether relative is candidate or sits underneath it.
+//
+// candidate may carry "*" as a whole path segment. That is how "someone else's
+// knowledge" is written: the owner ids do not exist when the restriction is
+// built, and listing the disk to find them would make the filter depend on the
+// state of the filesystem.
+func prefixMatch(relative, candidate string) bool {
+	if !strings.Contains(candidate, "*") {
+		return relative == candidate || strings.HasPrefix(relative, candidate+"/")
+	}
+	want := strings.Split(candidate, "/")
+	got := strings.Split(relative, "/")
+	if len(got) < len(want) {
+		return false
+	}
+	for i, segment := range want {
+		if segment == "*" {
+			continue
+		}
+		if got[i] != segment {
+			return false
+		}
+	}
+	return true
 }
 
 // isPrefixOfAllowed reports whether an Allowed entry lives under relative —

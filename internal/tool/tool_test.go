@@ -622,3 +622,23 @@ func TestCommandContextHonorsExplicitTimeout(t *testing.T) {
 	require.True(t, ok)
 	assert.LessOrEqual(t, time.Until(deadline), 50*time.Millisecond)
 }
+
+// A shell cannot resolve heron://: it hands the string to stat(), which treats
+// "://" as a separator and reports "<cwd>/heron:/..." missing. That reads as a
+// spelling mistake, so the refusal has to name the tool that does resolve it —
+// passing the command through would cost a turn and teach the model nothing.
+func TestBashToolRefusesVirtualScheme(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"command": "head -3 heron://skills/demo/SKILL.md",
+	})
+
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "heron://")
+	require.Contains(t, result.Error, "Read")
+	require.NotContains(t, result.Error, "No such file",
+		"the shell must not have run at all")
+}

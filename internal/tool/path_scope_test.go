@@ -254,7 +254,7 @@ func TestOrdinaryFilesUnaffectedByRestriction(t *testing.T) {
 // directory last. Written out here so a future addition to the list has to be
 // acknowledged by the tests that pin the shape rather than slipping in.
 func deniedPrefixes() []string {
-	return []string{".agents/agents", ".agents/teams", ".agents/data"}
+	return []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge", ".agents/data"}
 }
 
 func TestToolPathRestrictionShape(t *testing.T) {
@@ -305,16 +305,33 @@ func TestDenyListMatchesWorkspaceFixture(t *testing.T) {
 
 	// internal/workspace/restrict_test.go, agentARestriction()
 	require.Equal(t, workspace.Restriction{
-		Denied:  []string{".agents/agents", ".agents/teams", ".agents/data"},
+		Denied:  []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge", ".agents/data"},
 		Allowed: []string{".agents/agents/a/knowledge", ".agents/teams/t1/knowledge"},
 	}, derived, "the workspace test fixture no longer mirrors the derivation")
 
 	// And the identity-less row, which the workspace's
 	// useDerivedRestriction mirror must agree with too.
 	require.Equal(t,
-		workspace.Restriction{Denied: []string{".agents/agents", ".agents/teams", ".agents/data"}},
+		workspace.Restriction{Denied: []string{".agents/agents/*/knowledge", ".agents/teams/*/knowledge", ".agents/data"}},
 		ToolPathRestriction(context.Background()),
 		"the workspace test fixture for an unscoped caller no longer mirrors the derivation")
+}
+
+// The maintaining role reads .agents/data through the file tools and never
+// writes it. ReadOnly is what expresses that; putting the directory in Denied
+// would take the read away, and in Allowed the write.
+func TestToolPathRestrictionGivesWorkspaceFactsReaderDataReadOnly(t *testing.T) {
+	plain := ToolPathRestriction(agentAContext())
+	require.Contains(t, plain.Denied, ".agents/data")
+	require.Empty(t, plain.ReadOnly)
+
+	maintainer := ToolPathRestriction(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "a", TeamID: "t1", SessionDataRead: true,
+	}))
+	require.NotContains(t, maintainer.Denied, ".agents/data")
+	require.Contains(t, maintainer.ReadOnly, ".agents/data")
+	// Everything else about the filter is unchanged.
+	require.Contains(t, maintainer.Denied, ".agents/agents/*/knowledge")
 }
 
 func TestCodeNavToolAppliesToolPathRestriction(t *testing.T) {
@@ -331,8 +348,11 @@ func TestCodeNavToolAppliesToolPathRestriction(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.False(t, result.Success)
-	// Absence, not refusal, so this cannot be used to probe for existence.
-	require.Contains(t, result.Error, "not found")
+	// A tool-boundary answer, not a statement about existence: it must not tell
+	// the caller whether the path is there, and it must not read like a typo
+	// either — the next move is another tool, not another spelling.
+	require.Contains(t, result.Error, "outside what this tool can read")
+	require.NotContains(t, result.Error, "not found")
 
 	// A's own private file passes the resolve step (and then reaches the
 	// helper, which is what "success" means with echo).
@@ -493,5 +513,5 @@ func TestSessionPersistenceUnaffected(t *testing.T) {
 	require.NoError(t, err)
 	ctx := types.WithToolScope(context.Background(), types.ToolScope{AgentID: "a", TeamID: "t1"})
 	_, err = ws.Read(ctx, workspace.ReadRequest{Path: eventPath, Restrict: ToolPathRestriction(ctx)})
-	require.ErrorIs(t, err, workspace.ErrFileNotFound)
+	require.ErrorIs(t, err, workspace.ErrPathNotReadable)
 }

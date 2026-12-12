@@ -75,4 +75,4 @@ heron --prompt "@<另一个入口> 同样的问题"                 # 多入口�
 
 - 不要一上来就写完整套 flow + 三个 team + 五个 agent：结构越复杂，第一次跑不通时越难定位。
 - 不要把"我希望它稳一点"翻译成一堆预算键，先把职责与完成判据写清。
-- 不要用 `Bash` 手写文件绕过 `Define`：`Define` 会给校验与发布，手写只给一个可能是错的 YAML。
+- 不要用 `Bash` 手写 agent / team 定义：`Define` 会给校验与发布，手写只给一个可能是错的 YAML。这条只管这两类文件——`Define` 的 `action` 只有 `create_agent` / `create_team`，rule 与 skill 走 `Write`（那两条路径对文件工具是开着的）。

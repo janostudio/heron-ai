@@ -229,6 +229,15 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	if strings.TrimSpace(command) == "" {
 		return &types.ToolResult{Success: false, Error: "command parameter is required"}, nil
 	}
+	// heron:// is a virtual path the file tools resolve against the tree
+	// compiled into the binary. A shell has no such thing: it would pass the
+	// string to stat(), which treats "://" as a separator, and the failure
+	// reads as "<cwd>/heron:/..." — a missing file rather than a wrong tool.
+	// Naming the right tool here is the whole fix; the shell cannot be taught
+	// the scheme without giving it a resolver it does not have.
+	if strings.Contains(command, "heron://") {
+		return &types.ToolResult{Success: false, Error: "heron:// paths are resolved by the file tools (Read, Grep, Glob), not by a shell: read the file with Read and pass what you need into the command"}, nil
+	}
 	if t.workspace == nil {
 		return &types.ToolResult{Success: false, Error: "workspace is not configured"}, nil
 	}

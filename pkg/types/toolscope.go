@@ -37,6 +37,12 @@ type ToolScope struct {
 	// TeamID is the id of the team the call is executing under, empty when
 	// the agent runs outside a team.
 	TeamID string
+	// SessionDataRead says this caller already holds the workspace-wide session
+	// facts: it declares Config, Record and Logs together, which is what a role
+	// that maintains the tree is built on. It widens the file tools to read
+	// .agents/data and never to write it — an open write there would let a turn
+	// append to the record it is being audited by.
+	SessionDataRead bool
 	// FlowSessionID names the session this turn belongs to. A tool that reads
 	// session data uses it to stay inside the session it is part of: without it
 	// the tool would have to take an id from the model, and "read some other
