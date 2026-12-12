@@ -128,6 +128,8 @@ tools:
 heron --check-config      # 退出码 0 才算合法
 ```
 
+**它校验的是结构，不是文字。** 改了 frontmatter、加删字段、动引用、新增或删除定义文件——跑。只改 body、rule 的规则正文、skill 的 references 这些纯 markdown——不用跑，它读不到那些内容，跑了只是把"没动结构"重复确认一遍。判断很简单：**这次改动会不会改变某个 YAML 键的值或有无。**
+
 | 能拦 | 拦不住 |
 |---|---|
 | `entry` / `agent` / `skill` / `rule` / `record` 引用缺失 | 未知键（静默丢弃） |

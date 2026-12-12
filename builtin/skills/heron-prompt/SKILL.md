@@ -31,6 +31,8 @@ tools:
 
 `Define` 的 `action` 只有 `create_agent` / `create_team`——它管不了 rule 和 skill。反过来，agent 的 body **不要**用 `Write` 或 `Bash` 去改，那会绕过校验。
 
+**只改正文不用跑 `--check-config`。** 它校验的是结构（frontmatter、引用、字段），正文是它读不到的字符串。改 body、改 rule 的规则正文、改 references——改完就可以报结果。只有把一段话**换了位置**（从 body 挪进 rule、给常驻 rule 加 `paths` 变成条件 rule）才动到了结构，那种才算"改了配置"。
+
 ## 先选情形
 
 | 情形 | 读这份 | 交什么 |
