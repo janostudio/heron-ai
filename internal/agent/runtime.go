@@ -2179,7 +2179,11 @@ func (t *TurnLoop) toolDecision(ctx context.Context, agent types.AgentConfig, re
 		// program there: the turn parks as waiting_approval, and the resumed run
 		// replays the finished steps and executes this one under the answer.
 		if agent.HITL == nil || !agent.HITL.Enabled {
-			return ToolDeny, reason + " (this Agent has hitl disabled, so the step cannot be approved)", nil
+			// Nothing can answer this step. It is refused instead of parked, and the
+			// refusal is marked so the sandbox skips it: parking would wait for an
+			// answer that does not exist, and failing the step would discard every
+			// step the program already ran.
+			return ToolDeny, stepRefusedPrefix + reason + " (this Agent has hitl disabled, so the step cannot be approved)", nil
 		}
 		return ToolRequireApproval, reason, nil
 	}
@@ -2337,6 +2341,12 @@ func contextConfigWarnings(config types.ContextConfig, modelCapacity int) []stri
 	return warnings
 }
 
+// stepRefusedPrefix marks a refusal that no human could have answered because
+// the Agent's HITL is off. It travels inside the reject reason so the decision
+// keeps one return shape; the prefix is stripped before the reason reaches an
+// event or the model, and only sets Refused on the result.
+const stepRefusedPrefix = "step refused: "
+
 // rejectToolCall records a tool invocation that never reached the executor
 // (disallowed tool, failed start hook, missing executor). Without this the
 // caller sees a tool that was announced by the model but never resolved, so
@@ -2348,6 +2358,10 @@ func (t *TurnLoop) rejectToolCall(
 	name := original.Name
 	if name == "" {
 		name = "unknown"
+	}
+	refused := strings.HasPrefix(reason, stepRefusedPrefix)
+	if refused {
+		reason = strings.TrimPrefix(reason, stepRefusedPrefix)
 	}
 	t.emitAgentEvent(ctx, req, round, types.EventToolCallStarted, map[string]any{
 		"round":        round,
@@ -2361,7 +2375,7 @@ func (t *TurnLoop) rejectToolCall(
 		"tool_call_id": call.ID,
 		"error":        reason,
 	})
-	return &types.ToolResult{Success: false, Error: reason}
+	return &types.ToolResult{Success: false, Error: reason, Refused: refused}
 }
 
 func (t *TurnLoop) executeHook(ctx context.Context, event string, payload types.HookPayload) error {

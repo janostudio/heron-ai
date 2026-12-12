@@ -1969,7 +1969,7 @@ func (r *Runtime) executeTeamTurn(
 			RecoveryOf:    teamTurn.RecoveryOf,
 		},
 		Payload: map[string]any{
-			"team_result": teamResult,
+			"team_result": trimTeamResultBodies(teamResult),
 			// Same two fields as the flow-level event: a consumer should never
 			// have to dig into the nested turn to learn how it ended.
 			"stop_reason": string(teamResult.Turn.StopReason),
@@ -2254,9 +2254,16 @@ func (r *Runtime) finishTurn(
 			})
 		}
 	}
+	// The turn's input snapshot is written once, with the started event. It is
+	// the largest field a turn carries (the injected context blocks), and the
+	// ended event is read for its terminal state, so repeating it here doubles
+	// the size of the stream for a payload no reader combines with anything but
+	// the start record.
+	endedTurn := result.Turn
+	endedTurn.ContextBlocks = nil
 	payload := map[string]any{
 		"session": result.Session,
-		"turn":    result.Turn,
+		"turn":    endedTurn,
 		"error":   result.Error,
 		// reply and origin are hoisted to the top level because a caller
 		// relaying the answer of an unattended turn reads them without

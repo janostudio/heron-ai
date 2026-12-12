@@ -580,6 +580,32 @@ function apiRouter(options = {}) {
       const perTurn = turns[0].events.length;
       const limitTurns = parseInt(url.searchParams.get("limit_turns") || "0", 10) || 10;
       const before = parseInt(url.searchParams.get("before") || "0", 10) || 0;
+      /* A delta request (after_seq) answers only what was appended. The server
+       * does the same; the fixture has to, or a client that resumes from its
+       * cursor would receive the conversation again and look correct while
+       * wasting the request. */
+      const afterSeq = parseInt(url.searchParams.get("after_seq") || "0", 10) || 0;
+      if (afterSeq > 0) {
+        const history = [{
+          seq: 1,
+          type: "session.created",
+          created_at: "2026-11-10T00:00:00.000Z",
+          payload: { session: { id: "fs_long", status: "created" } },
+        }].concat(turns.flatMap((turn) => turn.events));
+        const fresh = history.filter((event) => event.seq > afterSeq);
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...files.single,
+            session: { id: "fs_long", status: "completed" },
+            after_seq: afterSeq,
+            events: fresh,
+            truncated: 0,
+            latest_seq: history[history.length - 1].seq,
+          }),
+        });
+      }
       const endTurn = before > 0 ? Math.floor((before - 1) / perTurn) : turns.length;
       const startTurn = Math.max(0, endTurn - limitTurns);
       /* Every page carries the session-level events, whose sequence sits below
@@ -1455,7 +1481,7 @@ await run("record: a tab switch keeps the turns loaded above it", async () => {
 
 /* ---------- 5b3b. record: coming back lands where the reader left ---------- */
 await run("record: switching back restores the reader's place", async () => {
-  const { context, page, errors } = await newPage(browser, {});
+  const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
   await page.waitForSelector(".chat .turn", { timeout: 8000 });
 
@@ -1500,6 +1526,11 @@ await run("record: switching back restores the reader's place", async () => {
   const after = await pane.evaluate((node) => node.scrollTop);
   check("切回后回到原来的滚动位置", Math.abs(after - before) < 80,
     `before=${before} after=${after}`);
+  // Coming back asks for what was appended, not for the conversation: the
+  // record is already on screen, and re-downloading it is the cost this path
+  // exists to remove.
+  check("切回只补新增事件", state.recordRequests.some((query) => query.includes("after_seq=")),
+    state.recordRequests.join(" | "));
 
   // A reload is the reader asking for the current state, not for their place in it.
   await page.reload();

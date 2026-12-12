@@ -79,6 +79,13 @@ func (s *scriptRun) invoke(name string, call goja.FunctionCall, argOffset int) g
 		result = &types.ToolResult{Success: false, Error: "tool returned no result"}
 	}
 	if !result.Success {
+		// A refused step has no answer to wait for, so the program continues with
+		// ok:false rather than losing the steps it already ran. Every other
+		// failure still throws: a script that silently continues past a real
+		// error is the failure mode this binding exists to prevent.
+		if result.Refused {
+			return s.rt.ToValue(toJSResult(result))
+		}
 		panic(s.toolError(name, toolFailureMessage(result), result))
 	}
 	return s.rt.ToValue(toJSResult(result))
@@ -406,6 +413,9 @@ func toJSResult(result *types.ToolResult) map[string]any {
 	}
 	if result.Error != "" {
 		out["error"] = result.Error
+	}
+	if result.Refused {
+		out["refused"] = true
 	}
 	if len(result.Metadata) > 0 {
 		out["metadata"] = result.Metadata
