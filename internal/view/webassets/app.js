@@ -202,9 +202,24 @@
     return elapsed(new Date(start).toISOString(), new Date(end).toISOString()) || "";
   }
 
+  // A count is a magnitude, not an accounting figure: "23976.3k" is harder to
+  // read than "24m", and the digits after the point are never what the reader is
+  // comparing. One unit step per three digits; a decimal only below 10.
+  function shortNumber(value) {
+    var n = Number(value) || 0;
+    var units = [[1e9, "b"], [1e6, "m"], [1e3, "k"]];
+    for (var index = 0; index < units.length; index += 1) {
+      if (n < units[index][0]) { continue; }
+      var scaled = n / units[index][0];
+      var text = scaled >= 10 ? String(Math.round(scaled)) : scaled.toFixed(1).replace(/\.0$/, "");
+      return text + units[index][1];
+    }
+    return String(Math.round(n));
+  }
+
   function tokenCount(value) {
     if (!value) { return "0"; }
-    return value >= 1000 ? (value / 1000).toFixed(1) + "k" : String(value);
+    return shortNumber(value);
   }
 
   // cacheRate 把命中量换成一个百分比。分母优先用 miss（网关亲口说"这部分
@@ -5396,7 +5411,10 @@
     if (!bytes) { return "0B"; }
     if (bytes < 1024) { return bytes + "B"; }
     if (bytes < 1024 * 1024) { return Math.round(bytes / 1024) + "KB"; }
-    return (bytes / 1024 / 1024).toFixed(1) + "MB";
+    if (bytes < 1024 * 1024 * 1024) {
+      return (bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, "") + "MB";
+    }
+    return (bytes / 1024 / 1024 / 1024).toFixed(1).replace(/\.0$/, "") + "GB";
   }
 
   function readBase64(file) {
