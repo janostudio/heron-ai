@@ -699,6 +699,10 @@
      * that into the login form, and a clean 200 renders straight through. */
     var match = location.pathname.match(/^\/s\/(.+)$/);
     var sessionID = match ? decodeURIComponent(match[1]) : "";
+    // Where the reader was, read from the layout that is about to be replaced:
+    // coming back to this conversation should land there, not at the newest
+    // message.
+    stashRecordView();
     // Leaving a conversation must close its stream: one open subscription per
     // visited session would pile up silently.
     stopSessionStream();
@@ -4564,28 +4568,90 @@
       key === "input" || key === "output" ? tokenCount(value) : String(value);
   }
 
-  /* Records visited in this page, keyed by session. A switch repaints from the
-   * cache and the request behind it only exists to notice a change: the reader
-   * asked to see the conversation now, and re-reading it from the server is the
-   * visible delay this removes. The sequence of the last painted event is what
-   * decides whether a second paint is owed. */
+  /* What this page already built for a conversation: the accumulated record
+   * (walked-back pages included), the topology it was drawn with, and where the
+   * reader was looking.
+   *
+   * Coming back to a conversation lands where it was left — same scroll
+   * position, same history depth. A reload is the deliberate exception: it
+   * starts from memory again and draws the newest page, because reloading is the
+   * reader asking for the current state rather than for their place in it.
+   *
+   * The request behind a restore exists only to notice new events. It never
+   * replaces what is on screen with the server's newest page, because that page
+   * is ten turns and the reader may have walked back two hundred. */
   var recordCache = {};
   var RECORD_CACHE_LIMIT = 8;
+  // A conversation deep enough to rebuild slowly is not worth restoring: the
+  // point of the cache is to avoid a wait, and replaying thousands of nodes
+  // would trade a network wait for a paint one.
+  var RECORD_CACHE_EVENTS = 2000;
 
-  function rememberRecord(sessionID, record, topology) {
-    recordCache[sessionID] = { record: record, topology: topology, seq: lastSeqOf(record) };
+  /* The session the address bar points at. Deliberately not currentSessionID:
+   * that name is also used further down this file for "the session the open
+   * record belongs to, or a ?session= parameter", and a check that has to
+   * follow the URL cannot share it. */
+  function sessionInPath() {
+    var match = location.pathname.match(/^\/s\/(.+)$/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  /* Called before the pane is replaced, so "where the reader was" is read from
+   * the layout that is about to go away. */
+  function stashRecordView() {
+    if (!currentRecord) { return; }
+    var id = recordSessionID(currentRecord);
+    if (!id) { return; }
+    if ((currentRecord.events || []).length > RECORD_CACHE_EVENTS) {
+      delete recordCache[id];
+      return;
+    }
+    var pane = recordPane();
+    var scrollTop = 0;
+    var atBottom = true;
+    if (pane) {
+      scrollTop = pane.scrollTop;
+      atBottom = (pane.scrollHeight - pane.scrollTop - pane.clientHeight) < 160;
+    }
+    recordCache[id] = {
+      record: currentRecord,
+      topology: topologyState,
+      seq: lastSeqOf(currentRecord),
+      scrollTop: scrollTop,
+      atBottom: atBottom
+    };
     var ids = Object.keys(recordCache);
     while (ids.length > RECORD_CACHE_LIMIT) {
       var oldest = ids.shift();
-      if (oldest !== sessionID) { delete recordCache[oldest]; }
+      if (oldest !== id) { delete recordCache[oldest]; }
     }
+  }
+
+  function restoreRecordView(entry) {
+    var pane = recordPane();
+    if (!pane) { return; }
+    if (entry.atBottom) {
+      // Reading at the bottom means following the conversation: stay there.
+      chatFollow = true;
+      scrollRecordToBottom();
+      return;
+    }
+    // Scrolling up is the reader saying "I am reading this part": the new
+    // messages below must not pull the view away from it.
+    chatFollow = false;
+    pane.scrollTop = entry.scrollTop;
   }
 
   function renderRecord(sessionID) {
     var cached = recordCache[sessionID];
     if (cached) {
+      // paintRecord merges against currentRecord, so handing it the stored copy
+      // is what keeps the walked-back pages on screen after a switch.
+      currentRecord = cached.record;
       paintRecord(sessionID, cached.record, cached.topology);
+      restoreRecordView(cached);
     } else {
+      currentRecord = null;
       clear(app);
       // The sidebar is the way back to the list: a second link in the header was
       // one more thing to read on every page and pointed at the same place.
@@ -4606,12 +4672,28 @@
           })
           .catch(function () { return null; })
           .then(function (topology) {
-            var unchanged = cached && lastSeqOf(record) === cached.seq;
-            rememberRecord(sessionID, record, topology);
-            // Nothing arrived, or the reader moved on: this answer belongs to a
-            // page that is no longer the one on screen.
-            if (unchanged || currentSessionID() !== sessionID) { return; }
+            // The reader moved on: this answer belongs to a page that is no
+            // longer the one on screen.
+            if (sessionInPath() !== sessionID) { return; }
+            if (cached && lastSeqOf(record) === cached.seq) {
+              // Nothing arrived. Recording the fresh topology is all this round
+              // is worth; the pane stays exactly as the reader left it.
+              cached.topology = topology;
+              return;
+            }
+            // New events: redraw, keeping the reader's distance from the bottom
+            // so a turn landing below does not yank the view.
+            var pane = recordPane();
+            var fromBottom = 0;
+            var atBottom = true;
+            if (pane) {
+              fromBottom = pane.scrollHeight - pane.scrollTop;
+              atBottom = (fromBottom - pane.clientHeight) < 160;
+            }
             paintRecord(sessionID, record, topology);
+            if (pane && !atBottom) {
+              pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
+            }
           });
       })
       .catch(function (error) {
@@ -5316,15 +5398,15 @@
           status.textContent = "\u300c" + file.name + "\u300d \u8d85\u8fc7 " + humanSize(MAX_ATTACHMENT_BYTES) + "\uff0c\u672a\u6dfb\u52a0\u3002";
           return;
         }
-        /* The runtime hands a provider two kinds of payload: images and PDFs.
-         * Anything else reaches the provider and comes back as a failed turn,
-         * which also takes the text typed beside it — so the refusal belongs
-         * here, where the file was chosen and nothing else is lost yet. */
+        /* Whether a file reaches the provider depends on which content blocks
+         * that provider builds, so a text file may work under one and not
+         * another — that answer is only known at the request, and the send path
+         * already puts the chips back when it fails. Audio and video are the
+         * exception: no request builder has a branch for them, so those fail
+         * whatever the model is. Refusing them here costs nothing usable. */
         var kind = attachmentKind(file.type);
-        var mime = String(file.type || "").toLowerCase();
-        var carryable = kind === "image" || mime === "application/pdf";
-        if (!carryable) {
-          status.textContent = "\u300c" + file.name + "\u300d \u65e0\u6cd5\u643a\u5e26\uff1a\u5f53\u524d\u53ea\u652f\u6301\u56fe\u7247\u4e0e PDF\u3002";
+        if (kind === "audio" || kind === "video") {
+          status.textContent = "\u300c" + file.name + "\u300d \u65e0\u6cd5\u643a\u5e26\uff1a\u5f53\u524d\u53ea\u652f\u6301\u56fe\u7247\u4e0e\u6587\u6863\u3002";
           return;
         }
         readBase64(file).then(function (data) {
