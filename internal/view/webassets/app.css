@@ -1295,7 +1295,7 @@ tr.hidden { display: none; }
   font: inherit; line-height: 1.6; }
 .composer-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .composer-file { display: none; }
-.composer-attach, .composer-send { display: inline-flex; align-items: center; gap: 5px;
+.composer-attach, .composer-send, .composer-stop { display: inline-flex; align-items: center; gap: 5px;
   font: inherit; font-size: var(--fs-sm); font-weight: 550;
   height: 28px; padding: 0 11px;
   border: 1px solid var(--border-strong); border-radius: var(--r-ctl); cursor: pointer;
@@ -1518,11 +1518,11 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 audio.msg-media { width: min(360px, 100%); height: 40px; }
 .tool pre.args { margin: 0; padding: 8px 10px; border: 0; background: transparent; color: var(--text-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Next to 发送, not on its own at the far edge: both had margin-left:auto, which
- * pushed 发送 into the middle and 停止 to the corner. */
-.composer-stop { margin-left: 8px; height: 28px; padding: 0 11px; border: 1px solid var(--danger);
-  border-radius: var(--r-ctl); font: inherit; font-size: var(--fs-sm); font-weight: 550;
-  color: var(--danger-ink); background: var(--danger); cursor: pointer; }
+/* Same box as 发送 — the size mismatch came from this rule redeclaring height,
+ * padding and font while missing display:inline-flex, so the button sat on a
+ * different baseline. Only the colours differ now. */
+.composer-stop { margin-left: 8px; border-color: var(--danger);
+  color: var(--danger-ink); background: var(--danger); }
 /* The stream owns this: a turn is active from its started event to its terminal
    one, which is longer than the composer's sending state. */
 body:not(.turn-active) .composer-stop { display: none; }
