@@ -155,7 +155,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 必 | `model.model` | models.json 里 profile 的 **`name`**（不是 `id`）；**不支持 `${ENV}`** |
 | 选 | `tools.builtin` | 见 tools 节 |
 | 选 | `skills` / `rules` | 引用不存在的 → 加载报错 |
-| 选 | `knowledge` | 条目名；只注入目录指路块，不注入内容 |
+| 选 | `knowledge` | 条目 ID 列表；**只做引用校验**，不决定注入了什么（见下） |
 | 选 | `loop` / `context` / `budget` / `completion` | 默认够用，见 `tuning.md` |
 | 选 | `structured_output` / `hitl` / `hooks` / `workspace` | 有明确目标才写 |
 | 禁 | `loop.timeout` / `budget.max_wall_time` | 已移除，写了加载报错 |
@@ -277,7 +277,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
 - **`hitl.require`**：按**工具名**匹配，不是按副作用。声明 `REPL` 或用 `Bash` 写文件时，那一脚的工具名是 `Bash`，`require: [Write]` 拦不住它；要拦只能 `require: [Bash]`，代价是读也一起拦。`--check-config` 对"声明了程序工具又只 require 写工具"这种组合给 warning。
-- **`knowledge`**：只注入"可读哪些知识目录"的指路块，不注入条目内容；读法是 `Glob` + `Read`。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。
+- **`knowledge`**：注入的是"可读哪些知识目录"的**固定指路块**，不是条目内容；读法是 `Glob` + `Read`。可读目录由 agent / team 归属决定，**列表本身不参与注入**——它只用于 `Define` 写 spec 时校验条目 ID 是否存在（手写 `AGENT.md` 不走这条校验）。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。
 
 ### ScheduleWakeup / CancelWakeup（自唤醒）
 
@@ -424,8 +424,6 @@ tools:          # 声明即授予：这些工具对该 skill 的调用生效
   - Read
   - Bash
 allowed-tools: WebSearch, WebFetch   # 同上，逗号分隔的字符串形式（两种写法等价）
-knowledge:      # 该 skill 依赖的知识条目名
-  - release-checklist
 scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动执行
   - scripts/verify.sh
 ---
@@ -434,7 +432,7 @@ scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动�
 
 - `name` / `description` 必写：system prompt 里每个 skill **只占一行**（名字 + description + `SKILL.md` 路径），正文由模型按需 `Read`。
 - `tools` / `allowed-tools` 都是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。前者是数组、后者是逗号分隔的字符串，效果相同。
-- `knowledge` 会被解析但**当前没有消费者**：写它不改变注入内容，知识仍按条目的 `scope` 与目录位置决定谁能读到。
+- **skill 没有 `knowledge` 字段**：能读到哪些知识由条目的目录位置和调用方身份决定，与 skill 无关。skill 需要知识时在正文里指路（"知识在 `.agents/knowledge/`，用 `Glob` 找、`Read` 读"）。
 - `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束）。
 - 正文超过约 500 行就拆到同目录的 `references/`，正文只留纲要与指向。
 
