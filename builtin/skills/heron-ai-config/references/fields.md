@@ -459,6 +459,7 @@ scope:
 - **内容不进 prompt**：注入的只是"可读哪些知识目录"的指路块，模型用 `Glob` / `Read` 自己取。
 - 三个位置：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。目录与 `scope` 冲突时加载报错。
 - `status` 可取 `active` / `deprecated` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。
+- **写权限跟着位置走**：`.agents/knowledge/`（Flow 共享）任何 agent 都能写；`.agents/agents/<自己>/knowledge/` 与 `.agents/teams/<自己的 team>/knowledge/` 只有归属方能写；别人的写不了，`Write` 报 `path is outside what this tool can read`。所以"替别人改知识"没有合法路径——要么让它自己改，要么把这条挪进共享目录。
 
 ## hooks
 
