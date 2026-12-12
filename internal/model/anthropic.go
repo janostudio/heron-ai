@@ -451,12 +451,22 @@ func (p *AnthropicProvider) convertParts(ctx context.Context, parts []types.Cont
 		if (kind == "document" || kind == "file") && !capabilityEnabled(p.profile.SupportsDocuments, true) {
 			return nil, unsupportedMedia(kind)
 		}
-		if kind != "image" && strings.ToLower(part.Media.MIMEType) != "application/pdf" {
-			return nil, fmt.Errorf("anthropic document content currently supports application/pdf only")
-		}
 		payload, err := resolveMediaPayload(ctx, p.media, *part.Media)
 		if err != nil {
 			return nil, err
+		}
+		if kind != "image" {
+			// A text attachment travels as text. The document block takes PDF
+			// only, and a .txt has nothing to gain from being boxed as a
+			// document — it is text the model can read as text.
+			if inlined, ok := inlineDocumentText(part.Media, payload); ok {
+				result = append(result, anthropicBlock{Type: "text", Text: inlined})
+				continue
+			}
+			if strings.ToLower(part.Media.MIMEType) != "application/pdf" {
+				return nil, fmt.Errorf("anthropic document content supports application/pdf or text, not %q",
+					part.Media.MIMEType)
+			}
 		}
 		source := &anthropicMediaSource{Type: "base64", MediaType: part.Media.MIMEType}
 		if payload.URL != "" {
