@@ -304,6 +304,11 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 	)
 	handler.SetFileStore(bundle.Files)
 	handler.SetBuildInfo(view.BuildInfo{Version: version, Commit: commit})
+	// One lifetime for every long-lived response: the lifecycle cancels this
+	// when the process starts going away, so the event stream ends instead of
+	// holding the shutdown drain open.
+	serviceCtx, stopStreams := context.WithCancel(context.Background())
+	handler.SetServiceContext(serviceCtx)
 	// The preview panel reads through the same backend the tools use: one set of
 	// path rules, one set of read roots.
 	handler.SetWorkspace(bundle.Workspace)
@@ -433,7 +438,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 		failServe(bootLogger, "im-start", map[string]any{"platform": imPlatform}, imErr)
 	}
 
-	newServeLifecycle(server, bundle).run(exitWithParent)
+	newServeLifecycle(server, bundle, stopStreams).run(exitWithParent)
 
 	if imEngine != nil {
 		imEngine.Stop()

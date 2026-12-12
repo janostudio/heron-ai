@@ -292,7 +292,7 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
-	if h.files == nil {
+	if h.sessions == nil || h.files == nil {
 		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -314,10 +314,12 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	pageOptions.AfterSeq = afterSeq
 	pageOptions.Limit = limit
 
-	ctx := r.Context()
-	observer := eval.NewObserver(eval.NewFileFactSource(h.files))
-	facts, err := observer.Observe(ctx, sessionID)
+	facts, err := h.sessionFacts(r.Context(), sessionID)
 	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -349,7 +351,7 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid session or turn id", http.StatusBadRequest)
 		return
 	}
-	if h.files == nil {
+	if h.sessions == nil || h.files == nil {
 		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -359,8 +361,12 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	facts, err := eval.NewObserver(eval.NewFileFactSource(h.files)).Observe(r.Context(), sessionID)
+	facts, err := h.sessionFacts(r.Context(), sessionID)
 	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -408,13 +414,17 @@ func (h *Handler) HandleTrace(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
-	if h.files == nil {
+	if h.sessions == nil || h.files == nil {
 		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
-	facts, err := eval.NewObserver(eval.NewFileFactSource(h.files)).Observe(r.Context(), sessionID)
+	facts, err := h.sessionFacts(r.Context(), sessionID)
 	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,6 +16,15 @@ type FileStore interface {
 	Delete(path string) error
 	Exists(path string) bool
 	List(dir string) ([]string, error)
+}
+
+// FileReaderAt is the part of a store an incremental replay needs: how large a
+// log is, and the bytes appended since a position. A store that does not
+// implement it still replays correctly — it just reads the whole file again on
+// every request.
+type FileReaderAt interface {
+	Size(path string) (int64, error)
+	ReadFrom(path string, offset int64) ([]byte, error)
 }
 
 // Errors
@@ -161,4 +171,41 @@ func (fs *FileStoreImpl) List(dir string) ([]string, error) {
 		names = append(names, entry.Name())
 	}
 	return names, nil
+}
+
+// Size reports how many bytes a file holds, which is where an incremental
+// replay resumes from.
+func (fs *FileStoreImpl) Size(path string) (int64, error) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+
+	info, err := os.Stat(fs.fullPath(path))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, ErrNotFound
+		}
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
+// ReadFrom returns the bytes from offset to the end of the file.
+func (fs *FileStoreImpl) ReadFrom(path string, offset int64) ([]byte, error) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+
+	file, err := os.Open(fs.fullPath(path))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	defer file.Close()
+	if offset > 0 {
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	return io.ReadAll(file)
 }

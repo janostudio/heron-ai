@@ -165,3 +165,67 @@ func TestJSONLEvidenceStorePublishesAndReadsLatestRecord(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 2)
 }
+
+// A second replay must return the same timeline as a full read, including the
+// events appended since the first one, and it must not lose the interleaving
+// between layers.
+func TestJSONLSessionWriterReplaysIncrementally(t *testing.T) {
+	store := NewFileStore(t.TempDir())
+	writer := NewJSONLSessionWriter(store)
+	ctx := context.Background()
+
+	_, err := writer.Append(ctx, "flow-1", LayerFlow, SessionEvent{EventHeader: types.EventHeader{Type: types.EventFlowSessionCreated}})
+	require.NoError(t, err)
+
+	first, err := writer.Replay(ctx, "flow-1")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), first.LastSeq)
+	require.Len(t, first.Events, 1)
+
+	// The team layer appends next, then the flow layer again: the cached
+	// timeline has to stay ordered across the interleaving.
+	_, err = writer.Append(ctx, "flow-1", LayerTeam, SessionEvent{EventHeader: types.EventHeader{Type: types.EventTeamTurnStarted}})
+	require.NoError(t, err)
+	_, err = writer.Append(ctx, "flow-1", LayerFlow, SessionEvent{EventHeader: types.EventHeader{Type: types.EventFlowTurnStarted}})
+	require.NoError(t, err)
+
+	second, err := writer.Replay(ctx, "flow-1")
+	require.NoError(t, err)
+	require.Equal(t, int64(3), second.LastSeq)
+	require.Len(t, second.Events, 3)
+	for index := 1; index < len(second.Events); index++ {
+		require.Greater(t, second.Events[index].Seq, second.Events[index-1].Seq, "the merged timeline must stay ordered by Seq")
+	}
+
+	// A third replay with nothing appended returns the same view.
+	third, err := writer.Replay(ctx, "flow-1")
+	require.NoError(t, err)
+	require.Len(t, third.Events, 3)
+}
+
+// A torn final line is not consumed: the next replay reads it once the writer
+// finished it, instead of losing the event behind the offset.
+func TestJSONLSessionWriterLeavesTornLineForNextReplay(t *testing.T) {
+	root := t.TempDir()
+	store := NewFileStore(root)
+	writer := NewJSONLSessionWriter(store)
+	ctx := context.Background()
+
+	_, err := writer.Append(ctx, "flow-1", LayerFlow, SessionEvent{EventHeader: types.EventHeader{Type: types.EventFlowSessionCreated}})
+	require.NoError(t, err)
+
+	// Simulate a crash mid-append: a partial line with no trailing newline.
+	path := filepath.Join(".agents", "data", "sessions", "flow-1", layerFile(LayerFlow))
+	require.NoError(t, store.Append(path, []byte(`{"seq":2,"type":"session.turn.started"`)))
+
+	replay, err := writer.Replay(ctx, "flow-1")
+	require.NoError(t, err)
+	require.Len(t, replay.Events, 1, "the partial line must not be read yet")
+
+	// The writer finishes the line; the next replay picks it up.
+	require.NoError(t, store.Append(path, []byte("}\n")))
+	replay, err = writer.Replay(ctx, "flow-1")
+	require.NoError(t, err)
+	require.Len(t, replay.Events, 2)
+	require.Equal(t, int64(2), replay.LastSeq)
+}

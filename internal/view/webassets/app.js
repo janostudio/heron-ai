@@ -4369,6 +4369,68 @@
       });
   }
 
+  /* How many events one delta request may carry. The server caps it too; asking
+   * for a page keeps a session that grew a lot from arriving in one piece. */
+  var RECORD_DELTA_LIMIT = 500;
+
+  /* fetchRecordDelta asks for what was appended after latest_seq. The record is
+   * already in memory on a return visit, so re-downloading it byte for byte is
+   * the one cost this page can avoid entirely. */
+  function fetchRecordDelta(sessionID, afterSeq) {
+    return fetchRecordPage(sessionID, "after_seq=" + afterSeq + "&limit=" + RECORD_DELTA_LIMIT);
+  }
+
+  /* lastSeqOfEvents is the highest sequence the page holds, which is where the
+   * next delta request resumes from. */
+  function lastSeqOfEvents(events, fallback) {
+    var last = fallback || 0;
+    (events || []).forEach(function (event) {
+      if (event && typeof event.seq === "number" && event.seq > last) { last = event.seq; }
+    });
+    return last;
+  }
+
+  /* applyRecordDelta folds a delta into the open record. Turn boundaries the
+   * page already holds stay: a new turn arrives as events, which is what the
+   * chat is drawn from.
+   *
+   * A truncated answer stops short of latest_seq, so the cursor stops at the
+   * last event actually merged: moving it to latest_seq would skip the events
+   * the server left out, and every later catch-up would start past them. */
+  function applyRecordDelta(sessionID, delta) {
+    if (!currentRecord || recordSessionID(currentRecord) !== sessionID) { return false; }
+    if (!delta || typeof delta.latest_seq !== "number") { return false; }
+    var before = currentRecord.latest_seq || 0;
+    mergeRecordEvents(delta);
+    ["session", "nodes", "facts", "pending_input", "pending_approval", "recallable_turn_id"]
+      .forEach(function (key) {
+        if (Object.prototype.hasOwnProperty.call(delta, key)) { currentRecord[key] = delta[key]; }
+      });
+    if (delta.truncated > 0) {
+      currentRecord.latest_seq = lastSeqOfEvents(currentRecord.events, before);
+    } else {
+      currentRecord.latest_seq = delta.latest_seq;
+    }
+    return currentRecord.latest_seq !== before;
+  }
+
+  /* drainRecordDelta keeps asking until the server stops truncating. A long
+   * catch-up is bounded by pages, not by one response. */
+  function drainRecordDelta(sessionID) {
+    function step(changed) {
+      var after = currentRecord && currentRecord.latest_seq ? currentRecord.latest_seq : 0;
+      return fetchRecordDelta(sessionID, after).then(function (delta) {
+        var applied = applyRecordDelta(sessionID, delta);
+        changed = changed || applied;
+        if (delta && delta.truncated > 0 && applied && (currentRecord.latest_seq || 0) > after) {
+          return step(changed);
+        }
+        return changed;
+      });
+    }
+    return step(false);
+  }
+
   /* mergeTurnPages keeps the boundary data of turns loaded from earlier pages:
    * a refresh returns only the newest page, and a turn without its boundary
    * data loses the count of what it left folded. */
@@ -4529,6 +4591,23 @@
     // A long conversation can take a moment to arrive; an empty pane in the
     // meantime is indistinguishable from a session with nothing in it.
     app.appendChild(recordLoading());
+
+    /* Returning to a conversation that is still in memory paints it at once and
+     * asks only for what was appended. The cached copy is what the reader was
+     * looking at a moment ago, so showing it is not stale — it is the same
+     * conversation, and the delta either confirms it or patches it. */
+    var cached = currentRecord && recordSessionID(currentRecord) === sessionID ? currentRecord : null;
+    if (cached && typeof cached.latest_seq === "number" && cached.latest_seq > 0) {
+      paintRecord(sessionID, cached, cached.topology || null);
+      drainRecordDelta(sessionID)
+        .then(function (changed) {
+          if (changed) {
+            paintRecord(sessionID, currentRecord, currentRecord.topology || null);
+          }
+        })
+        .catch(function () { /* what is on screen is the record as of latest_seq */ });
+      return;
+    }
 
     fetchRecord(sessionID)
       .then(function (record) {
@@ -4718,6 +4797,9 @@
   function paintRecord(sessionID, record, topology) {
     activeSessionID = sessionID;
     currentRecord = record;
+    // Kept for the delta path: returning to this session paints from memory and
+    // needs the board it was drawn with.
+    record.topology = topology || null;
     checkInterrupted(sessionID);
     topologyState = topology || null;
     indexCallAgents(record, topologyState);
@@ -5945,6 +6027,13 @@
     var stopped = false;
     var stopFn = null;
     var retry = 1000;
+    /* A hidden tab holds its stream open while nobody is reading it: the
+     * follower heartbeats, the server keeps replaying into the connection, and
+     * a shutdown has to wait for it. Parking after a grace period releases the
+     * connection; resuming reconnects from lastSeq, so nothing is missed. */
+    var HIDDEN_PARK_MS = 30000;
+    var hiddenTimer = 0;
+    var parked = false;
 
     var settled = {};
     function isTerminalTurn(type) { return isTurnEndType(type); }
@@ -6069,19 +6158,52 @@
     }
 
     function connect() {
+      if (stopped || parked) { return; }
+      // One stream at a time: a retry timer that fired before the tab was
+      // parked would otherwise land a second connection next to the resumed one.
+      if (stopFn) { stopFn(); }
       stopFn = subscribeLive(sessionID, lastSeq, onEvent, function () {
-        if (stopped) { return; }
+        if (stopped || parked) { return; }
         setTimeout(function () {
-          if (stopped) { return; }
+          if (stopped || parked) { return; }
           retry = Math.min(retry * 2, 15000);
           connect();
         }, retry);
       });
     }
+
+    function parkStream() {
+      if (stopped || parked) { return; }
+      parked = true;
+      if (stopFn) { stopFn(); stopFn = null; }
+    }
+
+    function resumeStream() {
+      if (stopped || !parked) { return; }
+      parked = false;
+      retry = 1000;
+      connect();
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") {
+        if (parked || hiddenTimer) { return; }
+        hiddenTimer = setTimeout(function () { hiddenTimer = 0; parkStream(); }, HIDDEN_PARK_MS);
+        return;
+      }
+      if (hiddenTimer) { clearTimeout(hiddenTimer); hiddenTimer = 0; }
+      resumeStream();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
     connect();
 
     sessionStream = {
-      stop: function () { stopped = true; if (stopFn) { stopFn(); } }
+      stop: function () {
+        stopped = true;
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        if (hiddenTimer) { clearTimeout(hiddenTimer); hiddenTimer = 0; }
+        if (stopFn) { stopFn(); }
+      }
     };
   }
 
