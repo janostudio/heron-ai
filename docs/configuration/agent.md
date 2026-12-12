@@ -453,6 +453,15 @@ Agent keeps its current behaviour.
 | `timeout` | string | Approval timeout |
 | `require` | list of tool names | Tools that always need a human answer, beyond what the runtime already asks about. A tool listed here parks the turn as `waiting_approval` even when its own answer would be "routine" — this is how one Agent can treat `Define` as consequential while every other Agent keeps it unattended. Requires `enabled: true`; with HITL off the call is denied instead of silently running |
 
+**`require` matches the name of the tool a step calls — nothing else.** That
+distinction decides what a shell-writing program escapes: a step that writes a
+file with `Bash` calls `Bash`, not `Write`, so `require: [Write]` leaves it
+unattended. Requiring `Bash` closes that path but gates every read too, because
+the entry is a tool name and the shell has no per-command granularity.
+`restricted_bash_phrases` in `settings.json` is the only mechanism that inspects
+what a command would do; `--check-config` warns when an Agent declares a program
+tool and still requires only a write tool.
+
 Approval is a durable checkpoint, not a blocking read from a terminal: the turn
 ends as `waiting_approval`, the pending approval carries the tool, the reason and
 the arguments, and the answer comes back through the host — `POST /api/approvals`

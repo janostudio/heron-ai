@@ -1863,6 +1863,9 @@ func printToolSurfaceWarnings(defs *types.Definitions) {
 	for _, warning := range config.REPLDisabledWarnings(defs) {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
+	for _, warning := range config.HITLScriptWarnings(defs) {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+	}
 }
 
 func applyMaxRounds(limits *types.RuntimeLimits, maxRounds int) {

@@ -239,8 +239,9 @@ teams:
 | "刚才为什么没进 review" | 定位到入口 / 路由 / 输入 / 执行 / 表达中的一层，给一个键的建议 |
 | "跑了几天，怎么更省" | 指标 + 假设排序 + 单键实验方案 + 回滚方式 |
 
-两个边界先知道：**改配置会停在人工确认**（`Define` / `Write` 在 `hitl.require` 里），这是
-设计不是故障；它不改自己的定义，不碰 `models.json` 的凭据与 `settings.json` 的 `permissions`。
+两个边界先知道：**只有改配置定义会停在人工确认**（`hitl.require` 里是 `Define`），写普通文件
+直接落盘，而 `rm -rf` / `sudo` / `git reset --hard` 这类命令由引擎的命令底线拦下。它不改自己
+的定义，不碰 `models.json` 的凭据与 `settings.json` 的 `permissions`。
 
 只想知道"某个字段是什么"就不用找它，直接读
 [`builtin/skills/heron-ai-config`](../builtin/skills/heron-ai-config/SKILL.md)。

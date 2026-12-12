@@ -136,12 +136,16 @@ func checkNoRename(existingName, requestedName, kind string) error {
 // do not exist in the candidate tree.
 //
 // LoadDefinitions only validates skill references (and only for agents a flow
-// actually reaches) but never knowledge: agent.Knowledge is an allowlist of
-// knowledge entry IDs, and an unknown ID silently filters everything out, so a
-// typo would produce an agent that answers with no knowledge at all and no
-// error anywhere. Rules are deliberately NOT checked — the loader itself stays
-// permissive about rules for flat agent files, and mirroring a looser rule here
-// would reject specs the engine happily runs.
+// actually reaches) but never knowledge. agent.Knowledge takes no part in
+// injection: the prompt block names readable directories, and which ones an
+// agent gets follows from its identity, not from IDs (see
+// internal/knowledge/pointer.go). A wrong ID therefore cannot silence an
+// agent's knowledge — what it does is make the declaration false, and nothing
+// at run time would ever say so. This check runs where a definition is written
+// (Define, teams add), which is the only moment the author can still fix a
+// name. Rules are deliberately NOT checked — the loader itself stays permissive
+// about rules for flat agent files, and mirroring a looser rule here would
+// reject specs the engine happily runs.
 func checkAgentSpecSupport(
 	agent types.AgentConfig,
 	skills map[string]types.Skill,
