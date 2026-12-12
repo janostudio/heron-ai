@@ -531,7 +531,7 @@ func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool) map[s
 		latest = facts.Events[n-1].Seq
 	}
 	return map[string]any{
-		"session":    sessionView(facts),
+		"session":    sessionView(facts, recalled),
 		"nodes":      nodes,
 		"facts":      projectFacts(facts),
 		"latest_seq": latest,
@@ -663,8 +663,14 @@ func pendingApproval(events []storage.SessionEvent) map[string]any {
 // settled does not need to hold an event stream open for it. The status comes
 // from the session node the correlation graph already builds, so no second pass
 // over the events is needed.
-func sessionView(facts *eval.SessionFacts) map[string]any {
+func sessionView(facts *eval.SessionFacts, recalled map[string]bool) map[string]any {
 	view := map[string]any{"id": facts.FlowSessionID}
+	// The page needs the name up front rather than derived from whichever turns
+	// it happened to load: a paged record starts at the newest turn, so a title
+	// read from that page would be the latest question instead of the first.
+	if title := sessionTitle(facts, recalled); title != "" {
+		view["title"] = title
+	}
 	if facts.Graph == nil {
 		return view
 	}
@@ -676,6 +682,57 @@ func sessionView(facts *eval.SessionFacts) map[string]any {
 		break
 	}
 	return view
+}
+
+// sessionTitle is the name the page shows for a conversation: the last name
+// someone typed wins, otherwise the first user input that still counts.
+//
+// Read from the whole timeline, not from the loaded page: the record is paged
+// from the newest turn, so a name derived from the page would be the latest
+// question, and would move as older turns load. A recalled turn does not count —
+// the name never quotes a message the reader took back — and a turn the engine
+// started on its own (a dispatch, a continuation) carries shorthand as input,
+// not a question.
+func sessionTitle(facts *eval.SessionFacts, recalled map[string]bool) string {
+	var named, firstInput string
+	for _, event := range facts.Events {
+		if recalled[event.FlowTurnID] {
+			continue
+		}
+		switch event.Type {
+		case types.EventFlowSessionCreated, types.EventFlowSessionUpdated:
+			record, _ := event.Payload["session"].(map[string]any)
+			if title, _ := record["title"].(string); strings.TrimSpace(title) != "" {
+				named = strings.TrimSpace(title)
+			}
+		case types.EventFlowTurnStarted:
+			if firstInput != "" {
+				continue
+			}
+			turn, _ := event.Payload["turn"].(map[string]any)
+			if origin, _ := turn["origin"].(string); origin != "" && origin != "user" {
+				continue
+			}
+			if input, _ := event.Payload["input"].(string); strings.TrimSpace(input) != "" {
+				firstInput = strings.TrimSpace(input)
+			}
+		}
+	}
+	name := named
+	if name == "" {
+		name = firstInput
+	}
+	// The list truncates the same way, so a long question ends at the same place
+	// in the row and in the page header.
+	return truncateRunes(strings.Join(strings.Fields(name), " "), sessionlist.TitleMaxRunes)
+}
+
+func truncateRunes(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit]) + "…"
 }
 
 func projectEvent(event storage.SessionEvent) eventView {

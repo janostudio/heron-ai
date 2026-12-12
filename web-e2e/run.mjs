@@ -35,6 +35,7 @@ const files = {
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
   images: JSON.parse(await readFile(path.join(fixtures, "record-images.json"), "utf8")),
   titled: JSON.parse(await readFile(path.join(fixtures, "record-titled.json"), "utf8")),
+  titleFromServer: JSON.parse(await readFile(path.join(fixtures, "record-title-from-server.json"), "utf8")),
   ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
 
   // Two tool rounds with thinking and no text, then the answer: the shape that
@@ -732,6 +733,7 @@ function apiRouter(options = {}) {
         : id === "fs_approval" ? files.approval
         : id === "fs_interleave" ? files.interleave
         : id === "fs_titled" ? files.titled
+        : id === "fs_title_server" ? files.titleFromServer
         : id === "fs_images" ? files.images
         : id === "fs_recall_calls" ? recalledRecord()
         : id === "fs_repl_calls" ? files.repl
@@ -813,7 +815,15 @@ function apiRouter(options = {}) {
 }
 
 async function newPage(browser, options = {}) {
-  const context = await browser.newContext(options.colorScheme ? { colorScheme: options.colorScheme } : {});
+  const contextOptions = {};
+  if (options.colorScheme) { contextOptions.colorScheme = options.colorScheme; }
+  // The narrow layout is a set of media queries, so it can only be exercised
+  // from a context that actually reports a phone: viewport alone leaves
+  // `pointer` and `hover` at their desktop values.
+  for (const key of ["viewport", "deviceScaleFactor", "isMobile", "hasTouch"]) {
+    if (options[key] !== undefined) { contextOptions[key] = options[key]; }
+  }
+  const context = await browser.newContext(contextOptions);
   const router = apiRouter(options);
   await context.route("**/api/**", router.handler);
   if (options.token) {
@@ -2780,6 +2790,240 @@ await run("links: a URL in a message is clickable", async () => {
   const target = await page.locator(".chat .md a").first().getAttribute("target");
   checkEqual("外链新窗口打开", target, "_blank");
 
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- the page title is the conversation's, not the loaded page's ---------- */
+await run("record: the title is the server's, not the loaded page's", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_title_server`);
+  await page.waitForSelector(".session-title", { timeout: 5000 });
+  // The fixture's turns say 第一问的内容 while the session carries its own name:
+  // the header has to show the name, so a paged record does not retitle itself.
+  checkEqual("标题取服务端字段", (await page.locator(".session-title").innerText()).trim(), "服务端定的名字");
+  await context.close();
+});
+
+/* ---------- mobile: the narrow layout ----------
+ * The layout under test lives entirely in media queries, so it is only reachable
+ * from a context that reports itself as a phone: a small viewport alone leaves
+ * `pointer` and `hover` at their desktop values. */
+const MOBILE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+
+await run("mobile: no page scrolls sideways", async () => {
+  const { context, page, errors } = await newPage(browser, { ...MOBILE, token: TOKEN });
+  for (const target of ["/", "/s/fs_single_agent", "/s/fs_links", "/config"]) {
+    await page.goto(`${base}${target}`);
+    await page.waitForTimeout(300);
+    const width = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    check(`${target} 无横向溢出`, width.scroll <= width.client, `${width.scroll} > ${width.client}`);
+  }
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+await run("mobile: touch targets and the composer field", async () => {
+  const { context, page } = await newPage(browser, { ...MOBILE, token: TOKEN });
+
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".row", { timeout: 5000 });
+  const row = await page.locator(".row").first().boundingBox();
+  check("会话行 ≥ 56", row.height >= 56, String(row.height));
+  const archive = page.locator(".row-archive").first();
+  const archiveStyle = await archive.evaluate((node) => getComputedStyle(node).opacity);
+  check("归档入口在触屏上常显", Number(archiveStyle) === 1, archiveStyle);
+  const archiveBox = await archive.boundingBox();
+  check("归档入口 ≥ 40", archiveBox.width >= 40 && archiveBox.height >= 40,
+    `${archiveBox.width}x${archiveBox.height}`);
+
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  const heading = page.locator(".session-title");
+  check("会话页显示标题", await heading.isVisible());
+  checkEqual("标题取第一句", (await heading.innerText()).trim(), "看看当前目录");
+  const headingBox = await heading.boundingBox();
+  check("标题在屏幕内", headingBox.x >= 0 && headingBox.x + headingBox.width <= 391,
+    JSON.stringify(headingBox));
+  const field = await page.locator(".composer-input").evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  check("输入框字号 ≥ 16", field >= 16, String(field));
+  const send = await page.locator(".composer-send").boundingBox();
+  check("发送键 ≥ 40", send.height >= 40, String(send.height));
+  await context.close();
+});
+
+await run("mobile: one panel at a time", async () => {
+  const { context, page, errors } = await newPage(browser, { ...MOBILE, token: TOKEN });
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".row", { timeout: 5000 });
+  const list = await page.evaluate(() => {
+    const sidebar = document.getElementById("sidebar");
+    const app = document.getElementById("app");
+    return {
+      listView: document.querySelector(".shell").classList.contains("list-view"),
+      sidebarDisplay: getComputedStyle(sidebar).display,
+      appDisplay: getComputedStyle(app).display,
+      sidebarHeight: Math.round(sidebar.getBoundingClientRect().height),
+      viewport: window.innerHeight,
+    };
+  });
+  check("列表页标记 list-view", list.listView);
+  check("列表页侧栏占满屏幕",
+    list.sidebarDisplay === "flex" && list.sidebarHeight >= list.viewport - 2,
+    `${list.sidebarDisplay}/${list.sidebarHeight}/${list.viewport}`);
+  check("列表页不显示聊天区", list.appDisplay === "none", list.appDisplay);
+
+  await page.locator(".side-rows .row").first().click();
+  await page.waitForSelector(".composer-input", { timeout: 15000 });
+  const record = await page.evaluate(() => {
+    const sidebar = document.getElementById("sidebar");
+    const app = document.getElementById("app");
+    const back = document.querySelector(".back-link.back-left");
+    const box = back && back.getBoundingClientRect();
+    return {
+      sidebarDisplay: getComputedStyle(sidebar).display,
+      appDisplay: getComputedStyle(app).display,
+      appHeight: Math.round(app.getBoundingClientRect().height),
+      viewport: window.innerHeight,
+      backVisible: Boolean(box && box.width > 0),
+      backLeft: box ? Math.round(box.x) : null,
+      title: (document.querySelector(".session-title") || {}).textContent || "",
+    };
+  });
+  check("会话页不再显示侧栏", record.sidebarDisplay === "none", record.sidebarDisplay);
+  check("会话页占满屏幕",
+    record.appDisplay !== "none" && record.appHeight >= record.viewport - 2,
+    `${record.appDisplay}/${record.appHeight}/${record.viewport}`);
+  check("会话页左上角有返回", record.backVisible && record.backLeft < 40, JSON.stringify(record));
+  check("会话页仍有标题", record.title.trim().length > 0, record.title);
+
+  await page.locator(".back-link.back-left").click();
+  await page.waitForFunction(() => location.pathname === "/");
+  check("返回回到列表", new URL(page.url()).pathname === "/", page.url());
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+await run("mobile: the preview sheet closes by button and by pull", async () => {
+  const { context, page } = await newPage(browser, { ...MOBILE, token: TOKEN });
+  await page.goto(`${base}/s/fs_links?preview=./docs/note.md`);
+  await page.waitForSelector("#preview:not([hidden])", { timeout: 5000 });
+
+  const close = await page.locator(".p-close").boundingBox();
+  check("关闭按钮 ≥ 44", close.width >= 44 && close.height >= 44, `${close.width}x${close.height}`);
+  const actions = await page.locator(".p-actions .iconbtn").evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return `${Math.round(box.width)}x${Math.round(box.height)}`;
+    }));
+  check("预览头动作 ≥ 44", actions.length > 0 && actions.every((size) => {
+    const [width, height] = size.split("x").map(Number);
+    return width >= 44 && height >= 44;
+  }), actions.join(" | "));
+
+  await page.evaluate(() => {
+    const panel = document.getElementById("preview");
+    const make = (y) => new Touch({ identifier: 1, target: panel, clientX: 200, clientY: y });
+    panel.dispatchEvent(new TouchEvent("touchstart", { touches: [make(200)], bubbles: true }));
+    panel.dispatchEvent(new TouchEvent("touchmove", { touches: [make(400)], bubbles: true }));
+    panel.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
+  });
+  await page.waitForSelector("#preview[hidden]", { state: "attached", timeout: 3000 });
+  check("下滑关闭预览", await page.evaluate(() => document.getElementById("preview").hidden));
+  await context.close();
+});
+
+await run("mobile: the keyboard lifts the composer, not the card", async () => {
+  const { context, page } = await newPage(browser, { ...MOBILE, token: TOKEN });
+  await page.goto(`${base}/s/fs_ask`);
+  await page.waitForSelector(".ask-card", { timeout: 5000 });
+  await page.evaluate(() => document.documentElement.style.setProperty("--kb-h", "300px"));
+  await page.waitForTimeout(120);
+  const layout = await page.evaluate(() => {
+    const composer = document.querySelector(".composer").getBoundingClientRect();
+    const card = document.querySelector(".ask-card").getBoundingClientRect();
+    return { bottom: composer.bottom, top: composer.top, inner: window.innerHeight,
+      cardBottom: card.bottom };
+  });
+  check("让位后卡片仍在 composer 之上", layout.cardBottom <= layout.top + 1, `${layout.cardBottom} / ${layout.top}`);
+  // The keyboard's height is what the composer gives way by; with the sidebar
+  // band above it, both can end up scrolled rather than all on screen at once.
+  const margin = await page.locator(".composer").evaluate((node) => getComputedStyle(node).marginBottom);
+  check("键盘让位生效", margin === "300px", margin);
+  await context.close();
+});
+
+await run("mobile: the two wider layouts are untouched", async () => {
+  const wide = await newPage(browser, { viewport: { width: 1024, height: 768 }, token: TOKEN });
+  await wide.page.goto(`${base}/s/fs_single_agent`);
+  await wide.page.waitForSelector(".composer-input", { timeout: 5000 });
+  const three = await wide.page.evaluate(() => ({
+    sidebar: document.getElementById("sidebar").getBoundingClientRect().width,
+    position: getComputedStyle(document.getElementById("sidebar")).position,
+  }));
+  check("1024 侧栏常驻 288", Math.round(three.sidebar) === 288, String(three.sidebar));
+  check("1024 侧栏在文档流内", three.position === "static", three.position);
+  await wide.context.close();
+
+  const mid = await newPage(browser, { viewport: { width: 700, height: 900 }, token: TOKEN });
+  await mid.page.goto(`${base}/`);
+  await mid.page.waitForSelector(".row", { timeout: 5000 });
+  const narrow = await mid.page.evaluate(() => ({
+    listView: document.querySelector(".shell").classList.contains("list-view"),
+    sidebarDisplay: getComputedStyle(document.getElementById("sidebar")).display,
+    appDisplay: getComputedStyle(document.getElementById("app")).display,
+  }));
+  check("700 也是单视图", narrow.listView && narrow.sidebarDisplay === "flex" && narrow.appDisplay === "none",
+    JSON.stringify(narrow));
+  await mid.context.close();
+});
+
+await run("mobile: the config page has a way back and every field is 16px", async () => {
+  const { context, page, errors } = await newPage(browser, { ...MOBILE, token: TOKEN });
+  await page.goto(`${base}/config`);
+  await page.waitForSelector(".config-panel", { timeout: 5000 });
+  const back = page.locator(".back-link");
+  check("配置页有返回列表入口", await back.isVisible());
+  const backBox = await back.boundingBox();
+  check("返回入口 ≥ 44 高", backBox.height >= 44, String(backBox.height));
+  // The list is a band above the page here, so the way back belongs in the
+  // header's right corner rather than on the edge the sidebar used to occupy.
+  // Its y is below that band: the sidebar keeps its share of the screen.
+  const header = await page.evaluate(() => {
+    const sidebar = document.getElementById("sidebar").getBoundingClientRect();
+    return { sidebarBottom: Math.round(sidebar.bottom) };
+  });
+  check("返回入口在右上角", backBox.x > 390 / 2 && backBox.y < header.sidebarBottom + 80,
+    JSON.stringify({ x: backBox.x, y: backBox.y, sidebarBottom: header.sidebarBottom }));
+
+  // The config page only grows fields in edit mode, which is where a phone's
+  // automatic zoom would hit hardest.
+  const edit = page.locator('[data-config-action="edit"]');
+  if (await edit.count()) {
+    await edit.tap();
+    await page.waitForTimeout(300);
+  }
+  const small = await page.evaluate(() => {
+    const out = [];
+    for (const node of document.querySelectorAll("input, textarea, select")) {
+      const type = (node.getAttribute("type") || "").toLowerCase();
+      // Checkboxes and radios have no text to zoom; a hidden file input has no size.
+      if (type === "hidden" || type === "file" || type === "checkbox" || type === "radio") { continue; }
+      const box = node.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) { continue; }
+      const size = parseFloat(getComputedStyle(node).fontSize);
+      if (size < 16) { out.push(`${node.className}:${size}`); }
+    }
+    return out;
+  });
+  check("可见输入框字号 ≥ 16", small.length === 0, small.join(" | "));
+
+  await back.click();
+  await page.waitForFunction(() => location.pathname === "/");
+  check("返回入口回到列表", new URL(page.url()).pathname === "/", page.url());
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
