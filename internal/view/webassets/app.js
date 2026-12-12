@@ -3643,7 +3643,7 @@
   var FAMILY_LABELS = {
     "chat-completions": "chat-completions",
     "messages": "messages\uff08Anthropic\uff09",
-    responses: "responses\uff08\u4e0d\u652f\u6301\uff09",
+    responses: "responses",
     "generate-content": "generateContent\uff08\u4e0d\u652f\u6301\uff09",
     interactions: "interactions\uff08\u4e0d\u652f\u6301\uff09",
     embeddings: "embeddings",
@@ -3669,7 +3669,7 @@
     return el("div", null,
       el("div", { class: "config-sub" }, "\u76ee\u5f55\u53d1\u73b0"),
       el("div", { class: "muted config-hint" },
-        "\u53ea\u6709\u5bf9\u8bdd\u7c7b\u6a21\u578b\u3001\u4e14\u534f\u8bae\u4e3a chat-completions \u6216 messages \u65f6\u624d\u4f1a\u6ce8\u518c"),
+        "\u53ea\u6709\u5bf9\u8bdd\u7c7b\u6a21\u578b\u3001\u4e14\u534f\u8bae\u4e3a chat-completions\u3001messages \u6216 responses \u65f6\u624d\u4f1a\u6ce8\u518c"),
       body);
   }
 
@@ -3716,7 +3716,7 @@
     return details;
   }
 
-  var SUPPORTED_FAMILIES = { "chat-completions": true, messages: true, "": true };
+  var SUPPORTED_FAMILIES = { "chat-completions": true, messages: true, responses: true, "": true };
 
   var SOURCE_LABELS = {
     network: "\u5b9e\u65f6\u8bf7\u6c42",

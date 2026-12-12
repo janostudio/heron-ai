@@ -2,10 +2,12 @@ package model
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -150,4 +152,46 @@ func TestConvertMessagesEmitsTheFunctionCall(t *testing.T) {
 	require.Equal(t, "Linux", output.Output)
 
 	require.Equal(t, "user", input[0].Role, "the transcript keeps its order")
+}
+
+// A conversation sent with a document used to fail before it left the process:
+// the Responses path had an image branch and nothing else. The API takes the
+// file inline, so a base64 attachment becomes one input_file item.
+func TestResponsesProviderSendsDocumentAsInputFile(t *testing.T) {
+	server, request := responsesServer(t, http.StatusOK, `{
+	  "id": "resp_2",
+	  "status": "completed",
+	  "output": [{"type": "message", "role": "assistant",
+	    "content": [{"type": "output_text", "text": "read it"}]}]
+	}`)
+
+	provider := NewResponsesProvider("test-key", server.URL+"/v1", "gpt-test")
+	_, err := provider.Chat(context.Background(), []types.Message{{
+		Role: "user",
+		Parts: []types.ContentPart{{
+			Type: "document",
+			Media: &types.MediaAttachment{
+				Kind:       "document",
+				Name:       "brief.pdf",
+				MIMEType:   "application/pdf",
+				SourceType: "base64",
+				DataBase64: base64.StdEncoding.EncodeToString([]byte("%PDF-1.4")),
+			},
+		}},
+	}}, nil, types.ModelConfig{})
+	require.NoError(t, err)
+
+	input, ok := (*request)["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, input, 1)
+	item := input[0].(map[string]any)
+	content, ok := item["content"].([]any)
+	require.True(t, ok)
+	require.Len(t, content, 1)
+	file, ok := content[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "input_file", file["type"])
+	require.Equal(t, "brief.pdf", file["filename"])
+	require.True(t, strings.HasPrefix(file["file_data"].(string), "data:application/pdf;base64,"),
+		file["file_data"])
 }

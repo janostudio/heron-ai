@@ -94,6 +94,10 @@ type responsesContent struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
+	// A document travels as input_file: the API reads the bytes itself, so the
+	// filename and the inline data URL are the whole item.
+	Filename string `json:"filename,omitempty"`
+	FileData string `json:"file_data,omitempty"`
 }
 
 // responsesTool declares a function flat: name/description/parameters sit at the
@@ -313,24 +317,55 @@ func (p *ResponsesProvider) convertContent(ctx context.Context, msg types.Messag
 			continue
 		}
 		kind := mediaKind(part)
-		if kind != "image" {
-			// The Responses API takes images; documents and files have no input
-			// type here, and silently dropping one would change what the model
-			// was asked.
+		switch kind {
+		case "image":
+			if !capabilityEnabled(p.profile.SupportsImages, true) {
+				return nil, unsupportedMedia(kind)
+			}
+			payload, err := resolveMediaPayload(ctx, p.media, *part.Media)
+			if err != nil {
+				return nil, err
+			}
+			url := payload.URL
+			if url == "" {
+				url = dataURL(part.Media.MIMEType, payload.Data)
+			}
+			content = append(content, responsesContent{Type: "input_image", ImageURL: url})
+		case "document", "file":
+			if !capabilityEnabled(p.profile.SupportsDocuments, true) {
+				return nil, unsupportedAttachment(part.Media, modelName(p.profile))
+			}
+			payload, err := resolveMediaPayload(ctx, p.media, *part.Media)
+			if err != nil {
+				return nil, err
+			}
+			// A text attachment goes in as text here too: input_file would work,
+			// but the model reads a .txt better as the text it is, and all three
+			// protocols then behave the same way for the same file.
+			inlined, ok, inlineErr := inlineDocumentText(part.Media, payload, p.profile)
+			if inlineErr != nil {
+				return nil, inlineErr
+			}
+			if ok {
+				content = append(content, responsesContent{Type: "input_text", Text: inlined})
+				continue
+			}
+			// The API accepts the file inline (input_file) and reads it itself;
+			// there is no remote-URL form, so a resolved URL is a contract error
+			// rather than something to send and hope for.
+			if payload.URL != "" {
+				return nil, fmt.Errorf("file content for the Responses API requires inline bytes, not a URL")
+			}
+			content = append(content, responsesContent{
+				Type:     "input_file",
+				Filename: part.Media.Name,
+				FileData: dataURL(part.Media.MIMEType, payload.Data),
+			})
+		default:
+			// Audio and video have no input type on this API; dropping one would
+			// change what the model was asked.
 			return nil, unsupportedMedia(kind)
 		}
-		if !capabilityEnabled(p.profile.SupportsImages, true) {
-			return nil, unsupportedMedia(kind)
-		}
-		payload, err := resolveMediaPayload(ctx, p.media, *part.Media)
-		if err != nil {
-			return nil, err
-		}
-		url := payload.URL
-		if url == "" {
-			url = dataURL(part.Media.MIMEType, payload.Data)
-		}
-		content = append(content, responsesContent{Type: "input_image", ImageURL: url})
 	}
 	return content, nil
 }

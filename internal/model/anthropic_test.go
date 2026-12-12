@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -319,4 +320,43 @@ func TestIsUnsupportedParameterError(t *testing.T) {
 	} {
 		assert.True(t, isUnsupportedParameterError(errors.New(msg)), msg)
 	}
+}
+
+// The document block takes PDF only, so a .txt sent as a document used to be
+// refused outright. Text goes in as text instead; a PDF still becomes a document.
+func TestAnthropicTextAttachmentBecomesTextBlock(t *testing.T) {
+	provider := NewAnthropicProvider("key", "http://127.0.0.1:1", "claude-test")
+	txt := types.MediaAttachment{
+		Kind: "document", Name: "note.txt", MIMEType: "text/plain",
+		SourceType: "base64", DataBase64: base64.StdEncoding.EncodeToString([]byte("hello\n")),
+	}
+	blocks, err := provider.convertParts(context.Background(), []types.ContentPart{
+		{Type: "document", Media: &txt},
+	})
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+	require.Equal(t, "text", blocks[0].Type)
+	require.Contains(t, blocks[0].Text, "hello")
+
+	pdf := types.MediaAttachment{
+		Kind: "document", Name: "brief.pdf", MIMEType: "application/pdf",
+		SourceType: "base64", DataBase64: base64.StdEncoding.EncodeToString([]byte("%PDF-1.4")),
+	}
+	blocks, err = provider.convertParts(context.Background(), []types.ContentPart{
+		{Type: "document", Media: &pdf},
+	})
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+	require.Equal(t, "document", blocks[0].Type)
+
+	docx := types.MediaAttachment{
+		Kind: "document", Name: "report.docx",
+		MIMEType:   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		SourceType: "base64", DataBase64: base64.StdEncoding.EncodeToString([]byte("PK\x03\x04")),
+	}
+	_, err = provider.convertParts(context.Background(), []types.ContentPart{
+		{Type: "document", Media: &docx},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not supported by model")
 }

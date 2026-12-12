@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -194,4 +195,88 @@ func TestChatStreamCarriesCacheUsage(t *testing.T) {
 	assert.Equal(t, 3000, response.Usage.PromptTokens)
 	assert.Equal(t, 2816, response.Usage.PromptCacheHitTokens)
 	assert.Equal(t, 184, response.Usage.PromptCacheMissTokens)
+}
+
+// A .txt the model can read as text travelled as a `file` block, which one
+// gateway in use answers with 400 "unsupported content type … file". It goes in
+// as text instead; a PDF still needs the file block and the profile's consent.
+func TestOpenAIConvertContentInlinesTextDocument(t *testing.T) {
+	provider := NewOpenAIProvider("key", "http://127.0.0.1:1", "model")
+	msg := types.Message{Role: "user", Parts: []types.ContentPart{
+		{Type: "text", Text: "读一下这个文件"},
+		{Type: "document", Media: &types.MediaAttachment{
+			Kind: "document", Name: "hello.txt", MIMEType: "text/plain",
+			SourceType: "base64",
+			DataBase64: base64.StdEncoding.EncodeToString([]byte("hello\n")),
+		}},
+	}}
+
+	out, err := provider.convertContent(context.Background(), msg)
+	require.NoError(t, err)
+	parts, ok := out.([]openAIContentPart)
+	require.True(t, ok)
+	require.Len(t, parts, 2)
+	require.Equal(t, "text", parts[1].Type)
+	require.Contains(t, parts[1].Text, `<document name="hello.txt" mime="text/plain">`)
+	require.Contains(t, parts[1].Text, "hello")
+}
+
+func TestOpenAIConvertContentKeepsBinaryDocumentAsFile(t *testing.T) {
+	provider := NewOpenAIProvider("key", "http://127.0.0.1:1", "model")
+	msg := types.Message{Role: "user", Parts: []types.ContentPart{{
+		Type: "document",
+		Media: &types.MediaAttachment{
+			Kind: "document", Name: "brief.pdf", MIMEType: "application/pdf",
+			SourceType: "base64",
+			DataBase64: base64.StdEncoding.EncodeToString([]byte("%PDF-1.4")),
+		},
+	}}}
+
+	// Undeclared: the profile has not said this gateway takes files.
+	_, err := provider.convertContent(context.Background(), msg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not supported by model")
+
+	yes := true
+	provider.profile.SupportsDocuments = &yes
+	out, err := provider.convertContent(context.Background(), msg)
+	require.NoError(t, err)
+	parts, ok := out.([]openAIContentPart)
+	require.True(t, ok)
+	require.Len(t, parts, 1)
+	require.Equal(t, "file", parts[0].Type)
+	require.Equal(t, "brief.pdf", parts[0].File.Filename)
+}
+
+// The inline budget follows the model: an 8k-window model cannot take the file a
+// 200k one can, and over the budget is an error rather than a silent downgrade to
+// a file block the gateway may reject without saying why.
+func TestOpenAIInlineBudgetFollowsTheModel(t *testing.T) {
+	big := strings.Repeat("hello world\n", 900) // ~10.8KB
+
+	small := NewOpenAIProviderWithProfile("key", "http://127.0.0.1:1", "small", types.ModelProfile{
+		ID: "small", Name: "small", Protocol: "openai_chat", MaxInputTokens: 8000,
+	})
+	msg := types.Message{Role: "user", Parts: []types.ContentPart{{
+		Type: "document",
+		Media: &types.MediaAttachment{
+			Kind: "document", Name: "note.txt", MIMEType: "text/plain",
+			SourceType: "base64", DataBase64: base64.StdEncoding.EncodeToString([]byte(big)),
+		},
+	}}}
+	_, err := small.convertContent(context.Background(), msg)
+	require.Error(t, err)
+	// 8k under the floor: the budget never drops below 8KB.
+	require.Contains(t, err.Error(), "exceeds the 8192 bytes this model takes inline")
+
+	large := NewOpenAIProviderWithProfile("key", "http://127.0.0.1:1", "large", types.ModelProfile{
+		ID: "large", Name: "large", Protocol: "openai_chat", MaxInputTokens: 200000,
+	})
+	out, err := large.convertContent(context.Background(), msg)
+	require.NoError(t, err)
+	// A single text part collapses to a plain string: the request carries the
+	// text, not a one-element array.
+	plain, ok := out.(string)
+	require.True(t, ok, "a lone text part is a string")
+	require.Contains(t, plain, "hello world")
 }
