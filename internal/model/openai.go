@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -690,12 +691,20 @@ func (p *OpenAIProvider) convertContent(ctx context.Context, msg types.Message) 
 				Type: "image_url", ImageURL: &openAIImageURL{URL: imageURL},
 			})
 		case "document", "file":
-			if !capabilityEnabled(p.profile.SupportsDocuments, false) {
-				return nil, unsupportedMedia(kind)
-			}
 			payload, err := resolveMediaPayload(ctx, p.media, *part.Media)
 			if err != nil {
 				return nil, err
+			}
+			// A text-shaped attachment travels as text. Every gateway accepts a
+			// text block; the `file` block is implemented by only some of them
+			// (one in use answers 400 "unsupported content type … file"), and a
+			// .txt loses nothing by arriving as the text it already is.
+			if inlined, ok := inlineDocumentText(part.Media, payload); ok {
+				parts = append(parts, openAIContentPart{Type: "text", Text: inlined})
+				continue
+			}
+			if !capabilityEnabled(p.profile.SupportsDocuments, false) {
+				return nil, unsupportedMedia(kind)
 			}
 			if payload.URL != "" {
 				return nil, fmt.Errorf("OpenAI file content requires inline bytes, not a URL")
@@ -715,6 +724,48 @@ func (p *OpenAIProvider) convertContent(ctx context.Context, msg types.Message) 
 		return parts[0].Text, nil
 	}
 	return parts, nil
+}
+
+// maxInlineDocumentBytes bounds what is pasted into the prompt as text. A larger
+// text file would crowd out the conversation itself; beyond this the attachment
+// has to go as a file block, which is the gateway's call to support.
+const maxInlineDocumentBytes = 256 * 1024
+
+// isTextDocument reports whether an attachment is text the model can read as-is.
+func isTextDocument(mimeType string) bool {
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	if strings.HasPrefix(mime, "text/") {
+		return true
+	}
+	switch mime {
+	case "application/json", "application/xml", "application/yaml",
+		"application/x-yaml", "application/csv":
+		return true
+	}
+	return false
+}
+
+// inlineDocumentText renders a text attachment as one prompt block.
+//
+// It carries the file's name and type so the answer can refer to "the file",
+// and it wraps the body so the boundary between instruction and attachment is
+// visible in the transcript as well as to the model.
+func inlineDocumentText(attachment *types.MediaAttachment, payload mediaPayload) (string, bool) {
+	if attachment == nil || payload.URL != "" || len(payload.Data) == 0 {
+		return "", false
+	}
+	if len(payload.Data) > maxInlineDocumentBytes || !isTextDocument(attachment.MIMEType) {
+		return "", false
+	}
+	if !utf8.Valid(payload.Data) || bytes.IndexByte(payload.Data, 0) >= 0 {
+		return "", false
+	}
+	name := attachment.Name
+	if name == "" {
+		name = "attachment"
+	}
+	return fmt.Sprintf("<document name=%q mime=%q>\n%s\n</document>",
+		name, attachment.MIMEType, string(payload.Data)), true
 }
 
 func convertOpenAIToolCalls(toolCalls []types.ToolCall) []openAIToolCall {

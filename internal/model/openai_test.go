@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -194,4 +195,55 @@ func TestChatStreamCarriesCacheUsage(t *testing.T) {
 	assert.Equal(t, 3000, response.Usage.PromptTokens)
 	assert.Equal(t, 2816, response.Usage.PromptCacheHitTokens)
 	assert.Equal(t, 184, response.Usage.PromptCacheMissTokens)
+}
+
+// A .txt the model can read as text travelled as a `file` block, which one
+// gateway in use answers with 400 "unsupported content type … file". It goes in
+// as text instead; a PDF still needs the file block and the profile's consent.
+func TestOpenAIConvertContentInlinesTextDocument(t *testing.T) {
+	provider := NewOpenAIProvider("key", "http://127.0.0.1:1", "model")
+	msg := types.Message{Role: "user", Parts: []types.ContentPart{
+		{Type: "text", Text: "读一下这个文件"},
+		{Type: "document", Media: &types.MediaAttachment{
+			Kind: "document", Name: "hello.txt", MIMEType: "text/plain",
+			SourceType: "base64",
+			DataBase64: base64.StdEncoding.EncodeToString([]byte("hello\n")),
+		}},
+	}}
+
+	out, err := provider.convertContent(context.Background(), msg)
+	require.NoError(t, err)
+	parts, ok := out.([]openAIContentPart)
+	require.True(t, ok)
+	require.Len(t, parts, 2)
+	require.Equal(t, "text", parts[1].Type)
+	require.Contains(t, parts[1].Text, `<document name="hello.txt" mime="text/plain">`)
+	require.Contains(t, parts[1].Text, "hello")
+}
+
+func TestOpenAIConvertContentKeepsBinaryDocumentAsFile(t *testing.T) {
+	provider := NewOpenAIProvider("key", "http://127.0.0.1:1", "model")
+	msg := types.Message{Role: "user", Parts: []types.ContentPart{{
+		Type: "document",
+		Media: &types.MediaAttachment{
+			Kind: "document", Name: "brief.pdf", MIMEType: "application/pdf",
+			SourceType: "base64",
+			DataBase64: base64.StdEncoding.EncodeToString([]byte("%PDF-1.4")),
+		},
+	}}}
+
+	// Undeclared: the profile has not said this gateway takes files.
+	_, err := provider.convertContent(context.Background(), msg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "does not support")
+
+	yes := true
+	provider.profile.SupportsDocuments = &yes
+	out, err := provider.convertContent(context.Background(), msg)
+	require.NoError(t, err)
+	parts, ok := out.([]openAIContentPart)
+	require.True(t, ok)
+	require.Len(t, parts, 1)
+	require.Equal(t, "file", parts[0].Type)
+	require.Equal(t, "brief.pdf", parts[0].File.Filename)
 }
