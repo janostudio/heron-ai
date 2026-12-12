@@ -2821,12 +2821,21 @@ await run("record: the cache total opens the counts behind it", async () => {
   const pct = (await page.locator(".stat-cache b").innerText()).trim();
   check("页头显示缓存命中率", /%$/.test(pct), pct);
   check("明细默认收起", await page.locator(".cache-detail").isHidden());
+  const modesBefore = await page.locator(".modes").boundingBox();
   await page.locator(".stat-cache").click();
   check("点击后展开明细", await page.locator(".cache-detail").isVisible());
+  const modesAfter = await page.locator(".modes").boundingBox();
+  check("展开不推动下方内容", Math.abs(modesAfter.y - modesBefore.y) < 1,
+    `${modesBefore.y} → ${modesAfter.y}`);
+  check("明细是浮层", await page.locator(".cache-detail").evaluate(
+    (node) => getComputedStyle(node).position) === "absolute");
   const detail = (await page.locator(".cache-detail").innerText()).replace(/\s+/g, " ");
   check("明细含命中与未命中", /命中/.test(detail) && /未命中/.test(detail), detail);
+  await page.mouse.click(20, 500);
+  check("点外部关闭", await page.locator(".cache-detail").isHidden());
   await page.locator(".stat-cache").click();
-  check("再点一次收起", await page.locator(".cache-detail").isHidden());
+  await page.keyboard.press("Escape");
+  check("Esc 关闭", await page.locator(".cache-detail").isHidden());
   await context.close();
 });
 
