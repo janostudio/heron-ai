@@ -1446,11 +1446,18 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .copy-area { position: fixed; left: -9999px; top: 0; }
 
 /* Message copy appears on hover so it never competes with the text. */
-.copy-msg { position: absolute; top: 2px; right: 0; opacity: 0; transition: opacity var(--t-fast) var(--ease);
-  padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: var(--r-ctl);
-  font: inherit; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg); cursor: pointer; }
+/* The copy control sits at the end of the message it copies: having read the
+   reply, taking it away is the next thing the reader wants. An icon rather than
+   a word, so the transcript keeps its rhythm. */
+.copy-msg { display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; margin: 2px 0 0 auto; padding: 0;
+  border: 0; border-radius: var(--r-ctl); background: transparent;
+  color: var(--text-3); cursor: pointer; opacity: 0;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+              color var(--t-fast) var(--ease); }
 .msg:hover .copy-msg, .copy-msg:focus-visible { opacity: 1; }
-.msg.from-agent .who { padding-right: 52px; }
+.copy-msg:hover { background: var(--bg-subtle); color: var(--text); }
+.copy-msg.copied { color: var(--ok); opacity: 1; }
 
 /* Taking a turn back belongs to the user's own bubble: bottom-right, on hover,
    the same shape as the copy control above. On a touch screen there is no hover

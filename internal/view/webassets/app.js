@@ -602,6 +602,12 @@
   function copyText(value, button) {
     function done() {
       if (!button) { return; }
+      // An icon button has no room for a word: it answers with a colour instead.
+      if (button.dataset.icon === "1") {
+        button.classList.add("copied");
+        setTimeout(function () { button.classList.remove("copied"); }, 1200);
+        return;
+      }
       if (!button.dataset.original) { button.dataset.original = button.textContent; }
       button.textContent = "\u5df2\u590d\u5236";
       setTimeout(function () { button.textContent = button.dataset.original; }, 1200);
@@ -6075,7 +6081,10 @@
             stamp(event.created_at),
             el("span", { class: "took-slot", "data-call": call })),
           body);
-        var copy = el("button", { type: "button", class: "copy-msg", title: "\u590d\u5236\u8fd9\u6761\u56de\u590d" }, "\u590d\u5236");
+        var copy = el("button", { type: "button", class: "copy-msg",
+          title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
+          icon("copy", true));
+        copy.dataset.icon = "1";
         copy.addEventListener("click", function () { copyText(reply.body, copy); });
         message.appendChild(copy);
         view.body.appendChild(message);
@@ -7498,7 +7507,10 @@
               stamp(event.created_at),
               took ? el("span", { class: "took", title: "\u8fd9\u4e2a agent \u8fd9\u4e00\u8f6e\u7684\u8017\u65f6" }, took) : null),
             body);
-          var copy = el("button", { type: "button", class: "copy-msg", title: "\u590d\u5236\u8fd9\u6761\u56de\u590d" }, "\u590d\u5236");
+          var copy = el("button", { type: "button", class: "copy-msg",
+            title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
+            icon("copy", true));
+          copy.dataset.icon = "1";
           copy.addEventListener("click", function () { copyText(view.body, copy); });
           message.appendChild(copy);
           box.appendChild(message);

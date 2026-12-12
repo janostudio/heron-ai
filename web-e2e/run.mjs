@@ -2827,6 +2827,25 @@ await run("config: the sidebar entry closes the page it opened", async () => {
   await context.close();
 });
 
+/* ---------- every agent reply ends with a copy icon ---------- */
+await run("record: every agent reply ends with a copy icon", async () => {
+  const { context, page, errors } = await newPage(browser, { token: TOKEN });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".msg.from-agent", { timeout: 5000 });
+  const last = page.locator(".msg.from-agent").last();
+  const copy = last.locator(".copy-msg");
+  checkEqual("每条回复一个复制按钮", await copy.count(), 1);
+  check("复制按钮在消息末尾",
+    await last.evaluate((node) => node.lastElementChild === node.querySelector(".copy-msg")));
+  check("复制按钮是图标", (await copy.innerText()).trim() === "", await copy.innerText());
+  await copy.click();
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  check("复制的是回复原文", clip.includes("**要点**") && clip.includes("```bash"), clip.slice(0, 60));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- a folded turn says what it cost, at its own end ---------- */
 await run("record: a folded turn carries its own usage, at the turn's end", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
