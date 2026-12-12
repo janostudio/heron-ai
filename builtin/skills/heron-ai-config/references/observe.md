@@ -109,6 +109,8 @@
 | 成品与依据 | `evidence.jsonl` | `summary` / `basis[]` |
 | 工具过程 | `agent.jsonl` `session.tool_call.*` | `tool_name` / `arguments` / `content` |
 
+**下面这些命令要用 `Bash` 跑，不是 `Read`。** `.agents/data/**` 对文件工具是关闭的（`Read` 会报 `path is outside what this tool can read`），但 `Bash` 不受路径限制——它是这套日志的**唯一**读法。同样地，`heron://` 只有文件工具认，别写进 shell。
+
 ```bash
 S=.agents/data/sessions/<fs_id>
 

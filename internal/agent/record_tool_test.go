@@ -82,16 +82,23 @@ func TestRecordToolFiltersByLayer(t *testing.T) {
 	require.NotContains(t, teamOnly.Content, types.EventFlowTurnEnded)
 }
 
-// Naming another session is refused: the tool exists so an Agent can read its
-// own transcript, not so it can read someone else's.
-func TestRecordToolRefusesAnotherSession(t *testing.T) {
+// Another session is readable at its terminal boundary only. The distinction
+// is the whole point: its turn outcomes are what lets a reader follow an id
+// found with Logs(scope=all), while its timeline carries raw model output that
+// belongs to whoever ran it.
+func TestRecordToolSummarizesAnotherSession(t *testing.T) {
 	tool, sessionID := recordToolFixture(t)
 
 	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"session_id": "fs_other"})
 
 	require.NoError(t, err)
-	require.False(t, result.Success)
-	require.Contains(t, result.Error, "not fs_other")
+	require.True(t, result.Success)
+	require.Contains(t, result.Content, `"session_id": "fs_other"`)
+	require.Contains(t, result.Content, "not readable from here")
+	require.NotContains(t, result.Content, "check this",
+		"another session's input text is not part of the terminal facts")
+	require.NotContains(t, result.Content, "events",
+		"the timeline itself stays out of reach")
 }
 
 func TestRecordToolRequiresATurnContext(t *testing.T) {

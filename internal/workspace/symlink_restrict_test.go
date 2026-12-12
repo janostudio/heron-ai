@@ -32,7 +32,7 @@ func TestSymlinkCannotEscapeRestriction(t *testing.T) {
 
 	_, err = ws.Read(context.Background(), ReadRequest{Path: "link/private.md", Restrict: restriction})
 	require.Error(t, err, "reading through a symlink into a denied directory must be refused")
-	require.ErrorIs(t, err, ErrFileNotFound)
+	require.ErrorIs(t, err, ErrPathNotReadable)
 
 	// Writing through the same link must be refused too.
 	_, err = ws.Write(context.Background(), WriteRequest{

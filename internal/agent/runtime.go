@@ -3146,8 +3146,10 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			Description: "Read what already happened in this conversation: the ordered event timeline " +
 				"(turn start/end, team turns with their next action, agent turns, tool calls) and the " +
 				"Flow-scope records that were published. Use it to answer \"why did the last turn stop " +
-				"where it did\" before changing any configuration. It reads the session the caller is " +
-				"part of; another session id is refused.",
+				"where it did\" before changing any configuration. For the session the caller is part of " +
+				"it returns the timeline; for another session id it returns only each turn's terminal " +
+				"facts, so a thread found in the logs can be followed without reading that session's " +
+				"raw output.",
 			Properties: map[string]types.JSONProperty{
 				"layer": {Type: "string", Enum: []string{"all", "flow", "team", "agent", "trace"},
 					Description: "Which layer to report. flow = turn and team-turn events (where the work went); " +
@@ -3157,7 +3159,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"limit": {Type: "integer",
 					Description: "How many of the most recent events to return. Default 40, maximum 200."},
 				"session_id": {Type: "string",
-					Description: "Optional; must be the current session when set. Present so a client that already has the id can pass it, not so another session can be read."},
+					Description: "Optional. The current session returns its timeline. Another session id returns only its turns' terminal facts (turn_id, input, stop_reason, awaiting, reply) — enough to follow an id found with Logs(scope=all); its event timeline stays out of reach."},
 			},
 		},
 		"Logs": {

@@ -331,8 +331,11 @@ func TestCodeNavToolAppliesToolPathRestriction(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.False(t, result.Success)
-	// Absence, not refusal, so this cannot be used to probe for existence.
-	require.Contains(t, result.Error, "not found")
+	// A tool-boundary answer, not a statement about existence: it must not tell
+	// the caller whether the path is there, and it must not read like a typo
+	// either — the next move is another tool, not another spelling.
+	require.Contains(t, result.Error, "outside what this tool can read")
+	require.NotContains(t, result.Error, "not found")
 
 	// A's own private file passes the resolve step (and then reaches the
 	// helper, which is what "success" means with echo).
@@ -493,5 +496,5 @@ func TestSessionPersistenceUnaffected(t *testing.T) {
 	require.NoError(t, err)
 	ctx := types.WithToolScope(context.Background(), types.ToolScope{AgentID: "a", TeamID: "t1"})
 	_, err = ws.Read(ctx, workspace.ReadRequest{Path: eventPath, Restrict: ToolPathRestriction(ctx)})
-	require.ErrorIs(t, err, workspace.ErrFileNotFound)
+	require.ErrorIs(t, err, workspace.ErrPathNotReadable)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -39,8 +40,10 @@ func (t *RecordTool) Description() string {
 	return "Read what already happened in this conversation: the ordered event timeline " +
 		"(turn start/end, team turns with their next action, agent turns, tool calls) and the " +
 		"Flow-scope records that were published. Use it to answer \"why did the last turn stop " +
-		"where it did\" before changing any configuration. It reads the session the caller is " +
-		"part of; another session id is refused."
+		"where it did\" before changing any configuration. For the session the caller is part of " +
+		"it returns the timeline; for another session id it returns only each turn's terminal " +
+		"facts, so a thread found in the logs can be followed without reading that session's " +
+		"raw output."
 }
 
 func (t *RecordTool) NeedsApproval() bool { return false }
@@ -65,7 +68,7 @@ func (t *RecordTool) Parameters() map[string]any {
 		},
 		"session_id": map[string]any{
 			"type":        "string",
-			"description": "Optional; must be the current session when set. Present so a client that already has the id can pass it, not so another session can be read.",
+			"description": "Optional. The current session returns its timeline. Another session id returns only its turns' terminal facts (turn_id, input, stop_reason, awaiting, reply) — enough to follow an id found with Logs(scope=all); its event timeline stays out of reach.",
 		},
 	}
 }
@@ -78,20 +81,24 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 	if !ok || strings.TrimSpace(scope.FlowSessionID) == "" {
 		return &types.ToolResult{Success: false, Error: "record tool is only available inside an Agent execution context"}, nil
 	}
-	if asked := strings.TrimSpace(stringParam(params, "session_id")); asked != "" && asked != scope.FlowSessionID {
-		return &types.ToolResult{Success: false, Error: fmt.Sprintf(
-			"this tool reads the session it runs in (%s), not %s", scope.FlowSessionID, asked)}, nil
-	}
-	layer := strings.TrimSpace(stringParam(params, "layer"))
-	if layer == "" {
-		layer = "all"
-	}
 	limit := numberParam(params, "limit")
 	if limit <= 0 {
 		limit = 40
 	}
 	if limit > 200 {
 		limit = 200
+	}
+	if asked := strings.TrimSpace(stringParam(params, "session_id")); asked != "" && asked != scope.FlowSessionID {
+		// Another session reads at its terminal boundary only: the outcomes of
+		// its turns, not the timeline behind them. That is enough to follow an
+		// id found with Logs(scope=all) instead of stopping at a wall, and it
+		// keeps the guarantee — the events carry raw model output and tool
+		// results, which is why they are not reachable from another session.
+		return t.crossSessionSummary(ctx, asked, limit), nil
+	}
+	layer := strings.TrimSpace(stringParam(params, "layer"))
+	if layer == "" {
+		layer = "all"
 	}
 
 	observer := eval.NewObserver(t.source)
@@ -216,4 +223,79 @@ func numberParam(params map[string]any, name string) int {
 		}
 	}
 	return 0
+}
+
+// crossSessionSummary answers "how did that session end" for a session the
+// caller does not belong to.
+//
+// The timeline stays out of reach: it carries raw model output and tool
+// results, and another session's output is exactly what the isolation keeps
+// apart. The terminal facts of its turns are a different thing — a reader that
+// already has the id from Logs(scope=all) is asking "where did this stop", and
+// answering that is what turns two disconnected tools into one path.
+func (t *RecordTool) crossSessionSummary(ctx context.Context, sessionID string, limit int) *types.ToolResult {
+	observer := eval.NewObserver(t.source)
+	facts, err := observer.Observe(ctx, sessionID)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	turns := facts.FlowTurns
+	if limit > 0 && len(turns) > limit {
+		turns = turns[len(turns)-limit:]
+	}
+	replies := repliesByTurn(facts.Events)
+	out := make([]map[string]any, 0, len(turns))
+	for _, turn := range turns {
+		item := map[string]any{
+			"turn_id":     turn.FlowTurnID,
+			"input":       turn.Input,
+			"origin":      turn.Origin,
+			"stop_reason": string(turn.StopReason),
+			"awaiting":    string(turn.Awaiting),
+		}
+		if turn.Next != nil {
+			item["next"] = turn.Next
+		}
+		if reply, ok := replies[turn.FlowTurnID]; ok {
+			item["reply"] = reply
+		}
+		if len(turn.Teams) > 0 {
+			item["teams"] = turn.Teams
+		}
+		if !turn.StartedAt.IsZero() {
+			item["started_at"] = turn.StartedAt.UTC().Format(time.RFC3339)
+		}
+		if !turn.FinishedAt.IsZero() {
+			item["finished_at"] = turn.FinishedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, item)
+	}
+	payload := map[string]any{
+		"session_id": sessionID,
+		"scope":      "terminal facts of another session; its event timeline is not readable from here",
+		"turns":      out,
+	}
+	body, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	return &types.ToolResult{Success: true, Content: string(body)}
+}
+
+// repliesByTurn pairs a flow turn with the reply its terminal event carries.
+// The reply is not part of the derived facts, and it is the field a reader
+// follows a thread by.
+func repliesByTurn(events []storage.SessionEvent) map[string]string {
+	out := make(map[string]string)
+	for _, event := range events {
+		if event.Payload == nil || strings.TrimSpace(event.FlowTurnID) == "" {
+			continue
+		}
+		reply, _ := event.Payload["reply"].(string)
+		if strings.TrimSpace(reply) == "" {
+			continue
+		}
+		out[event.FlowTurnID] = reply
+	}
+	return out
 }

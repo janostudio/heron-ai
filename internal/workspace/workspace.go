@@ -27,8 +27,15 @@ var (
 	ErrRevisionConflict     = errors.New("workspace revision conflict")
 	ErrFileExists           = errors.New("file already exists")
 	ErrFileNotFound         = errors.New("file not found")
-	ErrEditTargetNotFound   = errors.New("edit target not found")
-	ErrEditTargetAmbiguous  = errors.New("edit target is ambiguous")
+	// ErrPathNotReadable is the path restriction's refusal. It is a separate
+	// error from ErrFileNotFound because the two send the reader in opposite
+	// directions: "not found" points at a spelling mistake, while "outside what
+	// this tool can read" points at another tool. It still withholds existence —
+	// every path the restriction excludes answers this way whether or not
+	// anything is there, so it cannot be used to probe.
+	ErrPathNotReadable     = errors.New("path is outside what this tool can read")
+	ErrEditTargetNotFound  = errors.New("edit target not found")
+	ErrEditTargetAmbiguous = errors.New("edit target is ambiguous")
 )
 
 const (
@@ -176,9 +183,9 @@ func (s *localWorkspace) ResolvePathForToolRestricted(path string, restrict Rest
 		return "", "", err
 	}
 	if !filepath.IsAbs(relative) && !restrict.permits(relative) {
-		// Same shape as Read: report absence rather than refusal, so the
-		// caller cannot use this to probe which paths exist.
-		return "", "", fmt.Errorf("%w: %s", ErrFileNotFound, relative)
+		// Same shape as Read: a tool-boundary answer that says nothing about
+		// whether the path exists, so it cannot be used to probe.
+		return "", "", fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	return full, relative, nil
 }
@@ -231,11 +238,11 @@ func (s *localWorkspace) Read(ctx context.Context, req ReadRequest) (ReadResult,
 	// resolved form can see that. Reading the file first and filtering the
 	// result would already have opened it.
 	if !filepath.IsAbs(relative) && !req.Restrict.permits(relative) {
-		// ErrFileNotFound, not a distinct "denied" error: a separate error
-		// would confirm that the file exists and is off limits, which is
-		// exactly the fact the restriction exists to withhold. The read
-		// reports what a caller without access can see.
-		return ReadResult{}, fmt.Errorf("%w: %s", ErrFileNotFound, relative)
+		// Not "denied" and not "not found": the first would confirm that the
+		// path exists, the second sends the reader looking for a typo. This one
+		// says the path is beyond what this tool reads — true either way — and
+		// points at the tools that can.
+		return ReadResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	// Bounded read: os.ReadFile loads the whole file into memory before any
 	// limit applies, so reading a multi-GB log (or a device node) OOMed the
@@ -396,9 +403,10 @@ func (s *localWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResu
 	// not exist. There is also nothing left to hide here: the caller already
 	// named the path, so refusing it discloses nothing it did not supply.
 	//
-	// ErrFileNotFound is reused rather than a new sentinel, so a caller that
-	// branches on "no such file" keeps working without a new case, and so
-	// the read and write sides of the restriction stay one concept.
+	// ErrPathNotReadable rather than ErrFileNotFound: the read and write sides
+	// answer the same question, and the answer a caller needs is "this tool
+	// does not write there", not "no such file" — the latter sends it looking
+	// for a spelling mistake instead of at the tool that owns the path.
 	if filepath.IsAbs(relative) {
 		// Read-only extension: the path is inside a configured read root, and
 		// a read root never becomes writable. Refused loudly for the reason in
@@ -407,7 +415,7 @@ func (s *localWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResu
 		return WriteResult{}, fmt.Errorf("%w: %s (read-only root)", ErrPathOutsideWorkspace, relative)
 	}
 	if !req.Restrict.permits(relative) {
-		return WriteResult{}, fmt.Errorf("%w: %s", ErrFileNotFound, relative)
+		return WriteResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	if err := contextErr(ctx); err != nil {
 		return WriteResult{}, err

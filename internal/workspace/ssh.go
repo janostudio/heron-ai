@@ -130,7 +130,7 @@ func (s *sshWorkspace) ResolvePathForToolRestricted(p string, restrict Restricti
 		return "", "", err
 	}
 	if !restrict.permits(relative) {
-		return "", "", fmt.Errorf("%w: %s", ErrFileNotFound, relative)
+		return "", "", fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	return absolute, relative, nil
 }
@@ -213,7 +213,7 @@ func (s *sshWorkspace) Read(ctx context.Context, req ReadRequest) (ReadResult, e
 	// Denied before the SFTP read, on the resolved relative path. See
 	// localWorkspace.Read and restrict.go.
 	if !req.Restrict.permits(relative) {
-		return ReadResult{}, fmt.Errorf("%w: %s", ErrFileNotFound, relative)
+		return ReadResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	client, err := s.acquireSFTP()
 	if err != nil {
@@ -275,7 +275,7 @@ func (s *sshWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResult
 	// for workspaces configured as "local". See the local backend for why
 	// the denial is an error rather than a silent no-op.
 	if !req.Restrict.permits(relative) {
-		return WriteResult{}, fmt.Errorf("%w: %s", ErrFileNotFound, relative)
+		return WriteResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 
 	mode := strings.TrimSpace(req.Mode)
