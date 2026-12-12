@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 
 	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -114,37 +113,23 @@ const privateKnowledgeReason = "Bash is not available to an Agent that has priva
 // Run), and on the policy path once per tool-call batch that could contain
 // Bash. Neither is per-token; both are dwarfed by the model call they precede.
 func hasPrivateKnowledge(ctx context.Context, files storage.FileStore, agentID string) (has bool, ok bool) {
-	if files == nil || agentID == "" {
-		// No store to ask, or nobody to ask about. The empty-agent-id case is
-		// the same one ToolPathRestriction treats as "cannot be named": no
-		// private tree can be attributed to it, so there is nothing to protect.
-		// That is "no", not "unknown" — nothing failed, the caller simply has no
-		// private tree by definition.
-		return false, true
-	}
-	store := knowledge.NewMarkdownStore(files, privateKnowledgeDir(agentID))
-	if !store.Exists() {
-		// The overwhelmingly common case: most agents have no private tree.
-		// Not an error, and must not be reported as an unknown — reporting it
-		// as one would deny Bash to every agent without private knowledge,
-		// which is the over-denial this gate is scoped to avoid.
-		return false, true
-	}
-	entries, err := store.Load(ctx)
+	// The oracle lives in internal/knowledge so the load-time check
+	// (--check-config) and this gate answer the same question the same way.
+	has, err := knowledge.HasPrivateEntries(ctx, files, agentID)
 	if err != nil {
 		// The tree exists and could not be read. See "Fail closed" above.
 		return true, false
 	}
-	return len(entries) > 0, true
+	return has, true
 }
 
 // privateKnowledgeDir is the agent-private knowledge root R1 defines:
-// .agents/agents/<id>/knowledge. It matches the path
-// internal/app/runtime.go builds for the per-agent index load and the prefix
-// internal/tool/path_scope.go allows back to the owner; the three must agree or
-// the gate would withhold Bash for a tree nothing is protecting.
+// .agents/agents/<id>/knowledge. The path itself is knowledge.PrivateAgentDir,
+// because the per-Agent index load and the path filter derive the same one and
+// the gate must agree with them or it withholds Bash for a tree nothing is
+// protecting.
 func privateKnowledgeDir(agentID string) string {
-	return filepath.Join(".agents", "agents", agentID, "knowledge")
+	return knowledge.PrivateAgentDir(agentID)
 }
 
 // bashWithheld reports whether the Tool/Bash must be withheld from this agent,
