@@ -292,6 +292,9 @@ const CONFIG_FIXTURE = {
           { id: "alt-image-model", type: "image", api_family: "images", context_tokens: 32000,
             cost: { text: { input: { price: 0.15, cache_read: 0.003 }, output: { price: 0.6 } } } },
           { id: "judge-model", type: "decision", api_family: "systemone", context_tokens: 8000 },
+          // The engine speaks the Responses API too: a chat model that only
+          // offers it is usable, and must not be filed under 不可用.
+          { id: "responses-only", type: "chat", api_family: "responses", context_tokens: 200000 },
           { id: "elsewhere", type: "chat", api_family: "chat-completions", context_tokens: 8000 },
         ] },
       { provider: "broken", source: "error", fetched: 0, kept: 0, elapsed_ms: 30,
@@ -1131,10 +1134,18 @@ await run("sidebar: layout, collapse, config", async () => {
   await gwFold.click();
   const catalogRows = await page.locator(".config-catalog-row").allInnerTexts();
   check("目录里列出接口返回的每个模型",
-    catalogRows.length === 6
+    catalogRows.length === 7
       && catalogRows.join(" ").includes("no-tools")
       && catalogRows.join(" ").includes("不支持工具"),
     catalogRows.join(" | "));
+  // A Responses-only model is usable: the engine speaks that protocol, so the
+  // row must not carry the "unsupported" mark or sit behind 不可用.
+  const responsesRow = page.locator(".config-catalog-row", { hasText: "responses-only" });
+  check("只看 responses 的模型标为可用", await responsesRow.count() === 1,
+    await responsesRow.count());
+  check("responses 不再标不支持",
+    !(await responsesRow.innerText()).includes("不支持"),
+    await responsesRow.innerText());
   // A non-chat model is shown but marked: it is part of what the provider offers
   // and never becomes a profile, which is exactly what a reader has to be able to
   // tell apart from a model this deployment merely chose not to use.
