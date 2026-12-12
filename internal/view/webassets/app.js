@@ -998,7 +998,7 @@
     var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
     var state = session.state || "done";
     var meta = el("div", { class: "meta" },
-      session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " tok \u00b7 " + relativeTime(session.updated_at));
+      session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at));
     if (session.source) {
       var sourceTitle = session.source + (session.source_ref ? "\n" + session.source_ref : "");
       meta.appendChild(el("span", { class: "row-source", title: sourceTitle }, sourceLabel(session.source)));
@@ -2298,9 +2298,17 @@
     } else {
       loadServeVersion(version);
     }
-    return el("div", { class: "side-foot" },
-      el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
-        icon("settings", true), "\u914d\u7f6e", version));
+    var entry = el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
+      icon("settings", true), "\u914d\u7f6e", version);
+    // The entry doubles as the page's close: on the config page itself a second
+    // click goes back to the list instead of re-navigating to the same page.
+    entry.addEventListener("click", function (event) {
+      if (location.pathname !== "/config") { return; }
+      event.preventDefault();
+      event.stopPropagation();
+      navigate("/");
+    });
+    return el("div", { class: "side-foot" }, entry);
   }
 
   /* The entry's own highlight, kept apart from renderSidebarFoot so switching
@@ -7345,10 +7353,10 @@
     if (turn.promptTokens || turn.completionTokens) {
       var usageTitle = "\u8f93\u5165 / \u8f93\u51fa token";
       var usageText = (turn.models.length ? turn.models.join(", ") + " \u00b7 " : "") +
-        tokenCount(turn.promptTokens) + " / " + tokenCount(turn.completionTokens) + " tok";
+        tokenCount(turn.promptTokens) + " / " + tokenCount(turn.completionTokens);
       var turnRate = cacheRate(turn.cacheHitTokens, turn.cacheMissTokens, turn.promptTokens);
       if (turnRate) {
-        usageTitle += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(turn.cacheHitTokens) + " token";
+        usageTitle += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(turn.cacheHitTokens);
         usageText += " \u00b7 \u7f13\u5b58 " + turnRate;
       }
       head.appendChild(el("span", { class: "turn-usage", title: usageTitle }, usageText));

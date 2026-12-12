@@ -1397,8 +1397,10 @@ await run("record: single agent", async () => {
   checkEqual("侧栏高亮当前会话", await page.locator(".row.active").count(), 1);
   check("高亮的是当前会话",
     (await page.locator(".row.active").getAttribute("href")).includes("fs_single_agent"));
-  check("回合头显示模型与 token",
-    (await page.locator(".turn-usage").first().innerText()).includes("tok"),
+  // The numbers alone: the unit is in the label above them, and "12k / 244 tok"
+  // was longer than the row it sat in.
+  check("回合头显示模型与用量",
+    /12k \/ 244/.test(await page.locator(".turn-usage").first().innerText()),
     await page.locator(".turn-usage").first().innerText());
 
   checkEqual("工具行数量", await page.locator(".tool").count(), 1);
@@ -2791,6 +2793,23 @@ await run("links: a URL in a message is clickable", async () => {
   checkEqual("外链新窗口打开", target, "_blank");
 
   check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- the config entry opens and closes the page it names ---------- */
+await run("config: the sidebar entry closes the page it opened", async () => {
+  const { context, page } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".row", { timeout: 5000 });
+  const metas = await page.locator(".row .meta").evaluateAll((nodes) => nodes.map((n) => n.textContent.trim()));
+  check("列表元信息不再带 tok", metas.every((text) => !/\btok\b/.test(text)), metas[0]);
+
+  await page.click(".side-foot-link");
+  await page.waitForFunction(() => location.pathname === "/config");
+  checkEqual("首次点击进入配置", new URL(page.url()).pathname, "/config");
+  await page.click(".side-foot-link");
+  await page.waitForFunction(() => location.pathname === "/", null, { timeout: 3000 });
+  checkEqual("再次点击关闭配置", new URL(page.url()).pathname, "/");
   await context.close();
 });
 
