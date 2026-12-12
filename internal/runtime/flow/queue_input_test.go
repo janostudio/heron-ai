@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,4 +127,62 @@ func TestOldestPendingUserInputIsFIFO(t *testing.T) {
 	tied, ok := oldestPendingUserInput(tie)
 	require.True(t, ok)
 	require.Equal(t, "mb_x", tied.MessageID)
+}
+
+// 排队消息要能分清"定向"和"普发"。
+//
+// aimed 不只是一个标签：它变成 activation.force，而 force 允许一条激活绕过
+// turn 内的依赖门禁（takeReadyActivations 的注释：ordinary queued work is never
+// allowed to run after a failed dependency）。把解析后的目标一律写进 payload，
+// 会让每条排队消息都读成 aimed —— 那条保证就没了。
+func TestQueuedInputRecordsTargetOnlyWhenAimed(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-aimed", types.SessionRunning)
+
+	_, clear := rt.markTurnRunning(context.Background(), session.ID)
+	defer clear()
+
+	_, err := rt.HandleInputWithContext(context.Background(), session.ID, "普通问题", nil)
+	require.NoError(t, err)
+
+	box, err := rt.loadMailbox(context.Background(), session.ID)
+	require.NoError(t, err)
+	var plain types.MailboxMessage
+	found := false
+	for _, msg := range box {
+		if msg.Payload["input"] == "普通问题" {
+			plain, found = msg, true
+		}
+	}
+	require.True(t, found, "普发消息要进队列")
+	require.NotContains(t, plain.Payload, "target_team",
+		"没定向的消息不该带 target_team：读取方会把它当成 aimed，force 掉依赖门禁")
+}
+
+// 定向到别的 Team 的消息带目标：它只能等自己那一轮，而排队的一方要靠这个键
+// 决定把它交给谁。
+func TestQueuedAimedInputKeepsItsTarget(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-aimed2", types.SessionRunning)
+
+	_, clear := rt.markTurnRunning(context.Background(), session.ID)
+	defer clear()
+
+	_, err := rt.HandleInputWithContext(context.Background(), session.ID, "@verify 检查一下", nil)
+	require.NoError(t, err)
+
+	box, err := rt.loadMailbox(context.Background(), session.ID)
+	require.NoError(t, err)
+	var aimed types.MailboxMessage
+	found := false
+	for _, msg := range box {
+		if msg.Kind == mailboxKindUser && strings.Contains(msg.Payload["input"].(string), "检查一下") {
+			aimed, found = msg, true
+		}
+	}
+	require.True(t, found, "定向消息要进队列")
+	require.Equal(t, "verify", aimed.Payload["target_team"],
+		"定向的目标要留下来：排队的一方靠它把消息交给对应的 Team")
 }

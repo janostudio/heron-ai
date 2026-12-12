@@ -74,7 +74,8 @@ func (r *Runtime) queueUserInput(ctx context.Context, session types.FlowSession,
 // caller can also push it into a running turn's inbox (see steerUserInput).
 func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSession, in types.UserInput) (types.MailboxMessage, types.FlowTurnResult, error) {
 	defs := r.definitions.Snapshot()
-	target := strings.TrimSpace(in.Team)
+	aimed := strings.TrimSpace(in.Team)
+	target := aimed
 	if target == "" {
 		target = defs.Flow.EntryTeamID
 	}
@@ -84,7 +85,17 @@ func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSessio
 	// The stored message keeps the text as typed and carries the target beside
 	// it. A later drain has no other way to know where the message was aimed:
 	// the prefix is stripped before the Team reads it.
-	payload := map[string]any{"input": in.Text, "target_team": target}
+	//
+	// Only an explicit target is recorded. The drain falls back to the entry
+	// Team when the key is absent, so writing the resolved target here as well
+	// would make every queued message read as aimed — and aimed is not just a
+	// label: it becomes activation.force, which bypasses the in-turn dependency
+	// gate. Ordinary queued work must not be allowed to run past a failed
+	// dependency (see takeReadyActivations).
+	payload := map[string]any{"input": in.Text}
+	if aimed != "" {
+		payload["target_team"] = aimed
+	}
 	if len(in.Blocks) > 0 {
 		payload["context_blocks"] = in.Blocks
 	}
