@@ -8,7 +8,11 @@ type Skill struct {
 	Description  string   `yaml:"description" json:"description"`
 	Tools        []string `yaml:"tools" json:"tools"`
 	AllowedTools string   `yaml:"allowed-tools,omitempty" json:"allowed_tools,omitempty"`
-	Knowledge    []string `yaml:"knowledge,omitempty" json:"knowledge,omitempty"`
+	// A Skill declares no knowledge. What an agent may read is decided by
+	// where the entries live and by the caller's identity (see
+	// internal/knowledge/pointer.go), so a list here would either do nothing
+	// or become a second, contradicting rule. A Skill that needs knowledge
+	// points at the directory in its body and the model searches it.
 	// Scripts lists deterministic helpers shipped in the Skill directory.
 	// Keep paths relative to the Skill directory so the whole directory can
 	// be copied without changing the script itself.

@@ -1,6 +1,6 @@
 # Skill Configuration
 
-Skills package tools, prompts, and knowledge into reusable bundles.
+Skills package tools and prompts into reusable bundles.
 
 ## Structure
 
@@ -28,8 +28,6 @@ tools:
   - Read
   - Grep
   - Glob
-knowledge:
-  - research-methods
 scripts:
   - scripts/repo_map.sh
 ---
@@ -51,7 +49,6 @@ When conducting deep research:
 | `name` | string | Skill identifier |
 | `description` | string | Brief description for discovery |
 | `tools` | array | Tool names this skill uses |
-| `knowledge` | array | Knowledge entries this skill depends on |
 | `scripts` | array | Package-relative paths of optional scripts shipped with the Skill |
 
 ## Usage

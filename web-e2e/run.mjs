@@ -1453,6 +1453,66 @@ await run("record: a tab switch keeps the turns loaded above it", async () => {
   await context.close();
 });
 
+/* ---------- 5b3b. record: coming back lands where the reader left ---------- */
+await run("record: switching back restores the reader's place", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_long`);
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+
+  const pane = page.locator("#record-body");
+  // Scrolling to the top is what asks for an older page; the assertion below
+  // needs more than one page on screen, or "restored" and "reloaded" look alike.
+  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelectorAll(".chat .turn").length > 10, null,
+    { timeout: 8000 });
+  const walkedBack = await page.locator(".chat .turn").count();
+
+  // A place in the middle: sitting at the bottom means "follow the conversation",
+  // which is a different branch and would make this check pass for the wrong reason.
+  await pane.evaluate((node) => { node.scrollTop = Math.floor(node.scrollHeight / 3); });
+  const before = await pane.evaluate((node) => node.scrollTop);
+  // The turn at the top of the transcript is the one a re-read from the server
+  // cannot bring back: the newest page holds ten turns and this one is older.
+  // Counting alone would not prove it — a rebuild could reach the same total
+  // by other means.
+  const oldestBefore = await page.evaluate(() => {
+    const node = document.querySelector(".chat .turn .t");
+    return node ? node.getAttribute("title") : "";
+  });
+
+  // Site navigation, not page.goto: a full load starts from memory again and is
+  // the case the reload check below covers. Coming back is history.back() because
+  // this long conversation has no row in the fixture's session list — only a
+  // record — so it cannot be clicked from the sidebar.
+  await page.click('a.row[href="/s/fs_single_agent"]');
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.goBack();
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForTimeout(600);
+
+  const afterTurns = await page.locator(".chat .turn").count();
+  const afterIDs = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".chat .turn .t")).map((n) => n.getAttribute("title")));
+  check("切回后仍保留上拉的回合", afterTurns >= walkedBack,
+    `walkedBack=${walkedBack} after=${afterTurns}`);
+  check("切回后最旧的那一轮还在", Boolean(oldestBefore) && afterIDs.includes(oldestBefore),
+    `oldest=${oldestBefore} first=${afterIDs[0] || ""}`);
+  const after = await pane.evaluate((node) => node.scrollTop);
+  check("切回后回到原来的滚动位置", Math.abs(after - before) < 80,
+    `before=${before} after=${after}`);
+
+  // A reload is the reader asking for the current state, not for their place in it.
+  await page.reload();
+  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForTimeout(600);
+  const afterReload = await page.locator(".chat .turn").count();
+  check("刷新后回到最新一页", afterReload < walkedBack,
+    `walkedBack=${walkedBack} afterReload=${afterReload}`);
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- 5b4. record: a turn the server folded ---------- */
 await run("record: a folded turn expands on demand", async () => {
   const { context, page, errors } = await newPage(browser, {});

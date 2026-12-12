@@ -575,6 +575,65 @@ func REPLDisabledWarnings(defs *types.Definitions) []string {
 	return out
 }
 
+// HITLScriptWarnings reports Agents whose approval list names a write tool while
+// they also run programs that can write through Bash.
+//
+// hitl.require matches the name of the tool a step calls, and nothing else. A
+// program that writes a file with a shell command calls Bash — never Write — so
+// requiring Write leaves that path unguarded, which is the one gap a reader is
+// most likely to read as closed. Warnings, not errors: the declaration says what
+// it asked for, and the posture is resolved the same way at run time.
+func HITLScriptWarnings(defs *types.Definitions) []string {
+	if defs == nil {
+		return nil
+	}
+	names := make([]string, 0, len(defs.Agents))
+	for name := range defs.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var out []string
+	for _, name := range names {
+		agent := defs.Agents[name]
+		if agent.HITL == nil || !agent.HITL.Enabled {
+			continue
+		}
+		if !agent.Tools.DeclaresREPL() && !declaresBuiltin(agent, "Bash") {
+			continue
+		}
+		for _, required := range agent.HITL.Require {
+			if !isWriteTool(required) {
+				continue
+			}
+			out = append(out, fmt.Sprintf(
+				"agent %q requires approval on %s, but a step that writes through Bash calls Bash instead: that file lands without a prompt",
+				name, required))
+		}
+	}
+	return out
+}
+
+// isWriteTool names the tools whose only effect is a file write. A shell command
+// is deliberately not one: requiring Bash would gate every read too.
+func isWriteTool(name string) bool {
+	switch name {
+	case "Write", "Edit", "MultiEdit":
+		return true
+	default:
+		return false
+	}
+}
+
+func declaresBuiltin(agent types.AgentConfig, name string) bool {
+	for _, tool := range agent.Tools.Builtin {
+		if tool == name {
+			return true
+		}
+	}
+	return false
+}
+
 // loadBuiltinSkills reads the Skills compiled into the engine.
 //
 // They are parsed straight from the embedded tree. There is no workspace copy
