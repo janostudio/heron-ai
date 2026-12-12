@@ -457,9 +457,20 @@ body { overflow: hidden; }
 /* The active session is marked by a rail and a fill, not by an accent wash: the
    accent belongs to actions, and a list of ten rows all washed in it reads as
    ten buttons. */
-.side-rows .row { padding: 6px 8px; border-radius: var(--r-ctl); }
+.side-rows .row { padding: 9px 10px; border-radius: var(--r-ctl); }
+/* A row's title is content, not a link. The accent belongs to the state mark and
+   to the selected row; painting every title blue turned the list into a page of
+   links and left the eye with nowhere to land. */
+.side-rows .row .title { color: var(--text); font-weight: 500; }
+.side-rows .row:hover { text-decoration: none; }
+/* Rows are told apart by a hairline, not by a box each. Drawn as a straight rule
+   inside the row's padding: an inset shadow would follow the corner radius and
+   read as a card outline. */
+.side-rows .row + .row::before { content: ""; position: absolute; left: 10px; right: 10px;
+  top: 0; height: 1px; background: var(--border); }
 .side-rows .row.active { background: var(--bg-subtle); box-shadow: inset 2px 0 0 var(--accent); }
 .side-rows .row.active .title { font-weight: 600; }
+.side-rows .row.active::before, .side-rows .row:hover::before { background: transparent; }
 /* Footer: one row, the same height and rhythm as a session row, with the build
    at the far end so the row reads as chrome rather than as an orphan label. */
 .side-foot { flex: 0 0 auto; padding-top: var(--s2); border-top: 1px solid var(--border); }
@@ -562,8 +573,14 @@ body { overflow: hidden; }
   .spinner { animation-duration: 2.4s; }
   .sk-bar { animation: none; background: var(--bg-subtle); }
 }
+/* Empty state: a mark, a sentence, and the two keys that do anything here. A
+   lone wordmark floating in the pane reads as a page that failed to load. */
 .welcome { padding: 18vh 0 0; text-align: center; }
-.welcome h1 { font-size: var(--fs-display); margin: 0 0 6px; letter-spacing: -.02em; }
+.welcome-mark { width: 44px; height: 44px; margin: 0 auto 14px; border-radius: 12px;
+  display: block; }
+.welcome h1 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
+.welcome p { margin: 0; font-size: var(--fs-md); color: var(--text-2); }
+.welcome .welcome-hint { margin-top: 10px; font-size: var(--fs-xs); color: var(--text-3); }
 .turn-usage { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .load-older { display: block; width: 100%; margin-bottom: 14px; padding: 6px; cursor: pointer;
   border: 1px dashed var(--border-strong); border-radius: var(--r-block);
@@ -714,6 +731,9 @@ body { overflow: hidden; }
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .app.record-view { padding-bottom: 8px; }
   .app.record-view > .top { padding-bottom: 2px; }
+  /* The page title was sized for a 1180-wide column; on a phone the header has a
+     back link and a file button beside it, so it drops one step. */
+  .session-title { font-size: var(--fs-lg); }
   /* A collapsed sidebar is a wide-screen state; the list is already the drawer
      here, and a collapsed one would hide the way back. */
   .side-toggle { display: none; }
@@ -812,7 +832,7 @@ body.turn-active .live-pill { display: inline-flex; }
 .row .dot.active { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .row .title { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.row .meta { color: var(--text-3); font-size: var(--fs-xs); margin-top: 2px; }
+.row .meta { color: var(--text-3); font-size: var(--fs-xs); margin-top: 4px; }
 .row .right { text-align: right; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .row .right .id { font-family: var(--mono); }
 
@@ -1405,8 +1425,13 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .recall-msg:disabled { cursor: default; opacity: .6; }
 /* On a touch screen :hover sticks after a tap, so a tapped row keeps its
    highlight and controls that only appear on hover are unreachable. */
+/* On a touch screen :hover sticks after a tap, so controls that only appear on
+   hover are unreachable. They stay visible, but held back: a copy button at full
+   strength on every message competes with the text it copies. */
 @media (hover: none) {
-  .recall-msg, .copy-msg, .row-archive, .session-rename { opacity: 1; }
+  .recall-msg, .copy-msg, .session-rename { opacity: .5; }
+  .copy-msg:focus-visible, .recall-msg:focus-visible, .session-rename:focus-visible,
+  .msg:active .copy-msg, .msg:active .recall-msg { opacity: 1; }
 }
 
 /* A finger is not a pointer: it lands within ~10px and it cannot hover. Sizes
@@ -1424,6 +1449,12 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   .row { padding: 14px 12px; }
   .side-rows .row, .archive-rows .row { padding-right: 48px; }
   .row-archive { right: 2px; top: 8px; width: 40px; height: 40px; }
+  /* Reachable without hover, but quiet: a bin on every row shouts louder than the
+     titles it sits beside. It comes up to full strength on the row being handled. */
+  .side-rows .row .row-archive, .archive-rows .row .row-archive { opacity: .38; }
+  .side-rows .row:hover .row-archive, .side-rows .row:focus-within .row-archive,
+  .archive-rows .row:hover .row-archive, .archive-rows .row:focus-within .row-archive,
+  .row-archive:active { opacity: 1; }
   .ask-input, .ask-submit, .ask-approve, .ask-deny { height: 42px; }
   .ask-option { min-height: 44px; }
   .load-older { padding: 12px 6px; }

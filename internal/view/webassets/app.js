@@ -2449,8 +2449,10 @@
     clear(app);
     setRecordView(false);
     app.appendChild(el("div", { class: "welcome" },
+      el("img", { class: "welcome-mark", src: "/static/brand-mark.png", alt: "" }),
       el("h1", null, "heron-ai"),
-      el("p", { class: "muted" }, "\u4ece\u5de6\u4fa7\u9009\u4e00\u4e2a\u4f1a\u8bdd\uff0c\u6216\u65b0\u5efa\u4e00\u4e2a\u3002")));
+      el("p", null, "\u4ece\u5de6\u4fa7\u9009\u4e00\u4e2a\u4f1a\u8bdd\uff0c\u6216\u65b0\u5efa\u4e00\u4e2a\u3002"),
+      el("p", { class: "welcome-hint" }, "\u56de\u8f66\u53d1\u9001 \u00b7 Shift+\u56de\u8f66\u6362\u884c")));
   }
 
   /* ---------- config ---------- */

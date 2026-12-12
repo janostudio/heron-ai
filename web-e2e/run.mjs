@@ -2835,7 +2835,9 @@ await run("mobile: touch targets and the composer field", async () => {
   check("会话行 ≥ 56", row.height >= 56, String(row.height));
   const archive = page.locator(".row-archive").first();
   const archiveStyle = await archive.evaluate((node) => getComputedStyle(node).opacity);
-  check("归档入口在触屏上常显", Number(archiveStyle) === 1, archiveStyle);
+  // Reachable without hover, but held back so a bin on every row does not shout
+  // louder than the titles beside it.
+  check("归档入口在触屏上可见且不抢眼", Number(archiveStyle) > 0.3 && Number(archiveStyle) < 0.6, archiveStyle);
   const archiveBox = await archive.boundingBox();
   check("归档入口 ≥ 40", archiveBox.width >= 40 && archiveBox.height >= 40,
     `${archiveBox.width}x${archiveBox.height}`);
