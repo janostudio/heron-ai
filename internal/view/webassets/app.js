@@ -5096,24 +5096,41 @@
     top.appendChild(panelToggle);
     app.appendChild(top);
 
-    /* The cache total needs a line of its own: "76%" of what is the question the
-       number raises, and the header has no room for both counts. It reads the
-       whole conversation, so it answers while the reader is anywhere on the page. */
-    var cacheDetail = el("div", { class: "cache-detail hidden" },
+    /* The counts behind the percentage: a popover, not a row. Opening it must not
+       move the tabs or the transcript, and it must close as easily as it opened. */
+    var cacheDetail = el("div", { class: "cache-detail hidden", role: "dialog",
+      "aria-label": "\u5168\u5c40\u7f13\u5b58\u547d\u4e2d" },
       el("span", null, "\u5168\u5c40\u547d\u4e2d ", el("b", null, tokenCount(facts.cache_hit_tokens || 0))),
       el("span", null, "\u672a\u547d\u4e2d ", el("b", null, tokenCount(facts.cache_miss_tokens || 0))),
       el("span", null, "\u8f93\u5165 ", el("b", null, tokenCount(facts.input_tokens || 0))));
-    function toggleCacheDetail() {
-      var closed = cacheDetail.classList.toggle("hidden");
-      cacheNode.setAttribute("aria-expanded", closed ? "false" : "true");
+    top.appendChild(cacheDetail);
+    function setCacheDetail(open) {
+      cacheDetail.classList.toggle("hidden", !open);
+      cacheNode.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        document.addEventListener("mousedown", onCacheOutside, true);
+        document.addEventListener("keydown", onCacheKey, true);
+        return;
+      }
+      document.removeEventListener("mousedown", onCacheOutside, true);
+      document.removeEventListener("keydown", onCacheKey, true);
     }
+    function onCacheOutside(event) {
+      if (cacheDetail.contains(event.target) || cacheNode.contains(event.target)) { return; }
+      setCacheDetail(false);
+    }
+    function onCacheKey(event) {
+      if (event.key !== "Escape") { return; }
+      setCacheDetail(false);
+      cacheNode.focus();
+    }
+    function toggleCacheDetail() { setCacheDetail(cacheDetail.classList.contains("hidden")); }
     cacheNode.addEventListener("click", toggleCacheDetail);
     cacheNode.addEventListener("keydown", function (event) {
       if (event.key !== "Enter" && event.key !== " ") { return; }
       event.preventDefault();
       toggleCacheDetail();
     });
-    app.appendChild(cacheDetail);
 
     app.appendChild(el("div", { class: "modes" },
       el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
