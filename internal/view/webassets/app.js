@@ -678,6 +678,10 @@
     input.focus();
   }
 
+  var narrowScreen = window.matchMedia ? window.matchMedia("(max-width: 900px)") : null;
+
+  function isNarrow() { return Boolean(narrowScreen && narrowScreen.matches); }
+
   /* ---------- router ---------- */
   function navigate(href) {
     history.pushState(null, "", href);
@@ -690,6 +694,7 @@
     event.preventDefault();
     navigate(anchor.getAttribute("href"));
   });
+
   window.addEventListener("popstate", route);
 
   function route() {
@@ -707,6 +712,9 @@
     // visited session would pile up silently.
     stopSessionStream();
     renderSidebar(sessionID);
+    // Narrow screens show one panel at a time, so the list owns the screen only
+    // on the list route (see the stylesheet's 900px block).
+    shell.classList.toggle("list-view", !sessionID && location.pathname === "/");
     // A link that names a file opens that file. The panel is chrome, so it is
     // opened after the page it sits beside, not by it.
     restorePreviewPanel(previewURLParam(),
@@ -1697,7 +1705,7 @@
   /* One number for the whole panel, remembered across sessions: how large code
    * should be depends on the reader's screen, not on which file is open. */
   var PREVIEW_FONT_KEY = "heron.preview.font";
-  var PREVIEW_FONT_DEFAULT = 13;
+  var PREVIEW_FONT_DEFAULT = window.matchMedia && window.matchMedia("(pointer: coarse)").matches ? 14 : 13;
   var PREVIEW_FONT_MIN = 11;
   var PREVIEW_FONT_MAX = 19;
 
@@ -2220,6 +2228,7 @@
     }
     previewState.dir = "";
     previewState.root = null;
+    panel.style.transform = "";
     if (!silent && previewState.opener && document.contains(previewState.opener)) {
       previewState.opener.focus();
     }
@@ -2608,7 +2617,12 @@
   function renderConfig() {
     clear(app);
     setRecordView(false);
-    app.appendChild(el("div", { class: "top" }, el("h1", null, "\u914d\u7f6e")));
+    app.appendChild(el("div", { class: "top" },
+      el("h1", null, "\u914d\u7f6e"),
+      /* On a wide screen the list sits beside this page; here it is a band above
+         it, so the header carries the way back. */
+      el("a", { class: "back-link", href: "/", "data-link": "1", "aria-label": "\u8fd4\u56de\u4f1a\u8bdd\u5217\u8868" },
+        icon("back", true), el("span", null, "\u4f1a\u8bdd\u5217\u8868"))));
     var body = el("div", { class: "config-view" },
       el("div", { class: "muted" }, "\u8bfb\u53d6\u4e2d\u2026"));
     app.appendChild(body);
@@ -4328,6 +4342,11 @@
    * name and the session id used to sit here and said nothing a reader needed:
    * the sidebar already names the workspace, and the id is in the address bar. */
   function sessionHeading(record) {
+    // The server names the conversation from the whole timeline. The record is
+    // paged from the newest turn, so deriving it here would title the page with
+    // the latest question and change it as older turns load.
+    var given = String((record && record.session && record.session.title) || "").trim();
+    if (given) { return given; }
     var events = (record && record.events) || [];
     // A name someone typed wins over the one derived from the first message, and
     // the last one wins over earlier ones: renaming twice must keep the second.
@@ -4989,7 +5008,12 @@
     // The pencil belongs to the title, not to the counters: it sits with the text
     // it edits, and only takes width when the header is hovered.
     var titleRow = el("div", { class: "title-row" }, titleNode, rename);
-    var top = el("div", { class: "top" }, titleRow);
+    var top = el("div", { class: "top" },
+      /* Narrow screens have no sidebar beside the transcript, so the way back to
+         the list belongs to the transcript's own header. */
+      el("a", { class: "back-link back-left", href: "/", "data-link": "1", "aria-label": "返回会话列表" },
+        icon("back", true)),
+      titleRow);
     if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }
     /* Session totals sit in the header because they answer the question the
      * reader brings to a long conversation ("how much did this cost") without
@@ -8743,10 +8767,72 @@
     return wrap;
   }
 
+  /* ---------- touch gestures and the software keyboard ---------- */
+  function bindPreviewSwipe() {
+    var panel = previewPanel();
+    if (!panel) { return; }
+    var startY = 0;
+    var pulled = 0;
+    var tracking = false;
+    panel.addEventListener("touchstart", function (event) {
+      if (!isNarrow() || event.touches.length !== 1) { return; }
+      var scroller = event.target.closest ? event.target.closest(".p-list, .p-code") : null;
+      // Pulling down inside a scrolled list means scrolling it, not closing.
+      if (scroller && scroller.scrollTop > 0) { return; }
+      tracking = true;
+      startY = event.touches[0].clientY;
+      pulled = 0;
+    }, { passive: true });
+    panel.addEventListener("touchmove", function (event) {
+      if (!tracking) { return; }
+      pulled = event.touches[0].clientY - startY;
+      if (pulled > 0) { panel.style.transform = "translateY(" + Math.round(pulled * 0.5) + "px)"; }
+    }, { passive: true });
+    panel.addEventListener("touchend", function () {
+      if (!tracking) { return; }
+      tracking = false;
+      panel.style.transform = "";
+      var distance = pulled;
+      pulled = 0;
+      if (distance > 120) { closePreview(); }
+    });
+    panel.addEventListener("touchcancel", function () {
+      tracking = false;
+      pulled = 0;
+      panel.style.transform = "";
+    });
+  }
+
+  // The visual viewport is the only place the software keyboard shows up: 100vh
+  // does not move for it on iOS, so a bottom-anchored field ends up behind it.
+  function watchKeyboard() {
+    var vv = window.visualViewport;
+    if (!vv) { return; }
+    function sync() {
+      var covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty("--kb-h", Math.round(covered) + "px");
+    }
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    sync();
+  }
+
+  function watchComposerFocus() {
+    document.addEventListener("focusin", function (event) {
+      var target = event.target;
+      if (!isNarrow() || !target || !target.classList) { return; }
+      if (!target.classList.contains("composer-input")) { return; }
+      scrollRecordToBottom();
+    });
+  }
+
   applyTheme(themePreference());
   watchSystemTheme();
   applyScale(scalePreference());
   renderSidebarToggle();
   applyPreviewFont(previewFontSize());
+  bindPreviewSwipe();
+  watchKeyboard();
+  watchComposerFocus();
   route();
 })();

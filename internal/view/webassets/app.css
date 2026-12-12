@@ -345,6 +345,12 @@ summary::-webkit-details-marker { display: none; }
   .preview { position: fixed; inset: 0; z-index: 40; width: auto; flex: none;
     border-left: 0; box-shadow: var(--shadow-pop); }
   .preview .grip { display: none; }
+  .p-head { flex: 0 0 auto; height: auto; min-height: 44px;
+    padding-top: env(safe-area-inset-top, 0px); }
+}
+/* The full-screen threshold is a container-width question, not a phone one. */
+@media (min-width: 961px) and (max-width: 1023px) {
+  .preview { flex: 0 0 360px; width: 360px; }
 }
 .muted { color: var(--text-2); }
 .faint { color: var(--text-3); }
@@ -377,7 +383,7 @@ html, body { height: 100%; }
 /* The window itself never scrolls: the transcript does. A scrolling window is
  * what dragged the header and the composer around with the content. */
 body { overflow: hidden; }
-.shell { display: flex; align-items: stretch; height: 100vh; position: relative; }
+.shell { display: flex; align-items: stretch; height: 100vh; height: 100dvh; position: relative; }
 /* Column layout: the brand and the controls keep their height, the list takes
    what is left and scrolls, and the settings entry stays at the bottom. */
 .sidebar { flex: 0 0 288px; width: 288px; height: 100vh;
@@ -480,6 +486,8 @@ body { overflow: hidden; }
 .side-toggle:hover { color: var(--text); border-color: var(--text-3); }
 .shell.side-collapsed .side-toggle { left: 0; }
 .shell.logged-out .side-toggle { display: none; }
+/* The config page carries its own way back on a narrow screen. */
+.back-link { display: none; }
 .row-main { min-width: 0; }
 /* The conversation pins its header, tab strip and composer and scrolls only
  * #record-body (see .record-view below). */
@@ -690,27 +698,33 @@ body { overflow: hidden; }
 .wf-call { background: var(--ok); opacity: .7; }
 .wf-time { font-size: var(--fs-xs); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
-  /* Column shell: the sidebar takes its share, the app takes the rest, and the
-   * record pane scrolls inside whatever is left. flex-basis 0 (not auto) is what
-   * stops a long transcript from pushing the composer below the viewport. */
+  /* One panel at a time: the list, a conversation, or the config page. A band of
+     list above the transcript spends a third of a phone's height on something
+     the reader only needs when switching conversations. */
   .shell { flex-direction: column; height: 100dvh; overflow-x: hidden; }
-  .sidebar { flex: 0 0 auto; width: auto; height: auto; max-height: 42vh;
-    border-right: 0; border-bottom: 1px solid var(--border); }
+  .sidebar { flex: 1 1 auto; width: auto; height: auto; max-height: none;
+    display: none; border-right: 0; border-bottom: 0;
+    padding-top: max(14px, env(safe-area-inset-top));
+    padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .shell.list-view .sidebar { display: flex; }
+  .shell.list-view:not(.logged-out) .app { display: none; }
   /* width/max-width: a 1180px max-width with auto margins still reserved the full
    * column here, so the shell measured 1180 wide inside a 430px viewport. */
   .app { width: 100%; max-width: 100%; height: auto; flex: 1 1 0; min-height: 0;
-    padding: 12px 12px 90px; }
-  /* Same split shell as wide screens, with the fixed bands squeezed: a shorter
-   * sidebar and two KPI columns. The transcript keeps whatever
-   * height is left and is the only thing that scrolls. */
-  .sidebar { max-height: 30vh; }
-  .app { padding: 10px 12px; }
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .app.record-view { padding-bottom: 8px; }
   .app.record-view > .top { padding-bottom: 2px; }
-  /* The sidebar is a band across the top here, so a control on its edge has no
-     edge to sit on — and a collapsed band would hide the way back. */
+  /* A collapsed sidebar is a wide-screen state; the list is already the drawer
+     here, and a collapsed one would hide the way back. */
   .side-toggle { display: none; }
-  .shell.side-collapsed .sidebar { display: flex; }
+  /* Each page carries its own way back to the list. */
+  .back-link { display: inline-flex; align-items: center; gap: 4px;
+    height: 44px; padding: 0 10px; margin-left: auto;
+    border: 1px solid var(--border); border-radius: var(--r-ctl);
+    font-size: var(--fs-sm); color: var(--text-2); text-decoration: none; }
+  /* The conversation's back sits at the head of its own title row. */
+  .back-link.back-left { margin-left: 0; margin-right: 2px;
+    border: 0; padding: 0 6px 0 0; color: var(--text-3); }
 }
 
 /* header */
@@ -806,9 +820,8 @@ body.turn-active .live-pill { display: inline-flex; }
 .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px 24px;
   margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 @media (max-width: 900px) { .kpi { grid-template-columns: repeat(3, minmax(0,1fr)); } }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .kpi { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .app.record-view > .top h1 { display: none; }
 }
 .kpi div { background: transparent; padding: 0; }
 .kpi .k { font-size: var(--fs-xs); color: var(--text-3); }
@@ -1161,7 +1174,7 @@ tr.hidden { display: none; }
 .config-asset { display: flex; gap: 10px; align-items: baseline; font-size: var(--fs-md); }
 .config-asset-kind { flex: 0 0 76px; color: var(--text-3); font-size: var(--fs-sm); }
 .config-asset-names { color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-@media (max-width: 560px) { .config-rows { grid-template-columns: 96px minmax(0,1fr); } }
+@media (max-width: 640px) { .config-rows { grid-template-columns: 96px minmax(0,1fr); } }
 
 /* raw */
 .raw { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
@@ -1390,7 +1403,36 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   font: inherit; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg); cursor: pointer; }
 .msg:hover .recall-msg, .recall-msg:focus-visible { opacity: 1; }
 .recall-msg:disabled { cursor: default; opacity: .6; }
-@media (hover: none) { .recall-msg { opacity: 1; } }
+/* On a touch screen :hover sticks after a tap, so a tapped row keeps its
+   highlight and controls that only appear on hover are unreachable. */
+@media (hover: none) {
+  .recall-msg, .copy-msg, .row-archive, .session-rename { opacity: 1; }
+}
+
+/* A finger is not a pointer: it lands within ~10px and it cannot hover. Sizes
+   only — colour, weight and hierarchy stay exactly as they are for a mouse. */
+@media (pointer: coarse) {
+  .iconbtn { width: 44px; height: 44px; }
+  .p-row, .p-crumb { height: 44px; }
+  .combo-opt { height: 44px; }
+  .p-fontstep, .p-more, .p-input, .p-open { height: 40px; }
+  .p-fontstep { min-width: 40px; }
+  .composer-attach, .composer-send, .composer-resume, .composer-stop { height: 42px; }
+  .top-action { height: 40px; }
+  .side-toggle { width: 44px; height: 44px; }
+  .session-rename { width: 40px; height: 40px; justify-content: center; }
+  .row { padding: 14px 12px; }
+  .side-rows .row, .archive-rows .row { padding-right: 48px; }
+  .row-archive { right: 2px; top: 8px; width: 40px; height: 40px; }
+  .ask-input, .ask-submit, .ask-approve, .ask-deny { height: 42px; }
+  .ask-option { min-height: 44px; }
+  .load-older { padding: 12px 6px; }
+}
+
+@media (max-width: 640px) {
+  .composer { margin-bottom: var(--kb-h, 0px);
+    padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}
 
 .msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: flex-start; }
 /* Attachments render at a readable size without letting a screenshot take over
@@ -1566,3 +1608,13 @@ body:not(.turn-active) .composer-stop { display: none; }
   box-shadow: 0 12px 48px rgba(0, 0, 0, .55); border-radius: var(--r-ctl); }
 .photo-viewer .photo-meta { color: var(--muted); font-size: var(--fs-sm);
   max-width: 90vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Below 16px iOS zooms the whole page when the field takes focus, which leaves
+   the reader on a magnified page with no obvious way back. Last rule on purpose:
+   a component's own font-size must not win over the floor. */
+@media (pointer: coarse) {
+  .composer-input, .side-search, .config-input, .config-model-select, .combo-search,
+  .token-input, .ask-input, .p-input {
+    font-size: max(16px, var(--fs-base));
+  }
+}
