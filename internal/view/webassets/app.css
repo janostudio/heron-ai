@@ -1327,6 +1327,26 @@ tr.hidden { display: none; }
   color: var(--accent-ink); }
 .composer-send:hover { filter: brightness(1.06); }
 .composer-attach:disabled, .composer-send:disabled { opacity: .55; cursor: default; }
+/* The rail answers the click at the same moment the page does: same line, same
+   colour, so a switch reads as one action instead of two panels reacting. */
+#sidebar { position: relative; }
+#sidebar.side-loading::after { content: ""; position: absolute; top: 0; left: 0; right: 0;
+  height: 2px; background: var(--accent); opacity: .8;
+  animation: side-loading 1.1s ease-in-out infinite; }
+@keyframes side-loading {
+  0% { transform: scaleX(.1); transform-origin: left; }
+  100% { transform: scaleX(1); transform-origin: left; }
+}
+
+/* Switching sessions asks for the conversation. The page stays readable while it
+   arrives; this line says the click landed instead of taking the page away. */
+#app.record-loading::after { content: ""; position: fixed; top: 0; left: 0; z-index: 40;
+  height: 2px; width: 38%; background: var(--accent);
+  animation: record-loading 1.1s ease-in-out infinite; }
+@keyframes record-loading {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
 /* Target suggestions pop above the field they complete: the list is a layer, not
    part of the layout, so opening it must not push the conversation up. */
 .composer-targets { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px);
@@ -1549,13 +1569,11 @@ audio.msg-media { width: min(360px, 100%); height: 40px; }
   color: var(--danger-ink); background: var(--danger); }
 /* The stream owns this: a turn is active from its started event to its terminal
    one, which is longer than the composer's sending state. */
-/* Send and stop are one slot, not two buttons that appear and disappear on
-   separate conditions: while a send is in flight the composer has already
-   handed the click off, and leaving neither button on screen made the row jump
-   twice — once when send hid, once when stop appeared. */
+/* Send stays where it is; stop appears beside it while a turn runs. Hiding send
+   also removed the auto margin that held the right end of the row, which is why
+   the stop button used to sit on the left. A second message steers the running
+   turn, so send has to stay reachable. */
 body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
-body.turn-active .composer-send,
-.composer.busy .composer-send { display: none; }
 
 /* Configured but not run in this session: shown so the view still describes the
  * Flow, with the missing part visibly inactive instead of absent. Folded by
