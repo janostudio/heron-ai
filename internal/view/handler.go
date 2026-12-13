@@ -14,6 +14,7 @@ import (
 	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/flowtarget"
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/media"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
@@ -804,21 +805,40 @@ func (h *Handler) HandleApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.RequestID = requestID
-	var result types.FlowTurnResult
-	var err error
-	if auditable, ok := h.runtime.(types.AuditableApprovalFlowRuntime); ok {
-		if req.DecidedAt.IsZero() {
-			req.DecidedAt = time.Now().UTC()
-		}
-		if req.Channel == "" {
-			req.Channel = "http"
-		}
-		result, err = auditable.ResumeApprovalWithResponse(r.Context(), sessionID, req.HITLResponse)
-	} else {
-		result, err = runtime.ResumeApproval(
-			r.Context(), sessionID, req.RequestID, req.Approved, req.Reason,
-		)
+	if req.DecidedAt.IsZero() {
+		req.DecidedAt = time.Now().UTC()
 	}
+	if req.Channel == "" {
+		req.Channel = "http"
+	}
+
+	resume := func(ctx context.Context) (types.FlowTurnResult, error) {
+		if auditable, ok := h.runtime.(types.AuditableApprovalFlowRuntime); ok {
+			return auditable.ResumeApprovalWithResponse(ctx, sessionID, req.HITLResponse)
+		}
+		return runtime.ResumeApproval(ctx, sessionID, req.RequestID, req.Approved, req.Reason)
+	}
+
+	// A decision is an instruction, not a result: the turn it resumes can run for
+	// minutes. Holding the request open for it is why the page said "approved"
+	// only once the work was done, and why the request lasted as long as the turn
+	// did. The web channel acknowledges at once and follows the turn on the event
+	// stream it is already subscribed to; other callers keep the synchronous
+	// answer they were written against.
+	if req.Channel == "web" {
+		go func() {
+			if _, err := resume(context.Background()); err != nil {
+				logging.Error("resume after approval", map[string]any{
+					"flow_session_id": sessionID,
+					"error":           err.Error(),
+				})
+			}
+		}()
+		writeJSON(w, map[string]any{"accepted": true, "session_id": sessionID})
+		return
+	}
+
+	result, err := resume(r.Context())
 	if err != nil {
 		writeRuntimeError(w, about("session", sessionID, err))
 		return

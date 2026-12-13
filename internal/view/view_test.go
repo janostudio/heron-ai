@@ -231,6 +231,10 @@ func TestHandler_HandleTaskStatusAndCancel(t *testing.T) {
 
 type approvalHandlerRuntime struct {
 	approved bool
+	// delay stands in for a turn that keeps running after the decision; done is
+	// closed when it returns, so a test can wait for the background work.
+	delay time.Duration
+	done  chan struct{}
 }
 
 func (r *approvalHandlerRuntime) Start(context.Context, types.StartFlowRequest) (types.FlowTurnResult, error) {
@@ -247,9 +251,18 @@ func (r *approvalHandlerRuntime) Status(context.Context, string) (types.FlowSess
 	return types.FlowSession{}, nil
 }
 func (r *approvalHandlerRuntime) ResumeApproval(
-	_ context.Context, sessionID, approvalID string, approved bool, reason string,
+	ctx context.Context, sessionID, approvalID string, approved bool, reason string,
 ) (types.FlowTurnResult, error) {
 	r.approved = approved
+	if r.done != nil {
+		defer close(r.done)
+	}
+	if r.delay > 0 {
+		select {
+		case <-time.After(r.delay):
+		case <-ctx.Done():
+		}
+	}
 	return types.FlowTurnResult{
 		Session: types.FlowSession{ID: sessionID, Status: types.SessionCompleted},
 		Reply:   approvalID + ":" + reason,
@@ -271,6 +284,33 @@ func TestHandler_HandleApprovalResumesFlow(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.True(t, runtime.approved)
 	require.Contains(t, rec.Body.String(), `"fs-approval"`)
+}
+
+// A decision is an instruction, not a result: the turn it resumes can run for
+// minutes, so the web channel is answered at once and follows the turn on the
+// event stream. Holding the request open is what made the page say "approved"
+// only after the work was done.
+func TestHandler_HandleApprovalAcknowledgesImmediatelyForWeb(t *testing.T) {
+	runtime := &approvalHandlerRuntime{delay: 300 * time.Millisecond, done: make(chan struct{})}
+	handler := NewRuntimeHandler(runtime)
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/approvals?session_id=fs-web",
+		strings.NewReader(`{"request_id":"approval-1","session_id":"fs-web","approved":true,"channel":"web"}`),
+	)
+	rec := httptest.NewRecorder()
+
+	started := time.Now()
+	handler.HandleApproval(rec, req)
+	elapsed := time.Since(started)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"accepted":true`)
+	require.Less(t, elapsed, runtime.delay/2,
+		"the acknowledgement must not wait for the resumed turn")
+
+	<-runtime.done
+	require.True(t, runtime.approved, "the turn still runs in the background")
 }
 
 // The session can travel in the body: a client that knows which approval it is
