@@ -3105,6 +3105,33 @@ await run("links: a URL in a message is clickable", async () => {
 });
 
 /* ---------- the config entry opens and closes the page it names ---------- */
+/* ---------- config: a model switch is a change on its own ---------- */
+await run("config: changing the default model is a change", async () => {
+  const { context, page, state, errors } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/config`);
+  await page.waitForSelector(".config-tab", { timeout: 8000 });
+  await page.click('[data-config-action="edit"]');
+  // The chosen value lives in a hidden input, so "attached" is the state to wait
+  // for: waiting for it to be visible never resolves.
+  await page.waitForSelector("[data-default-model]", { state: "attached", timeout: 5000 });
+
+  const select = page.locator(".combo:has([data-default-model])");
+  await select.locator(".combo-trigger").click();
+  await select.locator(".combo-opt").filter({ hasText: "model-b" }).first().click();
+  await page.click('[data-config-action="save"]');
+  await page.waitForTimeout(500);
+
+  // The default model travels to its own endpoint, so the "nothing changed"
+  // gate has to account for it: it looked only at settings paths and agent
+  // edits, and answered 没有改动 for a model switch that never got sent.
+  const notice = await page.locator(".config-notice").innerText();
+  check("只改默认模型不算没改动", !notice.includes("没有改动"), notice);
+  checkEqual("默认模型改动发出一次", state.defaultModelUpdates.length, 1);
+  checkEqual("请求带新模型", (state.defaultModelUpdates[0] || {}).model, "model-b");
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 await run("config: the sidebar entry closes the page it opened", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
   await page.goto(`${base}/`);
