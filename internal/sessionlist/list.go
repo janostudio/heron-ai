@@ -79,17 +79,30 @@ const (
 // it yields an empty list so a fresh workspace reports "no sessions" rather
 // than failing. Individual unreadable or malformed sessions are skipped.
 func List(fs storage.FileStore, dir string) ([]Session, error) {
-	return list(fs, dir, false)
+	return list(fs, dir, listOptions{})
 }
 
 // ListActive is List without the archived sessions, and without reading them:
 // the archive is a place conversations go when nothing is waiting on them, so
 // restoring wake-ups should not parse their transcripts to find that out.
 func ListActive(fs storage.FileStore, dir string) ([]Session, error) {
-	return list(fs, dir, true)
+	return list(fs, dir, listOptions{skipArchived: true})
 }
 
-func list(fs storage.FileStore, dir string, skipArchived bool) ([]Session, error) {
+// ListPending is ListActive narrowed to the sessions that could still owe work:
+// one that is running, waiting for a person, or left unfinished by a previous
+// process. Startup only has to look at those; everything else is history that
+// will be read when someone opens it.
+func ListPending(fs storage.FileStore, dir string) ([]Session, error) {
+	return list(fs, dir, listOptions{skipArchived: true, pendingOnly: true})
+}
+
+type listOptions struct {
+	skipArchived bool
+	pendingOnly  bool
+}
+
+func list(fs storage.FileStore, dir string, opts listOptions) ([]Session, error) {
 	indexMu.Lock()
 	defer indexMu.Unlock()
 
@@ -139,8 +152,17 @@ func list(fs storage.FileStore, dir string, skipArchived bool) ([]Session, error
 					}
 				}
 				archived := fs.Exists(sessionDir + "/" + ArchiveMarker)
-				if skipArchived && archived {
+				if opts.skipArchived && archived {
 					continue
+				}
+				if opts.pendingOnly {
+					// The state is part of the cached summary, so a session that
+					// was at rest last time and has not grown still reads as at
+					// rest here.
+					if entry, ok := cached[name]; ok && flowSize >= 0 && entry.FlowSize == flowSize &&
+						!pendingState(SessionState(entry.State)) {
+						continue
+					}
 				}
 				if entry, ok := cached[name]; ok && flowSize >= 0 && entry.FlowSize == flowSize {
 					// The log has not grown, so the summary still holds. Archiving
@@ -161,6 +183,16 @@ func list(fs storage.FileStore, dir string, skipArchived bool) ([]Session, error
 				if !ok {
 					continue
 				}
+				if opts.pendingOnly && !pendingState(session.State) {
+					// Summarized but not owed anything: skipped without being
+					// read again, and kept out of the index write below by
+					// not being collected.
+					entry := entryOf(session, flowSize)
+					mu.Lock()
+					entries = append(entries, entry)
+					mu.Unlock()
+					continue
+				}
 				entry := entryOf(session, flowSize)
 				mu.Lock()
 				sessions = append(sessions, session)
@@ -178,7 +210,7 @@ func list(fs storage.FileStore, dir string, skipArchived bool) ([]Session, error
 
 	// Written only when something was re-summarized, and never by a filtered
 	// list: what it did not read must not be dropped from the index.
-	if !skipArchived && (dirty || len(entries) != len(cached)) {
+	if !opts.skipArchived && (dirty || len(entries) != len(cached)) {
 		writeIndex(fs, entries)
 	}
 
@@ -190,6 +222,13 @@ func list(fs storage.FileStore, dir string, skipArchived bool) ([]Session, error
 
 // readSession summarizes one session directory. It reports ok=false only when
 // the session yields nothing usable at all (no flow.jsonl).
+// pendingState reports whether a session in this state could still owe work to
+// somebody: a turn that is executing, a person who has not answered, or a
+// previous process that stopped mid-turn.
+func pendingState(state SessionState) bool {
+	return state == StateRunning || state == StateWaiting || state == StateInterrupted
+}
+
 func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	flowEvents, err := readEvents(fs, dir+"/flow.jsonl")
 	if err != nil {

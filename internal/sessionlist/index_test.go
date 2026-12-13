@@ -148,3 +148,25 @@ func TestListActiveDoesNotDropArchivedEntriesFromTheIndex(t *testing.T) {
 	assert.Equal(t, 1, store.flowReads("fs_archived"),
 		"the archived session is summarized once, not on every request")
 }
+
+// Startup only restores what could still owe work. A conversation that ended
+// normally is history: reading it back to find that out is the cost this
+// function exists to avoid.
+func TestListPendingReturnsOnlyUnfinishedSessions(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_done", []string{
+		`{"seq":1,"type":"session.created","created_at":"2026-10-09T09:00:00Z","payload":{"session":{"id":"fs_done","flow_id":"default","status":"idle","updated_at":"2026-10-09T09:00:00Z"}}}`,
+		`{"seq":2,"type":"session.turn.started","created_at":"2026-10-09T09:00:01Z","payload":{"input":"查主分支"}}`,
+		`{"seq":3,"type":"session.turn.ended","created_at":"2026-10-09T09:00:02Z","payload":{}}`,
+	}, nil)
+	writeSession(t, root, "fs_running", []string{
+		`{"seq":1,"type":"session.created","created_at":"2026-10-09T09:01:00Z","payload":{"session":{"id":"fs_running","flow_id":"default","status":"idle","updated_at":"2026-10-09T09:01:00Z"}}}`,
+		`{"seq":2,"type":"session.turn.started","created_at":"2026-10-09T09:01:01Z","payload":{"input":"还在跑"}}`,
+	}, nil)
+
+	sessions, err := ListPending(storage.NewFileStore(root), SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, "fs_running", sessions[0].ID)
+	assert.Equal(t, StateRunning, sessions[0].State)
+}

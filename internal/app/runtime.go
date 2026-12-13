@@ -583,18 +583,15 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// flow package deliberately does not know the sessions directory, so the
 	// app layer supplies it.
 	flowRuntime.SetSessionLister(func(listCtx context.Context) ([]string, error) {
-		sessions, err := sessionlist.ListActive(files, sessionlist.SessionsDir)
+		// Only what could still owe a wake-up: a running turn, a person who has not
+		// answered, a turn a previous process left unfinished. Everything else is
+		// history and is read when someone opens it.
+		sessions, err := sessionlist.ListPending(files, sessionlist.SessionsDir)
 		if err != nil {
 			return nil, err
 		}
 		ids := make([]string, 0, len(sessions))
 		for _, session := range sessions {
-			// An archived conversation is one nobody is waiting on. Reading its
-			// transcript back to look for a wake-up that will not come is how
-			// archived history kept costing startup time and memory.
-			if session.Archived {
-				continue
-			}
 			ids = append(ids, session.ID)
 		}
 		return ids, nil
