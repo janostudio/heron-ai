@@ -37,10 +37,16 @@ func TestHandleArchiveWritesAndRemovesMarker(t *testing.T) {
 	recorder := archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":true}`)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.True(t, files.Exists(dir+"/"+sessionlist.ArchiveMarker))
+	// Archiving is the moment the log stops growing, so it is also the moment it
+	// is compressed: nothing will append to it from here.
+	require.False(t, files.Exists(dir+"/flow.jsonl"), "the plain log is packed")
+	require.True(t, files.Exists(dir+"/flow.jsonl"+storage.PackedSuffix))
 
 	recorder = archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":false}`)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.False(t, files.Exists(dir+"/"+sessionlist.ArchiveMarker))
+	require.True(t, files.Exists(dir+"/flow.jsonl"), "un-archiving restores the log")
+	require.False(t, files.Exists(dir+"/flow.jsonl"+storage.PackedSuffix))
 }
 
 // The id becomes a path segment, so a traversal attempt has to be rejected

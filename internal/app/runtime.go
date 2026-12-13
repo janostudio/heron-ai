@@ -583,7 +583,10 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// flow package deliberately does not know the sessions directory, so the
 	// app layer supplies it.
 	flowRuntime.SetSessionLister(func(listCtx context.Context) ([]string, error) {
-		sessions, err := sessionlist.List(files, sessionlist.SessionsDir)
+		// Only what could still owe a wake-up: a running turn, a person who has not
+		// answered, a turn a previous process left unfinished. Everything else is
+		// history and is read when someone opens it.
+		sessions, err := sessionlist.ListPending(files, sessionlist.SessionsDir)
 		if err != nil {
 			return nil, err
 		}

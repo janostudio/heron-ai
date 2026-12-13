@@ -15,6 +15,7 @@ import (
 
 	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/eval"
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/sessionlist"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/trace"
@@ -122,7 +123,10 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := sessionlist.SessionsDir + "/" + id
-	if !h.files.Exists(dir + "/flow.jsonl") {
+	// An already-archived conversation keeps its log compressed, so the plain
+	// name is not the only place it can be found.
+	flowPath := dir + "/flow.jsonl"
+	if !h.files.Exists(flowPath) && !h.files.Exists(flowPath+storage.PackedSuffix) {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
@@ -135,6 +139,30 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 	} else if err := h.files.Delete(marker); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// The list serves archived sessions straight from its index, so the change
+	// has to be written there too — otherwise the next list keeps reporting the
+	// old state until something else touches the file.
+	sessionlist.SetArchived(h.files, id, req.Archived)
+	// Archiving is the point where a conversation stops growing, so that is when
+	// its logs are compressed: reading them costs one decompression, and writing
+	// one is impossible by definition. Un-archiving restores them.
+	for _, name := range []string{"flow.jsonl", "team.jsonl", "agent.jsonl"} {
+		logPath := dir + "/" + name
+		var err error
+		if req.Archived {
+			err = storage.PackLayer(h.files, logPath)
+		} else {
+			err = storage.UnpackLayer(h.files, logPath)
+		}
+		if err != nil {
+			logging.Error("pack archived session log", map[string]any{
+				"session_id": id,
+				"log":        name,
+				"archived":   req.Archived,
+				"error":      err.Error(),
+			})
+		}
 	}
 	writeJSON(w, map[string]any{"session_id": id, "archived": req.Archived})
 }

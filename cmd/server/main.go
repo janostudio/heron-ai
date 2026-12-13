@@ -1148,7 +1148,10 @@ func reconcileInterruptedSessions(runtime types.FlowRuntime) {
 	// A short pause keeps the reconciler out of the way of the first requests a
 	// client sends right after the port opens.
 	time.Sleep(2 * time.Second)
-	sessions, err := sessionlist.List(storage.NewFileStore("."), sessionlist.SessionsDir)
+	// Only a session that could still owe a turn needs this scan: replaying every
+	// transcript to find that most of them ended normally is what made startup
+	// memory grow with history.
+	sessions, err := sessionlist.ListPending(storage.NewFileStore("."), sessionlist.SessionsDir)
 	if err != nil {
 		logging.Warn("startup reconcile could not list sessions", map[string]any{"error": err.Error()})
 		return

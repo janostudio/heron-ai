@@ -137,6 +137,13 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 	data = append(data, '\n')
 
 	path := filepath.Join(".agents", "data", "sessions", sessionID, layerFile(layer))
+	// Appending to a packed log would start a second file and leave the history
+	// behind it: expand it first, then write as usual.
+	if Packed(w.fileStore, path) {
+		if err := UnpackLayer(w.fileStore, path); err != nil {
+			return SessionEvent{}, err
+		}
+	}
 	if err := w.fileStore.Append(path, data); err != nil {
 		return SessionEvent{}, fmt.Errorf("append session event: %w", err)
 	}
@@ -330,6 +337,21 @@ type replayState struct {
 // where those bytes begin (0 when the layer has to be read again from the top
 // because it shrank), and present is false when the file does not exist yet.
 func (w *JSONLSessionWriter) readLayer(path string, offset int64) (data []byte, start int64, present bool, err error) {
+	data, start, present, err = w.readLayerIncremental(path, offset)
+	if err != nil || present {
+		return data, start, present, err
+	}
+	// An archived conversation keeps its log compressed: nothing will be appended
+	// to it, so it is read whole and decompressed instead of fitted into the
+	// incremental reader.
+	whole, unpackErr := Unpack(w.fileStore, path+PackedSuffix)
+	if unpackErr != nil {
+		return nil, 0, false, nil
+	}
+	return whole, 0, true, nil
+}
+
+func (w *JSONLSessionWriter) readLayerIncremental(path string, offset int64) (data []byte, start int64, present bool, err error) {
 	if reader, ok := w.fileStore.(FileReaderAt); ok {
 		size, sizeErr := reader.Size(path)
 		if errors.Is(sizeErr, ErrNotFound) {

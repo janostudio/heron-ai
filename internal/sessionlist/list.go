@@ -79,10 +79,43 @@ const (
 // it yields an empty list so a fresh workspace reports "no sessions" rather
 // than failing. Individual unreadable or malformed sessions are skipped.
 func List(fs storage.FileStore, dir string) ([]Session, error) {
+	return list(fs, dir, listOptions{})
+}
+
+// ListActive is List without the archived sessions, and without reading them:
+// the archive is a place conversations go when nothing is waiting on them, so
+// restoring wake-ups should not parse their transcripts to find that out.
+func ListActive(fs storage.FileStore, dir string) ([]Session, error) {
+	return list(fs, dir, listOptions{skipArchived: true})
+}
+
+// ListPending is ListActive narrowed to the sessions that could still owe work:
+// one that is running, waiting for a person, or left unfinished by a previous
+// process. Startup only has to look at those; everything else is history that
+// will be read when someone opens it.
+func ListPending(fs storage.FileStore, dir string) ([]Session, error) {
+	return list(fs, dir, listOptions{skipArchived: true, pendingOnly: true})
+}
+
+type listOptions struct {
+	skipArchived bool
+	pendingOnly  bool
+}
+
+func list(fs storage.FileStore, dir string, opts listOptions) ([]Session, error) {
+	indexMu.Lock()
+	defer indexMu.Unlock()
+
 	top, err := fs.List(dir)
 	if err != nil {
 		return nil, err
 	}
+
+	// What the previous call summarized, keyed by session id. A session whose
+	// flow log has not grown since is served from here: parsing every transcript
+	// on every request is what made the list cost the whole history.
+	cached := readIndex(fs)
+	sizer, _ := fs.(storage.FileReaderAt)
 
 	// Each session is an independent directory, and a transcript can be
 	// hundreds of megabytes in total. Read them concurrently: one after another
@@ -96,12 +129,28 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 		work = make(chan string)
 	)
 	sessions := make([]Session, 0, len(top))
+	var entries []indexEntry
+	dirty := false
 	for i := 0; i < readers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for name := range work {
 				sessionDir := dir + "/" + name
+				// An archived conversation is never written to again, so its
+				// summary cannot go stale: the index already answers for it and
+				// neither the marker nor the log has to be looked at. The archive
+				// endpoint keeps that entry current.
+				if entry, ok := cached[name]; ok && entry.Archived {
+					if opts.skipArchived {
+						continue
+					}
+					mu.Lock()
+					sessions = append(sessions, entry.session())
+					entries = append(entries, entry)
+					mu.Unlock()
+					continue
+				}
 				// List returns files and directories alike; a session is a
 				// directory, which is exactly a name that itself lists
 				// successfully with at least one child. A plain file lists to an
@@ -110,12 +159,59 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 				if childErr != nil || len(children) == 0 {
 					continue
 				}
+				var flowSize int64 = -1
+				if sizer != nil {
+					if size, sizeErr := sizer.Size(sessionDir + "/flow.jsonl"); sizeErr == nil {
+						flowSize = size
+					}
+				}
+				archived := fs.Exists(sessionDir + "/" + ArchiveMarker)
+				if opts.skipArchived && archived {
+					continue
+				}
+				if opts.pendingOnly {
+					// The state is part of the cached summary, so a session that
+					// was at rest last time and has not grown still reads as at
+					// rest here.
+					if entry, ok := cached[name]; ok && flowSize >= 0 && entry.FlowSize == flowSize &&
+						!pendingState(SessionState(entry.State)) {
+						continue
+					}
+				}
+				if entry, ok := cached[name]; ok && flowSize >= 0 && entry.FlowSize == flowSize {
+					// The log has not grown, so the summary still holds. Archiving
+					// only changes the marker, so that one field is refreshed.
+					if entry.Archived != archived {
+						entry.Archived = archived
+						mu.Lock()
+						dirty = true
+						mu.Unlock()
+					}
+					mu.Lock()
+					sessions = append(sessions, entry.session())
+					entries = append(entries, entry)
+					mu.Unlock()
+					continue
+				}
 				session, ok := readSession(fs, name, sessionDir)
 				if !ok {
 					continue
 				}
+				if opts.pendingOnly && !pendingState(session.State) {
+					// Summarized but not owed anything: skipped without being
+					// read again, and kept out of the index write below by
+					// not being collected.
+					entry := entryOf(session, flowSize)
+					mu.Lock()
+					entries = append(entries, entry)
+					mu.Unlock()
+					continue
+				}
+				entry := entryOf(session, flowSize)
 				mu.Lock()
 				sessions = append(sessions, session)
+				entries = append(entries, entry)
+				dirty = true
 				mu.Unlock()
 			}
 		}()
@@ -126,6 +222,12 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 	close(work)
 	wg.Wait()
 
+	// Written only when something was re-summarized, and never by a filtered
+	// list: what it did not read must not be dropped from the index.
+	if !opts.skipArchived && (dirty || len(entries) != len(cached)) {
+		writeIndex(fs, entries)
+	}
+
 	sort.Slice(sessions, func(i, j int) bool {
 		return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
 	})
@@ -134,6 +236,13 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 
 // readSession summarizes one session directory. It reports ok=false only when
 // the session yields nothing usable at all (no flow.jsonl).
+// pendingState reports whether a session in this state could still owe work to
+// somebody: a turn that is executing, a person who has not answered, or a
+// previous process that stopped mid-turn.
+func pendingState(state SessionState) bool {
+	return state == StateRunning || state == StateWaiting || state == StateInterrupted
+}
+
 func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	flowEvents, err := readEvents(fs, dir+"/flow.jsonl")
 	if err != nil {
@@ -193,7 +302,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			// downstream Team and the continuation after a tool result are also
 			// FlowTurns, but they are the engine's own steps.
 			var started struct {
-				Input string        `json:"input"`
+				Input string         `json:"input"`
 				Turn  types.FlowTurn `json:"turn"`
 			}
 			origin := ""
