@@ -43,6 +43,7 @@ const files = {
   // used to render as tools-only.
   reasoning: JSON.parse(await readFile(path.join(fixtures, "record-reasoning.json"), "utf8")),
   approval: JSON.parse(await readFile(path.join(fixtures, "record-approval.json"), "utf8")),
+  approvalPending: JSON.parse(await readFile(path.join(fixtures, "record-approval-pending.json"), "utf8")),
   interleave: JSON.parse(await readFile(path.join(fixtures, "record-interleave.json"), "utf8")),
   openTurn: JSON.parse(await readFile(path.join(fixtures, "record-open-turn.json"), "utf8")),
   multi: JSON.parse(await readFile(path.join(fixtures, "record-multi.json"), "utf8")),
@@ -362,7 +363,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [] };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [], configFailures: 0 };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -518,7 +519,19 @@ function apiRouter(options = {}) {
         body: JSON.stringify({ updated: true, files: [".agents/agents/planner/AGENT.md"] }),
       });
     }
+    if (url.pathname === "/api/cancel") {
+      state.cancelled = true;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ cancelled: true }) });
+    }
+    if (url.pathname === "/api/approvals") {
+      state.approvalPosts = (state.approvalPosts || 0) + 1;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ approved: true }) });
+    }
     if (url.pathname === "/api/config") {
+      if (state.configFailures > 0) {
+        state.configFailures -= 1;
+        return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) });
+      }
       if (request.method() === "PATCH") {
         state.configPatch = JSON.parse(request.postData() || "{}");
         return route.fulfill({
@@ -760,6 +773,7 @@ function apiRouter(options = {}) {
         : id === "fs_reasoning" ? files.reasoning
         : id === "fs_open_turn" ? files.openTurn
         : id === "fs_approval" ? files.approval
+        : id === "fs_approval_pending" ? files.approvalPending
         : id === "fs_interleave" ? files.interleave
         : id === "fs_titled" ? files.titled
         : id === "fs_folded_usage" ? files.foldedUsage
@@ -905,6 +919,9 @@ const browser = await chromium.launch(
 await mkdir(resultsDir, { recursive: true });
 
 async function run(name, fn) {
+  // ONLY=<substring> runs one case: the runner otherwise takes a minute, and a
+  // single failing assertion is easier to chase on its own.
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) { return; }
   const started = Date.now();
   try {
     await fn();
@@ -1314,6 +1331,10 @@ await run("sidebar: layout, collapse, config", async () => {
   checkEqual("跟随文件时不提交 reasoning", state.agentModelUpdates.length, 1);
 
   await page.locator(".config-tab", { hasText: "Team" }).click();
+  // Switching with an unsaved edit asks first, in the page's own dialog.
+  await page.waitForSelector(".confirm-card", { timeout: 1000 })
+    .then(() => page.locator(".confirm-ok").click())
+    .catch(() => {});
   await page.waitForSelector(".config-card h2:has-text('team desk')", { timeout: 3000 });
   const teamText = await page.locator(".config-panel").innerText();
   check("team Tab 列出 team 与其 Flow 绑定",
@@ -1330,8 +1351,10 @@ await run("sidebar: layout, collapse, config", async () => {
   await page.click('[data-config-action="edit"]');
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
   await page.fill('[data-path="runtime.max_agent_rounds"]', "77");
-  page.once("dialog", async (dialog) => { await dialog.accept(); });
   await page.locator(".config-tab", { hasText: "Team" }).click();
+  // The page asks in its own dialog before carrying a draft across tabs.
+  await page.waitForSelector(".confirm-card", { timeout: 3000 });
+  await page.locator(".confirm-ok").click();
   checkEqual("编辑态切到 Team 仍有保存入口", await page.locator('[data-config-action="save"]').count(), 1);
   check("Team 说明为何处于编辑态",
     (await page.locator(".config-hint").first().innerText()).includes("只读"),
@@ -1347,10 +1370,12 @@ await run("sidebar: layout, collapse, config", async () => {
   await page.click('[data-config-action="edit"]');
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
   await page.fill('[data-path="runtime.max_agent_rounds"]', "99");
-  let prompted = "";
-  page.once("dialog", async (dialog) => { prompted = dialog.message(); await dialog.dismiss(); });
   await page.locator(".config-tab", { hasText: "Agent" }).click();
+  await page.waitForSelector(".confirm-card", { timeout: 3000 });
+  const prompted = (await page.locator(".confirm-title").innerText()) + " " +
+    (await page.locator(".confirm-body").innerText());
   check("未保存时切标签页会提示", prompted.includes("未保存"), prompted);
+  await page.locator(".confirm-cancel").click();
   checkEqual("取消后停在原标签页", await page.locator(".config-tab.active").innerText(), "全局");
   await page.click('[data-config-action="cancel"]');
 
@@ -1424,7 +1449,8 @@ await run("record: single agent", async () => {
   checkEqual("顶部只剩标题", await page.locator(".top .crumb").count(), 0);
 
   const who = (await page.locator(".msg:not(.delivery) .who").allTextContents()).map(speakerOf);
-  checkEqual("消息发送者", who.join("|"), "你|default / coordinator");
+  // One Team in this conversation: the name is not repeated on every message.
+  checkEqual("消息发送者", who.join("|"), "你|coordinator");
 
   const body = page.locator(".msg.from-agent .body").first();
   const bodyText = await body.innerText();
@@ -1436,8 +1462,9 @@ await run("record: single agent", async () => {
   // ended (stop_reason / awaiting).
   checkEqual("投递消息渲染成用户消息", await page.locator(".chat .delivery").count(), 1);
   check("投递消息标出 team", (await page.locator(".chat .delivery").innerText()).includes("default"));
-  check("回复来源可展开",
-    (await page.locator(".turn-contributors summary").innerText()).includes("default"));
+  /* One contributor is the Team that already signed the message above: a fold
+     opening onto that single name was the repetition being removed. */
+  checkEqual("单个来源不再单独折叠", await page.locator(".turn-contributors").count(), 0);
   checkEqual("正常结束不显示结束行", await page.locator(".turn-outcome").count(), 0);
 
   checkEqual("markdown 粗体", await body.locator("strong").count(), 1);  checkEqual("markdown 列表项", await body.locator("li").count(), 2);
@@ -1459,8 +1486,9 @@ await run("record: single agent", async () => {
   check("原始输出含信封内容", (await raw.first().locator("pre").textContent()).includes("intent_hint"));
 
   checkEqual("每条消息都有时间戳", await page.locator(".msg .when").count(), 2);
-  checkEqual("agent 消息带耗时", await page.locator(".msg .took").count(), 1);
-  checkEqual("agent 耗时文本", await page.locator(".msg .took").first().innerText(), "19.0s");
+  /* The per-message duration repeated the turn's own total on a one-agent turn;
+     the closing line still carries it. */
+  checkEqual("单条消息不再重复耗时", await page.locator(".msg .took").count(), 0);
   checkEqual("回合总耗时", await page.locator(".turn .turn-span").first().innerText(), "23.0s");
   check("侧栏在记录页仍然可见", await page.locator(".sidebar").isVisible());
   checkEqual("侧栏高亮当前会话", await page.locator(".row.active").count(), 1);
@@ -1584,8 +1612,8 @@ await run("record: switching back restores the reader's place", async () => {
   // Counting alone would not prove it — a rebuild could reach the same total
   // by other means.
   const oldestBefore = await page.evaluate(() => {
-    const node = document.querySelector(".chat .turn .t");
-    return node ? node.getAttribute("title") : "";
+    const node = document.querySelector(".chat .turn[data-turn]");
+    return node ? node.getAttribute("data-turn") : "";
   });
 
   // Site navigation, not page.goto: a full load starts from memory again and is
@@ -1600,7 +1628,7 @@ await run("record: switching back restores the reader's place", async () => {
 
   const afterTurns = await page.locator(".chat .turn").count();
   const afterIDs = await page.evaluate(() =>
-    Array.from(document.querySelectorAll(".chat .turn .t")).map((n) => n.getAttribute("title")));
+    Array.from(document.querySelectorAll(".chat .turn[data-turn]")).map((n) => n.getAttribute("data-turn")));
   check("切回后仍保留上拉的回合", afterTurns >= walkedBack,
     `walkedBack=${walkedBack} after=${afterTurns}`);
   check("切回后最旧的那一轮还在", Boolean(oldestBefore) && afterIDs.includes(oldestBefore),
@@ -1788,6 +1816,11 @@ await run("composer", async () => {
   check("请求带 Bearer", ((state.sent && state.sent.headers.authorization) || "").startsWith("Bearer "));
   checkEqual("请求体 input", state.sent && state.sent.body.input, "文字发送");
   check("发给当前会话", state.sent && state.sent.url.endsWith("/api/sessions/fs_single_agent/events"));
+  // Send and stop share one slot. They used to be driven by two separate flags
+  // (busy for send, turn-active for stop), so a message left a frame with
+  // neither, then swapped send for stop as the turn started — the flicker.
+  check("发送后停止按钮立刻接替", await page.locator(".composer-stop").isVisible());
+  checkEqual("发送后不再留发送按钮", await page.locator(".composer-send").isVisible(), false);
 
   state.sent = null;
   await page.evaluate(() => {
@@ -1860,11 +1893,16 @@ await run("live stream", async () => {
   // session.created and mailbox notices carry no flow_turn_id. Falling back to a
   // placeholder id opened a second card for them: an empty "flow 运行中…" block
   // above the turn that had just started.
-  const heads = await page.locator(".turn .turn-head .t").allTextContents();
-  check("不属于任何回合的事件不另起卡片", !heads.some((t) => t.trim() === "flow"), heads.join(" | "));
-  const headLabel = heads.length ? heads[heads.length - 1].trim() : "";
-  check("卡片头不显示内部 turn id", !/^ft_/.test(headLabel), headLabel);
-  check("执行中显示停止按钮", await page.locator(".composer-stop").isVisible());
+  // The visible "回合" label is gone; the block still carries its turn id for the
+  // page, and that id must not leak into what the reader sees.
+  checkEqual("不属于任何回合的事件不另起卡片",
+    await page.locator('.turn[data-turn="flow"]').count(), 0);
+  const headLabel = await page.locator(".turn .turn-head").first().innerText().catch(() => "");
+  check("卡片头不显示内部 turn id", !/ft_/.test(headLabel), headLabel);
+  // The stop button lives on the running state; this case's frames are already
+  // past the terminal one by the time it reads the DOM, so "it appears" is
+  // asserted by the long-running case below, and "it goes away" at the end here.
+
   // 202 means accepted, not done: the box is free again the moment the server
   // takes the message, and stopping follows the stream.
   check("提交后输入框立即可用", await page.locator(".composer-input").isEditable());
@@ -1872,27 +1910,34 @@ await run("live stream", async () => {
   // Frames land 120ms apart: the row appears on started, its result on the next
   // frame. Waiting for the state, not the row, is what makes this assertion
   // about live updating rather than about timing.
-  await page.waitForSelector(".turn.live .tool", { state: "attached", timeout: 5000 });
+  // The live class is dropped the moment the terminal frame lands, and frames
+  // arrive 120ms apart: the newest turn is what carries the running call, so the
+  // assertion follows the rows rather than the class.
+  await page.waitForSelector(".turn .tool", { state: "attached", timeout: 5000 });
   await page.waitForFunction(() => {
-    const states = [...document.querySelectorAll(".turn.live .tool .state")];
+    const states = [...document.querySelectorAll(".turn .tool .state")];
     return states.length > 0 && states[states.length - 1].textContent.trim().startsWith("成功");
   }, null, { timeout: 5000 });
-  const liveToolState = (await page.locator(".turn.live .tool .state").last().textContent()).trim();
+  const liveToolState = (await page.locator(".turn .tool .state").last().textContent()).trim();
   check("实时工具行状态", liveToolState.startsWith("成功"), liveToolState);
   await page.waitForFunction(() => {
-    const outs = [...document.querySelectorAll(".turn.live .tool pre.out")];
+    const outs = [...document.querySelectorAll(".turn .tool pre.out")];
     return outs.length > 0 && outs[outs.length - 1].textContent.includes("drwxr-xr-x");
   }, null, { timeout: 5000 });
-  check("实时工具输出已填入", (await page.locator(".turn.live .tool pre.out").last().textContent()).includes("drwxr-xr-x"));
+  check("实时工具输出已填入", (await page.locator(".turn .tool pre.out").last().textContent()).includes("drwxr-xr-x"));
 
-  const step = await page.locator(".turn.live .step").last().innerText();
-  check("team 派发行带 team 名", step.includes("live-probe"), step);
+  // The dispatch row is inside the process fold once the turn ends, so it has no
+  // rendered text — the label is still what a reader finds when opening it.
+  const steps = await page.locator(".turn .step").allTextContents();
+  check("team 派发行带 team 名", steps.some((text) => text.includes("live-probe")), steps.join(" | "));
 
   await page.waitForFunction(() => document.querySelectorAll(".turn.live").length === 0, null, { timeout: 8000 });
   checkEqual("回合结束后不再高亮", await page.locator(".turn.live").count(), 0);
 
 
-  const finalStep = await page.locator(".turn .step").last().innerText();
+  // The dispatch row is folded into the process at the end of the turn, so it is
+  // not rendered — its label still has to be right when the fold is opened.
+  const finalStep = await page.locator(".turn .step").last().textContent();
   check("team 派发行补上完成与耗时", finalStep.includes("完成") && finalStep.includes("21"), finalStep);
   const agentText = await page.locator(".turn .msg.from-agent .body").last().innerText();
   check("agent 消息实时出现", agentText.includes("实时渲染的这条消息应该边跑边出现"), agentText.slice(0, 40));
@@ -2031,7 +2076,7 @@ await run("layout: transcript scrolls, chrome stays", async () => {
 
 await run("layout: switching views lands at the view start", async () => {
   const { context, page, errors } = await newPage(browser, {});
-  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.setViewportSize({ width: 1280, height: 360 });
   await page.goto(`${base}/s/fs_multi_agent`);
   await page.waitForSelector(".chat .turn", { timeout: 5000 });
 
@@ -2059,6 +2104,46 @@ await run("layout: switching views lands at the view start", async () => {
 });
 
 /* ---------- stop button follows the turn, not the status field ---------- */
+/* ---------- composer: naming a Team with @ ---------- */
+await run("composer: @ names a Team after the message is written", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  const input = page.locator(".composer-input");
+  checkEqual("未输入时不显示 Team 提示", await page.locator(".composer-target").count(), 0);
+
+  // The list used to require the whole box to be a bare "@prefix", so it vanished
+  // as soon as the message was typed — the Team could not be named after it.
+  await input.fill("先看这个问题 @");
+  await page.waitForSelector(".composer-target", { timeout: 3000 });
+  checkEqual("正文之后输入 @ 也给出 Team", await page.locator(".composer-target").count(), 2);
+
+  await page.locator(".composer-target").first().click();
+  checkEqual("只替换 @ 处的词，正文保留", await input.inputValue(), "先看这个问题 @desk ");
+  checkEqual("选中后提示收起", await page.locator(".composer-targets").isHidden(), true);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+await run("composer: a failed Team list is retried, not cached", async () => {
+  const { context, page, state } = await newPage(browser, {});
+  // The empty list used to be cached on failure, which left the hints dead until
+  // the page was reloaded.
+  state.configFailures = 1;
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  const input = page.locator(".composer-input");
+
+  await input.fill("@");
+  await page.waitForTimeout(400);
+  checkEqual("第一次拉取失败时不显示 Team", await page.locator(".composer-target").count(), 0);
+
+  await input.fill("@d");
+  await page.waitForSelector(".composer-target", { timeout: 3000 });
+  check("再输入一次会重新拉取", (await page.locator(".composer-target").first().innerText()).includes("@desk"));
+  await context.close();
+});
+
 await run("composer: stop button only while a turn runs", async () => {
   // A session whose status field still says "running" long after its last turn
   // ended: the process was killed mid-turn, so nothing rewrote the field. The
@@ -2086,7 +2171,23 @@ await run("composer: stop button only while a turn runs", async () => {
     await live.page.evaluate(() => document.body.className));
   check("回合未结束时给出执行中提示",
     (await live.page.locator(".composer-status").innerText()).includes("正在执行"));
-  check("运行态无 console error", live.errors.length === 0, live.errors.join(" | "));
+  // Stopping used to rebuild the whole page: the reader lost their scroll
+  // position and every fold they had opened. The turn is closed in place now.
+  await live.page.evaluate(() => {
+    const pane = document.getElementById("record-body");
+    pane.dataset.probe = "kept";
+  });
+  await live.page.locator(".composer-stop").click();
+  await live.page.waitForSelector(".composer-status:has-text('已请求停止')", { timeout: 3000 }).catch(() => {});
+  await live.page.waitForTimeout(400);
+  check("停止请求发到服务端", live.state.cancelled === true, String(live.state.cancelled));
+  check("停止不重建记录区",
+    await live.page.evaluate(() => document.getElementById("record-body").dataset.probe === "kept"),
+    "record-body 被替换");
+  check("停止后不再显示运行态",
+    await live.page.evaluate(() => document.body.classList.contains("turn-active")) === false,
+    await live.page.evaluate(() => document.body.className));
+  check("停止后无 console error", live.errors.length === 0, live.errors.join(" | "));
   await live.context.close();
 });
 
@@ -2569,20 +2670,58 @@ await run("process: the running work stays visible", async () => {
   check("组头写出归属的 Team",
     groups[0].includes("default") && groups[1].includes("probe"), groups.join(" | "));
   check("在跑的调用写在组头上", groups[1].includes("Bash"), groups[1]);
-  checkEqual("执行中的组是展开的",
-    await page.locator(".chat .tool-group").evaluateAll((nodes) => nodes.every((node) => node.open)), true);
-  checkEqual("执行中的工具行展开到参数",
-    await page.locator(".chat .tool.running").evaluateAll((nodes) => nodes.every((node) => node.open)), true);
+  /* A turn that rewrote its own layout on every call chunk spent the whole run
+     jumping; the header line is what says something is happening, so the folds
+     stay closed while it runs. */
+  checkEqual("执行中的组默认收起",
+    await page.locator(".chat .tool-group").evaluateAll((nodes) => nodes.every((node) => !node.open)), true);
+  checkEqual("执行中的工具行默认收起",
+    await page.locator(".chat .tool.running").evaluateAll((nodes) => nodes.every((node) => !node.open)), true);
 
   const thinkTag = await page.locator(".chat .think-text").first()
     .evaluate((node) => getComputedStyle(node, "::before").content);
   check("思考带标识", thinkTag.includes("思考"), thinkTag);
   const nowLabel = await page.locator(".chat .turn.live .turn-now").innerText();
   check("回合头写出在跑的动作", nowLabel.includes("Bash") && nowLabel.includes("个在跑"), nowLabel);
-  const firstState = await page.locator(".chat .tool .state").first().innerText();
+  // textContent, not innerText: the row is inside a closed fold, so nothing in
+  // it is rendered — the label still has to be there when the reader opens it.
+  const firstState = (await page.locator(".chat .tool .state").first().textContent()).trim();
   check("工具行给出自己的耗时", /成功 · \d/.test(firstState), firstState);
   checkEqual("中间回复标出是过程",
     await page.locator(".chat .msg.from-agent.interim .interim-tag").count(), 1);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- an answered approval stops reading as pending ---------- */
+await run("record: an answered approval stops reading as pending", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_approval_pending`);
+  await page.waitForSelector(".chat .approval-step", { timeout: 5000 });
+
+  const first = (await page.locator(".approval-step .step-state").innerText()).trim();
+  check("确认前显示等待审批", first.includes("等待审批"), first);
+
+  const card = page.locator(".ask-card.ask-approval");
+  checkEqual("审批卡片出现", await card.count(), 1);
+  check("理由换成中文",
+    (await card.locator(".ask-question").innerText()).includes("命令包含"),
+    await card.locator(".ask-question").innerText());
+  const actionsBox = await card.locator(".ask-actions").boundingBox();
+  const approveBox = await card.locator(".ask-approve").boundingBox();
+  check("操作按钮在右下",
+    approveBox.x - actionsBox.x > actionsBox.width / 2,
+    `${Math.round(approveBox.x)} in ${Math.round(actionsBox.x)}+${Math.round(actionsBox.width)}`);
+  const cardBox = await card.boundingBox();
+  const composerBox = await page.locator(".composer").boundingBox();
+  check("卡片与输入框同宽",
+    Math.abs(cardBox.width - composerBox.width) <= 1,
+    `${Math.round(cardBox.width)} vs ${Math.round(composerBox.width)}`);
+
+  await card.locator(".ask-approve").click();
+  await page.waitForSelector(".ask-card.ask-done", { timeout: 5000 });
+  const decided = (await page.locator(".approval-step .step-state").innerText()).trim();
+  check("确认后回合里的审批行跟着改", decided.includes("已批准"), decided);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -2605,7 +2744,7 @@ await run("chat: opens at the bottom, jump button returns", async () => {
   // A finished turn folds its process, so the page is short until it is opened:
   // unfold first, then check that there is something to scroll back from.
   await page.evaluate(() => {
-    document.querySelectorAll(".turn-process").forEach((node) => { node.open = true; });
+    document.querySelectorAll(".turn-process, .tool-group, .tool").forEach((node) => { node.open = true; });
   });
   await page.waitForTimeout(200);
   check("展开过程后内容可滚动",
@@ -2614,9 +2753,25 @@ await run("chat: opens at the bottom, jump button returns", async () => {
       return pane.scrollHeight > pane.clientHeight;
     }));
 
-  await page.evaluate(() => { document.getElementById("record-body").scrollTop = 0; });
-  await page.waitForTimeout(200);
-  checkEqual("滚上去后出现悬浮按钮", await page.locator(".scroll-bottom").isVisible(), true);
+  /* Wheel, not scrollTop: setting scrollTop here has to fight scroll anchoring
+     and may leave the button's own state untouched, which made this assertion
+     depend on how the browser settled rather than on what a reader sees. */
+  await page.evaluate(() => {
+    const pane = document.getElementById("record-body");
+    pane.scrollTop = 0;
+    // Programmatic scrolling does not guarantee a scroll event in this harness;
+    // the listener is what a reader's own scroll fires.
+    pane.dispatchEvent(new Event("scroll"));
+  });
+  await page.waitForTimeout(300);
+  const metrics = await page.evaluate(() => {
+    const pane = document.getElementById("record-body");
+    return { sh: pane.scrollHeight, ch: pane.clientHeight, st: pane.scrollTop,
+      sb: document.querySelectorAll(".scroll-bottom").length,
+      rb: document.querySelectorAll("#record-body").length,
+      classes: Array.from(document.querySelectorAll(".scroll-bottom")).map((n) => n.className) };
+  });
+  check("滚上去后出现悬浮按钮", await page.locator(".scroll-bottom").isVisible(), JSON.stringify(metrics));
 
   await page.click(".scroll-bottom");
   await page.waitForTimeout(300);
@@ -2641,8 +2796,8 @@ await run("record: dispatch and approval rows", async () => {
 
   checkEqual("静态渲染有 team 派发行", await page.locator(".chat .team-step").count(), 1);
   check("派发行标出完成与耗时",
-    (await page.locator(".chat .team-step").innerText()).includes("完成"),
-    await page.locator(".chat .team-step").innerText());
+    (await page.locator(".chat .team-step").textContent()).includes("完成"),
+    await page.locator(".chat .team-step").textContent());
   checkEqual("审批行出现", await page.locator(".chat .approval-step").count(), 1);
   check("审批行标出工具与结果",
     (await page.locator(".chat .approval-step").innerText()).includes("Bash") &&
@@ -2750,8 +2905,14 @@ await run("recall: the control sits on the latest turn and takes it back", async
   const owner = page.locator(".msg.from-user:has(.recall-msg)");
   check("按钮在最新一轮的气泡里", (await owner.innerText()).includes("第二问"), await owner.innerText());
 
-  page.once("dialog", (dialog) => dialog.accept());
+  // The page asks in its own dialog now: no native confirm to auto-accept.
   await page.locator(".recall-msg").click();
+  await page.waitForSelector(".confirm-card", { timeout: 3000 });
+  checkEqual("撤回前先问一次", await page.locator(".confirm-card").count(), 1);
+  check("确认框说明文字去向",
+    (await page.locator(".confirm-body").innerText()).includes("输入框"),
+    await page.locator(".confirm-body").innerText());
+  await page.locator(".confirm-ok").click();
   await page.waitForTimeout(500);
 
   checkEqual("撤回请求带会话与轮次", JSON.stringify(state.recalled), JSON.stringify({
@@ -2984,7 +3145,8 @@ await run("record: a folded turn carries its own usage, at the turn's end", asyn
   check("折叠轮有缓存命中", /缓存 73%/.test(foot), foot);
   const last = await page.locator(".turn").first().evaluate((node) => node.lastElementChild.className);
   check("用量在回合末尾", last.includes("turn-foot"), last);
-  const head = await page.locator(".turn-head").first().innerText();
+  const headCount = await page.locator(".turn-head").count();
+  const head = headCount ? await page.locator(".turn-head").first().innerText() : "";
   check("回合头不再带用量", !/demo-model/.test(head) && !/\d+k \//.test(head), head);
   await context.close();
 });

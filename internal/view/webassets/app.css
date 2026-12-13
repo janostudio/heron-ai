@@ -1005,8 +1005,14 @@ tr.hidden { display: none; }
 /* The call running right now, named in the turn header: a long turn otherwise
    says only that it is executing, and the reader has to open folds to find out
    what it is waiting on. */
+/* The live turn's closing line: clock, current call, and the tags that say how
+   the turn ended. Same place as .turn-foot, which is what a reload shows. */
+.turn-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s3);
+  margin-top: var(--s2); font-size: var(--fs-xs); color: var(--text-3); }
+.turn-status .turn-span { font-variant-numeric: tabular-nums; }
 .turn-now { margin-left: 8px; font-size: var(--fs-xs); color: var(--text-3);
-  max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
 .turn-process { margin: var(--s2) 0; }
 .turn-process > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
   padding: 2px 8px; border-radius: var(--r-ctl); font-size: var(--fs-xs); color: var(--text-3);
@@ -1543,7 +1549,13 @@ audio.msg-media { width: min(360px, 100%); height: 40px; }
   color: var(--danger-ink); background: var(--danger); }
 /* The stream owns this: a turn is active from its started event to its terminal
    one, which is longer than the composer's sending state. */
-body:not(.turn-active) .composer-stop { display: none; }
+/* Send and stop are one slot, not two buttons that appear and disappear on
+   separate conditions: while a send is in flight the composer has already
+   handed the click off, and leaving neither button on screen made the row jump
+   twice — once when send hid, once when stop appeared. */
+body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
+body.turn-active .composer-send,
+.composer.busy .composer-send { display: none; }
 
 /* Configured but not run in this session: shown so the view still describes the
  * Flow, with the missing part visibly inactive instead of absent. Folded by
@@ -1568,6 +1580,9 @@ body:not(.turn-active) .composer-stop { display: none; }
    the composer: the request is the next thing to act on, so it must not scroll
    away with the history. One fill plus one rail — the previous version stacked a
    border, a rail and an uppercase label on the same card. */
+/* The card sits in the composer's column: same width, same max — a panel wider
+   than the input below it reads as an overlay rather than part of the page. */
+.ask-slot { width: 100%; max-width: 46rem; margin: var(--s3) auto 0; }
 .ask-slot:empty { display: none; }
 .ask-card { margin-top: var(--s3); padding: var(--s4); border: 0; border-left: 2px solid var(--warn);
   border-radius: var(--r-surface); background: var(--warn-bg); }
@@ -1592,14 +1607,20 @@ body:not(.turn-active) .composer-stop { display: none; }
 .ask-option-mark { flex: 0 0 20px; height: 20px; display: flex; align-items: center; justify-content: center;
   border-radius: 5px; background: var(--bg-sunken); font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); }
 .ask-option[aria-pressed="true"] .ask-option-mark { background: var(--accent); color: var(--accent-ink); }
-.ask-actions { display: flex; align-items: center; gap: 10px; margin-top: var(--s3); }
+/* Actions sit at the bottom right, where a decision belongs; the status text
+   keeps the left end of the same line. */
+.ask-actions { display: flex; align-items: center; gap: 10px; margin-top: var(--s3);
+  justify-content: flex-end; }
 .ask-submit, .ask-approve, .ask-deny { height: 30px; padding: 0 14px; border-radius: var(--r-ctl);
   font: inherit; font-size: var(--fs-md); font-weight: 550; cursor: pointer; }
 .ask-submit { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); }
 .ask-submit:hover { filter: brightness(1.06); }
 .ask-submit:disabled, .ask-approve:disabled, .ask-deny:disabled { opacity: .6; cursor: default; }
-.ask-status { font-size: var(--fs-sm); color: var(--text-2); }
-.ask-approval { border-left-color: var(--danger); background: var(--danger-bg); }
+.ask-status { margin-right: auto; font-size: var(--fs-sm); color: var(--text-2); }
+/* A danger wash over the whole card made the thing that needs reading — the
+   command — the hardest part to read. The rail and the title carry the warning;
+   the body stays on the page's own surface. */
+.ask-approval { border-left: 3px solid var(--danger); background: var(--bg-subtle); }
 .ask-approval .ask-header { color: var(--danger); }
 .ask-tool { margin-top: 10px; font-size: var(--fs-md); color: var(--text); }
 .ask-tool code { padding: 2px 6px; border-radius: var(--r-ctl); background: var(--bg-sunken);
@@ -1608,6 +1629,26 @@ body:not(.turn-active) .composer-stop { display: none; }
   border: 0; border-radius: var(--r-block); background: var(--bg-sunken);
   font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.5; color: var(--text); white-space: pre-wrap; }
 .ask-approve { border: 1px solid var(--ok); background: var(--ok); color: var(--ok-ink); }
+/* A question the page asks before doing something the reader cannot undo.
+   window.confirm cannot follow the theme and freezes the page while it waits. */
+.confirm-mask { position: fixed; inset: 0; z-index: 70; display: flex;
+  align-items: center; justify-content: center;
+  background: color-mix(in srgb, #000 34%, transparent); }
+.confirm-card { width: min(420px, calc(100vw - 32px)); padding: var(--s5);
+  border: 1px solid var(--border-strong); border-radius: var(--r-surface);
+  background: var(--bg); box-shadow: var(--shadow-pop); }
+[data-theme="dark"] .confirm-card { background: var(--bg-subtle); }
+.confirm-title { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+.confirm-body { margin-top: var(--s2); font-size: var(--fs-sm); line-height: 1.7; color: var(--text-2); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: var(--s4); }
+.confirm-cancel, .confirm-ok { height: 30px; padding: 0 14px; border-radius: var(--r-ctl);
+  font: inherit; font-size: var(--fs-md); font-weight: 550; cursor: pointer; }
+.confirm-cancel { border: 1px solid var(--border-strong); background: transparent; color: var(--text); }
+.confirm-cancel:hover { border-color: var(--text-3); }
+.confirm-ok { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); }
+.confirm-ok.danger { border-color: var(--danger); background: var(--danger); color: #fff; }
+.confirm-ok:hover { filter: brightness(1.06); }
+
 .ask-approve:hover { filter: brightness(1.06); }
 .ask-deny { border: 1px solid var(--border-strong); background: transparent; color: var(--danger); }
 .ask-deny:hover { border-color: var(--danger); }
