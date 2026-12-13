@@ -3,6 +3,7 @@ package sessionlist
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,11 +16,15 @@ import (
 // tell "served from the index" apart from "parsed again".
 type countingStore struct {
 	storage.FileStore
+	mu    sync.Mutex
 	reads map[string]int
 }
 
 func (c *countingStore) Read(path string) ([]byte, error) {
+	// The list reads sessions concurrently, so the tally needs the same care.
+	c.mu.Lock()
 	c.reads[path]++
+	c.mu.Unlock()
 	return c.FileStore.Read(path)
 }
 
@@ -40,6 +45,8 @@ func (c *countingStore) ReadFrom(path string, offset int64) ([]byte, error) {
 }
 
 func (c *countingStore) flowReads(id string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.reads[filepath.Join(SessionsDir, id, "flow.jsonl")]
 }
 

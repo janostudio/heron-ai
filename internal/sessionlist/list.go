@@ -249,7 +249,7 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 			// downstream Team and the continuation after a tool result are also
 			// FlowTurns, but they are the engine's own steps.
 			var started struct {
-				Input string        `json:"input"`
+				Input string         `json:"input"`
 				Turn  types.FlowTurn `json:"turn"`
 			}
 			origin := ""
