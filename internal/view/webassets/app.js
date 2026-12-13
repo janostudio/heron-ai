@@ -3064,13 +3064,23 @@
     var invalid = null;
     var agentUpdates = [];
 
+    /* The default model is not a settings path: it travels to its own endpoint,
+       so the "nothing changed" gate below has to know about it too. It used to
+       look only at `update` and the agent edits, and choosing a model then
+       pressing save answered "没有改动" without sending anything. */
     var defaultControl = container.querySelector("[data-default-model]");
+    var effortControl = container.querySelector("[data-default-effort]");
+    var modelChanged = Boolean(defaultControl) &&
+      defaultControl.value !== defaultControl.getAttribute("data-before");
+    // The thinking level is the other half of the same choice: picking one
+    // without touching the model is a change of its own.
+    var effortChanged = Boolean(effortControl) &&
+      effortControl.value !== (effortControl.getAttribute("data-before") || "");
     var defaultModel = null;
     var defaultEffort = null;
-    if (defaultControl && defaultControl.value !== defaultControl.getAttribute("data-before")) {
-      defaultModel = defaultControl.value;
-      var effortControl = container.querySelector("[data-default-effort]");
-      if (effortControl) { defaultEffort = effortControl.value; }
+    if (modelChanged || effortChanged) {
+      defaultModel = defaultControl ? defaultControl.value : null;
+      defaultEffort = effortControl && effortControl.value ? effortControl.value : null;
     }
 
     // Agent model switches are definition edits, not settings: they travel to a
@@ -3141,7 +3151,7 @@
       configState.envDrafts.forEach(function (item) { update.env[item.name] = item.value; });
     }
 
-    if (!Object.keys(update).length && !agentUpdates.length) {
+    if (!Object.keys(update).length && !agentUpdates.length && !defaultModel) {
       showConfigNotice("\u6ca1\u6709\u6539\u52a8");
       return;
     }
