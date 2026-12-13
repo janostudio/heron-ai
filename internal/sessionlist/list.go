@@ -79,10 +79,30 @@ const (
 // it yields an empty list so a fresh workspace reports "no sessions" rather
 // than failing. Individual unreadable or malformed sessions are skipped.
 func List(fs storage.FileStore, dir string) ([]Session, error) {
+	return list(fs, dir, false)
+}
+
+// ListActive is List without the archived sessions, and without reading them:
+// the archive is a place conversations go when nothing is waiting on them, so
+// restoring wake-ups should not parse their transcripts to find that out.
+func ListActive(fs storage.FileStore, dir string) ([]Session, error) {
+	return list(fs, dir, true)
+}
+
+func list(fs storage.FileStore, dir string, skipArchived bool) ([]Session, error) {
+	indexMu.Lock()
+	defer indexMu.Unlock()
+
 	top, err := fs.List(dir)
 	if err != nil {
 		return nil, err
 	}
+
+	// What the previous call summarized, keyed by session id. A session whose
+	// flow log has not grown since is served from here: parsing every transcript
+	// on every request is what made the list cost the whole history.
+	cached := readIndex(fs)
+	sizer, _ := fs.(storage.FileReaderAt)
 
 	// Each session is an independent directory, and a transcript can be
 	// hundreds of megabytes in total. Read them concurrently: one after another
@@ -96,6 +116,8 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 		work = make(chan string)
 	)
 	sessions := make([]Session, 0, len(top))
+	var entries []indexEntry
+	dirty := false
 	for i := 0; i < readers; i++ {
 		wg.Add(1)
 		go func() {
@@ -110,12 +132,40 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 				if childErr != nil || len(children) == 0 {
 					continue
 				}
+				var flowSize int64 = -1
+				if sizer != nil {
+					if size, sizeErr := sizer.Size(sessionDir + "/flow.jsonl"); sizeErr == nil {
+						flowSize = size
+					}
+				}
+				archived := fs.Exists(sessionDir + "/" + ArchiveMarker)
+				if skipArchived && archived {
+					continue
+				}
+				if entry, ok := cached[name]; ok && flowSize >= 0 && entry.FlowSize == flowSize {
+					// The log has not grown, so the summary still holds. Archiving
+					// only changes the marker, so that one field is refreshed.
+					if entry.Archived != archived {
+						entry.Archived = archived
+						mu.Lock()
+						dirty = true
+						mu.Unlock()
+					}
+					mu.Lock()
+					sessions = append(sessions, entry.session())
+					entries = append(entries, entry)
+					mu.Unlock()
+					continue
+				}
 				session, ok := readSession(fs, name, sessionDir)
 				if !ok {
 					continue
 				}
+				entry := entryOf(session, flowSize)
 				mu.Lock()
 				sessions = append(sessions, session)
+				entries = append(entries, entry)
+				dirty = true
 				mu.Unlock()
 			}
 		}()
@@ -125,6 +175,12 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 	}
 	close(work)
 	wg.Wait()
+
+	// Written only when something was re-summarized, and never by a filtered
+	// list: what it did not read must not be dropped from the index.
+	if !skipArchived && (dirty || len(entries) != len(cached)) {
+		writeIndex(fs, entries)
+	}
 
 	sort.Slice(sessions, func(i, j int) bool {
 		return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt)
