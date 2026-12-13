@@ -29,15 +29,18 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | loopback without token | 服务端不要求 token 时**不**弹登录框（回环默认模式） |
 | new session | 列表页有新建入口、表单默认收起、提交后请求体为 `{input}`、跳到 `/s/<新 id>` 并渲染出该会话 |
 | sidebar: layout, collapse, config | 品牌独占一行、新建与搜索同排、标题两行截断带 tooltip、收起/展开按钮、底部「全局配置」入口与配置页（settings 全部段落 + 定义资产、默认值标记、权限枚举、编辑后 PATCH 只带改动的字段、无凭据） |
-| record: single agent | 发送者标签、正文取 `reply` 而非信封、原始输出折叠默认收起、每条消息时间、agent 耗时、回合耗时、工具行状态与输出、回合答复不重复 |
+| record: single agent | 发送者标签（单 Team 会话不重复 Team 名）、正文取 `reply` 而非信封、原始输出折叠默认收起、每条消息时间、回合计时只在末尾出现一次、工具行状态与输出、单个来源不单独折叠 |
 | record: one request holds the newest page | 一次请求拿到最新的一页回合（`limit_turns`），不再按 `after_seq` 串行拉全量 |
 | record: older turns load by scrolling | 首屏只渲染最新一页回合；滚到顶部按 `before` 取更早的一页，插入后视口不跳，取完不再有加载条 |
 | record: a folded turn brings its own process | 记录里被折叠的回合不等人点：页面自己从轮次端点取回过程，入口只在取回失败时留下 |
 | record: a failed older page keeps the rest | 更早的一页取不到时保留已加载的回合，提示失败并留下可重试的加载条 |
 | record: switching views re-reads the open session | 切 tab 重新读当前会话并用新答案重绘（新事件不刷新页面就能看到）、只读当前会话不重新拉列表、连续切 tab 只发一次请求 |
 | record: multiple agents | 发送者同时给出 team 与 agent（`default / coordinator`、`probe / terrain`、`facts / inspect`、`repo-info / inspect`、`analyze / analyst`）、工具按消息边界分成默认收起的折叠组（单个工具也折叠，摘要写出那次调用） |
-| composer | Enter 发送、请求体 `{input}`、粘附件生成 chip、请求体 `attachments[].data_base64` |
+| composer | Enter 发送、请求体 `{input}`、粘附件生成 chip、请求体 `attachments[].data_base64`、发送后停止按钮立刻接替发送按钮（同一个位置，不空窗） |
+| composer: @ names a Team after the message is written | 正文写完再打 `@` 也能选 Team：按光标前的 @ 词触发，选中只替换那个词，前后正文保留 |
+| composer: a failed Team list is retried, not cached | Team 列表拉取失败不写成空缓存：再输入一次会重新请求并给出列表 |
 | live stream | 发送时出现 live 回合、工具行从「进行中」到「成功」并填入输出、team 派发行带 team 名、回合结束散去高亮并补耗时、agent 消息边跑边出现 |
+| record: an answered approval stops reading as pending | 点了批准之后，回合里的审批行就地改成「已批准」；卡片改成确认态；卡片与输入框同宽、按钮落在右下 |
 | record: dispatch and approval rows | 静态渲染同样画 team 派发行（带完成与耗时）与审批行（工具名 + 已批准/已拒绝），与 live 渲染一致 |
 | live: an open turn keeps growing | 打开时会话已在跑：记录快照先渲染，流推送的后续工具与消息追加到同一回合，不重复画回合，回合结束后收起停止按钮 |
 | chat: tool folds follow the message that led to them | 一个回合里消息与工具交错时，工具按消息边界分成多个折组（单个工具也折叠并写出工具名）；结束后整段过程（消息+工具）收进默认收起的「思考过程」折叠，只露最后一条结论 |

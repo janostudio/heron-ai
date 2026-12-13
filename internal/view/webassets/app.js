@@ -1092,8 +1092,11 @@
 
   function archiveRowControl(session) {
     var label = session.archived ? "\u53d6\u6d88\u5f52\u6863" : "\u5f52\u6863";
+    /* The icon follows the action, not the place the row sits in: a row inside
+       the archive list used to wear the archive icon, which reads as "archive
+       this" and leaves no way back out. */
     var control = el("span", { class: "row-archive", role: "button", tabindex: "0",
-      title: label, "aria-label": label }, icon("archive", true));
+      title: label, "aria-label": label }, icon(session.archived ? "unarchive" : "archive", true));
     function fire(event) {
       event.preventDefault();
       event.stopPropagation();
@@ -2797,8 +2800,12 @@
    * purpose — and the reader is told, because "I changed the model and it did not
    * apply" is the failure this prevents. */
   function confirmTabSwitch() {
-    if (!configState.drafts || !Object.keys(configState.drafts).length) { return true; }
-    return window.confirm("有未保存的改动：切换标签页会保留草稿，但要回到「保存」才生效。继续？");
+    if (!configState.drafts || !Object.keys(configState.drafts).length) { return Promise.resolve(true); }
+    return confirmAction({
+      title: "有未保存的改动",
+      body: "切换标签页会保留草稿，但要回到「保存」才生效。继续？",
+      okLabel: "继续"
+    });
   }
 
   function draftValue(path) {
@@ -3381,9 +3388,11 @@
       button.addEventListener("click", function () {
         if (configState.tab === tab.key) { return; }
         rememberDrafts(container);
-        if (!confirmTabSwitch()) { return; }
-        configState.tab = tab.key;
-        paintConfig(container);
+        confirmTabSwitch().then(function (ok) {
+          if (!ok) { return; }
+          configState.tab = tab.key;
+          paintConfig(container);
+        });
       });
       bar.appendChild(button);
     });
@@ -5671,6 +5680,7 @@
     // may still be running.
     function setBusy(value, text) {
       busy = value;
+      box.classList.toggle("busy", value);
       input.disabled = value;
       attachButton.disabled = value;
       sendButton.classList.toggle("hidden", value);
@@ -5694,41 +5704,63 @@
       teamNamesRequest = apiFetch("/api/config")
         .then(function (response) { return response.ok ? response.json() : null; })
         .then(function (config) {
+          /* A non-2xx answer is not the same as "this Flow binds no Teams":
+             caching the empty list is what left the hints dead until reload. */
+          if (!config) { teamNamesRequest = null; return []; }
           /* The names "@" accepts are the Flow's binding names, which live under
            * flow.teams — config.teams lists Team definitions, whose ids are a
            * different word for the same thing and not what the runtime resolves. */
-          var bindings = ((config && config.flow) || {}).teams || [];
+          var bindings = (config.flow || {}).teams || [];
           teamNames = bindings.map(function (team) { return team.name; }).filter(Boolean);
           return teamNames;
         })
-        .catch(function () { teamNames = []; return teamNames; });
+        .catch(function () {
+          teamNamesRequest = null;
+          return [];
+        });
       return teamNamesRequest;
     }
 
-    function targetPrefix() {
+    /* The @-token under the caret, anywhere in the box.
+     *
+     * Naming a Team used to require the whole input to be a bare "@prefix", so
+     * the list vanished as soon as anything else was typed: a Team could not be
+     * named after the message it was about. A token is the run of characters
+     * from the last whitespace to the caret, starting with "@". */
+    function targetToken() {
       if (isMetaSession(sessionID)) { return null; }
-      var value = input.value;
-      if (value.charAt(0) !== "@") { return null; }
-      var rest = value.slice(1);
-      if (/\s/.test(rest)) { return null; }
-      return rest;
+      var caret = input.selectionStart;
+      if (caret === null || caret === undefined) { caret = input.value.length; }
+      var before = input.value.slice(0, caret);
+      var match = /(^|\s)@([^\s]*)$/.exec(before);
+      if (!match) { return null; }
+      return { start: caret - match[2].length - 1, end: caret, prefix: match[2] };
     }
 
     function refreshTargets() {
-      var prefix = targetPrefix();
-      if (prefix === null) { targetHints.hidden = true; clear(targetHints); return; }
+      var token = targetToken();
+      if (!token) { targetHints.hidden = true; clear(targetHints); return; }
       loadTeamNames().then(function (names) {
-        if (targetPrefix() !== prefix) { return; }  /* the person kept typing */
-        var matches = names.filter(function (name) { return name.indexOf(prefix) === 0; });
+        var now = targetToken();
+        /* The person kept typing while the list was being fetched: what is about
+         * to be drawn belongs to a token that no longer sits at the caret. */
+        if (!now || now.start !== token.start || now.end !== token.end) { return; }
+        var matches = names.filter(function (name) { return name.indexOf(now.prefix) === 0; });
         clear(targetHints);
         targetHints.hidden = matches.length === 0;
         matches.forEach(function (name) {
           var pick = el("button", { type: "button", class: "composer-target" }, "@" + name);
           pick.addEventListener("click", function () {
-            input.value = "@" + name + " ";
+            /* Replace the token where it stands, not the whole box: the text
+               around it is the message the reader already wrote. */
+            var at = targetToken() || token;
+            var value = input.value;
+            var caret = at.start + name.length + 2;
+            input.value = value.slice(0, at.start) + "@" + name + " " + value.slice(at.end);
             targetHints.hidden = true;
             autosize();
             input.focus();
+            input.setSelectionRange(caret, caret);
           });
           targetHints.appendChild(pick);
         });
@@ -5804,6 +5836,9 @@
             hint = "\u5df2\u6392\u961f\uff1a\u5f53\u524d\u8f6e\u7ed3\u675f\u540e\u6267\u884c\u3002";
           }
           setBusy(false, hint);
+          // Accepted but not yet running: keep the stop button where it is until
+          // this turn's own event lands.
+          if (!document.body.classList.contains("turn-active")) { markSendPending(); }
           // A message is an answer too: leaving the card armed would invite a
           // second answer to the same question.
           Array.prototype.forEach.call(document.querySelectorAll(".ask-card"), function (card) {
@@ -5858,8 +5893,12 @@
         })
         .then(function () {
           stopping = false;
-          scrollToBottom = true;
-          renderRecord(sessionID);
+          /* Stopping is not a reload. Rebuilding the page dropped the reader's
+             scroll position and every fold they had opened; the turn is marked
+             stopped where it stands, and its own terminal event still arrives to
+             fill in the real outcome. */
+          settleStoppedTurns();
+          setBusy(false, "\u5df2\u8bf7\u6c42\u505c\u6b62");
         })
         .catch(function (error) {
           stopping = false;
@@ -6008,8 +6047,8 @@
   function createLiveTurn(flowTurnID) {
     var view = {
       id: flowTurnID,
-      box: el("div", { class: "turn live" }),
-      head: el("div", { class: "turn-head" }),
+      box: el("div", { class: "turn live", "data-turn": flowTurnID }),
+      head: el("div", { class: "turn-status" }),
       tags: el("span", { class: "tags" }),
       timing: el("span", { class: "turn-span" }, "\u6267\u884c\u4e2d"),
       body: el("div", null),
@@ -6026,11 +6065,13 @@
     };
     /* The turn id is engine bookkeeping; cards replayed from the record label
      * themselves by origin instead. Keep the id in the tooltip only. */
-    view.head.appendChild(el("span", { class: "t", title: flowTurnID }, "\u56de\u5408"));
+    /* The status line closes the turn instead of opening it: the conversation
+       follows its newest content, so a line at the top spends the whole run
+       scrolled out of view. */
     view.head.appendChild(view.tags);
     view.head.appendChild(view.timing);
-    view.box.appendChild(view.head);
     view.box.appendChild(view.body);
+    view.box.appendChild(view.head);
     view.run = toolRun(view.body, { live: true });
 
     /* What is running right now, in the turn header. The header otherwise says
@@ -6194,10 +6235,9 @@
            last one. */
         var message = el("div", { class: "msg from-agent interim" },
           el("div", { class: "who" },
-            speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
+            multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
             speaker.agent || "\u52a9\u624b",
             stamp(event.created_at),
-            el("span", { class: "took-slot", "data-call": call }),
             el("span", { class: "interim-tag" }, "\u8fc7\u7a0b")),
           body);
         var copy = el("button", { type: "button", class: "copy-msg",
@@ -6214,10 +6254,9 @@
         var key = payload.tool_call_id || ("seq-" + event.seq);
         var tool = buildTool(payload);
         tool.classList.add("running");
-        /* Its arguments are the answer to "what is doing": a call that is
-           running is open, and the fold it sits in closes once everything has
-           finished. Replayed calls that already finished stay closed. */
-        tool.open = view.replaying ? tool.classList.contains("running") : true;
+        /* Kept closed while it runs. An open row rewrote its own height on every
+           chunk of the call it was showing, and a turn with several calls spent
+           the whole run jumping; the header line names what is running instead. */
         view.tools[key] = view.run.add(tool, payload, event);
         view.toolStarts[key] = event.created_at || "";
         view.runningTools.push({
@@ -6252,11 +6291,11 @@
         }
         if (event.type === "session.tool_call.failed") {
           target.classList.add("failed");
+          /* A failure is the one row worth opening without being asked: its
+             output is the reason the turn is about to go wrong. */
           target.open = true;
           view.run.failure();
         }
-        // The fold stays open only while something in it is still running.
-        view.run.settled();
         return;
       }
 
@@ -6291,6 +6330,8 @@
       view.runningTools = [];
       view.refreshNow();
       view.endedAt = event.created_at || "";
+      var total = elapsed(view.startedAt, view.endedAt);
+      view.timing.textContent = total ? "完成 \u00b7 " + total : "完成";
       view.origin = payload.origin || "";
       view.reply = payload.reply || "";
       view.error = payload.error || "";
@@ -6414,8 +6455,28 @@
     return Object.keys(openTurnIds(events)).length > 0;
   }
 
+  /* Marks whatever is still painted as running as stopped, without touching the
+   * rest of the transcript. */
+  function settleStoppedTurns() {
+    Array.prototype.forEach.call(document.querySelectorAll(".turn.live"), function (turn) {
+      turn.classList.remove("live");
+      var status = turn.querySelector(".turn-status");
+      if (!status) { return; }
+      var span = status.querySelector(".turn-span");
+      if (span) { span.textContent = "\u5df2\u8bf7\u6c42\u505c\u6b62"; }
+      var now = status.querySelector(".turn-now");
+      if (now) { now.hidden = true; now.textContent = ""; }
+    });
+    activeTurns = 0;
+    clearSendPending();
+    syncTurnChrome();
+  }
+
   function markTurnActive(delta) {
     activeTurns = Math.max(0, activeTurns + delta);
+    /* The turn's own event has arrived, so the page no longer has to stand in
+       for it. */
+    if (delta > 0) { clearSendPending(); }
     syncTurnChrome();
   }
 
@@ -6425,11 +6486,31 @@
    * renders the transcript (and subscribes the stream) before the composer
    * exists, so the first markTurnActive has no status line to write to. The
    * composer render calls this again. */
+  /* A send is accepted before the turn it starts has an event: between the 202
+   * and the first streamed frame the page would show no button at all, then swap
+   * send for stop — the row flickered twice per message. Treating the accepted
+   * send as "running" keeps one state until the turn's own event takes over. */
+  var pendingSend = false;
+  var pendingSendTimer = 0;
+
+  function markSendPending() {
+    pendingSend = true;
+    window.clearTimeout(pendingSendTimer);
+    pendingSendTimer = window.setTimeout(function () { pendingSend = false; syncTurnChrome(); }, 15000);
+    syncTurnChrome();
+  }
+
+  function clearSendPending() {
+    if (!pendingSend) { return; }
+    pendingSend = false;
+    window.clearTimeout(pendingSendTimer);
+  }
+
   function syncTurnChrome() {
     /* A stale fold must not outvote the runtime: if it says nothing is running,
      * nothing is, whatever the record still holds open. */
     if (activeSessionID && runningCache[activeSessionID] === false) { activeTurns = 0; }
-    var active = activeTurns > 0;
+    var active = activeTurns > 0 || pendingSend;
     document.body.classList.toggle("turn-active", active);
     // The hint shares the status line with attachment and send errors, so only
     // clear the text this function wrote.
@@ -6841,7 +6922,9 @@
           status.textContent = "\u63d0\u4ea4\u5931\u8d25\uff1a" + (error.message || error);
         });
     });
-    wrap.appendChild(el("div", { class: "ask-actions" }, submit, status));
+    /* Status first, buttons last: the status carries `margin-right: auto`, which
+       only pushes the buttons to the right when it sits before them. */
+    wrap.appendChild(el("div", { class: "ask-actions" }, status, submit));
     return wrap;
   }
 
@@ -6870,6 +6953,18 @@
     return found;
   }
 
+  /* The engine phrases these reasons in English; the page speaks Chinese. Only
+     the engine's own fixed phrasings are translated — anything else is shown as
+     it came rather than mangled. */
+  function approvalReasonText(reason) {
+    var text = String(reason || "").trim();
+    var match = /^shell command runs "(.+)", which this engine always asks about \(paused at step (\d+): (\S+)\)$/.exec(text);
+    if (match) {
+      return "命令包含 " + match[1] + "，引擎默认先询问（第 " + match[2] + " 步：" + match[3] + "）";
+    }
+    return text;
+  }
+
   function approvalCard(record) {
     var approval = pendingApprovalOf(record);
     if (!approval) { return null; }
@@ -6878,7 +6973,9 @@
 
     var wrap = el("div", { class: "ask-card ask-approval" });
     wrap.appendChild(el("div", { class: "ask-header" }, "\u9700\u8981\u4f60\u6279\u51c6"));
-    if (approval.reason) { wrap.appendChild(el("div", { class: "ask-question" }, approval.reason)); }
+    if (approval.reason) {
+      wrap.appendChild(el("div", { class: "ask-question" }, approvalReasonText(approval.reason)));
+    }
     if (approval.tool_name) {
       wrap.appendChild(el("div", { class: "ask-tool" },
         el("code", null, approval.tool_name),
@@ -6919,6 +7016,7 @@
         .then(function () {
           status.textContent = approved ? "\u5df2\u6279\u51c6\uff0c\u7ee7\u7eed\u6267\u884c\u3002" : "\u5df2\u62d2\u7edd\u3002";
           wrap.classList.add("ask-done");
+          markApprovalStep(approval.request_id, approved);
         })
         .catch(function (error) {
           approve.disabled = false;
@@ -6928,8 +7026,22 @@
     }
     approve.addEventListener("click", function () { submit(true); });
     deny.addEventListener("click", function () { submit(false); });
-    wrap.appendChild(el("div", { class: "ask-actions" }, approve, deny, status));
+    wrap.appendChild(el("div", { class: "ask-actions" }, status, approve, deny));
     return wrap;
+  }
+
+  /* The step row inside the turn says "等待审批" until the decision arrives as an
+   event. The decision is known here first; waiting for that event left an
+   answered approval still reading as pending. */
+  function markApprovalStep(requestID, approved) {
+    if (!requestID) { return; }
+    var rows = document.querySelectorAll('.approval-step[data-request="' + requestID + '"]');
+    Array.prototype.forEach.call(rows, function (row) {
+      var state = row.querySelector(".step-state");
+      if (state) { state.textContent = approved ? "\u5df2\u6279\u51c6" : "\u5df2\u62d2\u7edd"; }
+      row.classList.toggle("approved", Boolean(approved));
+      row.classList.toggle("denied", !approved);
+    });
   }
 
   /* Redrawn from the event list, not only on first paint: a question can arrive
@@ -7236,7 +7348,10 @@
   /* Provenance of the closing answer: which Teams said what. Folded, because it
    * is a second reading of the reply above, not a new one. */
   function renderContributors(box, contributors) {
-    if (!contributors || !contributors.length) { return; }
+    /* One contributor is the Team that already signed the message above: a fold
+       that opens onto a single repeated name is a fold the reader learns to
+       ignore. Show it when there is more than one to compare. */
+    if (!contributors || contributors.length < 2) { return; }
     var details = el("details", { class: "turn-contributors" },
       el("summary", null, "\u6765\u6e90\uff1a" + contributors.map(function (item) {
         return item.team || "team";
@@ -7376,6 +7491,25 @@
     });
   }
 
+  /* How many Teams took part in the session being read. A Flow can bind several
+   * Teams and still use one of them; repeating that single name on every message
+   * says nothing the reader did not already know, so the name is shown only when
+   * there is more than one to tell apart. */
+  var teamCountFor = { session: null, count: 0 };
+
+  function multiTeam() {
+    var sid = recordSessionID(currentRecord) || "";
+    if (teamCountFor.session !== sid) {
+      var seen = {};
+      ((currentRecord && currentRecord.events) || []).forEach(function (event) {
+        var id = (event && event.team_id) || "";
+        if (id) { seen[id] = true; }
+      });
+      teamCountFor = { session: sid, count: Object.keys(seen).length };
+    }
+    return teamCountFor.count > 1;
+  }
+
   function speakerLabel(event) {
     var call = event.call_turn_id || "";
     var index = call.lastIndexOf(":");
@@ -7437,9 +7571,11 @@
    * collapsible boxes the reader has to open one by one to follow one thought. */
   function thinkingText(text) {
     /* The 思考 tag is drawn by CSS (see .think-text::before): the paragraph keeps
-       exactly the text the model produced, so what is copied and what is read is
-       the same string. */
-    return el("div", { class: "think-text" }, text);
+       the model's own words, so what is copied and what is read is the same
+       string. Blank lines are the exception — the paragraph is pre-wrapped, so
+       every empty line the model wrote stays an empty line, and a fold of them
+       reads as gaps the text does not have. */
+    return el("div", { class: "think-text" }, String(text).replace(/\n{2,}/g, "\n"));
   }
 
   function foldProcess(body) {
@@ -7460,6 +7596,13 @@
       if (node.classList.contains("think-text")) {
         collected.push(node);
         paragraphs += 1;
+        return;
+      }
+      if (node.classList.contains("team-step")) {
+        // A dispatch line is a step of the turn, not a headline: folded away with
+        // the rest of the process once the turn ends, it stops repeating the
+        // Team name that the message below already carries.
+        collected.push(node);
         return;
       }
       if (node.classList.contains("tool-group")) {
@@ -7495,16 +7638,57 @@
    *
    * What it does not undo is stated in the design and nowhere else — the reader
    * asked for the model to forget the turn, not for a rollback of the files. */
+  /* A question asked before something the reader cannot undo. The page owns the
+   * dialog so it can follow the theme, keep focus inside it, and answer with the
+   * keyboard; window.confirm froze the page and wore the browser's own clothes.
+   * Escape and the mask cancel, Enter confirms, and focus returns where it was. */
+  function confirmAction(options) {
+    var settings = options || {};
+    return new Promise(function (resolve) {
+      var previous = document.activeElement;
+      var mask = el("div", { class: "confirm-mask" });
+      var card = el("div", { class: "confirm-card", role: "dialog", "aria-modal": "true" });
+      card.appendChild(el("div", { class: "confirm-title" }, settings.title || "确认"));
+      if (settings.body) {
+        card.appendChild(el("div", { class: "confirm-body" }, settings.body));
+      }
+      var cancel = el("button", { type: "button", class: "confirm-cancel" }, settings.cancelLabel || "取消");
+      var ok = el("button", {
+        type: "button",
+        class: "confirm-ok" + (settings.danger ? " danger" : "")
+      }, settings.okLabel || "确定");
+
+      function close(answer) {
+        document.removeEventListener("keydown", onKey, true);
+        mask.remove();
+        if (previous && previous.focus) { previous.focus(); }
+        resolve(answer);
+      }
+      function onKey(event) {
+        if (event.key === "Escape") { event.preventDefault(); close(false); }
+        else if (event.key === "Enter") { event.preventDefault(); close(true); }
+      }
+
+      cancel.addEventListener("click", function () { close(false); });
+      ok.addEventListener("click", function () { close(true); });
+      mask.addEventListener("click", function (event) { if (event.target === mask) { close(false); } });
+      card.appendChild(el("div", { class: "confirm-actions" }, cancel, ok));
+      mask.appendChild(card);
+      document.body.appendChild(mask);
+      document.addEventListener("keydown", onKey, true);
+      ok.focus();
+    });
+  }
+
   function recallControl(turnID, sessionID) {
     var button = el("button", {
       type: "button", class: "recall-msg", title: "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd"
     }, "\u64a4\u56de");
-    button.addEventListener("click", function () {
-      var question = document.querySelector(".composer-input") &&
-        document.querySelector(".composer-input").value.trim()
-        ? "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff08\u5f53\u524d\u8f93\u5165\u7684\u5185\u5bb9\u4f1a\u88ab\u66ff\u6362\uff09\u3002"
-        : "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff0c\u53ef\u4ee5\u6539\u5b8c\u518d\u53d1\u3002";
-      if (!window.confirm(question)) { return; }
+    var busy = false;
+
+    function run() {
+      if (busy) { return; }
+      busy = true;
       button.disabled = true;
       button.textContent = "\u64a4\u56de\u4e2d\u2026";
       apiFetch("/api/sessions/recall", {
@@ -7529,11 +7713,27 @@
           });
         })
         .catch(function (error) {
+          busy = false;
           if (error && error.unauthorized) { return; }
           button.disabled = false;
           button.textContent = "\u64a4\u56de";
           syncRefreshNotice("\u64a4\u56de\u5931\u8d25\uff1a" + error.message);
         });
+    }
+
+    /* Recalling throws away the answer and puts the question back, which is not
+       something to do on a stray click: the page asks first, in its own dialog. */
+    button.addEventListener("click", function () {
+      var typing = document.querySelector(".composer-input") &&
+        document.querySelector(".composer-input").value.trim();
+      confirmAction({
+        title: "\u64a4\u56de\u8fd9\u4e00\u8f6e\u5bf9\u8bdd\uff1f",
+        body: typing
+          ? "\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff0c\u5f53\u524d\u8f93\u5165\u7684\u5185\u5bb9\u4f1a\u88ab\u66ff\u6362\u3002"
+          : "\u6587\u5b57\u4f1a\u56de\u5230\u8f93\u5165\u6846\uff0c\u53ef\u4ee5\u6539\u5b8c\u518d\u53d1\u3002",
+        okLabel: "\u64a4\u56de",
+        danger: true
+      }).then(function (ok) { if (ok) { run(); } });
     });
     return button;
   }
@@ -7600,7 +7800,9 @@
        failure: the person asked for it to stop. Marking it failed painted the
        whole turn in the error style and put the engine's wording in a red box. */
     if (turn.error && turn.stopReason !== "cancelled") { cls += " failed"; }
-    var box = el("div", { class: cls });
+    /* The turn id stays on the block as a hook: the visible "回合" label is gone,
+       and a rebuild or a paging test still has to name the turn it is looking at. */
+    var box = el("div", { class: cls, "data-turn": turn.id });
 
     /* Per-call spans, so a message can say how long its agent actually ran.
      * session.agent_turn.started/completed carry the same call_turn_id as the messages;
@@ -7623,23 +7825,29 @@
       }
     });
 
-    var head = el("div", { class: "turn-head" },
-      el("span", { class: "t", title: turn.id }, userTurn ? "回合" : "执行轮"));
-    if (turn.origin === "wakeup") { head.appendChild(tag("定时检查", "warn")); }
+    /* The "回合" label named nothing — every block in the transcript is a turn —
+       and the labels that do say something were the only content on that line.
+       Draw it only when one of them is there. */
+    var headTags = [];
+    if (turn.origin === "wakeup") { headTags.push(tag("定时检查", "warn")); }
     // "中间回合" is engine vocabulary for "this reply is a step, not the answer".
     // What the reader needs to know is that the work was handed on.
     if (turn.intermediate) {
-      head.appendChild(tag("已派发", null, "这一轮只是把活派下去，结果稍后回到这里"));
+      headTags.push(tag("已派发", null, "这一轮只是把活派下去，结果稍后回到这里"));
     }
     /* stop_reason is the field that says how a turn ended; matching the error
        text for "cancel" was a stand-in for it and would miss the label the day
        that wording changes. */
     if (turn.stopReason === "cancelled") {
-      head.appendChild(tag("\u5df2\u4e2d\u65ad", "warn"));
+      headTags.push(tag("\u5df2\u4e2d\u65ad", "warn"));
     }
-    if (turn.limit) { head.appendChild(tag("\u88ab " + turn.limit.name + " \u7ec8\u6b62", "danger")); }
+    if (turn.limit) { headTags.push(tag("\u88ab " + turn.limit.name + " \u7ec8\u6b62", "danger")); }
+    if (headTags.length) {
+      var head = el("div", { class: "turn-head" });
+      headTags.forEach(function (node) { head.appendChild(node); });
+      box.appendChild(head);
+    }
     var turnSpan = elapsed(turn.startedAt, turn.endedAt);
-    box.appendChild(head);
 
     /* A folded turn carries its question and its answer only. The process it
      * ran is one request away, so only the reader who wants it pays. */
@@ -7704,14 +7912,11 @@
               el("pre", null, view.raw)));
           }
           var speaker = speakerLabel(event);
-          var span = spans[event.call_turn_id || ""] || {};
-          var took = lastSeqOfCall[event.call_turn_id || ""] === event.seq ? elapsed(span.start, span.end) : "";
           var message = el("div", { class: "msg from-agent" },
             el("div", { class: "who" },
-              speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
+              multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
               speaker.agent || "\u52a9\u624b",
-              stamp(event.created_at),
-              took ? el("span", { class: "took", title: "\u8fd9\u4e2a agent \u8fd9\u4e00\u8f6e\u7684\u8017\u65f6" }, took) : null),
+              stamp(event.created_at)),
             body);
           var copy = el("button", { type: "button", class: "copy-msg",
             title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
@@ -8015,10 +8220,6 @@
      * it appeared — stays at the top level rather than disappearing. */
     run.add = function (node, payload, event) {
       var inner = Boolean(payload && payload.script_call_id);
-      /* A running call opens the fold it lands in, including a fold that closed
-       * when its previous call finished: the reader is looking at the call that
-       * is happening now. */
-      if (live && run.group && node.classList.contains("running")) { run.group.open = true; }
       var owner = chains[chainKey(payload && payload.script_call_id, event)];
       if (!owner && inner) { owner = openByCall[openKey(event)]; }
       var slot = owner && owner.querySelector(":scope > .tool-body > .tool-children");
@@ -8036,10 +8237,6 @@
         run.body = el("div", { class: "tool-group-body" });
         run.group.appendChild(run.body);
         parent.appendChild(run.group);
-        /* Open while the call is in flight, so the command and its output are
-           readable as they arrive. Calls replayed from a record are already
-           finished, and a finished call opens nothing. */
-        if (live && node.classList.contains("running")) { run.group.open = true; }
       }
       run.body.appendChild(node);
       run.cards.push(node);
@@ -8077,15 +8274,6 @@
       if (next === run.team) { return; }
       run.team = next;
       run.segment();
-    };
-
-    /* The fold closes itself once nothing in it is running, which is the moment
-     * its content stops being "what is happening" and becomes history. A failed
-     * call stays open: that is the one the reader has to look at. */
-    run.settled = function () {
-      if (!live || !run.group) { return; }
-      if (run.group.querySelector(".tool.running, .tool.failed")) { return; }
-      run.group.open = false;
     };
 
     return run;
