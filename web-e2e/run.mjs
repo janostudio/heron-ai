@@ -1534,13 +1534,14 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`, { waitUntil: "domcontentloaded" });
 
-  // The record answer is delayed by 900ms, so the placeholder is observable in
-  // the window between the shell painting and the conversation arriving.
-  await page.waitForSelector(".rec-loading", { timeout: 2000 });
-  checkEqual("打开会话时先给加载态", await page.locator(".rec-loading").count(), 1);
-  check("加载态给出内容形状（骨架条）", await page.locator(".rec-loading .sk-bar").count() >= 3,
-    String(await page.locator(".rec-loading .sk-bar").count()));
+  // The record answer is delayed by 900ms, so the loading state is observable in
+  // the window between the click and the conversation arriving. It is a line at
+  // the top now, not a skeleton: swapping the whole pane made every switch blink.
+  await page.waitForSelector("#app.record-loading", { timeout: 2000 });
+  checkEqual("打开会话时给出加载线", await page.locator("#app.record-loading").count(), 1);
+  checkEqual("不再用骨架顶替整页", await page.locator(".rec-loading").count(), 0);
   await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  checkEqual("内容到达后撤掉加载线", await page.locator("#app.record-loading").count(), 0);
   checkEqual("第一页只渲染 10 个回合", await page.locator(".chat .turn").count(), 10);
   const bar = await page.locator(".load-older").innerText();
   check("加载条说明还能更早", bar.includes("加载更早"), bar);
@@ -1816,11 +1817,17 @@ await run("composer", async () => {
   check("请求带 Bearer", ((state.sent && state.sent.headers.authorization) || "").startsWith("Bearer "));
   checkEqual("请求体 input", state.sent && state.sent.body.input, "文字发送");
   check("发给当前会话", state.sent && state.sent.url.endsWith("/api/sessions/fs_single_agent/events"));
-  // Send and stop share one slot. They used to be driven by two separate flags
-  // (busy for send, turn-active for stop), so a message left a frame with
-  // neither, then swapped send for stop as the turn started — the flicker.
-  check("发送后停止按钮立刻接替", await page.locator(".composer-stop").isVisible());
-  checkEqual("发送后不再留发送按钮", await page.locator(".composer-send").isVisible(), false);
+  // Stop appears beside send, it does not replace it: a second message steers the
+  // running turn, and hiding send also dropped the auto margin that kept the row
+  // right-aligned.
+  check("发送后出现停止按钮", await page.locator(".composer-stop").isVisible());
+  checkEqual("停止出现时发送按钮仍在", await page.locator(".composer-send").isVisible(), true);
+  const rowBox = await page.locator(".composer-bar").boundingBox();
+  const sendBox = await page.locator(".composer-send").boundingBox();
+  const stopBox = await page.locator(".composer-stop").boundingBox();
+  check("发送与停止都在行的右端",
+    sendBox.x > rowBox.x + rowBox.width / 2 && stopBox.x > rowBox.x + rowBox.width / 2,
+    `row=${Math.round(rowBox.x)}+${Math.round(rowBox.width)} send=${Math.round(sendBox.x)} stop=${Math.round(stopBox.x)}`);
 
   state.sent = null;
   await page.evaluate(() => {
@@ -3358,7 +3365,10 @@ await run("mobile: the two wider layouts are untouched", async () => {
     position: getComputedStyle(document.getElementById("sidebar")).position,
   }));
   check("1024 侧栏常驻 288", Math.round(three.sidebar) === 288, String(three.sidebar));
-  check("1024 侧栏在文档流内", three.position === "static", three.position);
+  // relative is still in the flow (the rail owns an absolutely positioned line
+  // for its loading state); what this guards against is fixed/absolute, which
+  // would take the rail out of the column.
+  check("1024 侧栏在文档流内", ["static", "relative"].includes(three.position), three.position);
   await wide.context.close();
 
   const mid = await newPage(browser, { viewport: { width: 700, height: 900 }, token: TOKEN });

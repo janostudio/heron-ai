@@ -2392,7 +2392,9 @@
       return;
     }
 
-    clear(sidebar);
+    /* Built off to the side and swapped in one go: clearing first left the rail
+       blank for a frame every time the list was rebuilt from the server. */
+    var staging = el("div");
     var search = el("input", {
       class: "side-search",
       type: "search",
@@ -2404,7 +2406,7 @@
     // The mark is the app icon itself, cropped to the bird: the tab and the rail
     // then carry the same identity, and the wordmark gains the one thing a
     // text-only lockup cannot have — a shape to recognise before reading.
-    sidebar.appendChild(el("div", { class: "side-brand" },
+    staging.appendChild(el("div", { class: "side-brand" },
       el("a", { class: "side-title", href: "/", "data-link": "1" },
         el("img", { class: "wm-mark", src: "/static/brand-mark.png", alt: "", width: "22", height: "22" }),
         el("span", { class: "wm" }, "heron-"),
@@ -2412,9 +2414,9 @@
     // A field with no mark reads as a line of text until the reader clicks it;
     // the mark is what says "you can type here" from across the rail.
     var searchField = el("div", { class: "side-search-wrap" }, icon("search", true), search);
-    sidebar.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
+    staging.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
     var rows = el("div", { class: "rows side-rows" });
-    sidebar.appendChild(rows);
+    staging.appendChild(rows);
     /* Archived sessions sit below the list, collapsed. The count stays visible
      * while it is closed: a section that looks identical empty and full would
      * have to be opened to learn whether anything is in it. */
@@ -2425,8 +2427,11 @@
       icon("back", true));
     var archiveRows = el("div", { class: "rows archive-rows hidden" });
     var archive = el("div", { class: "side-archive hidden" }, archiveToggle, archiveRows);
-    sidebar.appendChild(archive);
-    sidebar.appendChild(renderSidebarFoot());
+    staging.appendChild(archive);
+    staging.appendChild(renderSidebarFoot());
+    /* One swap, not a clear followed by five appends across a frame. */
+    clear(sidebar);
+    while (staging.firstChild) { sidebar.appendChild(staging.firstChild); }
     sidebarRows = rows;
     sidebarArchive = archive;
     sidebarArchiveRows = archiveRows;
@@ -4819,14 +4824,14 @@
       }
     } else {
       currentRecord = null;
-      clear(app);
-      // The sidebar is the way back to the list: a second link in the header was
-      // one more thing to read on every page and pointed at the same place.
-      app.appendChild(el("div", { class: "top" },
-        el("h1", { class: "session-title" }, "")));
-      // A long conversation can take a moment to arrive; an empty pane in the
-      // meantime is indistinguishable from a session with nothing in it.
-      app.appendChild(recordLoading());
+      /* What is on screen stays until the conversation arrives. Clearing first and
+       * painting a skeleton made every switch blink twice: the old page went, the
+       * skeleton appeared, then the conversation replaced it. A line at the top
+       * says the click landed without taking the page away. */
+      app.classList.add("record-loading");
+      /* The rail says the same thing at the same time: the click landed, and the
+         list is still the one the reader was looking at. */
+      if (sidebar) { sidebar.classList.add("side-loading"); }
     }
 
     fetchRecord(sessionID)
@@ -4876,18 +4881,6 @@
    * question, then an answer — and blocking out that shape tells the reader more
    * than a turning circle, which only says "wait". The bars breathe in place so
    * the pane looks busy without anything moving across the page. */
-  function recordLoading() {
-    function bar(width, extra) {
-      return el("div", { class: "sk-bar" + (extra ? " " + extra : ""), style: "width:" + width });
-    }
-    return el("div", { class: "rec-loading", role: "status", "aria-live": "polite" },
-      el("div", { class: "sk-bubble ask" }, bar("42%")),
-      el("div", { class: "sk-bubble reply" },
-        bar("70%"), bar("88%"), bar("54%")),
-      el("div", { class: "sk-caption" },
-        el("span", { class: "spinner", "aria-hidden": "true" }),
-        el("span", null, "\u8bfb\u53d6\u4f1a\u8bdd\u2026")));
-  }
 
   /* Renaming is an edit of one word, not a dialog: the title turns into an input
    * in place, Enter saves, Escape gives up. The name is stored as an event, so
@@ -5073,6 +5066,8 @@
     // and putting the caret in the box is what makes the arrival visible.
     var empty = isEmptyRecord(record);
     var heading = sessionHeading(record);
+    app.classList.remove("record-loading");
+    if (sidebar) { sidebar.classList.remove("side-loading"); }
     clear(app);
     setRecordView(true);
     var titleNode = el("h1", { class: "session-title", title: heading }, heading);
@@ -5683,7 +5678,10 @@
       box.classList.toggle("busy", value);
       input.disabled = value;
       attachButton.disabled = value;
-      sendButton.classList.toggle("hidden", value);
+      /* Disabled, not hidden: a message sent while a turn runs steers that turn,
+         and hiding the button also took away the auto margin that kept the row's
+         buttons on the right. */
+      sendButton.disabled = value;
       status.textContent = text || "";
     }
 

@@ -60,6 +60,13 @@ func TestSubmitInputFallsBackToQueueingWithoutInbox(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Steered, "no live turn, nothing to steer into")
 	require.True(t, result.Queued, "it is still accepted and stored")
+
+	// Accepting starts the drain in the background and returns: the turn it
+	// starts writes its events after this function would have ended, which made
+	// t.TempDir's cleanup fail with "directory not empty". The drain holds the
+	// session's resume lock for as long as it runs, so taking that lock is how
+	// this test waits for those writes instead of racing them.
+	rt.resumeLock(session.ID)()
 }
 
 // TestCancelClearsTheSteeringInbox: after Cancel the turn is over, so a message
