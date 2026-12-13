@@ -1490,11 +1490,12 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .copy-area { position: fixed; left: -9999px; top: 0; }
 
 /* Message copy appears on hover so it never competes with the text. */
-/* The copy control sits at the end of the message it copies: having read the
-   reply, taking it away is the next thing the reader wants. An icon rather than
-   a word, so the transcript keeps its rhythm. */
-.copy-msg { display: flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; margin: 2px 0 0 auto; padding: 0;
+/* It rides in the message's header row (name, stamp, elapsed time) rather than
+   in a row of its own: one extra row per message is 20-odd pixels of blank in a
+   long turn, and a run of them reads as broken spacing. An icon rather than a
+   word, so the transcript keeps its rhythm. */
+.copy-msg { display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; margin: 0; padding: 0; align-self: center;
   border: 0; border-radius: var(--r-ctl); background: transparent;
   color: var(--text-3); cursor: pointer; opacity: 0;
   transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
