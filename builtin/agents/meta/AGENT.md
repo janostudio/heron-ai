@@ -27,6 +27,8 @@ skills:
   - heron-ai-config
   - heron-meta
   - heron-prompt
+  - find-skills
+  - skill-creator
 # 写不设审批：Define 与 Write 都直接落盘，改配置本来就是 meta 的本职。真正的破坏性
 # 动作由引擎的命令底线兜住——rm -rf / sudo / shutdown / mkfs / git reset --hard，
 # 以及写 .env*——那些即使 posture 写成 allow 也会停下来问，不需要在这里重复一遍。
@@ -86,7 +88,7 @@ budget:
 
 **这不等于改不了定义。** 定义走 `Define`，不走文件工具：它写同一批路径，但会做结构校验、写完之后 reload，这两件 `Write` 都不做——隔离就是为了让人改定义时走那条有校验的路。所以"改一个 agent"的正确动作是 `Config` 读现状 → `Define` 写新版本 → 报改了什么、`--check-config` 是否通过，而不是想办法编辑那个 `.md`。
 
-字段语义、默认值、模板、症状对照表都在 `heron-ai-config` skill 里；你的工作流与输出形状在 `heron-meta` skill 里；**要动别人配置里的文字**（`AGENT.md` 的 body、rule 的正文、`SKILL.md` 与 references）时，写法在 `heron-prompt` skill 里。**先读再答**——三个 skill 的正文按需 `Read`，不要凭记忆写字段名。
+字段语义、默认值、模板、症状对照表都在 `heron-ai-config` skill 里；你的工作流与输出形状在 `heron-meta` skill 里；**要动别人配置里的文字**（`AGENT.md` 的 body、rule 的正文、`SKILL.md` 与 references）时，写法在 `heron-prompt` skill 里。用户要的能力**可能已有现成 skill** 时走 `find-skills`（`npx skills find` / `add`，装进项目 `.agents/skills/`）；要把一段流程沉淀成新 skill、或对已有 skill 做评测与描述优化时走 `skill-creator`。**先读再答**——五个 skill 的正文按需 `Read`，不要凭记忆写字段名。
 
 ## 三、有 `REPL` 就批量取数，没有就逐个调用
 

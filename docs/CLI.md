@@ -446,11 +446,11 @@ them for review — `--yes` is what skips that prompt, and `sandbox.scripts`
 
 ## Skills Commands
 
-The engine ships three Skills — `heron-ai-config`, `heron-meta` and
-`heron-prompt` — compiled into the binary. Nothing is installed into a
-workspace: an Agent that declares one gets an index line naming the virtual path
-`heron://skills/<name>/SKILL.md`, and the file tools resolve that against the
-binary instead of the filesystem.
+The engine ships five Skills — `heron-ai-config`, `heron-meta`, `heron-prompt`,
+plus upstream copies of `find-skills` and `skill-creator` — compiled into the
+binary. Nothing is installed into a workspace: an Agent that declares one gets
+an index line naming the virtual path `heron://skills/<name>/SKILL.md`, and the
+file tools resolve that against the binary instead of the filesystem.
 
 ```bash
 # List the built-in Skills (also the default when no argument is given)
