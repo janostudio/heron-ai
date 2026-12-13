@@ -2,7 +2,10 @@ package flow
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -14,7 +17,7 @@ import (
 // that arrives while this process is running a turn is handed to that turn
 // instead of waiting behind it.
 func TestSubmitInputSteersRunningTurn(t *testing.T) {
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-steer", types.SessionRunning)
 
@@ -52,7 +55,7 @@ func TestSubmitInputSteersRunningTurn(t *testing.T) {
 // between the busy check and the hand-off. The message must stay queued rather
 // than be reported as steered and then never read.
 func TestSubmitInputFallsBackToQueueingWithoutInbox(t *testing.T) {
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-noinbox", types.SessionIdle)
 
@@ -60,19 +63,61 @@ func TestSubmitInputFallsBackToQueueingWithoutInbox(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Steered, "no live turn, nothing to steer into")
 	require.True(t, result.Queued, "it is still accepted and stored")
+}
 
-	// Accepting starts the drain in the background and returns: the turn it
-	// starts writes its events after this function would have ended, which made
-	// t.TempDir's cleanup fail with "directory not empty". The drain holds the
-	// session's resume lock for as long as it runs, so taking that lock is how
-	// this test waits for those writes instead of racing them.
-	rt.resumeLock(session.ID)()
+// quietTempDir is a temporary directory that is not removed while something is
+// still writing to it.
+//
+// Accepting input hands the queue to a background drain, which runs the turn and
+// writes its events after the test body has returned. Removing the directory at
+// that moment fails the run with "directory not empty" — the drain may not even
+// have started when the test ends, so waiting on its lock is not enough.
+func quietTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "flow-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		waitForQuietDir(t, dir)
+		require.NoError(t, os.RemoveAll(dir))
+	})
+	return dir
+}
+
+// waitForQuietDir waits until the tree under dir has stopped changing.
+func waitForQuietDir(t *testing.T, dir string) {
+	t.Helper()
+	last, stable := int64(-1), 0
+	for attempt := 0; attempt < 250; attempt++ {
+		size := dirTreeSize(dir)
+		if size == last {
+			stable++
+			if stable >= 5 {
+				return
+			}
+		} else {
+			stable = 0
+		}
+		last = size
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func dirTreeSize(dir string) int64 {
+	var total int64
+	_ = filepath.Walk(dir, func(_ string, info os.FileInfo, err error) error {
+		if err != nil || info == nil {
+			return nil
+		}
+		total += info.Size()
+		return nil
+	})
+	return total
 }
 
 // TestCancelClearsTheSteeringInbox: after Cancel the turn is over, so a message
 // must not be handed to an inbox nobody reads.
 func TestCancelClearsTheSteeringInbox(t *testing.T) {
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-cancel", types.SessionRunning)
 
