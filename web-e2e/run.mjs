@@ -389,7 +389,13 @@ function apiRouter(options = {}) {
       // A session created from the UI is in the real index the moment it is
       // created; the fixture list has to grow the same way, or the sidebar
       // assertions would be checking a list the server would never return.
-      const sessions = [...files.sessions.sessions];
+      const sessions = [...files.sessions.sessions].map((session) =>
+        // A test can move a session through its states while another one is open;
+        // that is the only way to prove the sidebar keeps watching without a
+        // stream attached to it.
+        state.sessionStates && state.sessionStates[session.id]
+          ? { ...session, state: state.sessionStates[session.id] }
+          : session);
       if (state.createdCount > 0) {
         sessions.unshift({
           id: "fs_created_from_ui",
@@ -3106,6 +3112,29 @@ await run("links: a URL in a message is clickable", async () => {
 
 /* ---------- the config entry opens and closes the page it names ---------- */
 /* ---------- config: a model switch is a change on its own ---------- */
+/* ---------- sidebar: state of a session nobody is looking at ---------- */
+await run("sidebar: a running session keeps reporting after you leave it", async () => {
+  const { context, page, state, errors } = await newPage(browser, { token: TOKEN });
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector('.row[data-id="fs_multi_agent"]', { timeout: 8000 });
+
+  const row = page.locator('.row[data-id="fs_multi_agent"]');
+  checkEqual("打开别的会话时，它在侧栏标着执行中", await row.getAttribute("data-state"), "running");
+
+  // The turn ends while the reader is looking at a different conversation: the
+  // row has to follow, or the only place to watch work they are not reading says
+  // "running" forever.
+  const listBefore = state.listRequests;
+  state.sessionStates = { fs_multi_agent: "done" };
+  await page.waitForTimeout(4500);
+  check("侧栏在没有订阅时仍会问列表", state.listRequests > listBefore,
+    `list 请求 ${listBefore} -> ${state.listRequests}`);
+  checkEqual("离开后仍能看到它结束", await row.getAttribute("data-state"), "done");
+  check("结束状态不再占着标签位", (await row.locator(".row-state").count()) === 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 await run("config: changing the default model is a change", async () => {
   const { context, page, state, errors } = await newPage(browser, { token: TOKEN });
   await page.goto(`${base}/config`);

@@ -1139,6 +1139,8 @@
     var old = sidebar.querySelector('.row[data-id="' + session.id + '"]');
     var active = old && old.classList.contains("active");
     var row = sessionRow(session, active ? session.id : "");
+    // A row can arrive already running: the list is the first thing that knows.
+    if (row.getAttribute("data-state") === "running") { scheduleRowPoll(); }
     if (session.archived) { target.appendChild(row); }
     else { target.insertBefore(row, target.firstChild); }
     if (old) { old.parentNode.removeChild(old); }
@@ -1151,6 +1153,8 @@
   function applyRowState(sessionID, state) {
     var session = sessionIndex[sessionID];
     if (session) { session.state = state; }
+    // Something is running: keep watching the list until nothing is.
+    if (state === "running") { scheduleRowPoll(); }
     if (!sidebar) { return; }
     var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
     if (!row) { return; }
@@ -1169,6 +1173,71 @@
       badge.parentNode.removeChild(badge);
     }
   }
+
+  /* A conversation that is running somewhere else still has to show it here:
+   * the row is the only place a reader can watch work they are not looking at.
+   * Switching sessions closes that session's stream, so without this the badge
+   * froze at whatever it said when they left — the turn finished, failed or
+   * stopped, and the row kept claiming it was running.
+   *
+   * It asks the list instead of opening a stream per idle conversation: one
+   * request every few seconds while something is running, and none at all once
+   * nothing is. */
+  var ROW_POLL_MS = 3000;
+  var rowPollTimer = 0;
+
+  /* Anything still running in the rail is reason enough to keep asking. Called
+   * after the list is painted and after a single row is added, because those are
+   * the two ways a running row can appear. */
+  function syncRowPollFromSidebar() {
+    if (!sidebar) { return; }
+    if (sidebar.querySelector('.row[data-state="running"]')) { scheduleRowPoll(); }
+  }
+
+  function scheduleRowPoll() {
+    if (rowPollTimer || document.visibilityState === "hidden") { return; }
+    rowPollTimer = setTimeout(pollRowStates, ROW_POLL_MS);
+  }
+
+  function stopRowPoll() {
+    if (!rowPollTimer) { return; }
+    clearTimeout(rowPollTimer);
+    rowPollTimer = 0;
+  }
+
+  function pollRowStates() {
+    rowPollTimer = 0;
+    if (!sidebar) { return; }
+    apiFetch("/api/sessions")
+      .then(function (response) {
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.json();
+      })
+      .then(function (data) {
+        var running = false;
+        (data.sessions || []).forEach(function (row) {
+          var known = sessionIndex[row.id];
+          var state = row.state || "done";
+          // Only the change matters: rows that did not move keep their DOM.
+          if (!known || known.state !== state) { applyRowState(row.id, state); }
+          if (state === "running") { running = true; }
+        });
+        if (running) { scheduleRowPoll(); }
+      })
+      .catch(function () { scheduleRowPoll(); });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      stopRowPoll();
+      return;
+    }
+    // Coming back to a tab that was watching something: ask once now rather than
+    // waiting out the interval that was cleared.
+    if (Object.keys(sessionIndex).some(function (id) { return sessionIndex[id].state === "running"; })) {
+      pollRowStates();
+    }
+  });
 
   /* A session this page created has no row until the list is refetched. Its
    * first turn is when the reader expects to see it, so the row is built from
@@ -2480,6 +2549,7 @@
         applySidebarFilter(rows, sidebarSearch);
         applySidebarFilter(archiveRows, sidebarSearch);
         updateArchiveCount();
+        syncRowPollFromSidebar();
       })
       .catch(function (error) {
         if (error && error.unauthorized) { return; }
