@@ -6241,19 +6241,18 @@
            way to the answer, and at this point the page cannot tell the reader
            which of them will turn out to be the answer. `finish` promotes the
            last one. */
-        var message = el("div", { class: "msg from-agent interim" },
-          el("div", { class: "who" },
-            multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
-            speaker.agent || "\u52a9\u624b",
-            stamp(event.created_at),
-            el("span", { class: "interim-tag" }, "\u8fc7\u7a0b")),
-          body);
+        var who = el("div", { class: "who" },
+          multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
+          speaker.agent || "\u52a9\u624b",
+          stamp(event.created_at),
+          el("span", { class: "interim-tag" }, "\u8fc7\u7a0b"));
         var copy = el("button", { type: "button", class: "copy-msg",
           title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
           icon("copy", true));
         copy.dataset.icon = "1";
         copy.addEventListener("click", function () { copyText(reply.body, copy); });
-        message.appendChild(copy);
+        who.appendChild(copy);
+        var message = el("div", { class: "msg from-agent interim" }, who, body);
         view.body.appendChild(message);
         return;
       }
@@ -7920,18 +7919,17 @@
               el("pre", null, view.raw)));
           }
           var speaker = speakerLabel(event);
-          var message = el("div", { class: "msg from-agent" },
-            el("div", { class: "who" },
-              multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
-              speaker.agent || "\u52a9\u624b",
-              stamp(event.created_at)),
-            body);
+          var who = el("div", { class: "who" },
+            multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
+            speaker.agent || "\u52a9\u624b",
+            stamp(event.created_at));
           var copy = el("button", { type: "button", class: "copy-msg",
             title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
             icon("copy", true));
           copy.dataset.icon = "1";
           copy.addEventListener("click", function () { copyText(view.body, copy); });
-          message.appendChild(copy);
+          who.appendChild(copy);
+          var message = el("div", { class: "msg from-agent" }, who, body);
           box.appendChild(message);
         }
         return;

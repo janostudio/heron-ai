@@ -440,7 +440,8 @@ paths:              # 可选：命中这些路径才注入；不写=常驻
 
 ## skills（`.agents/skills/<name>/SKILL.md`）
 
-引擎自带三个 skill（`heron-ai-config`、`heron-meta`、`heron-prompt`），它们编译在二进制里，路径是虚拟的
+引擎自带五个 skill：`heron-ai-config`、`heron-meta`、`heron-prompt` 三个自研，
+`find-skills`、`skill-creator` 两份上游副本。它们编译在二进制里，路径是虚拟的
 `heron://skills/<name>/SKILL.md`，由文件工具直接解析，工作区不需要安装也不存在同步。工作区同名目录优先，
 这是覆盖内置 skill 的唯一方式。
 

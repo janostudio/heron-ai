@@ -51,6 +51,6 @@ func TestBuiltinAgentKeepsBuiltinSkillsOnEmptyWorkspace(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "builtin", meta.Source)
 	require.ElementsMatch(t,
-		[]string{"heron-ai-config", "heron-meta", "heron-prompt"},
+		[]string{"heron-ai-config", "heron-meta", "heron-prompt", "find-skills", "skill-creator"},
 		meta.Skills)
 }

@@ -74,20 +74,36 @@ builtin/skills/
 │   └── scripts/
 │       ├── inspect.sh        # 只读 HTTP 取证：/api/config、/api/sessions/<id>/record
 │       └── report.sh         # 组织 issue 正文并打印预填链接
-└── heron-prompt/             # 三类产物的正文怎么写：AGENT.md / rule / SKILL.md
-    ├── SKILL.md              # 入口：先选情形，再决定读哪份
-    └── references/
-        ├── layers.md         # 一段话该放哪一层：五个位置的加载时机与上下浮判据
-        ├── agent.md          # AGENT.md 的 body：职责句、完成判据、边界
-        ├── rule.md           # rule 的正文：常驻还是 paths 触发、条件规则能承诺什么
-        └── skill.md          # SKILL.md 与 references：description、分流表、切分方式
+├── heron-prompt/             # 三类产物的正文怎么写：AGENT.md / rule / SKILL.md
+│   ├── SKILL.md              # 入口：先选情形，再决定读哪份
+│   └── references/
+│       ├── layers.md         # 一段话该放哪一层：五个位置的加载时机与上下浮判据
+│       ├── agent.md          # AGENT.md 的 body：职责句、完成判据、边界
+│       ├── rule.md           # rule 的正文：常驻还是 paths 触发、条件规则能承诺什么
+│       └── skill.md          # SKILL.md 与 references：description、分流表、切分方式
+├── find-skills/              # 上游 vercel-labs/skills：在开放生态里找并安装 Skill
+│   └── SKILL.md
+└── skill-creator/            # 上游 anthropics/skills：写、改、评测、优化 Skill
+    ├── SKILL.md
+    ├── agents/               # 评测用的三个评审角色提示
+    ├── assets/ eval-viewer/  # 评测结果页
+    ├── references/           # eval 数据格式
+    └── scripts/              # 校验 / 打包 / 评测聚合（py）
 ```
 
-三个 skill 的分工：`heron-ai-config` 是**知识与模板**（字段、默认值、症状对照），
+前三个 skill 的分工：`heron-ai-config` 是**知识与模板**（字段、默认值、症状对照），
 `heron-meta` 是**工作流与输出契约**（怎么搭、怎么定位、怎么持续优化），
 `heron-prompt` 是**这几类产物的正文怎么写**（分层、职责句、完成判据、references 切分）。
 不要在两处重复同一份内容——新增知识进 `heron-ai-config`，新增流程进 `heron-meta`，
 新增写法判据进 `heron-prompt`。
+
+后两个是**上游 Skill 的原样副本**，不是自研内容：`find-skills` 来自
+`vercel-labs/skills`（`d6a9216`），`skill-creator` 来自 `anthropics/skills`（`c82f95b`），
+MIT，LICENSE 随目录保留。
+它们回答的是另外两个问题——已有能力能不能直接装（`find-skills`）、新能力怎么写并验证
+（`skill-creator`），所以不参与上面「不要重复」的约束。改这两份之前先确认是有意偏离上游：
+改动会在下一次同步时冲突，`SKILL.md` 顶部已写清 heron 环境下的两处差异（装到项目
+`.agents/skills/` 而不是 `-g`；评测执行器是 `heron --prompt` 而不是 `claude -p`）。
 
 `SKILL.md` 保持精简，只放高频路径；细节一律下沉到 `references/`，由模型按需读取
 （渐进式披露）。新增参考文件时，记得同时更新 `SKILL.md` 的参考表和本图，否则
