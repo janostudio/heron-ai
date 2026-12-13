@@ -99,3 +99,26 @@ func writeIndex(fs storage.FileStore, entries []indexEntry) {
 	}
 	_ = fs.Write(IndexPath, data)
 }
+
+// SetArchived records an archive change without re-reading the conversation.
+// The archive endpoint calls it so the next list does not have to look at the
+// directory to learn what it already knows.
+func SetArchived(fs storage.FileStore, id string, archived bool) {
+	indexMu.Lock()
+	defer indexMu.Unlock()
+
+	cached := readIndex(fs)
+	entry, ok := cached[id]
+	if !ok || entry.Archived == archived {
+		return
+	}
+	entry.Archived = archived
+	entries := make([]indexEntry, 0, len(cached))
+	for key, existing := range cached {
+		if key == id {
+			existing = entry
+		}
+		entries = append(entries, existing)
+	}
+	writeIndex(fs, entries)
+}

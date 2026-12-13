@@ -136,6 +136,10 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The list serves archived sessions straight from its index, so the change
+	// has to be written there too — otherwise the next list keeps reporting the
+	// old state until something else touches the file.
+	sessionlist.SetArchived(h.files, id, req.Archived)
 	writeJSON(w, map[string]any{"session_id": id, "archived": req.Archived})
 }
 

@@ -137,6 +137,20 @@ func list(fs storage.FileStore, dir string, opts listOptions) ([]Session, error)
 			defer wg.Done()
 			for name := range work {
 				sessionDir := dir + "/" + name
+				// An archived conversation is never written to again, so its
+				// summary cannot go stale: the index already answers for it and
+				// neither the marker nor the log has to be looked at. The archive
+				// endpoint keeps that entry current.
+				if entry, ok := cached[name]; ok && entry.Archived {
+					if opts.skipArchived {
+						continue
+					}
+					mu.Lock()
+					sessions = append(sessions, entry.session())
+					entries = append(entries, entry)
+					mu.Unlock()
+					continue
+				}
 				// List returns files and directories alike; a session is a
 				// directory, which is exactly a name that itself lists
 				// successfully with at least one child. A plain file lists to an

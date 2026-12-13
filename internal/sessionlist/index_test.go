@@ -120,7 +120,12 @@ func TestListReflectsArchiveWithoutReparsing(t *testing.T) {
 	_, err := List(store, SessionsDir)
 	require.NoError(t, err)
 
+	// Un-archiving goes through the API, which updates the index: the list trusts
+	// that entry rather than looking at the marker, because an archived
+	// conversation cannot gain events and a stat per archived session is exactly
+	// the cost this removes.
 	require.NoError(t, os.Remove(filepath.Join(root, SessionsDir, "fs_archived", ArchiveMarker)))
+	SetArchived(store, "fs_archived", false)
 	sessions, err := List(store, SessionsDir)
 	require.NoError(t, err)
 
@@ -169,4 +174,45 @@ func TestListPendingReturnsOnlyUnfinishedSessions(t *testing.T) {
 	require.Len(t, sessions, 1)
 	assert.Equal(t, "fs_running", sessions[0].ID)
 	assert.Equal(t, StateRunning, sessions[0].State)
+}
+
+// Archiving is the moment a conversation stops changing, so the list stops
+// looking at it: an archived entry is answered from the index alone.
+func TestListDoesNotReadArchivedSessionsAfterTheyAreMarked(t *testing.T) {
+	root := seedArchivedAndActive(t)
+	store := &countingStore{FileStore: storage.NewFileStore(root), reads: map[string]int{}}
+	_, err := List(store, SessionsDir)
+	require.NoError(t, err)
+
+	before := store.flowReads("fs_archived")
+	require.Positive(t, before, "the first list had to summarize it")
+
+	sessions, err := List(store, SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 2)
+	assert.Equal(t, before, store.flowReads("fs_archived"),
+		"an archived conversation is not read again")
+}
+
+// Archiving through the API updates the index, so the change is visible to the
+// next list without touching the directory.
+func TestSetArchivedUpdatesTheIndexInPlace(t *testing.T) {
+	root := seedArchivedAndActive(t)
+	store := &countingStore{FileStore: storage.NewFileStore(root), reads: map[string]int{}}
+	_, err := List(store, SessionsDir)
+	require.NoError(t, err)
+
+	SetArchived(store, "fs_active", true)
+	sessions, err := List(store, SessionsDir)
+	require.NoError(t, err)
+
+	archived := 0
+	for _, session := range sessions {
+		if session.Archived {
+			archived++
+		}
+	}
+	assert.Equal(t, 2, archived, "both sessions now read as archived")
+	assert.Equal(t, 1, store.flowReads("fs_active"),
+		"archiving did not re-read the transcript")
 }
