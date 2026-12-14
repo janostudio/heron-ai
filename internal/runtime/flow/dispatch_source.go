@@ -22,17 +22,22 @@ const (
 	callerTurnPollInterval = time.Second
 )
 
-// waitForCallerTurn holds a dispatch until the calling Team's turn has ended
-// when, and only when, one of the callee's command calls interpolates the
-// caller's own output record.
+// waitForCallerTurn holds a dispatch until the calling Team has published its
+// output record, when, and only when, one of the callee's command calls
+// interpolates that record.
 //
-// A Team publishes its output record when its turn ends. A command call
-// dispatched mid-turn therefore resolves the placeholder against nothing and
-// fails before any agent runs — "record not found among call inputs", an error
-// that names the placeholder and not the timing that produced it. Waiting for
-// the boundary is what makes such a call satisfiable. Every other dispatch runs
+// A command call renders its records into the environment before any agent
+// runs, so a dispatch that arrives mid-turn resolves the placeholder against
+// nothing and fails with "record not found among call inputs" — an error that
+// names the placeholder and not the timing that produced it. Waiting for the
+// record is what makes such a call satisfiable. Every other dispatch runs
 // immediately: an agent call that misses a record simply reads one input less,
 // so the fire-and-forget hand-off is unchanged for it.
+//
+// The condition is the record itself, not the caller's instance status: a
+// shared coordinator runs several turns on one instance, and a turn that ends
+// while another is still working writes "completed" for the instance. Keying on
+// the status made the wait skip exactly when the caller was mid-turn.
 func (r *Runtime) waitForCallerTurn(
 	ctx context.Context,
 	sessionID string,
@@ -43,18 +48,23 @@ func (r *Runtime) waitForCallerTurn(
 	if spec.DispatchedBy == nil || spec.DispatchedBy.TeamSessionID == "" {
 		return
 	}
-	if !commandCallReadsCallerOutput(defs, spec.CallerTeam, binding) {
+	output := callerOutputRecord(defs, spec.CallerTeam)
+	if output == "" || !calleeCommandReadsRecord(defs, binding, output) {
 		return
 	}
-	callerSessionID := spec.DispatchedBy.TeamSessionID
-	if !r.teamSessionRunning(ctx, sessionID, callerSessionID) {
+	since := spec.DispatchedAt
+	if since.IsZero() {
+		since = time.Now().UTC()
+	}
+	if r.recordPublishedSince(ctx, sessionID, output, since) {
 		return
 	}
-	logging.Info("dispatch held for caller turn", map[string]any{
+	logging.Info("dispatch held for caller output record", map[string]any{
 		"flow_session_id":      sessionID,
 		"caller_team":          spec.CallerTeam,
 		"team_id":              spec.TeamID,
-		"caller_team_session":  callerSessionID,
+		"caller_team_session":  spec.DispatchedBy.TeamSessionID,
+		"record":               output,
 		"caller_turn_wait_max": callerTurnWaitLimit.String(),
 	})
 	deadline := time.Now().Add(callerTurnWaitLimit)
@@ -64,15 +74,16 @@ func (r *Runtime) waitForCallerTurn(
 			return
 		case <-time.After(callerTurnPollInterval):
 		}
-		if !r.teamSessionRunning(ctx, sessionID, callerSessionID) {
+		if r.recordPublishedSince(ctx, sessionID, output, since) {
 			return
 		}
 		if time.Now().After(deadline) {
-			logging.Info("dispatch resumed without caller turn boundary", map[string]any{
+			logging.Info("dispatch resumed without caller output record", map[string]any{
 				"flow_session_id":     sessionID,
 				"caller_team":         spec.CallerTeam,
 				"team_id":             spec.TeamID,
-				"caller_team_session": callerSessionID,
+				"caller_team_session": spec.DispatchedBy.TeamSessionID,
+				"record":              output,
 				"waited":              callerTurnWaitLimit.String(),
 			})
 			return
@@ -80,39 +91,49 @@ func (r *Runtime) waitForCallerTurn(
 	}
 }
 
-// teamSessionRunning reports whether one Team instance still has a turn in
-// flight. An instance that has never been recorded reads as not running: the
-// caller is gone and there is nothing to wait for.
-func (r *Runtime) teamSessionRunning(ctx context.Context, sessionID, teamSessionID string) bool {
-	instances, err := r.loadTeamInstances(ctx, sessionID)
+// recordPublishedSince reports whether a flow record of that name is active and
+// was published at or after since. A record from an earlier turn answers a
+// different task and does not satisfy the wait.
+func (r *Runtime) recordPublishedSince(ctx context.Context, sessionID, name string, since time.Time) bool {
+	records, err := r.loadHistoricalFlowRecords(ctx, sessionID)
 	if err != nil {
 		return false
 	}
-	for _, list := range instances {
-		for _, instance := range list {
-			if instance.ID == teamSessionID {
-				return instance.Status == types.SessionRunning
-			}
+	for _, record := range records {
+		if record.Name != name {
+			continue
 		}
+		if record.Status != "" && record.Status != types.RecordActive {
+			continue
+		}
+		if !record.CreatedAt.IsZero() && record.CreatedAt.Before(since) {
+			continue
+		}
+		return true
 	}
 	return false
 }
 
-// commandCallReadsCallerOutput reports whether a command call of the callee
-// interpolates the caller's output record. Only a command call turns a missing
-// record into a hard failure, so only it is worth waiting for.
-func commandCallReadsCallerOutput(defs *types.Definitions, callerTeam string, binding types.FlowTeamBinding) bool {
-	callerBinding, ok := defs.Flow.Teams[callerTeam]
+// callerOutputRecord is the record the caller publishes when its turn ends.
+func callerOutputRecord(defs *types.Definitions, callerTeam string) string {
+	binding, ok := defs.Flow.Teams[callerTeam]
 	if !ok {
-		return false
+		return ""
 	}
-	caller, ok := defs.Teams[callerBinding.TeamID]
+	team, ok := defs.Teams[binding.TeamID]
 	if !ok {
-		return false
+		return ""
 	}
+	return team.Output.Record
+}
+
+// calleeCommandReadsRecord reports whether a command call of the callee
+// interpolates record. Only a command call turns a missing record into a hard
+// failure, so only it is worth waiting for.
+func calleeCommandReadsRecord(defs *types.Definitions, binding types.FlowTeamBinding, record string) bool {
 	callee, ok := defs.Teams[binding.TeamID]
 	if !ok {
 		return false
 	}
-	return callee.CommandCallReadsRecord(caller.Output.Record)
+	return callee.CommandCallReadsRecord(record)
 }
