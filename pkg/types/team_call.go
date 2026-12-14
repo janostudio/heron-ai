@@ -1,6 +1,9 @@
 package types
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // ToolNameTeamRun is the internal tool name of the durable task that runs one
 // Team call. It is never registered for models: only a task created by the Team
@@ -40,6 +43,11 @@ type TeamCallSpec struct {
 	// DispatchedBy names the calling Team instance. The callee's ownership is
 	// fixed to it: only this instance may continue, close or reopen the task.
 	DispatchedBy *TeamSessionRef
+	// DispatchedAt is when the caller handed the task over. It bounds which
+	// records the callee reads: a record published after this instant answers a
+	// later question and must not become this task's input. Zero means the
+	// dispatch time is the moment the callee starts.
+	DispatchedAt time.Time
 	// Item is the task handed to the callee.
 	Item any
 	// Summary is a short description of the task, for display while it runs.

@@ -101,6 +101,30 @@ type Team struct {
 	Workspace *WorkspaceConfig `yaml:"workspace,omitempty" json:"workspace,omitempty"`
 }
 
+// CommandCallReadsRecord reports whether any command call of the team declares
+// record among its flow-record inputs.
+//
+// A command call renders its records into the environment before any agent
+// runs, so an unresolvable one fails the call. An agent call reads records as
+// context and simply sees one input less, which is why only command calls make
+// a dispatch wait for a record that is not published yet.
+func (t Team) CommandCallReadsRecord(record string) bool {
+	if strings.TrimSpace(record) == "" {
+		return false
+	}
+	for _, call := range t.Calls {
+		if call.Type != CallCommand {
+			continue
+		}
+		for _, name := range call.Inputs.FlowRecords {
+			if name == record {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // StateConfig is the small core-facing configuration slot for the optional
 // State Extension.
 type StateConfig struct {

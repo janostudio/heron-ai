@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/heron-ai/heron-engine/builtin"
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -1007,7 +1008,52 @@ func validateRecordReferences(flow types.Flow, teams map[string]types.Team, flow
 			}
 		}
 	}
+
+	// A command call interpolates its records into the environment before any
+	// agent runs, so it cannot resolve the caller's own output record until that
+	// caller's turn ends; the dispatch holds for the boundary. Naming it at load
+	// time keeps that wait from reading as a stall and keeps a missing record
+	// from being reported as a placeholder bug.
+	for _, warning := range DispatchRecordWarnings(flow, teams) {
+		logging.Warn(warning, nil)
+	}
 	return nil
+}
+
+// DispatchRecordWarnings lists dispatch edges whose callee reads the caller's
+// own output record from a command call. The record is published when the
+// caller's turn ends, so such a call can only succeed if the dispatch waits for
+// that boundary.
+func DispatchRecordWarnings(flow types.Flow, teams map[string]types.Team) []string {
+	names := make([]string, 0, len(flow.Teams))
+	for name := range flow.Teams {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	warnings := make([]string, 0)
+	for _, name := range names {
+		binding := flow.Teams[name]
+		output := teams[binding.TeamID].Output.Record
+		if strings.TrimSpace(output) == "" {
+			continue
+		}
+		targets := append([]string(nil), binding.CanActivate...)
+		sort.Strings(targets)
+		for _, target := range targets {
+			targetBinding, ok := flow.Teams[target]
+			if !ok {
+				continue
+			}
+			targetTeam, ok := teams[targetBinding.TeamID]
+			if !ok || !targetTeam.CommandCallReadsRecord(output) {
+				continue
+			}
+			warnings = append(warnings, fmt.Sprintf(
+				"%s dispatches %s, whose command call reads %s: that record is published when %s's turn ends, so the dispatch waits for it",
+				name, target, output, name))
+		}
+	}
+	return warnings
 }
 
 func requireProducer(owner, record string, producers map[string]string) error {

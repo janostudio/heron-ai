@@ -1643,6 +1643,7 @@ func checkConfigOnly(flowPath string) int {
 	printPrivateKnowledgeBashWarnings(defs)
 	printBuiltinSkillWarnings(defs)
 	printUnknownSettingsWarnings()
+	printDispatchRecordWarnings(defs)
 	// The permission posture is validated here: this mode exists to refuse a
 	// deployment that would behave differently than its author thinks, and a
 	// misspelled decision silently falling back to allow is exactly that.
@@ -1879,6 +1880,19 @@ func printToolSurfaceWarnings(defs *types.Definitions) {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
 	for _, warning := range config.HITLScriptWarnings(defs) {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+	}
+}
+
+// printDispatchRecordWarnings names dispatch edges whose command call can only
+// resolve the caller's own output record after that caller's turn ends. The
+// dispatch waits for that boundary, so the wait is expected behaviour rather
+// than a stall.
+func printDispatchRecordWarnings(defs *types.Definitions) {
+	if defs == nil {
+		return
+	}
+	for _, warning := range config.DispatchRecordWarnings(defs.Flow, defs.Teams) {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
 }
