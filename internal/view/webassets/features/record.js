@@ -308,7 +308,11 @@ export function applyRecord(record) {
     title.textContent = heading;
     title.title = heading;
   }
+  // Redrawing clears the pane, which drops the scroll offset; the transcript
+  // has to come back to where the reader was.
+  if (currentMode === "chat") { rememberChatPlace(); }
   showMode(body, currentMode);
+  if (currentMode === "chat") { restoreChatPlace(); }
 }
 
 /* The header counters are computed from the record when the page loads. A
@@ -690,6 +694,9 @@ export function requestResume(sessionID, interrupted, onError) {
 }
 
 export function paintRecord(sessionID, record, topology) {
+  // A new page: the place remembered from another session's transcript must
+  // not be applied to this one.
+  chatPlace = null;
   setActiveSessionID(sessionID);
   setCurrentRecord(record);
   // Kept for the delta path: returning to this session paints from memory and
@@ -888,8 +895,8 @@ export function modeButton(mode, label, pressed) {
     "aria-selected": pressed ? "true" : "false"
   }, label);
   button.addEventListener("click", function () {
-    // Switching views must show the view's beginning: keeping the previous
-    // scroll offset lands the new view half-way through (or past its end).
+    // A view switch shows the new view's beginning; 对话 keeps the reader's
+    // place (selectMode owns both rules).
     selectMode(mode);
     // The view is drawn from what the page already has, then the open session
     // is re-read and the view redrawn from the answer: the tab switch is what
@@ -899,6 +906,38 @@ export function modeButton(mode, label, pressed) {
   return button;
 }
 
+/* Where the reader was in the transcript when they left for another tab. The
+ * pane is cleared and rebuilt on every view change, and a clear takes the
+ * scroll offset with it; coming back to 对话 has to land where it was, not at
+ * the top. Only the transcript remembers its place: the other views are read
+ * from their beginning.
+ *
+ * A conversation switch resets this in paintRecord: the place belongs to the
+ * session it was read in. */
+var chatPlace = null;
+
+function rememberChatPlace() {
+  var pane = recordPane();
+  if (!pane) { return; }
+  chatPlace = {
+    scrollTop: pane.scrollTop,
+    atBottom: chatAtBottom(pane)
+  };
+}
+
+function restoreChatPlace() {
+  var pane = recordPane();
+  if (!pane || !chatPlace) { return; }
+  if (chatPlace.atBottom) {
+    // Reading at the bottom means following the conversation: stay there.
+    setChatFollow(true);
+    scrollRecordToBottom();
+    return;
+  }
+  setChatFollow(false);
+  pane.scrollTop = chatPlace.scrollTop;
+}
+
 /* One way to change view.
  *
  * There used to be two: the tab handler set aria-selected and reset scroll, the
@@ -906,12 +945,15 @@ export function modeButton(mode, label, pressed) {
  * selected while 原始 was on screen.
  */
 export function selectMode(mode) {
+  if (currentMode === "chat") { rememberChatPlace(); }
   Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (button) {
     button.setAttribute("aria-selected", button.getAttribute("data-mode") === mode ? "true" : "false");
   });
   showMode(document.getElementById("record-body"), mode);
   var pane = recordPane();
-  if (pane) { pane.scrollTop = 0; }
+  if (!pane) { return; }
+  if (mode === "chat") { restoreChatPlace(); }
+  else { pane.scrollTop = 0; }
 }
 
 export function showMode(body, mode) {

@@ -35,6 +35,7 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | record: a folded turn brings its own process | 记录里被折叠的回合不等人点：页面自己从轮次端点取回过程，入口只在取回失败时留下 |
 | record: a failed older page keeps the rest | 更早的一页取不到时保留已加载的回合，提示失败并留下可重试的加载条 |
 | record: switching views re-reads the open session | 切 tab 重新读当前会话并用新答案重绘（新事件不刷新页面就能看到）、只读当前会话不重新拉列表、连续切 tab 只发一次请求 |
+| record: switching tabs returns to the transcript's place | 切到别的 tab 再切回「对话」时回到原来的滚动位置；原来贴着底部时切回仍贴着底部 |
 | record: multiple agents | 发送者同时给出 team 与 agent（`default / coordinator`、`probe / terrain`、`facts / inspect`、`repo-info / inspect`、`analyze / analyst`）、工具按消息边界分成默认收起的折叠组（单个工具也折叠，摘要写出那次调用） |
 | composer | Enter 发送、请求体 `{input}`、粘附件生成 chip、请求体 `attachments[].data_base64`、发送后停止按钮立刻接替发送按钮（同一个位置，不空窗） |
 | composer: @ names a Team after the message is written | 正文写完再打 `@` 也能选 Team：按光标前的 @ 词触发，选中只替换那个词，前后正文保留 |

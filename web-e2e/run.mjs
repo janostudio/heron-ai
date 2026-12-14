@@ -1835,6 +1835,49 @@ await run("record: switching back restores the reader's place", async () => {
   await context.close();
 });
 
+/* ---------- 5b3c. record: a tab switch keeps the reader's place ---------- */
+await run("record: switching tabs returns to the transcript's place", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_long`);
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(600);
+
+  const pane = page.locator("#record-body");
+  // A place in the middle: sitting at the bottom is the follow branch checked
+  // separately below.
+  await pane.evaluate((node) => { node.scrollTop = Math.floor(node.scrollHeight / 2); });
+  await page.waitForTimeout(150);
+  const before = await pane.evaluate((node) => node.scrollTop);
+
+  await page.click('.seg button[data-mode="raw"]');
+  await page.waitForSelector(".raw-view tbody tr", { timeout: 8000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  // The tab switch also re-reads the session; wait for the redraw it triggers.
+  await page.waitForTimeout(1400);
+  const after = await pane.evaluate((node) => node.scrollTop);
+  check("切回对话回到原来的滚动位置", Math.abs(after - before) < 80,
+    `before=${before} after=${after}`);
+
+  // At the bottom the reader is following the conversation: coming back stays
+  // at the bottom rather than freezing at the old offset.
+  await pane.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await page.waitForTimeout(150);
+  await page.click('.seg button[data-mode="overview"]');
+  await page.waitForSelector('.seg button[data-mode="overview"][aria-selected="true"]', { timeout: 5000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(1400);
+  const bottom = await page.evaluate(() => {
+    const node = document.getElementById("record-body");
+    return Math.round(node.scrollHeight - node.scrollTop - node.clientHeight);
+  });
+  check("在底部时切回仍贴着底部", bottom < 160, String(bottom));
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- 5b4. record: a turn the server folded ---------- */
 await run("record: a folded turn brings its own process", async () => {
   const { context, page, errors } = await newPage(browser, {});
