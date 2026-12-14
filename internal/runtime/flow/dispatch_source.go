@@ -91,9 +91,9 @@ func (r *Runtime) waitForCallerTurn(
 	}
 }
 
-// recordPublishedSince reports whether a flow record of that name is active and
-// was published at or after since. A record from an earlier turn answers a
-// different task and does not satisfy the wait.
+// recordPublishedSince reports whether a flow record of that name was published
+// at or after since and is still current. A record from an earlier turn answers
+// a different task and does not satisfy the wait.
 func (r *Runtime) recordPublishedSince(ctx context.Context, sessionID, name string, since time.Time) bool {
 	records, err := r.loadHistoricalFlowRecords(ctx, sessionID)
 	if err != nil {
@@ -103,7 +103,7 @@ func (r *Runtime) recordPublishedSince(ctx context.Context, sessionID, name stri
 		if record.Name != name {
 			continue
 		}
-		if record.Status != "" && record.Status != types.RecordActive {
+		if !dispatchReadable(record) {
 			continue
 		}
 		if !record.CreatedAt.IsZero() && record.CreatedAt.Before(since) {
@@ -112,6 +112,43 @@ func (r *Runtime) recordPublishedSince(ctx context.Context, sessionID, name stri
 		return true
 	}
 	return false
+}
+
+// dispatchReadable reports whether a record can serve as a dispatch input.
+//
+// A caller publishes its output as `pending` while the work it handed on is
+// still in flight: the line means "waiting for the answer", not "content not
+// written yet". The dispatch parameters ride on that same line, so a callee
+// that reads them must accept it — refusing pending left every dispatch waiting
+// for a record that would only settle to active after the callee returned, and
+// a failure would then invalidate it outright.
+func dispatchReadable(record types.SharedRecord) bool {
+	switch record.Status {
+	case "", types.RecordActive, types.RecordPending:
+		return true
+	}
+	return false
+}
+
+// promoteDispatchRecords makes the caller's pending output record readable as a
+// call input in this dispatch only. The store keeps the pending status: the
+// record still means "work in flight" for every other reader.
+func promoteDispatchRecords(records []types.SharedRecord, name string, since time.Time) []types.SharedRecord {
+	if name == "" || len(records) == 0 {
+		return records
+	}
+	out := make([]types.SharedRecord, len(records))
+	copy(out, records)
+	for index, record := range out {
+		if record.Name != name || record.Status != types.RecordPending {
+			continue
+		}
+		if !record.CreatedAt.IsZero() && record.CreatedAt.Before(since) {
+			continue
+		}
+		out[index].Status = types.RecordActive
+	}
+	return out
 }
 
 // callerOutputRecord is the record the caller publishes when its turn ends.

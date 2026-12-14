@@ -148,6 +148,10 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	if dispatchSince.IsZero() {
 		dispatchSince = now
 	}
+	// The parameters a dispatch needs ride on the caller's output record, which
+	// is still pending while this task is in flight. Read it as active for this
+	// dispatch; the store keeps saying "work in flight" for everyone else.
+	records = promoteDispatchRecords(records, callerOutputRecord(defs, spec.CallerTeam), dispatchSince)
 	input := teamCallInputText(spec.Item)
 	// The call runs as its own Flow turn: the Team's events, budget and
 	// recovery stay attributable, and the caller's turn is not extended by the
