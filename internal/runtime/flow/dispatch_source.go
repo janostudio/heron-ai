@@ -12,8 +12,10 @@ const (
 	// callerTurnWaitLimit bounds how long a dispatch waits for the caller's turn
 	// to end. A caller that never ends it — one blocked on a Collect for this
 	// very callee — must not park the task forever, so the wait gives up and the
-	// dispatch runs against whatever records exist.
-	callerTurnWaitLimit = time.Minute
+	// dispatch runs against whatever records exist. The bound matches the settle
+	// limit: a coordinator that dispatches first and keeps working is the normal
+	// shape, and its turn is the thing being waited for.
+	callerTurnWaitLimit = 5 * time.Minute
 	// callerTurnPollInterval is how often the wait re-reads the caller's
 	// instance status. The read replays the session's events, so it is not
 	// something to do on a tight loop.
@@ -71,6 +73,7 @@ func (r *Runtime) waitForCallerTurn(
 				"caller_team":         spec.CallerTeam,
 				"team_id":             spec.TeamID,
 				"caller_team_session": callerSessionID,
+				"waited":              callerTurnWaitLimit.String(),
 			})
 			return
 		}
