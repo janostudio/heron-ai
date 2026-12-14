@@ -198,6 +198,55 @@ func TestRunTeamWaitsForCallerTurnBeforeCommandCall(t *testing.T) {
 	require.Equal(t, "desk-reply-turn", records[0].RecordID)
 }
 
+// A caller turn that ended without publishing its output record will never
+// publish one. Waiting the full window only delays the failure and leaves the
+// queued task exposed to the next restart.
+func TestRunTeamDoesNotWaitForATurnThatAlreadyEnded(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	worker := &recordCapturingTeam{}
+	defs := dispatchRecordDefinitions()
+	workerTeam := defs.Teams["worker-team"]
+	workerTeam.Calls = map[string]types.Call{
+		"run": {ID: "run", Type: types.CallCommand, Inputs: types.InputSpec{FlowRecords: []string{"DeskReply"}}},
+	}
+	defs.Teams["worker-team"] = workerTeam
+
+	rt := newTestRuntime(defs, worker,
+		storage.NewJSONLSessionWriter(files), storage.NewJSONLEvidenceStore(files))
+	session := types.FlowSession{
+		ID:        "fs_dispatch_ended",
+		FlowID:    "dispatch-records",
+		Status:    types.SessionIdle,
+		CreatedAt: time.Now().UTC().Add(-time.Hour),
+	}
+	writeFlowSession(t, rt, session)
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: session.ID,
+			TeamTurnID:    "tt_caller",
+		},
+		Payload: map[string]any{},
+	}))
+
+	started := time.Now()
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "desk",
+		TeamID:        "worker",
+		TaskKey:       "task-ended",
+		AgentTurnID:   "tt_caller:dev-lead",
+		DispatchedAt:  started,
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs_dispatch_ended:desk", CallID: "call-1"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, outcome.Error)
+	require.Less(t, time.Since(started), callerTurnPollInterval,
+		"a turn that already ended must not be waited on")
+	require.Empty(t, worker.lastRecords())
+}
+
 // The message a caller sees when the callee never got as far as an agent has to
 // name the call that broke. Without it the caller was told the Team "finished
 // without calling any tool" and went looking for an agent that never started.
