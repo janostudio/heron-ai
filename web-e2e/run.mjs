@@ -47,6 +47,9 @@ const files = {
   interleave: JSON.parse(await readFile(path.join(fixtures, "record-interleave.json"), "utf8")),
   openTurn: JSON.parse(await readFile(path.join(fixtures, "record-open-turn.json"), "utf8")),
   multi: JSON.parse(await readFile(path.join(fixtures, "record-multi.json"), "utf8")),
+  // One question answered by an entry Team that dispatches two instances and is
+  // woken again when they report back: the shape the transcript groups by.
+  teamSessions: JSON.parse(await readFile(path.join(fixtures, "record-team-sessions.json"), "utf8")),
   // Two programs, each with its own inner calls: one tagged with `script_id`,
   // one written before the outer call carried it.
   repl: JSON.parse(await readFile(path.join(fixtures, "record-repl.json"), "utf8")),
@@ -234,6 +237,16 @@ function speakerOf(text) {
     .replace(/\d{2}:\d{2}:\d{2}/g, "")
     .replace(/\d+(?:\.\d+)?ms|\d+(?:\.\d+)?s|\d+m\d+s/g, "")
     .trim();
+}
+
+/* The transcript folds a question's process behind one control and shows the
+ * answer above it. A case that asserts what is inside the process opens it
+ * first, the way a reader does — the assertions themselves stay about the
+ * content, not about the fold. */
+async function openTimeline(page) {
+  const summary = page.locator(".ut-timeline > summary").first();
+  if (await summary.count()) { await summary.click(); }
+  await page.waitForTimeout(120);
 }
 
 /* ---------- mock API ---------- */
@@ -778,7 +791,8 @@ function apiRouter(options = {}) {
       const id = url.pathname.split("/")[3];
       // A session created from the UI has nothing in it yet: one created event,
       // zero counters. That is the shape the page has to announce.
-      const record = id === "fs_multi_agent" ? files.multi
+      const record = id === "fs_team_tree" ? files.teamSessions
+        : id === "fs_multi_agent" ? files.multi
         : id === "fs_created_from_ui" ? emptyRecord(id)
         : id === "fs_stale_status" ? files.staleStatus
         : id === "fs_live_turn" ? files.liveTurn
@@ -1454,7 +1468,8 @@ await run("sidebar: layout, collapse, config", async () => {
 await run("record: single agent", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_single_agent`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   // The heading is the question that opened the conversation, one line, with
   // the rest in the tooltip. The product name, the session id and a second link
@@ -1468,7 +1483,7 @@ await run("record: single agent", async () => {
 
   const who = (await page.locator(".msg:not(.delivery) .who").allTextContents()).map(speakerOf);
   // One Team in this conversation: the name is not repeated on every message.
-  checkEqual("消息发送者", who.join("|"), "你|coordinator");
+  checkEqual("消息发送者", who.join("|"), "你|答复|coordinator");
 
   const body = page.locator(".msg.from-agent .body").first();
   const bodyText = await body.innerText();
@@ -1492,7 +1507,7 @@ await run("record: single agent", async () => {
   checkEqual("代码块带复制按钮", await body.locator(".code-copy").count(), 1);
   checkEqual("markdown 表格", await body.locator(".md-table").count(), 1);
   checkEqual("表格单元格数", await body.locator(".md-table td").count(), 2);
-  checkEqual("消息带复制按钮", await page.locator(".msg.from-agent .copy-msg").count(), 1);
+  checkEqual("每条回复都有复制按钮", await page.locator(".msg.from-agent .copy-msg").count(), 2);
   checkEqual("用户消息回放附件", await page.locator(".msg.from-user .chip").count(), 1);
   check("附件显示文件名", (await page.locator(".msg.from-user .chip-name").first().innerText()).includes("note.txt"));
 
@@ -1503,7 +1518,7 @@ await run("record: single agent", async () => {
   // which would make this pass no matter what the pre actually holds.
   check("原始输出含信封内容", (await raw.first().locator("pre").textContent()).includes("intent_hint"));
 
-  checkEqual("每条消息都有时间戳", await page.locator(".msg .when").count(), 2);
+  checkEqual("每条消息都有时间戳", await page.locator(".msg .when").count(), 3);
   /* The per-message duration repeated the turn's own total on a one-agent turn;
      the closing line still carries it. */
   checkEqual("单条消息不再重复耗时", await page.locator(".msg .took").count(), 0);
@@ -1526,7 +1541,58 @@ await run("record: single agent", async () => {
   checkEqual("工具摘要显示命令而非 JSON", (await page.locator(".tool .arg").first().textContent()).trim(), "ls -la");
   check("完整参数保留在展开区", (await page.locator(".tool pre.args").first().textContent()).includes("\"command\""));
 
-  checkEqual("回合最终答复不重复渲染", await page.locator(".msg.from-agent").count(), 1);
+  checkEqual("答复块只有一份", await page.locator(".ut-answer").count(), 1);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- one question, one block, a tree of Teams ---------- */
+await run("record: one question is one block with a Team tree", async () => {
+  // Several Team sessions answer one question. The transcript groups them under
+  // the question, names each instance, and keeps the process one fold away.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_team_tree`);
+  await page.waitForSelector(".user-turn", { timeout: 5000 });
+
+  checkEqual("一个提问一个块", await page.locator(".chat .user-turn").count(), 1);
+
+  const rows = page.locator(".ts-row");
+  checkEqual("每个 Team 会话一行", await rows.count(), 4);
+  const names = await rows.evaluateAll((nodes) =>
+    nodes.map((node) => node.querySelector(".ts-name").textContent.trim()));
+  checkEqual("同一个 Team 的两次派发用序号分开", names.join("|"), "lead|worker #1|verify #2|coder #3");
+
+  const pads = await rows.evaluateAll((nodes) =>
+    nodes.map((node) => parseFloat(getComputedStyle(node).paddingLeft) || 0));
+  check("被派的会话缩进一层", pads[1] > pads[0] && pads[2] === pads[1] && pads[3] === pads[1], pads.join(","));
+  check("重复派发标出次数", (await rows.nth(3).innerText()).includes("×3"), await rows.nth(3).innerText());
+  check("失败的会话标出失败", (await rows.nth(3).innerText()).includes("失败"));
+  check("会话行带产物名", (await rows.nth(1).innerText()).includes("WorkerReport"));
+
+  // A hand-off is progress, not an answer. The same record delivered twice is
+  // reported once and dropped the second time.
+  checkEqual("受理与中间结论进进度", await page.locator(".ut-progress-list li").count(), 3);
+  // 同一条记录被另一个 Team 消费是正常分发，不是重复投递：痕迹只有一条。
+  checkEqual("重复投递留一行痕迹", await page.locator(".ut-dropped").count(), 1);
+  check("只丢一次：另一个 Team 读同一条记录不算重复",
+    (await page.locator(".ut-dropped").textContent()).includes("1 次"),
+    await page.locator(".ut-dropped").textContent());
+  check("进度里写明重复投递",
+    (await page.locator(".ut-dropped").textContent()).includes("重复投递"),
+    await page.locator(".ut-dropped").textContent());
+  checkEqual("答复只出现一次", await page.locator(".ut-answer").count(), 1);
+  check("答复是最后收口的结论，不是被重复投递的那条",
+    (await page.locator(".ut-answer").innerText()).includes("检查通过"),
+    await page.locator(".ut-answer").innerText());
+
+  checkEqual("时间线默认收起", await page.locator(".ut-timeline").evaluate((node) => node.open), false);
+  await openTimeline(page);
+  checkEqual("时间线里有全部回合", await page.locator(".ut-timeline-body .turn").count(), 6);
+  const labels = await page.locator(".ut-timeline-body .turn-head .tag").allTextContents();
+  check("回合块带会话标签", labels.some((text) => text.includes("worker #1")), labels.join("|"));
+  const toolSummary = await page.locator(".tool-group > summary").first().textContent();
+  check("同名工具合并成一条", toolSummary.includes("Bash ×2"), toolSummary);
+
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -1540,7 +1606,7 @@ await run("record: one request holds the newest page", async () => {
   checkEqual("只发一次记录请求", state.recordRequests.length, 1);
   check("请求按回合取页", state.recordRequests[0].includes("limit_turns="),
     state.recordRequests.join(" | "));
-  checkEqual("答复只渲染一次", await page.locator(".msg.from-agent").count(), 1);
+  checkEqual("答复块只有一份", await page.locator(".ut-answer").count(), 1);
   check("工具输出仍在",
     (await page.locator(".tool pre.out").first().textContent()).includes("drwxr-xr-x"));
   check("无 console error", errors.length === 0, errors.join(" | "));
@@ -1558,7 +1624,7 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   await page.waitForSelector("#app.record-loading", { timeout: 2000 });
   checkEqual("打开会话时给出加载线", await page.locator("#app.record-loading").count(), 1);
   checkEqual("不再用骨架顶替整页", await page.locator(".rec-loading").count(), 0);
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
   checkEqual("内容到达后撤掉加载线", await page.locator("#app.record-loading").count(), 0);
   checkEqual("第一页只渲染 10 个回合", await page.locator(".chat .turn").count(), 10);
   const bar = await page.locator(".load-older").innerText();
@@ -1587,7 +1653,7 @@ await run("record: older turns load by scrolling, not all at once", async () => 
 await run("record: a tab switch keeps the turns loaded above it", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
 
   const pane = page.locator("#record-body");
   await pane.evaluate((node) => { node.scrollTop = 0; });
@@ -1599,7 +1665,7 @@ await run("record: a tab switch keeps the turns loaded above it", async () => {
   // only. The turns loaded above it must survive that replacement.
   await page.click('.seg button[data-mode="raw"]');
   await page.click('.seg button[data-mode="chat"]');
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(1400);
   const afterRefresh = await page.locator(".chat .turn").count();
   check("刷新后仍保留已上拉的回合", afterRefresh >= walkedBack,
@@ -1612,7 +1678,7 @@ await run("record: a tab switch keeps the turns loaded above it", async () => {
 await run("record: switching back restores the reader's place", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
 
   const pane = page.locator("#record-body");
   // Scrolling to the top is what asks for an older page; the assertion below
@@ -1640,9 +1706,9 @@ await run("record: switching back restores the reader's place", async () => {
   // this long conversation has no row in the fixture's session list — only a
   // record — so it cannot be clicked from the sidebar.
   await page.click('a.row[href="/s/fs_single_agent"]');
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
   await page.goBack();
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
 
   const afterTurns = await page.locator(".chat .turn").count();
@@ -1663,7 +1729,7 @@ await run("record: switching back restores the reader's place", async () => {
 
   // A reload is the reader asking for the current state, not for their place in it.
   await page.reload();
-  await page.waitForSelector(".chat .turn", { timeout: 8000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
   const afterReload = await page.locator(".chat .turn").count();
   check("刷新后回到最新一页", afterReload < walkedBack,
@@ -1677,7 +1743,7 @@ await run("record: switching back restores the reader's place", async () => {
 await run("record: a folded turn brings its own process", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_folded`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
 
   // The record folds a long turn to keep the response small. That is a size
   // decision, not a question for the reader: the page fetches the process by
@@ -1695,7 +1761,7 @@ await run("record: a folded turn brings its own process", async () => {
 await run("record: a failed older page keeps the rest", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_paged_broken`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
 
   checkEqual("已取到的回合仍然渲染", await page.locator(".chat .turn").count(), 1);
 
@@ -1717,7 +1783,7 @@ await run("record: a failed older page keeps the rest", async () => {
 await run("record: switching views re-reads the open session", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_refresh`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
   const readsOnOpen = state.recordRequests.length;
   const listsOnOpen = state.listRequests;
 
@@ -1747,11 +1813,12 @@ await run("record: switching views re-reads the open session", async () => {
 await run("record: multiple agents", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_multi_agent`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   const who = (await page.locator(".msg:not(.delivery) .who").allTextContents()).map(speakerOf);
   checkEqual("同一回合内的发送者", who.join("|"),
-    "你|default / coordinator|probe / terrain|facts / inspect|repo-info / inspect|analyze / analyst|回合答复");
+    "你|答复|default / coordinator|probe / terrain|facts / inspect|repo-info / inspect|analyze / analyst");
   check("同名 agent 靠 team 区分", who.includes("facts / inspect") && who.includes("repo-info / inspect"));
   // Team and agent are two layers and both stay in the label. The analyze team's
   // analyze call is run by the analyst agent, and dropping the team would leave
@@ -1767,8 +1834,8 @@ await run("record: multiple agents", async () => {
     await page.locator(".tool-group").first().evaluate((node) => node.open), false);
   const summaries = await page.evaluate(() => [...document.querySelectorAll(".tool-group > summary")]
     .map((node) => node.textContent.replace(/\s+/g, " ").trim()));
-  check("单工具组摘要写出那次调用", summaries[0].startsWith("工具调用 1 次 · "), summaries[0]);
-  checkEqual("多工具组摘要给出次数与失败数", summaries[1], "工具调用 2 次 · 1 失败");
+  check("单工具组摘要写出那次调用", summaries[0].startsWith("Team · "), summaries[0]);
+  checkEqual("同名工具合并成一条并带失败数", summaries[1], "Read ×2 · 1 失败");
   checkEqual("组内保留每一条工具", await page.locator(".tool-group .tool").count(), 3);
   checkEqual("每条消息都有时间戳", await page.locator(".msg .when").count(), 7);
   await page.click('.seg button[data-mode="run"]');
@@ -2103,7 +2170,7 @@ await run("layout: switching views lands at the view start", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.setViewportSize({ width: 1280, height: 360 });
   await page.goto(`${base}/s/fs_multi_agent`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
 
   await page.evaluate(() => {
     const pane = document.getElementById("record-body");
@@ -2246,7 +2313,8 @@ await run("turn: thinking and tools fold into one 思考过程 block", async () 
   // thinking + tools, and a fold each buried the answer under three summaries.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_reasoning`);
-  await page.waitForSelector(".chat .turn-process", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn-process", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   const fold = page.locator(".chat .turn-process").first();
   const summary = (await fold.locator(":scope > summary").innerText()).trim();
@@ -2399,7 +2467,8 @@ await run("overview: opening an event does not take over the tabs", async () => 
 await run("markdown: bold renders, images load from the workspace and are bounded", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_images`);
-  await page.waitForSelector(".chat .md", { timeout: 5000 });
+  await page.waitForSelector(".chat .md", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   const lastTurn = page.locator(".chat .turn").last();
   checkEqual("加粗渲染成 strong", (await lastTurn.locator(".md strong").first().innerText()).trim(), "加粗");
@@ -2642,7 +2711,7 @@ await run("empty: the hint leaves when the first turn starts", async () => {
   // reader just started.
   const live = await newPage(browser, { firstTurn: true });
   await live.page.goto(`${base}/s/fs_created_from_ui`);
-  await live.page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await live.page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
   checkEqual("首条消息到达后提示消失", await live.page.locator(".chat .empty").count(), 0);
   check("首条消息渲染成回合", await live.page.locator(".chat .turn").count() >= 1,
     String(await live.page.locator(".chat .turn").count()));
@@ -2659,12 +2728,11 @@ await run("live: an open turn keeps growing", async () => {
   // transcript only caught up after a reload.
   const { context, page, errors } = await newPage(browser, { stream: true });
   await page.goto(`${base}/s/fs_open_turn`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
   // By name, not by count: the stream then delivers two more tools for the same
   // turn, and a count would race that.
   check("记录里的工具先画出来",
-    await page.locator(".chat .tool", { hasText: "open-c0" }).count() === 1
-    || (await page.locator(".chat").innerText()).includes("工具调用"),
+    (await page.locator(".chat .tool").first().textContent()).includes("sleep 30"),
     String(await page.locator(".chat .tool").count()));
   check("记录里的消息已渲染", (await page.locator(".chat").innerText()).includes("已经开始执行"));
 
@@ -2698,7 +2766,8 @@ await run("cancelled: the turn says how it ended", async () => {
   // stopped there, not as one that ended normally.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_cancelled`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   const head = await page.locator(".chat .turn-head").first().innerText();
   check("回合头标出已中断", head.includes("已中断"), head);
@@ -2748,7 +2817,8 @@ await run("process: the running work stays visible", async () => {
 await run("record: an answered approval stops reading as pending", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_approval_pending`);
-  await page.waitForSelector(".chat .approval-step", { timeout: 5000 });
+  await page.waitForSelector(".chat .approval-step", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   const first = (await page.locator(".approval-step .step-state").innerText()).trim();
   check("确认前显示等待审批", first.includes("等待审批"), first);
@@ -2782,7 +2852,7 @@ await run("chat: opens at the bottom, jump button returns", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(`${base}/s/fs_multi_agent`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
   await page.waitForTimeout(200);
 
   const opened = await page.evaluate(() => {
@@ -2795,7 +2865,8 @@ await run("chat: opens at the bottom, jump button returns", async () => {
   // A finished turn folds its process, so the page is short until it is opened:
   // unfold first, then check that there is something to scroll back from.
   await page.evaluate(() => {
-    document.querySelectorAll(".turn-process, .tool-group, .tool").forEach((node) => { node.open = true; });
+    document.querySelectorAll(".ut-timeline, .turn-process, .tool-group, .tool")
+      .forEach((node) => { node.open = true; });
   });
   await page.waitForTimeout(200);
   check("展开过程后内容可滚动",
@@ -2843,7 +2914,8 @@ await run("record: dispatch and approval rows", async () => {
   // to drop the dispatch row and never show the approval at all.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_approval`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   checkEqual("静态渲染有 team 派发行", await page.locator(".chat .team-step").count(), 1);
   check("派发行标出完成与耗时",
@@ -2865,13 +2937,13 @@ await run("chat: tool folds follow the message that led to them", async () => {
   // never made, so the reader could not tell why it was said.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_interleave`);
-  await page.waitForSelector(".chat .turn", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
 
   checkEqual("按消息边界分成两个工具折组", await page.locator(".chat .tool-group").count(), 2);
   const counts = await page.evaluate(() => [...document.querySelectorAll(".chat .tool-group > summary")]
     .map((node) => node.textContent.replace(/\s+/g, " ").trim()));
   check("每组只含自己那两个工具",
-    counts.every((text) => text.includes("工具调用 2 次")), counts.join(" | "));
+    counts.every((text) => text.endsWith("2 \u6b21")) && counts[0] !== counts[1], counts.join(" | "));
 
   // The alternation lives inside the process fold now; the conclusion stays out.
   const shape = await page.evaluate(() => {
@@ -2906,7 +2978,8 @@ await run("chat: calls a program made render inside the call that ran it", async
   // call's `script_call_id` and the outer call's `script_id` — is what fixes it.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_repl_calls`);
-  await page.waitForSelector(".chat .turn-process", { timeout: 5000 });
+  await page.waitForSelector(".chat .turn-process", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   const groups = page.locator(".chat .tool-group");
   checkEqual("两个程序各自成组", await groups.count(), 2);
@@ -3059,19 +3132,19 @@ await run("tree: execution turns nest under the user turn", async () => {
   await page.waitForSelector(".composer", { timeout: 5000 });
 
   await page.click('.seg button[data-mode="tree"]');
-  await page.waitForSelector('.tnode[data-node="ft_user"]', { timeout: 3000 });
+  await page.waitForSelector('.tnode[data-node="ft_multi"]', { timeout: 3000 });
 
-  const userRow = await page.locator('.tnode[data-node="ft_user"]').innerText();
+  const userRow = await page.locator('.tnode[data-node="ft_multi"]').innerText();
   check("用户轮标为回合", userRow.includes("回合"), userRow.replace(/\n/g, " "));
 
   const execRow = await page.locator('.tnode[data-node="ft_exec"]');
   const execText = await execRow.innerText();
   check("派发轮标为执行轮", execText.includes("执行轮"), execText.replace(/\n/g, " "));
-  checkEqual("执行轮挂在用户回合下", await execRow.getAttribute("data-parent"), "ft_user");
+  checkEqual("执行轮挂在用户回合下", await execRow.getAttribute("data-parent"), "ft_multi");
 
   const indent = async (selector) => page.locator(selector)
     .evaluate((node) => parseFloat(getComputedStyle(node).paddingLeft) || 0);
-  const userPad = await indent('.tnode[data-node="ft_user"]');
+  const userPad = await indent('.tnode[data-node="ft_multi"]');
   const execPad = await indent('.tnode[data-node="ft_exec"]');
   check("执行轮缩进更深", execPad > userPad, userPad + " -> " + execPad);
 
@@ -3248,7 +3321,7 @@ await run("record: every agent reply ends with a copy icon", async () => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto(`${base}/s/fs_single_agent`);
   await page.waitForSelector(".msg.from-agent", { timeout: 5000 });
-  const last = page.locator(".msg.from-agent").last();
+  const last = page.locator(".ut-answer").first();
   const copy = last.locator(".copy-msg");
   checkEqual("每条回复一个复制按钮", await copy.count(), 1);
   check("复制按钮在消息末尾",
@@ -3265,7 +3338,8 @@ await run("record: every agent reply ends with a copy icon", async () => {
 await run("record: a folded turn carries its own usage, at the turn's end", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
   await page.goto(`${base}/s/fs_folded_usage`);
-  await page.waitForSelector(".turn", { timeout: 5000 });
+  await page.waitForSelector(".turn", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
   // The turn arrived without its agent events, so the numbers can only come from
   // the page's turn record — that is the whole point of carrying them there.
   const foot = await page.locator(".turn .turn-foot .turn-usage").innerText();

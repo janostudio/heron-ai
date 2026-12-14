@@ -169,13 +169,14 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 	}
 	turns := make([]turnPageView, 0, len(selected))
 	turnUsage := make(map[string]any)
+	sessions := indexTeamSessions(facts.Events)
 	for _, group := range selected {
 		kept, folded := foldTurnEvents(group.events, opts.MaxEvents, opts.MaxBytes)
 		foldedEvents += folded
 		for _, event := range kept {
 			events = append(events, projectEvent(event))
 		}
-		turns = append(turns, projectTurnPage(facts, group, len(group.events), folded))
+		turns = append(turns, projectTurnPage(facts, group, len(group.events), folded, sessions))
 		collectTurnUsage(facts, group, turnUsage)
 	}
 
@@ -315,7 +316,11 @@ func estimateEventBytes(events []storage.SessionEvent) int {
 }
 
 // projectTurnPage reports one turn's boundary and what was left out of it.
-func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, folded int) turnPageView {
+//
+// The Team sessions travel with the page because a folded turn sends only its
+// question and its answer: the tree the page draws must not depend on events it
+// deliberately did not send.
+func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, folded int, sessions map[string]*teamSessionInfo) turnPageView {
 	view := turnPageView{
 		ID:           group.root,
 		FirstSeq:     group.first,
@@ -323,6 +328,7 @@ func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, fold
 		EventCount:   eventCount,
 		Folded:       folded > 0,
 		FoldedEvents: folded,
+		Sessions:     collectTurnSessions(group.events, sessions),
 	}
 	if turn := findTurnFact(facts.FlowTurns, group.root); turn != nil {
 		applyTurnFacts(&view, *turn, group.events)
@@ -458,18 +464,19 @@ type turnUsageView struct {
 
 // turnPageView is one turn in the page's own shape.
 type turnPageView struct {
-	ID           string         `json:"id"`
-	FirstSeq     int64          `json:"first_seq"`
-	LastSeq      int64          `json:"last_seq"`
-	Origin       string         `json:"origin,omitempty"`
-	UserTurn     bool           `json:"user_turn,omitempty"`
-	StartedAt    *time.Time     `json:"started_at,omitempty"`
-	EndedAt      *time.Time     `json:"ended_at,omitempty"`
-	EventCount   int            `json:"event_count"`
-	Folded       bool           `json:"folded,omitempty"`
-	FoldedEvents int            `json:"folded_events,omitempty"`
-	Usage        *turnUsageView `json:"usage,omitempty"`
-	Models       []string       `json:"models,omitempty"`
+	ID           string            `json:"id"`
+	FirstSeq     int64             `json:"first_seq"`
+	LastSeq      int64             `json:"last_seq"`
+	Origin       string            `json:"origin,omitempty"`
+	UserTurn     bool              `json:"user_turn,omitempty"`
+	StartedAt    *time.Time        `json:"started_at,omitempty"`
+	EndedAt      *time.Time        `json:"ended_at,omitempty"`
+	EventCount   int               `json:"event_count"`
+	Folded       bool              `json:"folded,omitempty"`
+	FoldedEvents int               `json:"folded_events,omitempty"`
+	Usage        *turnUsageView    `json:"usage,omitempty"`
+	Models       []string          `json:"models,omitempty"`
+	Sessions     []turnSessionView `json:"sessions,omitempty"`
 }
 
 // turnEvents returns every event of one user-visible turn, oldest first.

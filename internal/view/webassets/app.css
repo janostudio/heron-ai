@@ -1797,6 +1797,59 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .photo-viewer .photo-meta { color: var(--muted); font-size: var(--fs-sm);
   max-width: 90vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* One question, one block: the question, what it cost, the Team sessions that
+   answered it, the answer, and the process one fold in. The block is what
+   makes a multi-session answer readable — several Teams answer one question,
+   and a flat list of their turns reads as several answers. */
+.user-turn { margin-bottom: var(--s6); }
+.user-turn + .user-turn { padding-top: var(--s5); border-top: 1px solid var(--border); }
+.ut-question { margin-bottom: var(--s2); }
+.ut-meta { margin: 2px 0 var(--s3); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+
+/* The session tree: one line per instance. Indentation is the dispatch chain,
+   so "the second analyze" sits under the Team that dispatched it. */
+.ts-tree { list-style: none; margin: 0 0 var(--s3); padding: 0; }
+.ts-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+  padding: 3px 0; font-size: var(--fs-xs); color: var(--text-2); }
+.ts-row + .ts-row { border-top: 1px dashed var(--border); }
+.ts-depth-1 { padding-left: 14px; }
+.ts-depth-2 { padding-left: 28px; }
+.ts-depth-3 { padding-left: 42px; }
+.ts-depth-4 { padding-left: 56px; }
+.ts-name { font-family: var(--mono); color: var(--text-1); }
+.ts-state { color: var(--text-3); }
+.ts-state.bad { color: var(--danger); }
+.ts-took, .ts-tools { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ts-task { font-family: var(--mono); color: var(--text-3); }
+.ts-products { color: var(--text-2); }
+
+/* Progress: hand-offs, not answers. One line each, folded. */
+.ut-progress { margin: var(--s2) 0; }
+.ut-progress > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
+  width: fit-content; padding: 2px 8px; border-radius: var(--r-ctl);
+  font-size: var(--fs-xs); color: var(--text-3); background: var(--bg-subtle); }
+.ut-progress > summary::-webkit-details-marker { display: none; }
+.ut-progress-list { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-xs);
+  color: var(--text-3); }
+.ut-progress-list li { margin: 2px 0; }
+.ut-progress-time { font-variant-numeric: tabular-nums; margin-right: 6px; color: var(--text-4); }
+.ut-progress-text { display: inline; }
+.ut-dropped { list-style: none; color: var(--text-3); font-style: italic; }
+
+.ut-answer { margin-top: var(--s3); }
+.ut-answer .who::before { content: "\2713"; color: var(--ok, var(--accent)); margin-right: 4px; }
+
+/* The process of the whole question, one level in. Closed: the answer above is
+   what the reader came for, and the timeline is how it was reached. */
+.ut-timeline { margin-top: var(--s3); }
+.ut-timeline > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
+  width: fit-content; padding: 2px 8px; border-radius: var(--r-ctl);
+  font-size: var(--fs-xs); color: var(--text-3); background: var(--bg-subtle); }
+.ut-timeline > summary::-webkit-details-marker { display: none; }
+.ut-timeline-body { margin-top: var(--s3); padding-left: 10px; border-left: 2px solid var(--bg-sunken); }
+.ut-timeline-body .turn { margin-bottom: var(--s4); }
+
 /* Below 16px iOS zooms the whole page when the field takes focus, which leaves
    the reader on a magnified page with no obvious way back. Last rule on purpose:
    a component's own font-size must not win over the floor. */
