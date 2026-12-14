@@ -778,10 +778,19 @@ export function renderSidebar(activeID) {
          * next load shows it in the list. It does not navigate — the welcome
          * page stays the first thing a new workspace shows. */
         ensureMetaSession();
+        clear(rows);
+        clear(archiveRows);
         rows.appendChild(el("div", { class: "empty" },
           "\u8fd8\u6ca1\u6709\u4f1a\u8bdd\u3002\u70b9\u4e0a\u9762\u7684\u300c\u65b0\u5efa\u4f1a\u8bdd\u300d\u5f00\u59cb\u7b2c\u4e00\u4e2a\u3002"));
         return;
       }
+      /* A row can reach these containers before the list does: a rebuilt rail is
+       * empty while its request is in flight, so the stream adds the session it
+       * is watching. That row is a guess at what the list is about to say, and
+       * appending would leave the same conversation on two rows, each showing
+       * the numbers it was drawn from. The list is the answer; it replaces. */
+      clear(rows);
+      clear(archiveRows);
       sessions.forEach(function (session) {
         (session.archived ? archiveRows : rows).appendChild(sessionRow(session, activeID));
       });

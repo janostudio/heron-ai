@@ -386,6 +386,12 @@ function apiRouter(options = {}) {
     }
     if (url.pathname === "/api/sessions" && request.method() === "GET") {
       state.listRequests += 1;
+      // The rail is rebuilt empty and then filled from this answer. A test that
+      // wants to see what happens in between holds the first answer back for a
+      // moment, which is the only way to interleave the list with the stream.
+      if (options.listDelayMs && state.listRequests === 1) {
+        await new Promise((resolve) => setTimeout(resolve, options.listDelayMs));
+      }
       // A session created from the UI is in the real index the moment it is
       // created; the fixture list has to grow the same way, or the sidebar
       // assertions would be checking a list the server would never return.
@@ -2493,6 +2499,28 @@ await run("sidebar: a session says whether it is running, waiting, or at rest", 
   checkEqual("三种状态三种点", new Set(rows.map((row) => row.dot)).size, 3);
   check("无 console error", errors.length === 0, errors.join(" | "));
 
+  await context.close();
+});
+
+/* ---------- sidebar: one row per session ---------- */
+await run("sidebar: a row the stream adds is replaced by the list, not appended to it", async () => {
+  // A rebuilt rail is empty while its request is in flight, so the stream adds a
+  // row for the session on screen. Appending the list on top of that leaves the
+  // same conversation on two rows — one of them frozen at the numbers the
+  // stream-time guess carried — and it stays that way until the next rebuild.
+  const { context, page, errors } = await newPage(browser, { firstTurn: true, listDelayMs: 1500 });
+  await page.goto(`${base}/s/fs_single_agent`);
+  // The row the stream added is named "(unnamed)" until the list names it; that
+  // change is what says the list has landed and the count below means something.
+  await page.waitForFunction(() => {
+    const titles = Array.from(document.querySelectorAll('.sidebar .row[data-id="fs_single_agent"] .title'));
+    return titles.some((node) => node.textContent !== "(\u672a\u547d\u540d)");
+  }, { timeout: 9000 });
+  await page.waitForTimeout(200);
+
+  const rows = await page.locator('.sidebar .row[data-id="fs_single_agent"]').count();
+  checkEqual("同一会话只有一行", rows, 1);
+  check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
