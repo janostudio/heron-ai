@@ -2347,11 +2347,19 @@ await run("composer: @ names a Team after the message is written", async () => {
   // as soon as the message was typed — the Team could not be named after it.
   await input.fill("先看这个问题 @");
   await page.waitForSelector(".composer-target", { timeout: 3000 });
-  checkEqual("正文之后输入 @ 也给出 Team", await page.locator(".composer-target").count(), 2);
+  // The fixture's fixer binding is lifecycle isolated: the runtime refuses a
+  // route activation for it, so the picker must not offer the name at all.
+  checkEqual("正文之后输入 @ 只给出可派发的 Team", await page.locator(".composer-target").count(), 1);
+  checkEqual("列出的可派发 Team 名字", await page.locator(".composer-target").first().innerText(), "@desk");
 
   await page.locator(".composer-target").first().click();
   checkEqual("只替换 @ 处的词，正文保留", await input.inputValue(), "先看这个问题 @desk ");
   checkEqual("选中后提示收起", await page.locator(".composer-targets").isHidden(), true);
+
+  await input.fill("先看这个问题 @f");
+  await page.waitForTimeout(400);
+  checkEqual("按名字也匹配不到 isolated 的 Team", await page.locator(".composer-target").count(), 0);
+  check("提示条收起", await page.locator(".composer-targets").isHidden(), true);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

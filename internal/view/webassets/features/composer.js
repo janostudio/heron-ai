@@ -218,9 +218,14 @@ export function renderComposer(sessionID) {
         if (!config) { teamNamesRequest = null; return []; }
         /* The names "@" accepts are the Flow's binding names, which live under
          * flow.teams — config.teams lists Team definitions, whose ids are a
-         * different word for the same thing and not what the runtime resolves. */
+         * different word for the same thing and not what the runtime resolves.
+         * A binding with lifecycle isolated is dispatched as a task by its
+         * caller (Team tool with a task_key), and routing an "@name" message at
+         * it fails, so only routable bindings belong in this list. */
         var bindings = (config.flow || {}).teams || [];
-        teamNames = bindings.map(function (team) { return team.name; }).filter(Boolean);
+        teamNames = bindings.filter(function (team) {
+          return team && team.name && team.lifecycle !== "isolated";
+        }).map(function (team) { return team.name; });
         return teamNames;
       })
       .catch(function () {

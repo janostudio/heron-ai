@@ -38,7 +38,7 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | record: switching tabs returns to the transcript's place | 切到别的 tab 再切回「对话」时回到原来的滚动位置；原来贴着底部时切回仍贴着底部 |
 | record: multiple agents | 发送者同时给出 team 与 agent（`default / coordinator`、`probe / terrain`、`facts / inspect`、`repo-info / inspect`、`analyze / analyst`）、工具按消息边界分成默认收起的折叠组（单个工具也折叠，摘要写出那次调用） |
 | composer | Enter 发送、请求体 `{input}`、粘附件生成 chip、请求体 `attachments[].data_base64`、发送后停止按钮立刻接替发送按钮（同一个位置，不空窗） |
-| composer: @ names a Team after the message is written | 正文写完再打 `@` 也能选 Team：按光标前的 @ 词触发，选中只替换那个词，前后正文保留 |
+| composer: @ names a Team after the message is written | 正文写完再打 `@` 也能选 Team：按光标前的 @ 词触发，选中只替换那个词，前后正文保留；lifecycle isolated（路由不可派发）的绑定不出现在提示里 |
 | composer: a failed Team list is retried, not cached | Team 列表拉取失败不写成空缓存：再输入一次会重新请求并给出列表 |
 | live stream | 发送时出现 live 回合、工具行从「进行中」到「成功」并填入输出、team 派发行带 team 名、回合结束散去高亮并补耗时、agent 消息边跑边出现 |
 | record: an answered approval stops reading as pending | 点了批准之后，回合里的审批行就地改成「已批准」；卡片改成确认态；卡片与输入框同宽、按钮落在右下 |
