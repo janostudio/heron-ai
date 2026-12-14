@@ -2454,8 +2454,12 @@ await run("markdown: bold renders, images load from the workspace and are bounde
   check("右侧面板打开", await page.locator("#preview").isVisible());
 
   // A path that cannot be served says so instead of leaving a broken icon.
-  await page.waitForSelector(".chat .md-img-error", { state: "attached", timeout: 5000 });
-  const failure = await page.locator(".chat .md-img-error").first().innerText();
+  // The unreachable remote image also fails, and which of the two lands first
+  // is a race; the assertion is about the missing workspace path, so it names
+  // that one instead of taking whichever row arrived first.
+  await page.waitForSelector('.chat .md-img-error:has-text("./missing.png")',
+    { state: "attached", timeout: 5000 });
+  const failure = await page.locator('.chat .md-img-error:has-text("./missing.png")').first().innerText();
   check("缺失图片给出原因", failure.includes("./missing.png"), failure);
   // The 404 for ./missing.png is the case under test; the browser logs it anyway.
   const unexpected = errors.filter((text) => !text.includes("404"));
