@@ -35,9 +35,10 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | record: a folded turn brings its own process | 记录里被折叠的回合不等人点：页面自己从轮次端点取回过程，入口只在取回失败时留下 |
 | record: a failed older page keeps the rest | 更早的一页取不到时保留已加载的回合，提示失败并留下可重试的加载条 |
 | record: switching views re-reads the open session | 切 tab 重新读当前会话并用新答案重绘（新事件不刷新页面就能看到）、只读当前会话不重新拉列表、连续切 tab 只发一次请求 |
+| record: switching tabs returns to the transcript's place | 切到别的 tab 再切回「对话」时回到原来的滚动位置；原来贴着底部时切回仍贴着底部 |
 | record: multiple agents | 发送者同时给出 team 与 agent（`default / coordinator`、`probe / terrain`、`facts / inspect`、`repo-info / inspect`、`analyze / analyst`）、工具按消息边界分成默认收起的折叠组（单个工具也折叠，摘要写出那次调用） |
 | composer | Enter 发送、请求体 `{input}`、粘附件生成 chip、请求体 `attachments[].data_base64`、发送后停止按钮立刻接替发送按钮（同一个位置，不空窗） |
-| composer: @ names a Team after the message is written | 正文写完再打 `@` 也能选 Team：按光标前的 @ 词触发，选中只替换那个词，前后正文保留 |
+| composer: @ names a Team after the message is written | 正文写完再打 `@` 也能选 Team：按光标前的 @ 词触发，选中只替换那个词，前后正文保留；lifecycle isolated（路由不可派发）的绑定不出现在提示里 |
 | composer: a failed Team list is retried, not cached | Team 列表拉取失败不写成空缓存：再输入一次会重新请求并给出列表 |
 | live stream | 发送时出现 live 回合、工具行从「进行中」到「成功」并填入输出、team 派发行带 team 名、回合结束散去高亮并补耗时、agent 消息边跑边出现 |
 | record: an answered approval stops reading as pending | 点了批准之后，回合里的审批行就地改成「已批准」；卡片改成确认态；卡片与输入框同宽、按钮落在右下 |
@@ -45,6 +46,7 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | live: an open turn keeps growing | 打开时会话已在跑：记录快照先渲染，流推送的后续工具与消息追加到同一回合，不重复画回合，回合结束后收起停止按钮 |
 | chat: tool folds follow the message that led to them | 一个回合里消息与工具交错时，工具按消息边界分成多个折组（单个工具也折叠并写出工具名）；结束后整段过程（消息+工具）收进默认收起的「思考过程」折叠，只露最后一条结论 |
 | chat: opens at the bottom, jump button returns | 打开会话落在底部、悬浮按钮按距底距离显隐、点击回到底部后收起 |
+| markdown: a mermaid fence renders as a flowchart | `mermaid` 代码块画成 SVG 流程图（节点、边、虚线边、边标签），仍保留语言标签与复制源码按钮；不认识的 mermaid 语法退回普通代码块 |
 
 `live stream` 的 SSE **不用 route mock**：mock 会把整个 body 一次吐出，页面在断言之前就跑完了，看不到任何中间态。所以本地 HTTP server 按 120ms 一帧真实地写，POST 也按住 2.2s 再返回，模拟同步接口的真实时序。
 

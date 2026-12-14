@@ -34,6 +34,7 @@ const files = {
   staleStatus: JSON.parse(await readFile(path.join(fixtures, "record-stale-status.json"), "utf8")),
   liveTurn: JSON.parse(await readFile(path.join(fixtures, "record-live-turn.json"), "utf8")),
   images: JSON.parse(await readFile(path.join(fixtures, "record-images.json"), "utf8")),
+  mermaid: JSON.parse(await readFile(path.join(fixtures, "record-mermaid.json"), "utf8")),
   titled: JSON.parse(await readFile(path.join(fixtures, "record-titled.json"), "utf8")),
   foldedUsage: JSON.parse(await readFile(path.join(fixtures, "record-folded-usage.json"), "utf8")),
   titleFromServer: JSON.parse(await readFile(path.join(fixtures, "record-title-from-server.json"), "utf8")),
@@ -824,6 +825,7 @@ function apiRouter(options = {}) {
         : id === "fs_folded_usage" ? files.foldedUsage
         : id === "fs_title_server" ? files.titleFromServer
         : id === "fs_images" ? files.images
+        : id === "fs_mermaid" ? files.mermaid
         : id === "fs_recall_calls" ? recalledRecord()
         : id === "fs_cancelled" ? files.cancelled
         : id === "fs_process" ? files.process
@@ -1833,6 +1835,49 @@ await run("record: switching back restores the reader's place", async () => {
   await context.close();
 });
 
+/* ---------- 5b3c. record: a tab switch keeps the reader's place ---------- */
+await run("record: switching tabs returns to the transcript's place", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_long`);
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(600);
+
+  const pane = page.locator("#record-body");
+  // A place in the middle: sitting at the bottom is the follow branch checked
+  // separately below.
+  await pane.evaluate((node) => { node.scrollTop = Math.floor(node.scrollHeight / 2); });
+  await page.waitForTimeout(150);
+  const before = await pane.evaluate((node) => node.scrollTop);
+
+  await page.click('.seg button[data-mode="raw"]');
+  await page.waitForSelector(".raw-view tbody tr", { timeout: 8000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  // The tab switch also re-reads the session; wait for the redraw it triggers.
+  await page.waitForTimeout(1400);
+  const after = await pane.evaluate((node) => node.scrollTop);
+  check("切回对话回到原来的滚动位置", Math.abs(after - before) < 80,
+    `before=${before} after=${after}`);
+
+  // At the bottom the reader is following the conversation: coming back stays
+  // at the bottom rather than freezing at the old offset.
+  await pane.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await page.waitForTimeout(150);
+  await page.click('.seg button[data-mode="overview"]');
+  await page.waitForSelector('.seg button[data-mode="overview"][aria-selected="true"]', { timeout: 5000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(1400);
+  const bottom = await page.evaluate(() => {
+    const node = document.getElementById("record-body");
+    return Math.round(node.scrollHeight - node.scrollTop - node.clientHeight);
+  });
+  check("在底部时切回仍贴着底部", bottom < 160, String(bottom));
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- 5b4. record: a turn the server folded ---------- */
 await run("record: a folded turn brings its own process", async () => {
   const { context, page, errors } = await newPage(browser, {});
@@ -2302,11 +2347,19 @@ await run("composer: @ names a Team after the message is written", async () => {
   // as soon as the message was typed — the Team could not be named after it.
   await input.fill("先看这个问题 @");
   await page.waitForSelector(".composer-target", { timeout: 3000 });
-  checkEqual("正文之后输入 @ 也给出 Team", await page.locator(".composer-target").count(), 2);
+  // The fixture's fixer binding is lifecycle isolated: the runtime refuses a
+  // route activation for it, so the picker must not offer the name at all.
+  checkEqual("正文之后输入 @ 只给出可派发的 Team", await page.locator(".composer-target").count(), 1);
+  checkEqual("列出的可派发 Team 名字", await page.locator(".composer-target").first().innerText(), "@desk");
 
   await page.locator(".composer-target").first().click();
   checkEqual("只替换 @ 处的词，正文保留", await input.inputValue(), "先看这个问题 @desk ");
   checkEqual("选中后提示收起", await page.locator(".composer-targets").isHidden(), true);
+
+  await input.fill("先看这个问题 @f");
+  await page.waitForTimeout(400);
+  checkEqual("按名字也匹配不到 isolated 的 Team", await page.locator(".composer-target").count(), 0);
+  check("提示条收起", await page.locator(".composer-targets").isHidden(), true);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -2633,6 +2686,78 @@ await run("markdown: bold renders, images load from the workspace and are bounde
   // The 404 for ./missing.png is the case under test; the browser logs it anyway.
   const unexpected = errors.filter((text) => !text.includes("404"));
   check("图片渲染无意外 console error", unexpected.length === 0, unexpected.join(" | "));
+  await context.close();
+});
+
+/* ---------- markdown: mermaid flowcharts ---------- */
+await run("markdown: a mermaid fence renders as a flowchart", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_mermaid`);
+  await page.waitForSelector(".chat .md", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
+
+  const answer = page.locator(".ut-answer .md").first();
+  const diagrams = answer.locator(".md-mermaid");
+  // A recognised fence draws inside the code-block chrome: the language label
+  // and the copy button stay, and the source is no longer shown.
+  checkEqual("支持的 mermaid 渲染成图", await diagrams.locator("svg").count(), 3);
+  checkEqual("图块保留语言标签", (await diagrams.first().locator(".code-lang").innerText()).trim(), "mermaid");
+  checkEqual("图块保留复制按钮", await diagrams.first().locator(".code-copy").count(), 1);
+  checkEqual("图块不显示源码", await diagrams.locator("pre").count(), 0);
+
+  // The first chart: four nodes and four links from the statements, including
+  // an unspaced arrow and the dotted link with its label.
+  const first = diagrams.nth(0);
+  checkEqual("节点数量", await first.locator(".mm-node-text").count(), 4);
+  checkEqual("边数量", await first.locator(".mm-edge").count(), 4);
+  checkEqual("虚线边", await first.locator(".mm-edge.dotted").count(), 1);
+  const labels = (await first.locator(".mm-node-text").allTextContents()).join("|");
+  check("节点取方括号里的标签", labels.includes("Flow") && labels.includes("Agent call"), labels);
+  checkEqual("边标签", (await first.locator(".mm-edge-label").textContent()).trim(), "SharedRecord");
+
+  // The second chart: a diamond, a back edge that bows out and a self loop.
+  const second = diagrams.nth(1);
+  checkEqual("判断图节点", await second.locator(".mm-node-text").count(), 3);
+  checkEqual("判断图边数", await second.locator(".mm-edge").count(), 4);
+  check("菱形节点", await second.locator("polygon.mm-node-shape").count() === 1);
+
+  // The third chart: BT puts the first node below the second.
+  const bottomUp = await page.evaluate(() => {
+    const svg = document.querySelectorAll(".ut-answer .md-mermaid svg")[2];
+    if (!svg) { return null; }
+    const texts = Array.from(svg.querySelectorAll(".mm-node-text"));
+    const low = texts.find((node) => node.textContent.includes("Bottom"));
+    const high = texts.find((node) => node.textContent.includes("Top"));
+    if (!low || !high) { return null; }
+    return { low: low.getBBox().y, high: high.getBBox().y };
+  });
+  check("BT 方向自下而上", Boolean(bottomUp) && bottomUp.low > bottomUp.high, JSON.stringify(bottomUp));
+
+  // Every diagram, including the bowed back edge and the self loop, has to stay
+  // inside its own viewBox: content clipped by the frame is lost silently.
+  const painted = await page.evaluate(() => Array.from(
+    document.querySelectorAll(".ut-answer .md-mermaid svg")).map((svg) => {
+    const box = svg.getBBox();
+    const viewBox = svg.viewBox.baseVal;
+    return {
+      right: Math.round(box.x + box.width), bottom: Math.round(box.y + box.height),
+      width: Math.round(viewBox.width), height: Math.round(viewBox.height)
+    };
+  }));
+  check("图形不超出 viewBox", painted.length === 3 &&
+    painted.every((item) => item.right <= item.width + 1 && item.bottom <= item.height + 1),
+    JSON.stringify(painted));
+
+  // A mermaid block this renderer does not understand stays a code block, so
+  // the reader sees `sequenceDiagram` rather than an empty frame.
+  const fallback = answer.locator(".code-block:not(.md-mermaid)");
+  checkEqual("不认识的语法退回代码块", await fallback.count(), 2);
+  checkEqual("回退块保留语言标签", (await fallback.first().locator(".code-lang").innerText()).trim(), "mermaid");
+  check("回退块保留源码", (await fallback.first().locator("pre code").textContent()).includes("sequenceDiagram"),
+    await fallback.first().locator("pre code").textContent());
+  check("普通代码块不受影响", (await fallback.last().locator("pre code").textContent()).includes("ls -la"));
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 

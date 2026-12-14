@@ -158,3 +158,27 @@ func TestMessageLinksAreClickable(t *testing.T) {
 	require.Contains(t, script, "target: \"_blank\"",
 		"a link out of the viewer opens away from it")
 }
+
+// TestMermaidFenceRendersAsDiagram pins that a fence tagged mermaid goes
+// through the diagram module instead of the plain code block. The detailed
+// geometry lives in web-e2e/; this is the wiring check CI can run.
+func TestMermaidFenceRendersAsDiagram(t *testing.T) {
+	script := pageScript(t)
+	require.Contains(t, script, "from \"./mermaid.js\"",
+		"the markdown renderer has to import the diagram module")
+	require.Contains(t, script, "renderMermaid(",
+		"a mermaid fence is drawn, not shown as source")
+	require.Contains(t, script, "md-mermaid",
+		"a recognised diagram needs its container so the stylesheet can size it")
+}
+
+// TestMermaidModuleIsServed pins the route the browser imports the module
+// from; a missing file is a blank page with nothing in the log.
+func TestMermaidModuleIsServed(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	(&Handler{}).HandleWebStatic(recorder,
+		httptest.NewRequest(http.MethodGet, "/static/core/mermaid.js", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Header().Get("Content-Type"), "text/javascript")
+	require.Contains(t, recorder.Body.String(), "export function renderMermaid")
+}
