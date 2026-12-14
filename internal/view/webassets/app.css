@@ -43,16 +43,17 @@
   /* Type scale. Each size multiplies --fs-scale, so the appearance setting moves
      the whole page in one step instead of overriding rules one by one; every
      caller asks for a step, never for a pixel value.
-     Five steps, spaced far enough apart to read as different levels: machine text
-     and labels at 12, controls at 13, body at 15, card titles at 17, page titles
-     at 20. Steps a pixel apart (12/13/14, or 11 under 12) were merged — CJK
-     strokes merge below 12px, so the old 11px floor was costing legibility
-     without buying a level nobody could see. */
+     Five even steps, two pixels apart: machine text and labels at 12, controls at
+     14, body at 16, card titles at 18, page titles at 20. Even values keep the
+     rhythm at fractional display scaling, and two-pixel spacing is what makes
+     neighbouring levels read as different at all — the previous scale had steps a
+     pixel apart (11/12, 13/14), which is a choice without a way to make it. CJK
+     strokes also merge below 12px, so 11 was costing legibility for nothing. */
   --fs-scale: 1;
   --fs-xs: calc(12px * var(--fs-scale));
-  --fs-sm: calc(13px * var(--fs-scale));
-  --fs-base: calc(15px * var(--fs-scale));
-  --fs-lg: calc(17px * var(--fs-scale));
+  --fs-sm: calc(14px * var(--fs-scale));
+  --fs-base: calc(16px * var(--fs-scale));
+  --fs-lg: calc(18px * var(--fs-scale));
   --fs-display: calc(20px * var(--fs-scale));
 
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
