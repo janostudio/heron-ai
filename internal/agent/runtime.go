@@ -415,6 +415,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	sameModelTexts := 0
 	structuredRetries := 0
 	structuredRetryTotal := 0
+	emptyResponseRetries := 0
 	// Repeats of one read-only call. Identical arguments return identical
 	// bytes, so the newest result replaces the older ones (token cost) and the
 	// count feeds the stuck guard (loop cost). Both are per turn: a resumed
@@ -848,9 +849,14 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				// something: a silent retry resends a byte-identical prompt, and a
 				// provider that answered empty once answers empty again (measured:
 				// three attempts, same 11560-token prompt, completion_tokens 1/2/2).
-				if isEmptyModelResponse(resp) && !isStructuredOutputTruncated(resp.FinishReason) && modelRetries < maxRetries {
+				if isEmptyModelResponse(resp) && !isStructuredOutputTruncated(resp.FinishReason) &&
+					modelRetries < maxRetries &&
+					(agent.Structured == nil || emptyResponseRetries < emptyResponseRetryBudget) {
 					modelRetries++
-					hint := emptyResponseRetryHint(agent.Structured != nil)
+					if agent.Structured != nil {
+						emptyResponseRetries++
+					}
+					hint := emptyResponseRetryHint(agent.Structured)
 					if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: hint}); addErr != nil {
 						return nil, addErr
 					}
@@ -1509,13 +1515,20 @@ func isEmptyModelResponse(resp *types.ChatResponse) bool {
 	return resp != nil && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Text) == ""
 }
 
+// emptyResponseRetryBudget bounds empty-response corrective turns for a
+// structured agent across one run. A per-round model retry limit alone lets a
+// long multi-round turn retry an empty provider reply in every round; keeping
+// this budget separate from structuredRetryBudget leaves schema corrections
+// their own allowance while still bounding the turn.
+const emptyResponseRetryBudget = 6
+
 // emptyResponseRetryHint states what actually happened, so the retry differs
 // from the attempt that failed without claiming the model emitted invalid JSON.
 // Structured agents need the format restated; plain agents only need to be
 // pointed back at the user's message.
-func emptyResponseRetryHint(structured bool) string {
-	if structured {
-		return "The previous response was empty (no text and no tool calls). Return one complete JSON object only, with every required field, and no explanation or Markdown."
+func emptyResponseRetryHint(schema *types.StructuredOutput) string {
+	if schema != nil {
+		return emptyStructuredRetryInstruction(schema)
 	}
 	return "The previous response was empty (no text and no tool calls). Answer the user's last message."
 }
