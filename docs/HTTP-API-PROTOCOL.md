@@ -36,7 +36,7 @@ Prometheus 文本格式，与其它 API 一样需要 Bearer token）、`GET /api
 ### 1.2 浏览器实际走的是「常驻跟随 + 同步提交」
 
 页面打开后先取记录、再建立一条**常驻订阅**，之后所有 turn 的事件都从这条流进来
-（`internal/view/webassets/app.js` 的 `connect()` / `sessionStream`）。断线按指数退避
+（`internal/view/webassets/features/live.js` 的 `connect()` / `sessionStream`）。断线按指数退避
 重连（1s → 2s → … → 15s 封顶）。
 
 ```
@@ -100,12 +100,12 @@ Prometheus 文本格式，与其它 API 一样需要 Bearer token）、`GET /api
 
 | # | 问题 | 影响 | 证据 |
 |---|---|---|---|
-| 1 | 过程与终态来自两条通道 | 客户端解析两套 schema；两路可能不一致，需 `missed` 回退 | `app.js:941-980` |
+| 1 | 过程与终态来自两条通道 | 客户端解析两套 schema；两路可能不一致，需 `missed` 回退 | `features/live.js` |
 | 2 | ~~提交同步阻塞，期间无数据~~ | **已修复**（2026-11-10）：`POST /api/sessions/{id}/events` 202 受理，后台执行 | `handler.go` `HandleSubmit` |
-| 3 | ~~收尾靠 `setTimeout(800)`~~ | **已修复**（2026-11-10）：改为常驻订阅 | `app.js` `sessionStream` |
-| 4 | ~~刷新后不重连~~ | **已修复**（2026-11-10）：页面常驻订阅 + `Last-Event-ID` 续传 | `app.js` `connect()` |
+| 3 | ~~收尾靠 `setTimeout(800)`~~ | **已修复**（2026-11-10）：改为常驻订阅 | `features/live.js` `sessionStream` |
+| 4 | ~~刷新后不重连~~ | **已修复**（2026-11-10）：页面常驻订阅 + `Last-Event-ID` 续传 | `features/live.js` `connect()` |
 | 5 | 历史接口无会话状态 | 前端无法判断是否该重连 | `web.go:216-219`、`projectFacts` |
-| 6 | ~~流断开不重试~~ | **已修复**（2026-11-10）：指数退避重连 | `app.js` `connect()` |
+| 6 | ~~流断开不重试~~ | **已修复**（2026-11-10）：指数退避重连 | `features/live.js` `connect()` |
 | 7 | 重连无测试 | 机制正确性没有证据 | `session_test.go:106` |
 | 8 | ~~字段命名两套风格~~ | **已修复**（2026-11-10）：三个执行结果结构的 tag 统一为 snake_case | §4.1 |
 | 9 | 会话列表无分页 | 会话数增长后接口先失效 | `web.go:51-73` |

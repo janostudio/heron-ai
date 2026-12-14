@@ -1,0 +1,1151 @@
+/* One conversation, read-only: the record fetch and its paging cache, the
+ * interrupted-turn recovery, the KPI strip and the timeline. */
+import { clear, el, icon, link, tag, text } from "../core/dom.js";
+import { cacheRate, clock, elapsed, eventClass, relativeTime, tokenCount } from "../core/format.js";
+import { app, sidebar } from "../core/refs.js";
+import { activeSessionID, askSlot, chatFollow, currentMode, currentRecord, scrollToBottom, topologyState, setActiveSessionID, setActiveTurns, setChatFollow, setCurrentMode, setCurrentRecord, setScrollToBottom, setTopologyState } from "../core/state.js";
+import { chatAtBottom, recordPane, scrollRecordToBottom, setRecordView } from "../core/shell.js";
+import { apiFetch } from "../core/api.js";
+import { renderRaw, renderRunners, renderTree, renderWaterfall, resetRunState } from "./board.js";
+import { focusComposer, renderComposer } from "./composer.js";
+import { HISTORY_PAGE_TURNS, attachSessionStream, lastSeqOf, oldestSeqOf, runningCache, stopSessionStream, syncTurnChrome } from "./live.js";
+import { openPreviewBrowser } from "./preview.js";
+import { currentSessionID, fail } from "../core/router.js";
+import { syncSidebarTitle } from "./sidebar.js";
+import { indexCallAgents, renderChat } from "./turns.js";
+
+/* ---------- record ---------- */
+/* The heading of a conversation is the question that started it. The product
+ * name and the session id used to sit here and said nothing a reader needed:
+ * the sidebar already names the workspace, and the id is in the address bar. */
+export function sessionHeading(record) {
+  // The server names the conversation from the whole timeline. The record is
+  // paged from the newest turn, so deriving it here would title the page with
+  // the latest question and change it as older turns load.
+  var given = String((record && record.session && record.session.title) || "").trim();
+  if (given) { return given; }
+  var events = (record && record.events) || [];
+  // A name someone typed wins over the one derived from the first message, and
+  // the last one wins over earlier ones: renaming twice must keep the second.
+  var named = "";
+  for (var index = 0; index < events.length; index += 1) {
+    var named_event = events[index];
+    if (named_event.type !== "session.updated" && named_event.type !== "session.created") { continue; }
+    var namedPayload = (named_event.payload && named_event.payload.session) || {};
+    var candidate = String(namedPayload.title || "").trim();
+    if (candidate) { named = candidate; }
+  }
+  if (named) { return named; }
+
+  for (var index = 0; index < events.length; index++) {
+    if (events[index].type !== "session.turn.started") { continue; }
+    var payload = events[index].payload || {};
+    var input = payload.input || (payload.turn && payload.turn.input) || "";
+    var text = String(input).replace(/\s+/g, " ").trim();
+    if (text) { return text; }
+  }
+  return "";
+}
+
+/* The record endpoint answers one page of turns at a time. A page carries the
+ * newest turns, each folded down to its question and answer when it is too
+ * large to send whole; a reader walks back with before=<oldest_first_seq>,
+ * which is a turn boundary rather than an event count. */
+export function fetchRecordPage(sessionID, query) {
+  var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/record";
+  if (query) { path += "?" + query; }
+  return apiFetch(path).then(function (response) {
+    if (response.status === 404) { throw new Error("\u4f1a\u8bdd\u4e0d\u5b58\u5728"); }
+    if (!response.ok) { throw new Error("HTTP " + response.status); }
+    return response.json();
+  });
+}
+
+/* Per session, not per response: a refresh returns only the newest page and
+ * replaces the record it was drawn from, so the cursor has to outlive it. */
+export var historyWindows = {};
+
+export function rememberHistory(sessionID, page, direction) {
+  var known = historyWindows[sessionID] || {};
+  var responsePage = page.page || {};
+  var oldest = responsePage.oldest_first_seq || oldestSeqOf(page.events);
+  var state = {
+    oldestSeq: known.oldestSeq ? Math.min(known.oldestSeq, oldest || known.oldestSeq) : oldest,
+    hasMoreBefore: typeof known.hasMoreBefore === "boolean"
+      ? known.hasMoreBefore
+      : responsePage.has_more_before === true
+  };
+  if (direction === "older") {
+    state.oldestSeq = oldest || known.oldestSeq;
+    state.hasMoreBefore = responsePage.has_more_before === true;
+  }
+  historyWindows[sessionID] = state;
+  page.history = state;
+  /* The open record reads its cursor from its own history, so a walk back has
+   * to move it too: leaving it behind asks for the same page again. */
+  if (currentRecord && recordSessionID(currentRecord) === sessionID) {
+    currentRecord.history = state;
+  }
+}
+
+/* mergeRecordEvents folds a walked-back page into the open record. Pages meet
+ * at a sequence boundary the client already holds, and a duplicated event
+ * would double a turn. */
+export function mergeRecordEvents(page) {
+  if (!currentRecord) { return; }
+  var seen = {};
+  var merged = [];
+  (page.events || []).concat(currentRecord.events || []).forEach(function (event) {
+    if (!event || typeof event.seq !== "number" || seen[event.seq]) { return; }
+    seen[event.seq] = true;
+    merged.push(event);
+  });
+  merged.sort(function (a, b) { return a.seq - b.seq; });
+  currentRecord.events = merged;
+  currentRecord.turns = mergeTurnPages(currentRecord.turns, page.turns);
+}
+
+export function fetchRecord(sessionID) {
+  return fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS)
+    .then(function (record) {
+      rememberHistory(sessionID, record, "tail");
+      return record;
+    });
+}
+
+/* How many events one delta request may carry. The server caps it too; asking
+ * for a page keeps a session that grew a lot from arriving in one piece. */
+export var RECORD_DELTA_LIMIT = 500;
+
+/* fetchRecordDelta asks for what was appended after latest_seq. The record is
+ * already in memory on a return visit, so re-downloading it byte for byte is
+ * the one cost this page can avoid entirely. */
+export function fetchRecordDelta(sessionID, afterSeq) {
+  return fetchRecordPage(sessionID, "after_seq=" + afterSeq + "&limit=" + RECORD_DELTA_LIMIT);
+}
+
+/* lastSeqOfEvents is the highest sequence the page holds, which is where the
+ * next delta request resumes from. */
+export function lastSeqOfEvents(events, fallback) {
+  var last = fallback || 0;
+  (events || []).forEach(function (event) {
+    if (event && typeof event.seq === "number" && event.seq > last) { last = event.seq; }
+  });
+  return last;
+}
+
+/* applyRecordDelta folds a delta into the open record. Turn boundaries the
+ * page already holds stay: a new turn arrives as events, which is what the
+ * chat is drawn from.
+ *
+ * A truncated answer stops short of latest_seq, so the cursor stops at the
+ * last event actually merged: moving it to latest_seq would skip the events
+ * the server left out, and every later catch-up would start past them. */
+export function applyRecordDelta(sessionID, delta, after) {
+  if (!currentRecord || recordSessionID(currentRecord) !== sessionID) { return false; }
+  if (!delta || typeof delta.latest_seq !== "number") { return false; }
+  var before = typeof after === "number" ? after : (currentRecord.latest_seq || 0);
+  mergeRecordEvents(delta);
+  ["session", "nodes", "facts", "pending_input", "pending_approval", "recallable_turn_id"]
+    .forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(delta, key)) { currentRecord[key] = delta[key]; }
+    });
+  if (delta.truncated > 0) {
+    currentRecord.latest_seq = lastSeqOfEvents(currentRecord.events, before);
+  } else {
+    currentRecord.latest_seq = delta.latest_seq;
+  }
+  return currentRecord.latest_seq !== before;
+}
+
+/* drainRecordDelta keeps asking until the server stops truncating. A long
+ * catch-up is bounded by pages, not by one response. */
+export function drainRecordDelta(sessionID, afterSeq) {
+  function step(after, changed) {
+    return fetchRecordDelta(sessionID, after).then(function (delta) {
+      var applied = applyRecordDelta(sessionID, delta, after);
+      changed = changed || applied;
+      var next = currentRecord && currentRecord.latest_seq ? currentRecord.latest_seq : after;
+      if (delta && delta.truncated > 0 && applied && next > after) {
+        return step(next, changed);
+      }
+      return changed;
+    });
+  }
+  return step(afterSeq || 0, false);
+}
+
+/* mergeTurnPages keeps the boundary data of turns loaded from earlier pages:
+ * a refresh returns only the newest page, and a turn without its boundary
+ * data loses the count of what it left folded. */
+export function mergeTurnPages(previous, incoming) {
+  var seen = {};
+  var merged = [];
+  (previous || []).concat(incoming || []).forEach(function (turn) {
+    if (!turn || !turn.id || seen[turn.id]) { return; }
+    seen[turn.id] = true;
+    merged.push(turn);
+  });
+  return merged;
+}
+
+/* One folded turn's process, whole. The endpoint pages too, and a turn longer
+ * than one page is walked the same way a record used to be. */
+export var TURN_EVENT_PAGE = 200;
+
+export function loadTurnEvents(sessionID, turnID) {
+  function load(events, afterSeq) {
+    var query = "/api/sessions/" + encodeURIComponent(sessionID) + "/turns/" +
+      encodeURIComponent(turnID) + "/events?limit=" + TURN_EVENT_PAGE;
+    if (afterSeq > 0) { query += "&after_seq=" + afterSeq; }
+    return apiFetch(query).then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    }).then(function (page) {
+      var merged = events.concat(page.events || []);
+      var next = afterSeq;
+      merged.forEach(function (event) {
+        if (typeof event.seq === "number" && event.seq > next) { next = event.seq; }
+      });
+      if (!page.truncated || next <= afterSeq) { return merged; }
+      return load(merged, next);
+    });
+  }
+  return load([], 0);
+}
+
+export function recordSessionID(record) {
+  var session = record && record.session;
+  if (session && session.id) { return session.id; }
+  return typeof session === "string" ? session : "";
+}
+
+/* A refresh that failed leaves the view as it was and says so above it: the
+ * alternative is showing yesterday's events as if they were today's. */
+export function syncRefreshNotice(text) {
+  var note = app.querySelector(".refresh-note");
+  if (!text) {
+    if (note) { note.remove(); }
+    return;
+  }
+  if (!note) {
+    note = el("div", { class: "error-box refresh-note" });
+    var modes = app.querySelector(".modes");
+    if (modes) { app.insertBefore(note, modes); }
+  }
+  note.textContent = text;
+}
+
+/* Switching views re-reads the open session. The page used to be frozen at
+ * the moment it opened, so a turn that finished elsewhere — another browser,
+ * the CLI, a scheduled wake-up — only appeared after a reload. Only the open
+ * session is read here: the list and the other sessions are left alone, and
+ * one request per session is kept in flight so clicking through the tabs asks
+ * once. */
+export var recordRefresh = null;
+
+export function refreshRecord(sessionID) {
+  if (!sessionID) { return null; }
+  if (recordRefresh && recordRefresh.sessionID === sessionID) { return recordRefresh.promise; }
+  var entry = { sessionID: sessionID };
+  entry.promise = fetchRecord(sessionID)
+    .then(function (record) {
+      if (recordRefresh === entry) { recordRefresh = null; }
+      applyRecord(record);
+    })
+    .catch(function (error) {
+      if (recordRefresh === entry) { recordRefresh = null; }
+      if (error && error.unauthorized) { return; }
+      syncRefreshNotice("\u5237\u65b0\u5931\u8d25\uff1a" + error.message);
+    });
+  recordRefresh = entry;
+  return entry.promise;
+}
+
+export function applyRecord(record) {
+  var body = document.getElementById("record-body");
+  if (!body) { return; }
+  // The answer can belong to a session the user has already left.
+  var open = recordSessionID(currentRecord);
+  if (open && recordSessionID(record) !== open) { return; }
+  /* The snapshot comes from disk and can lag the stream by a moment. Events
+   * already on the page beyond it are newer than anything the server could
+   * return, so they are kept rather than dropped. lastSeqOf is the fallback
+   * for a server that does not send latest_seq: without it the whole page
+   * would look newer than the snapshot and every event would double up. */
+  var latest = Math.max(record.latest_seq || 0, lastSeqOf(record));
+  var previous = (currentRecord && currentRecord.events) || [];
+  /* A response is the newest page. Anything below its cursor was walked back
+   * to by the reader and is not in it. The cursor is the server's turn
+   * boundary: the page's own events start above it, session-level ones below. */
+  var pageOldest = (record.page && record.page.oldest_first_seq) || oldestSeqOf(record.events) || 0;
+  var walkedBack = pageOldest ? previous.filter(function (event) {
+    return typeof event.seq === "number" && event.seq < pageOldest;
+  }) : [];
+  var newer = previous.filter(function (event) {
+    return typeof event.seq === "number" && event.seq > latest;
+  });
+  record.events = walkedBack.concat(record.events || []).concat(newer);
+  var loadedWindow = (currentRecord && currentRecord.history) || record.history;
+  if (loadedWindow) {
+    record.history = {
+      // The merged list, not this page: the walk back continues from the
+      // oldest turn on screen, which may have come from an earlier page.
+      oldestSeq: oldestSeqOf(record.events) || pageOldest || loadedWindow.oldestSeq,
+      hasMoreBefore: loadedWindow.hasMoreBefore
+    };
+  }
+  record.turns = mergeTurnPages(currentRecord && currentRecord.turns, record.turns);
+
+  setCurrentRecord(record);
+  indexCallAgents(record, topologyState);
+  resetRunState(record);
+  syncRefreshNotice("");
+
+  var heading = sessionHeading(record);
+  var title = app.querySelector(".top .session-title");
+  if (title && heading) {
+    title.textContent = heading;
+    title.title = heading;
+  }
+  showMode(body, currentMode);
+}
+
+/* The header counters are computed from the record when the page loads. A
+ * turn in flight adds events that snapshot predates, so without this the four
+ * numbers stood still until a reload. */
+export var headerStats = null;
+
+export function bumpHeaderStat(key, delta) {
+  if (!headerStats || !delta) { return; }
+  headerStats.values[key] = (headerStats.values[key] || 0) + delta;
+  var value = headerStats.values[key];
+  var node = headerStats.nodes[key];
+  // A total the header does not show has no node; only an open card does.
+  if (node) {
+    node.querySelector("b").textContent =
+      key === "input" || key === "output" ? tokenCount(value) : String(value);
+  }
+  if (headerStats.refresh) { headerStats.refresh(); }
+}
+
+/* What this page already built for a conversation: the accumulated record
+ * (walked-back pages included), the topology it was drawn with, and where the
+ * reader was looking.
+ *
+ * Coming back to a conversation lands where it was left — same scroll
+ * position, same history depth. A reload is the deliberate exception: it
+ * starts from memory again and draws the newest page, because reloading is the
+ * reader asking for the current state rather than for their place in it.
+ *
+ * The request behind a restore exists only to notice new events. It never
+ * replaces what is on screen with the server's newest page, because that page
+ * is ten turns and the reader may have walked back two hundred. */
+export var recordCache = {};
+export var RECORD_CACHE_LIMIT = 8;
+// A conversation deep enough to rebuild slowly is not worth restoring: the
+// point of the cache is to avoid a wait, and replaying thousands of nodes
+// would trade a network wait for a paint one.
+export var RECORD_CACHE_EVENTS = 2000;
+
+/* The session the address bar points at. Deliberately not currentSessionID:
+ * that name is also used further down this file for "the session the open
+ * record belongs to, or a ?session= parameter", and a check that has to
+ * follow the URL cannot share it. */
+export function sessionInPath() {
+  var match = location.pathname.match(/^\/s\/(.+)$/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+/* Called before the pane is replaced, so "where the reader was" is read from
+ * the layout that is about to go away. */
+export function stashRecordView() {
+  if (!currentRecord) { return; }
+  var id = recordSessionID(currentRecord);
+  if (!id) { return; }
+  if ((currentRecord.events || []).length > RECORD_CACHE_EVENTS) {
+    delete recordCache[id];
+    return;
+  }
+  var pane = recordPane();
+  var scrollTop = 0;
+  var atBottom = true;
+  if (pane) {
+    scrollTop = pane.scrollTop;
+    atBottom = (pane.scrollHeight - pane.scrollTop - pane.clientHeight) < 160;
+  }
+  recordCache[id] = {
+    record: currentRecord,
+    topology: topologyState,
+    seq: lastSeqOf(currentRecord),
+    scrollTop: scrollTop,
+    atBottom: atBottom
+  };
+  var ids = Object.keys(recordCache);
+  while (ids.length > RECORD_CACHE_LIMIT) {
+    var oldest = ids.shift();
+    if (oldest !== id) { delete recordCache[oldest]; }
+  }
+}
+
+export function restoreRecordView(entry) {
+  var pane = recordPane();
+  if (!pane) { return; }
+  if (entry.atBottom) {
+    // Reading at the bottom means following the conversation: stay there.
+    setChatFollow(true);
+    scrollRecordToBottom();
+    return;
+  }
+  // Scrolling up is the reader saying "I am reading this part": the new
+  // messages below must not pull the view away from it.
+  setChatFollow(false);
+  pane.scrollTop = entry.scrollTop;
+}
+
+/* reloadRecord drops the cached copy and asks for the record again.
+ *
+ * A recall removes turns, and the delta path (after_seq=...) can only describe
+ * what was appended — a deletion is invisible to it. Redrawing from the cache
+ * therefore repainted the conversation that no longer exists, which is why the
+ * recalled turn stayed on screen until a refresh forced a full load. */
+export function reloadRecord(sessionID) {
+  delete recordCache[sessionID];
+  return fetchRecord(sessionID).then(function (record) {
+    paintRecord(sessionID, record, null);
+    return record;
+  });
+}
+
+export function renderRecord(sessionID) {
+  var cached = recordCache[sessionID];
+  if (cached) {
+    // paintRecord merges against currentRecord, so handing it the stored copy
+    // is what keeps the walked-back pages on screen after a switch.
+    setCurrentRecord(cached.record);
+    paintRecord(sessionID, cached.record, cached.topology);
+    restoreRecordView(cached);
+    /* The conversation is already on screen, so ask for what was appended
+     * instead of for the conversation: `seq` is where the stored copy ends,
+     * and the delta either confirms it or patches it. */
+    var after = cached.seq || 0;
+    if (after > 0) {
+      drainRecordDelta(sessionID, after)
+        .then(function (changed) {
+          if (!changed) { return; }
+          var pane = recordPane();
+          var fromBottom = 0;
+          var atBottom = true;
+          if (pane) {
+            fromBottom = pane.scrollHeight - pane.scrollTop;
+            atBottom = (fromBottom - pane.clientHeight) < 160;
+          }
+          paintRecord(sessionID, currentRecord, cached.topology || null);
+          if (pane && !atBottom) {
+            pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
+          }
+        })
+        .catch(function () { /* the stored copy is the conversation */ });
+      return;
+    }
+  } else {
+    setCurrentRecord(null);
+    /* What is on screen stays until the conversation arrives. Clearing first and
+     * painting a skeleton made every switch blink twice: the old page went, the
+     * skeleton appeared, then the conversation replaced it. A line at the top
+     * says the click landed without taking the page away. */
+    app.classList.add("record-loading");
+    /* The rail says the same thing at the same time: the click landed, and the
+       list is still the one the reader was looking at. */
+    if (sidebar) { sidebar.classList.add("side-loading"); }
+  }
+
+  fetchRecord(sessionID)
+    .then(function (record) {
+      /* The topology request is optional: an older server answers 404/501 and
+       * the board falls back to the event-derived view it used before. */
+      return apiFetch("/api/topology?session_id=" + encodeURIComponent(sessionID))
+        .then(function (response) {
+          return response.ok ? response.json() : null;
+        })
+        .catch(function () { return null; })
+        .then(function (topology) {
+          // The reader moved on: this answer belongs to a page that is no
+          // longer the one on screen.
+          if (sessionInPath() !== sessionID) { return; }
+          if (cached && lastSeqOf(record) === cached.seq) {
+            // Nothing arrived. Recording the fresh topology is all this round
+            // is worth; the pane stays exactly as the reader left it.
+            cached.topology = topology;
+            return;
+          }
+          // New events: redraw, keeping the reader's distance from the bottom
+          // so a turn landing below does not yank the view.
+          var pane = recordPane();
+          var fromBottom = 0;
+          var atBottom = true;
+          if (pane) {
+            fromBottom = pane.scrollHeight - pane.scrollTop;
+            atBottom = (fromBottom - pane.clientHeight) < 160;
+          }
+          paintRecord(sessionID, record, topology);
+          if (pane && !atBottom) {
+            pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
+          }
+        });
+    })
+    .catch(function (error) {
+      if (error && error.unauthorized) { return; }
+      // A stale copy is still the conversation the reader opened; replacing it
+      // with an error message would be the worse outcome.
+      if (cached) { return; }
+      fail("\u8bfb\u53d6\u4f1a\u8bdd\u8bb0\u5f55\u5931\u8d25\uff1a" + error.message);
+    });
+}
+
+/* A skeleton rather than a spinner: the shape of what is coming is known — a
+ * question, then an answer — and blocking out that shape tells the reader more
+ * than a turning circle, which only says "wait". The bars breathe in place so
+ * the pane looks busy without anything moving across the page. */
+
+/* Renaming is an edit of one word, not a dialog: the title turns into an input
+ * in place, Enter saves, Escape gives up. The name is stored as an event, so
+ * the sidebar and the header read it back from the record instead of from a
+ * value the page has to keep in sync. */
+export function startTitleEdit(host, sessionID, current, onSaved) {
+  if (host.querySelector(".title-input")) { return; }
+  var input = el("input", { class: "title-input", type: "text", value: current,
+    maxlength: "120", spellcheck: "false" });
+  var done = false;
+  function finish(save) {
+    if (done) { return; }
+    done = true;
+    var value = input.value.trim();
+    if (!save || value === current) {
+      host.textContent = current;
+      return;
+    }
+    host.textContent = value || current;
+    apiFetch("/api/sessions/title", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionID, title: value })
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      }
+      if (onSaved) { onSaved(value); }
+    }).catch(function (error) {
+      host.textContent = current;
+      var note = el("span", { class: "title-error" }, "\u91cd\u547d\u540d\u5931\u8d25\uff1a" + (error.message || error));
+      host.appendChild(note);
+      setTimeout(function () { if (note.parentNode) { note.remove(); } }, 4000);
+    });
+  }
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") { event.preventDefault(); finish(true); }
+    if (event.key === "Escape") { event.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", function () { finish(true); });
+  host.textContent = "";
+  host.appendChild(input);
+  input.focus();
+  input.select();
+}
+
+/* ---------- interrupted execution ---------- */
+/* A restart can leave a turn with no ending event: the page then shows a step
+ * "running" that nobody is running, and the only control it offers is "stop",
+ * which writes cancelled over the very state that could be resumed. The runtime
+ * knows the difference; asking it once per session is what turns a stuck screen
+ * into a choice. */
+/* Keyed by session: an array means "this many executions are unfinished", null
+ * means "asked, nothing to recover". */
+export var interruptedCache = {};
+
+/* Asking once is not enough: paintRecord clears the page and rebuilds it, and a
+ * banner inserted by an earlier render goes with the old DOM. Every render
+ * re-applies the cached answer instead of re-asking. */
+export function checkInterrupted(sessionID) {
+  if (!sessionID) { return; }
+  var cached = interruptedCache[sessionID];
+  if (cached === null) { return; }
+  if (cached) {
+    applyInterruptedState();
+    return;
+  }
+  apiFetch("/api/recovery/status?session_id=" + encodeURIComponent(sessionID))
+    .then(function (response) { return response.ok ? response.json() : null; })
+    .then(function (status) {
+      var interrupted = (status && status.interrupted) || [];
+      if (status && typeof status.running === "boolean") { runningCache[sessionID] = status.running; }
+      interruptedCache[sessionID] = interrupted.length ? interrupted : null;
+      /* The record folds every started turn without a terminal as "running", and a
+       * process that was killed mid-turn leaves exactly that behind — forever, since
+       * no later event closes it. The runtime knows whether anything is actually
+       * running, so an explicit "no" clears the stale stop button whether or not
+       * there is also something to recover: a session can be both "nothing running"
+       * and "the last turn never finished". */
+      if (status && status.running === false) { clearStaleTurnState(); }
+      if (interrupted.length) { applyInterruptedState(); }
+    })
+    .catch(function () { interruptedCache[sessionID] = null; });
+}
+
+export function currentInterrupted() {
+  var id = activeSessionID || currentSessionID();
+  return (id && interruptedCache[id]) || null;
+}
+
+/* The one line the composer shows instead of "正在执行…": what stopped, and the
+ * two things a reader can do about it. The buttons themselves live in the
+ * composer, so repeating them in a banner would be the same choice twice. */
+export function interruptedHint(interrupted) {
+  var first = (interrupted || [])[0] || {};
+  var when = first.started_at ? relativeTime(first.started_at) : "";
+  return "\u6267\u884c\u88ab\u4e2d\u65ad" + (when ? "\uff08" + when + "\uff09" : "");
+}
+
+/* The composer and the header answer "is anything running here" from the event
+ * stream, and a turn that was interrupted left its started event behind — so
+ * both keep saying "running" forever. This is the one place that knows the
+ * difference, and it rewrites the two labels the reader acts on. */
+/* Used when the runtime says no turn is running: the fold can only say "started,
+ * no terminal", which after a crash stays true forever. */
+export function clearStaleTurnState() {
+  if (!document.querySelector(".composer")) { return; }
+  setActiveTurns(0);
+  document.body.classList.remove("turn-active");
+  var status = document.querySelector(".composer-status");
+  if (status && status.dataset.turnHint) {
+    status.textContent = "";
+    delete status.dataset.turnHint;
+  }
+}
+
+export function applyInterruptedState() {
+  var interrupted = currentInterrupted();
+  var on = !!interrupted;
+  document.body.classList.toggle("turn-interrupted", on);
+  var pill = document.querySelector(".live-pill");
+  if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u6267\u884c\u4e2d"; }
+  if (!on) { return; }
+  var status = document.querySelector(".composer-status");
+  if (status) {
+    status.textContent = interruptedHint(interrupted);
+    status.dataset.turnHint = "1";
+  }
+}
+
+/* "Undo the turn and send again" is only a way out when the turn can actually
+ * be undone. A turn that never finished — the process stopped in the middle of
+ * a tool call — has no recall control: recall refuses unfinished turns, and the
+ * retry refuses them too. Pointing at an undo that is not there leaves the
+ * reader with nothing to do, so the advice depends on which case this is. */
+export function resumeAdvice() {
+  if (currentRecord && currentRecord.recallable_turn_id) {
+    return "\u8bf7\u5148\u64a4\u9500\u8fd9\u4e00\u8f6e\uff0c\u518d\u91cd\u65b0\u53d1\u9001\u6d88\u606f\u3002";
+  }
+  return "\u8fd9\u4e00\u8f6e\u6ca1\u6709\u6536\u5c3e\uff0c\u4e5f\u65e0\u6cd5\u64a4\u9500\uff1b\u76f4\u63a5\u53d1\u4e00\u6761\u65b0\u6d88\u606f\u4f1a\u5f00\u59cb\u65b0\u7684\u4e00\u8f6e\u3002";
+}
+
+export function requestResume(sessionID, interrupted, onError) {
+  var first = (interrupted || [])[0] || {};
+  /* Retry takes one target and the server refuses when several executions are
+   * unfinished, so retrying the first of them would act on a turn the reader
+   * did not pick. */
+  if ((interrupted || []).length > 1) {
+    onError("\u6709 " + interrupted.length +
+      " \u5904\u672a\u5b8c\u6210\u7684\u6267\u884c\uff0c\u65e0\u6cd5\u4e00\u952e\u7ee7\u7eed\u3002" + resumeAdvice());
+    return;
+  }
+  /* safe_to_retry=false means the turn contains a command or webhook whose
+   * replay policy forbids re-running it. Sending the request anyway buys a
+   * refusal the reader cannot act on, so the reason is paired with the one
+   * path that works: undo the turn, then send the message again. */
+  if (first.safe_to_retry === false) {
+    onError("\u8fd9\u4e00\u8f6e\u65e0\u6cd5\u91cd\u8bd5\uff1a" +
+      (first.retry_reason || "\u542b\u6709\u4e0d\u53ef\u91cd\u653e\u7684\u547d\u4ee4\u6216\u56de\u8c03") +
+      "\u3002" + resumeAdvice());
+    return;
+  }
+  apiFetch("/api/recovery?session_id=" + encodeURIComponent(sessionID), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "retry",
+      target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
+      allow_side_effect_replay: true,
+    }),
+  }).then(function (response) {
+    if (!response.ok) {
+      return response.text().then(function (body) {
+        throw new Error((body || "").trim() || ("HTTP " + response.status));
+      });
+    }
+    location.reload();
+  }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
+}
+
+export function paintRecord(sessionID, record, topology) {
+  setActiveSessionID(sessionID);
+  setCurrentRecord(record);
+  // Kept for the delta path: returning to this session paints from memory and
+  // needs the board it was drawn with.
+  record.topology = topology || null;
+  checkInterrupted(sessionID);
+  setTopologyState(topology || null);
+  indexCallAgents(record, topologyState);
+  resetRunState(record);
+  // A conversation with nothing in it renders the same chrome as one with
+  // history: same header, same counters at zero, no messages. Saying "新会话"
+  // and putting the caret in the box is what makes the arrival visible.
+  var empty = isEmptyRecord(record);
+  var heading = sessionHeading(record);
+  app.classList.remove("record-loading");
+  if (sidebar) { sidebar.classList.remove("side-loading"); }
+  clear(app);
+  setRecordView(true);
+  var titleNode = el("h1", { class: "session-title", title: heading }, heading);
+  function beginRename() {
+    startTitleEdit(titleNode, sessionID, sessionHeading(record), function (value) {
+      titleNode.title = value;
+      syncSidebarTitle(sessionID, value);
+    });
+  }
+  titleNode.addEventListener("dblclick", beginRename);
+  var rename = el("button", { type: "button", class: "session-rename",
+    title: "\u91cd\u547d\u540d", "aria-label": "\u91cd\u547d\u540d" }, icon("pencil", true));
+  rename.addEventListener("click", beginRename);
+  // The pencil belongs to the title, not to the counters: it sits with the text
+  // it edits, and only takes width when the header is hovered.
+  var titleRow = el("div", { class: "title-row" }, titleNode, rename);
+  var top = el("div", { class: "top" },
+    /* Narrow screens have no sidebar beside the transcript, so the way back to
+       the list belongs to the transcript's own header. */
+    el("a", { class: "back-link back-left", href: "/", "data-link": "1", "aria-label": "返回会话列表" },
+      icon("back", true)),
+    titleRow);
+  if (empty) { top.appendChild(el("span", { class: "badge-new" }, "\u65b0\u4f1a\u8bdd")); }
+  /* Session totals sit in the header because they answer the question the
+   * reader brings to a long conversation ("how much did this cost") without
+   * switching to 概览. They are reads of facts the record already carries. */
+  var facts = record.facts || {};
+  var stats = el("div", { class: "stats" });
+  /* The header carries the two numbers a reader checks while reading — what went
+   * in, what came back. The rest of the session's totals are one click away in
+   * a card: a title, a file button and a back link already share this row, and
+   * four more counters pushed the title into an ellipsis on a phone. */
+  var statNodes = {};
+  function statItem(key, label, value, tag) {
+    var node = el(tag || "span", { class: "stat", "data-stat": key },
+      el("span", { class: "stat-label" }, label), el("b", null, value));
+    statNodes[key] = node;
+    return node;
+  }
+  var statsToggle = el("button", { type: "button", class: "stats-toggle",
+    "aria-expanded": "false", "aria-haspopup": "dialog",
+    title: "\u4f1a\u8bdd\u7528\u91cf\uff1a\u70b9\u5f00\u770b\u5168\u90e8" },
+    statItem("input", "\u8f93\u5165", tokenCount(facts.input_tokens || 0)),
+    statItem("output", "\u8f93\u51fa", tokenCount(facts.output_tokens || 0)),
+    icon("caret", true));
+  stats.appendChild(statsToggle);
+  headerStats = {
+    root: stats,
+    nodes: statNodes,
+    /* A running turn keeps a card that is already open in step with the header;
+       a closed card is rebuilt when it opens. */
+    refresh: function () { if (statsOpen) { fillStatsPop(); } },
+    values: {
+      turns: facts.turns || 0,
+      input: facts.input_tokens || 0,
+      output: facts.output_tokens || 0,
+      tools: facts.tool_calls || 0
+    }
+  };
+  // Painted by CSS off body.turn-active: the stream owns that class, so the
+  // indicator cannot disagree with the turn it describes.
+  //
+  // Named live-pill, not live: a running turn carries `turn live`, and a global
+  // `.live` rule reached it too — the whole turn became an inline-flex row a
+  // third of the column wide.
+  stats.appendChild(el("span", { class: "live-pill" }, "\u6267\u884c\u4e2d"));
+  top.appendChild(stats);
+  /* The panel opens from a path in the transcript, and nothing else on the
+   * page says it exists — so the reader who never clicks a path never learns
+   * there is a place to read files. This is that place. */
+  var panelToggle = el("button", { type: "button", class: "top-action",
+    title: "\u5728\u53f3\u4fa7\u6253\u5f00\u6587\u4ef6\u9762\u677f" },
+    icon("file", true), "\u6587\u4ef6");
+  panelToggle.addEventListener("click", function () { openPreviewBrowser(); });
+  top.appendChild(panelToggle);
+  app.appendChild(top);
+
+  /* Everything the header no longer shows: a popover, not a row. Opening it must
+     not move the tabs or the transcript, and it must close as easily as it
+     opened. Turns and tool calls stay counted here even while collapsed. */
+  var statsPop = el("div", { class: "stats-pop hidden", role: "dialog",
+    "aria-label": "\u4f1a\u8bdd\u7528\u91cf" });
+  function fillStatsPop() {
+    clear(statsPop);
+    function row(label, value) {
+      statsPop.appendChild(el("span", { class: "pop-row" },
+        el("span", { class: "pop-label" }, label), el("b", null, value)));
+    }
+    var values = headerStats.values;
+    row("\u56de\u5408", String(values.turns || 0));
+    row("\u8f93\u5165", tokenCount(values.input || 0));
+    row("\u8f93\u51fa", tokenCount(values.output || 0));
+    row("\u5de5\u5177", String(values.tools || 0));
+    row("\u7f13\u5b58\u547d\u4e2d", cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens) || "\u2014");
+    row("\u547d\u4e2d / \u672a\u547d\u4e2d",
+      tokenCount(facts.cache_hit_tokens || 0) + " / " + tokenCount(facts.cache_miss_tokens || 0));
+  }
+  stats.appendChild(statsPop);
+  var statsOpen = false;
+  function setStatsPop(open) {
+    statsOpen = open;
+    statsToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) { fillStatsPop(); }
+    statsPop.classList.toggle("hidden", !open);
+    if (open) {
+      document.addEventListener("mousedown", onStatsOutside, true);
+      document.addEventListener("keydown", onStatsKey, true);
+      return;
+    }
+    document.removeEventListener("mousedown", onStatsOutside, true);
+    document.removeEventListener("keydown", onStatsKey, true);
+  }
+  function onStatsOutside(event) {
+    if (statsPop.contains(event.target) || statsToggle.contains(event.target)) { return; }
+    setStatsPop(false);
+  }
+  function onStatsKey(event) {
+    if (event.key !== "Escape") { return; }
+    setStatsPop(false);
+    statsToggle.focus();
+  }
+  statsToggle.addEventListener("click", function () { setStatsPop(!statsOpen); });
+
+  app.appendChild(el("div", { class: "modes" },
+    el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
+      modeButton("chat", "\u5bf9\u8bdd", true),
+      modeButton("overview", "概览", false),
+      modeButton("run", "\u8fd0\u884c", false),
+      modeButton("waterfall", "\u65f6\u5e8f", false),
+      modeButton("tree", "\u7ed3\u6784", false),
+      modeButton("raw", "\u539f\u59cb", false))));
+
+  var body = el("div", { id: "record-body" });
+  app.appendChild(body);
+  showMode(body, "chat");
+
+  /* Switching views re-renders the transcript and builds a fresh slot: drop the
+   * previous one so the same question cannot stack up twice above the input. */
+  var staleSlot = app.querySelector(".ask-slot");
+  if (staleSlot) { staleSlot.remove(); }
+  if (askSlot) { app.appendChild(askSlot); }
+  app.appendChild(renderComposer(sessionID));
+  // The stream subscribed while the transcript rendered: paint the running
+  // state onto the composer that only exists now.
+  syncTurnChrome();
+  if (empty) { focusComposer(); }
+
+  /* A conversation is read from its newest message, so opening one lands at
+   * the bottom. The button is the way back after scrolling up into history. */
+  var jump = el("button", { type: "button", class: "scroll-bottom", title: "\u5230\u4f1a\u8bdd\u5e95\u90e8" },
+    el("span", { class: "chev" }));
+  jump.addEventListener("click", function () {
+    setChatFollow(true);
+    jump.classList.remove("has-new");
+    scrollRecordToBottom();
+  });
+  function syncJump() {
+    var distance = body.scrollHeight - body.scrollTop - body.clientHeight;
+    jump.classList.toggle("hidden", distance < 160);
+  }
+  body.addEventListener("scroll", function () {
+    setChatFollow(chatAtBottom(body));
+    if (chatFollow) { jump.classList.remove("has-new"); }
+    syncJump();
+  });
+  app.appendChild(jump);
+
+  if (currentMode === "chat" || scrollToBottom) {
+    setScrollToBottom(false);
+    scrollRecordToBottom();
+    syncJump();
+  }
+}
+
+export function modeButton(mode, label, pressed) {
+  var button = el("button", {
+    type: "button",
+    "data-mode": mode,
+    role: "tab",
+    "aria-selected": pressed ? "true" : "false"
+  }, label);
+  button.addEventListener("click", function () {
+    // Switching views must show the view's beginning: keeping the previous
+    // scroll offset lands the new view half-way through (or past its end).
+    selectMode(mode);
+    // The view is drawn from what the page already has, then the open session
+    // is re-read and the view redrawn from the answer: the tab switch is what
+    // makes a turn finished elsewhere visible, without reloading the page.
+    refreshRecord(recordSessionID(currentRecord));
+  });
+  return button;
+}
+
+/* One way to change view.
+ *
+ * There used to be two: the tab handler set aria-selected and reset scroll, the
+ * timeline's jump set aria-pressed and did neither, so a jump left 概览 looking
+ * selected while 原始 was on screen.
+ */
+export function selectMode(mode) {
+  Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (button) {
+    button.setAttribute("aria-selected", button.getAttribute("data-mode") === mode ? "true" : "false");
+  });
+  showMode(document.getElementById("record-body"), mode);
+  var pane = recordPane();
+  if (pane) { pane.scrollTop = 0; }
+}
+
+export function showMode(body, mode) {
+  if (!body || !currentRecord) { return; }
+  setCurrentMode(mode);
+  stopSessionStream();
+  clear(body);
+  /* Every view but the transcript draws the turns that are loaded. Saying so
+   * keeps a waterfall of the last ten turns from reading like a session that
+   * only had ten. */
+  if (mode !== "chat" && (currentRecord.history || {}).hasMoreBefore) {
+    body.appendChild(historyWindowNote());
+  }
+  if (mode === "overview") {
+    // The strip is navigation, not a statistic, but it is about the session as
+    // a whole: it sat above every view before, taking height from the
+    // transcript on all of them. Here it sits next to the numbers it indexes.
+    body.appendChild(timeline(currentRecord));
+    body.appendChild(kpiStrip(currentRecord));
+    return;
+  }
+  if (mode === "run") {
+    body.appendChild(renderRunners());
+    return;
+  }
+  if (mode === "waterfall") {
+    body.appendChild(renderWaterfall(currentRecord));
+    return;
+  }
+  if (mode === "tree") {
+    body.appendChild(renderTree(currentRecord));
+    return;
+  }
+  if (mode === "raw") {
+    body.appendChild(renderRaw(currentRecord));
+    return;
+  }
+  body.appendChild(renderChat(currentRecord));
+  attachSessionStream(body);
+}
+
+/* The strip that says the current view holds the newest turns, not all of
+ * them. Only the transcript can walk back: the other views read one loaded
+ * window and would otherwise look complete. */
+export function historyWindowNote() {
+  return el("div", { class: "history-note muted" },
+    "\u5f53\u524d\u663e\u793a\u6700\u8fd1 " + HISTORY_PAGE_TURNS +
+    " \u4e2a\u56de\u5408\u3002\u5728\u5bf9\u8bdd\u89c6\u56fe\u5411\u4e0a\u6eda\u52a8\u53ef\u52a0\u8f7d\u66f4\u65e9\u7684\u56de\u5408\u3002");
+}
+
+/* ---------- kpi ---------- */
+/* Session totals, minus what every turn header already shows.
+ *
+ * 模型 and 缓存命中 used to be listed here too, but each turn's header carries
+ * both — repeating them in the summary made the summary look like a stat sheet
+ * nobody needed. What is left is what the headers do not answer: how long the
+ * session took, and which calls it spent that time in.
+ */
+export function kpiStrip(record) {
+  var facts = record.facts || {};
+  var events = record.events || [];
+  var span = sessionSpan(events);
+  var slowest = slowestCalls(events, 3);
+
+  var tools = String(facts.tool_calls || 0);
+  if (facts.tool_failures) { tools += " \u00b7 " + facts.tool_failures + " \u5931\u8d25"; }
+
+  var items = [
+    // User turns, not flow turns: one question makes the engine run extra
+    // internal turns (a dispatch, a continuation after a tool), and counting
+    // those made a single question look like four.
+    ["\u56de\u5408", String(facts.turns || 0), facts.internal_turns ? "+" + facts.internal_turns + " \u6267\u884c\u8f6e" : ""],
+    ["\u5de5\u5177\u8c03\u7528", tools],
+    ["\u603b\u8017\u65f6", span || "\u2014"],
+    ["Token \u5165 / \u51fa", tokenCount(facts.input_tokens) + " / " + tokenCount(facts.output_tokens)],
+    ["\u6700\u6162\u5de5\u5177\u8c03\u7528", slowest.length
+      ? slowest.map(function (call) { return call.name + " " + call.took; }).join(" \u00b7 ")
+      : "\u2014", "", "v-list"]
+  ];
+  var strip = el("div", { class: "kpi" });
+  items.forEach(function (item) {
+    strip.appendChild(el("div", null,
+      el("div", { class: "k" }, item[0]),
+      el("div", { class: "v" + (item[3] ? " " + item[3] : "") },
+        String(item[1]),
+        item[2] ? el("span", { class: "v-note",
+          title: "\u672c\u6b21\u4f1a\u8bdd\u7684\u5185\u90e8\u56de\u5408\uff1a\u6d3e\u7ed9\u4e0b\u6e38 team \u7684\u90a3\u4e00\u8f6e\uff0c\u4ee5\u53ca\u5de5\u5177\u7ed3\u679c\u56de\u6765\u540e\u7684\u7eed\u8dd1" },
+          " " + item[2]) : null)));
+  });
+  return strip;
+}
+
+export function sessionSpan(events) {
+  if (!events.length) { return ""; }
+  var first = Date.parse((events[0] || {}).created_at || "");
+  var last = Date.parse((events[events.length - 1] || {}).created_at || "");
+  if (isNaN(first) || isNaN(last) || last < first) { return ""; }
+  return elapsed((events[0] || {}).created_at || "", (events[events.length - 1] || {}).created_at || "");
+}
+
+/* The three calls that ate the session. Paired by tool_call_id: a call that
+ * never completed has no duration and is not guessed at. */
+export function slowestCalls(events, limit) {
+  var started = {};
+  var calls = [];
+  events.forEach(function (event) {
+    var payload = event.payload || {};
+    if (event.type === "session.tool_call.started") {
+      started[payload.tool_call_id] = { at: event.created_at || "", name: payload.tool_name || "tool" };
+      return;
+    }
+    if (event.type !== "session.tool_call.completed" && event.type !== "session.tool_call.failed") { return; }
+    var from = started[payload.tool_call_id];
+    if (!from) { return; }
+    var took = elapsed(from.at, event.created_at || "");
+    if (took) { calls.push({ name: from.name, took: took, ms: Date.parse(event.created_at || "") - Date.parse(from.at) }); }
+  });
+  calls.sort(function (a, b) { return b.ms - a.ms; });
+  return calls.slice(0, limit);
+}
+
+/* ---------- timeline ---------- */
+/* The event strip: what the session is made of, in order.
+ *
+ * One row was not enough to navigate by: a 130-event session squeezed into
+ * 736px gives each event about five pixels — you can click, but you cannot aim.
+ * The strip is one row per user turn, and a segment's width is the time it
+ * covered rather than an equal share, so a four-second tool call is visibly
+ * wider than a millisecond event and the wide stretches are the waits.
+ *
+ * Clicking a segment opens the event in place (see eventDetail); that panel
+ * links to 原始 for the full table.
+ */
+export function timeline(record) {
+  var events = record.events || [];
+  var wrap = el("div", { class: "timeline" });
+  var detail = el("div", { class: "event-detail-slot" });
+  var selected = null;
+
+  function segmentFor(event, span) {
+    var node = el("i", {
+      class: eventClass(event),
+      style: "flex:" + span,
+      title: "#" + event.seq + " " + event.type + "  " + clock(event.created_at || "")
+    });
+    node.addEventListener("click", function () {
+      if (selected) { selected.classList.remove("sel"); }
+      selected = node;
+      node.classList.add("sel");
+      clear(detail);
+      detail.appendChild(eventDetail(record, event));
+    });
+    return node;
+  }
+
+  // One row per question: a long session becomes something to scan, not a
+  // hairline of indistinguishable pixels.
+  var lanes = [];
+  events.forEach(function (event) {
+    if (event.type === "session.turn.started" || lanes.length === 0) {
+      lanes.push({ events: [] });
+    }
+    lanes[lanes.length - 1].events.push(event);
+  });
+
+  lanes.forEach(function (lane, index) {
+    var first = lane.events[0];
+    var last = lane.events[lane.events.length - 1];
+    var row = el("div", { class: "lane" },
+      el("span", { class: "lane-name" }, "\u56de\u5408 " + (index + 1)));
+    var bar = el("div", { class: "bar" });
+    lane.events.forEach(function (event, position) {
+      // Width from the gap to the next event: what this one occupied in time.
+      var next = lane.events[position + 1];
+      var from = Date.parse(event.created_at || "");
+      var to = next ? Date.parse(next.created_at || "") : NaN;
+      var span = (!isNaN(from) && !isNaN(to) && to > from) ? Math.max(1, Math.round((to - from) / 100)) : 1;
+      bar.appendChild(segmentFor(event, span));
+    });
+    row.appendChild(bar);
+    row.appendChild(el("span", { class: "lane-span" }, elapsed(first.created_at || "", last.created_at || "")));
+    wrap.appendChild(row);
+  });
+
+  var counts = {};
+  events.forEach(function (event) {
+    var key = eventClass(event);
+    counts[key] = (counts[key] || 0) + 1;
+  });
+  wrap.appendChild(el("div", { class: "legend" },
+    legendItem("mm-user", "\u7528\u6237", counts["mm-user"]),
+    legendItem("mm-step", "\u6b65\u9aa4", counts["mm-step"]),
+    legendItem("mm-tool", "\u5de5\u5177", counts["mm-tool"]),
+    legendItem("mm-compact", "\u538b\u7f29", counts["mm-compact"]),
+    legendItem("mm-error", "\u9519\u8bef", counts["mm-error"]),
+    legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5", counts["mm-wakeup"])));
+  wrap.appendChild(detail);
+  return wrap;
+}
+
+/* One event, shown in place: the same four fields 原始 lists, without the
+ * table's filter and without leaving the summary. */
+export function eventDetail(record, event) {
+  var payload = event.payload || {};
+  var link = el("button", { type: "button", class: "event-detail-link" },
+    "\u5728\u300c\u539f\u59cb\u300d\u4e2d\u67e5\u770b");
+  link.addEventListener("click", function () {
+    selectMode("raw");
+    var row = document.getElementById("ev-" + event.seq);
+    if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
+  });
+  return el("div", { class: "event-detail" },
+    el("div", { class: "event-detail-head" },
+      el("span", { class: "seq" }, "#" + event.seq),
+      el("span", { class: "type" }, event.type),
+      el("span", { class: "when" }, clock(event.created_at || "")),
+      link),
+    el("pre", null, JSON.stringify(payload, null, 2)));
+}
+
+export function legendItem(cls, label, count) {
+  var text = typeof count === "number" ? label + " \u00b7 " + count : label;
+  return el("span", null, el("b", { class: cls }), text);
+}
+
+
+/* isEmptyRecord answers "does this conversation have anything in it yet".
+ * The created event is the session itself, not content. */
+export function isEmptyRecord(record) {
+  if (!record) { return false; }
+  if ((record.facts || {}).turns) { return false; }
+  var events = record.events || [];
+  for (var i = 0; i < events.length; i++) {
+    if (events[i].type !== "session.created") { return false; }
+  }
+  return events.length > 0;
+}

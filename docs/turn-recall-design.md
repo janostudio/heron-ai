@@ -410,7 +410,7 @@ Content-Type: application/json
 4. 焦点落到输入框末尾
 ```
 
-写草稿这一步是必须的：composer 渲染时从草稿回填（`app.js:5045` 附近），只把文字塞进 DOM 不写存储，用户一刷新就又没了——和刚修的那个 bug 是同一种体验。
+写草稿这一步是必须的：composer 渲染时从草稿回填（`features/composer.js`），只把文字塞进 DOM 不写存储，用户一刷新就又没了——和刚修的那个 bug 是同一种体验。
 
 顺序上"先写草稿再重绘"，重绘时 composer 会自然读回填，不需要给 composer 加新接口。
 

@@ -1,19 +1,77 @@
 package view
 
 import (
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-// pageScript is the embedded controller the browser runs. Reading it from the
-// embed FS (rather than from disk) keeps the test on the bytes that ship.
+// pageScript is the embedded controller the browser runs. The page is a set of
+// ES modules; an assertion here is about the bytes that ship, not about which
+// file a function happens to live in, so every module is read and joined.
+// Reading from the embed FS (rather than from disk) keeps the test on those
+// bytes.
 func pageScript(t *testing.T) string {
 	t.Helper()
-	raw, err := webAssets.ReadFile("webassets/app.js")
+	modules, err := fs.Glob(webAssets, "webassets/core/*.js")
 	require.NoError(t, err)
-	return string(raw)
+	features, err := fs.Glob(webAssets, "webassets/features/*.js")
+	require.NoError(t, err)
+	var page strings.Builder
+	for _, name := range append(append([]string{"webassets/app.js"}, modules...), features...) {
+		raw, err := webAssets.ReadFile(name)
+		require.NoError(t, err)
+		page.Write(raw)
+		page.WriteString("\n")
+	}
+	return page.String()
+}
+
+// TestEveryImportedModuleExists pins the graph the browser walks. A moved or
+// renamed module is a 404 at load time, and the page comes up blank without
+// anything in the session log to explain why.
+func TestEveryImportedModuleExists(t *testing.T) {
+	core, err := fs.Glob(webAssets, "webassets/core/*.js")
+	require.NoError(t, err)
+	features, err := fs.Glob(webAssets, "webassets/features/*.js")
+	require.NoError(t, err)
+	imports := 0
+	for _, name := range append(append([]string{"webassets/app.js"}, core...), features...) {
+		raw, err := webAssets.ReadFile(name)
+		require.NoError(t, err)
+		rest := string(raw)
+		for {
+			index := strings.Index(rest, `from "./`)
+			if index < 0 {
+				break
+			}
+			rest = rest[index+len(`from "./`):]
+			end := strings.Index(rest, `"`)
+			require.Greater(t, end, 0, "%s has an import path that is never closed", name)
+			spec := rest[:end]
+			_, err := webAssets.ReadFile(path.Join(path.Dir(name), spec))
+			require.NoError(t, err, "%s imports %q with no file behind it", name, spec)
+			imports++
+		}
+	}
+	require.Greater(t, imports, 0, "the page loads its modules through import")
+}
+
+// TestModuleIsServedFromTheEmbed pins the other half of the module split: the
+// path an import resolves to has to be a route the server answers with a
+// JavaScript content type, or the page dies before its first line runs.
+func TestModuleIsServedFromTheEmbed(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	(&Handler{}).HandleWebStatic(recorder,
+		httptest.NewRequest(http.MethodGet, "/static/core/markdown.js", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Header().Get("Content-Type"), "text/javascript")
+	require.Contains(t, recorder.Body.String(), "export function createMarkdown")
 }
 
 // TestStopButtonIsWired pins the one property a reader cannot see from the

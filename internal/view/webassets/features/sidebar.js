@@ -1,0 +1,809 @@
+/* The conversation list: its rows, the polls and watches that keep their state
+ * current, the new-session controls, and the foot of the rail. */
+import { clear, el, icon, text } from "../core/dom.js";
+import { relativeTime, tokenCount } from "../core/format.js";
+import { app, shell, sidebar } from "../core/refs.js";
+import { activeSessionID } from "../core/state.js";
+import { setRecordView } from "../core/shell.js";
+import { apiFetch } from "../core/api.js";
+import { focusComposer } from "./composer.js";
+import { subscribeLive } from "./live.js";
+import { startTitleEdit } from "./record.js";
+import { currentSessionID, navigate } from "../core/router.js";
+import { syncAskComposer } from "./turns.js";
+
+/* ---------- new session ---------- */
+/* A conversation with meta is an ordinary session whose every message
+ * addresses "@meta": the prefix is the routing the runtime already
+ * understands, so the persona needs no server-side switch. The marking lives
+ * in this browser — a reload keeps it, and another browser simply types the
+ * prefix itself. */
+export var META_SESSION_PREFIX = "heron.meta.session:";
+export var sessionIndex = {};
+
+/* The list is the authority on which session is the meta one: the runtime
+ * records source="meta" on it, so any browser can find it. The localStorage
+ * mark stays as a fallback for a session created before the source existed. */
+export function rememberSessions(list) {
+  sessionIndex = {};
+  (list || []).forEach(function (session) {
+    if (session && session.id) { sessionIndex[session.id] = session; }
+  });
+}
+
+export function isMetaSession(sessionID) {
+  if (!sessionID) { return false; }
+  var known = sessionIndex[sessionID];
+  if (known && known.source === "meta") { return true; }
+  try {
+    return window.localStorage.getItem(META_SESSION_PREFIX + sessionID) === "1";
+  } catch (error) {
+    return false;
+  }
+}
+
+/* existingMetaSession answers "which one is it" for the one-conversation rule:
+ * a workspace has at most one, and the button opens it instead of making a
+ * second. Archived ones are skipped — an archived conversation is one the
+ * reader put away, not the one they are asking to reopen. */
+export function existingMetaSession() {
+  var ids = Object.keys(sessionIndex);
+  for (var i = 0; i < ids.length; i += 1) {
+    var session = sessionIndex[ids[i]];
+    if (session && session.source === "meta" && !session.archived) { return session; }
+  }
+  return null;
+}
+
+export function markMetaSession(sessionID) {
+  if (!sessionID) { return; }
+  try {
+    window.localStorage.setItem(META_SESSION_PREFIX + sessionID, "1");
+  } catch (error) { /* storage disabled */ }
+}
+
+/* A workspace with no conversations gets the meta one created once, without
+ * navigating away from the welcome page. The guard keeps a list that stays
+ * empty (an older runtime that ignores "source") from creating one per render. */
+export var metaBootstrapStarted = false;
+export function ensureMetaSession() {
+  if (metaBootstrapStarted) { return; }
+  metaBootstrapStarted = true;
+  apiFetch("/api/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "meta" })
+  })
+    .then(function (response) { return response.ok ? response.json() : null; })
+    .then(function (payload) {
+      var session = payload && payload.session;
+      if (!session || !session.id) { return; }
+      markMetaSession(session.id);
+      /* The list that was just read is stale: one more read puts the new
+       * conversation in the sidebar without moving the reader off this page. */
+      sidebarReady = false;
+      renderSidebar(currentSessionID());
+    })
+    .catch(function () { metaBootstrapStarted = false; });
+}
+/* POST /api/sessions with no body opens an empty conversation; the first turn
+ * is typed into that page's composer. Creating a session and starting a turn
+ * are two steps for a person: waiting on this form for the first answer — a
+ * dispatch can take minutes — leaves them with nothing to look at. */
+export function renderNewSession() {
+  var busy = false;
+  /* The label is rebuilt rather than overwritten: textContent would drop the
+   * icon, and the button is the first thing on the page that must look like
+   * every other button. */
+  function paintToggle(label) {
+    clear(toggle);
+    toggle.appendChild(icon("plus", true));
+    toggle.appendChild(text(label));
+  }
+  var toggle = el("button", { type: "button", class: "new-toggle", title: "\u65b0\u5efa\u4f1a\u8bdd" });
+  paintToggle("\u65b0\u5efa");
+  var metaToggle = el("button", { type: "button", class: "new-toggle",
+    title: "\u53ea\u548c meta \u5bf9\u8bdd\uff1a\u95ee\u914d\u7f6e\u3001\u95ee\u4e3a\u4ec0\u4e48\u8fd9\u6837\u8dd1\u3001\u95ee\u600e\u4e48\u66f4\u7a33" },
+    icon("search", true), text("\u95ee meta"));
+  var notice = el("div", { class: "new-notice hidden" });
+  var box = el("div", { class: "new-session" },
+    el("div", { class: "new-actions" }, toggle, metaToggle), notice);
+
+  function say(text) {
+    notice.textContent = text || "";
+    notice.classList.toggle("hidden", !text);
+  }
+
+  function reset() {
+    busy = false;
+    toggle.disabled = false;
+    metaToggle.disabled = false;
+    paintToggle("\u65b0\u5efa");
+  }
+
+  function create(meta) {
+    if (busy) { return; }
+    // Already sitting in an empty session: another one would render the same
+    // page with a different id in 8pt grey, which reads as "the click did
+    // nothing". Reuse it and move the caret where the next action is.
+    //
+    // The test is the page's own marker, not a remembered record: the badge is
+    // drawn from the record that is on screen right now, so the two cannot
+    // disagree about whether this conversation is still empty.
+    /* Reusing an empty session is right for "new conversation, same kind". A
+     * meta conversation is a different kind: turning this button into a notice
+     * would make it impossible to start one from an empty session. */
+    /* "Already in a blank session" is judged by the transcript, not by the
+     * badge: the badge is drawn when the page is rendered and stays there
+     * after the first message arrives over the stream, so trusting it made
+     * this button answer "you are already in a new session" from a
+     * conversation that had messages in it. */
+    var blank = app.querySelector(".badge-new") && !app.querySelector(".chat .msg");
+    if (!meta && currentSessionID() && blank) {
+      say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc");
+      focusComposer();
+      return;
+    }
+    say("");
+    busy = true;
+    toggle.disabled = true;
+    metaToggle.disabled = true;
+    paintToggle("\u521b\u5efa\u4e2d\u2026");
+    apiFetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: meta ? JSON.stringify({ source: "meta" }) : "{}"
+    })
+      .then(function (response) {
+        if (response.ok) { return response.json(); }
+        return response.text().then(function (text) {
+          throw new Error((text || "").trim() || ("HTTP " + response.status));
+        });
+      })
+      .then(function (result) {
+        var id = result && result.session && result.session.id;
+        if (!id) { throw new Error("\u54cd\u5e94\u91cc\u6ca1\u6709\u4f1a\u8bdd ID"); }
+        if (meta) { markMetaSession(id); }
+        // The new session is not in the list already fetched; rebuild it so
+        // the sidebar shows what was just created.
+        sidebarReady = false;
+        navigate("/s/" + encodeURIComponent(id));
+      })
+      .catch(function (error) {
+        if (error && error.unauthorized) { return; }
+        reset();
+        // "创建失败" in a hover title is invisible on a click: the button goes
+        // back to its normal text and the page stays put, which is exactly
+        // what "the button did nothing" looks like.
+        say("\u521b\u5efa\u5931\u8d25\uff1a" + error.message);
+      });
+  }
+
+  function openMeta() {
+    var existing = existingMetaSession();
+    if (existing) {
+      navigate("/s/" + encodeURIComponent(existing.id));
+      return;
+    }
+    create(true);
+  }
+
+  toggle.addEventListener("click", function () { create(false); });
+  metaToggle.addEventListener("click", openMeta);
+  return box;
+}
+
+/* ---------- sidebar ---------- */
+/* The list lives beside the transcript instead of replacing it: switching
+ * sessions used to mean a full page jump back to a list, then into another
+ * session. Search filters what is already loaded — the list endpoint returns
+ * every session, so there is nothing to ask the server for. */
+export var sidebarSearch = "";
+export var sidebarReady = false;
+
+/* A prompt is often several sentences long. The row shows two lines of it and
+ * puts the rest in the tooltip: a list where every item is five lines tall is
+ * a list nobody can scan. */
+/* Three states, not two: a session can be executing, waiting for a person, or
+ * at rest. The dot carried only "active", which the list derived from "the last
+ * turn has an awaiting value" — and every turn ends with one, so every row was
+ * a blue dot forever. */
+export var SESSION_STATE_LABELS = {
+  running: "\u6267\u884c\u4e2d",
+  waiting: "\u7b49\u5f85\u786e\u8ba4",
+  interrupted: "\u5df2\u4e2d\u65ad"
+};
+
+/* 会话来源标签：引擎只存 "im:wecom:<instance>" 这样的归属串，怎么显示是页面
+ * 的事。侧栏一行已经有两个标签位，来源只需要两个字——完整归属串与来源侧会话
+ * id 放悬停里，排查时能直接对回平台里的那段对话。 */
+export var SOURCE_PLATFORMS = { wecom: "\u4f01\u5fae", feishu: "\u98de\u4e66" };
+
+export function sourceLabel(source) {
+  if (source === "meta") { return "@meta"; }
+  var parts = String(source || "").split(":");
+  if (parts[0] === "im") {
+    return SOURCE_PLATFORMS[parts[1]] || parts[1] || "IM";
+  }
+  return source;
+}
+
+export function sessionRow(session, activeID) {
+  var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
+  var state = session.state || "done";
+  var meta = el("div", { class: "meta" },
+    session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at));
+  if (session.source) {
+    var sourceTitle = session.source + (session.source_ref ? "\n" + session.source_ref : "");
+    meta.appendChild(el("span", { class: "row-source", title: sourceTitle }, sourceLabel(session.source)));
+  }
+  if (SESSION_STATE_LABELS[state]) {
+    meta.appendChild(el("span", { class: "row-state " + state }, SESSION_STATE_LABELS[state]));
+  }
+  var titleNode = el("div", { class: "title", title: session.title ? session.title : "" }, title);
+  titleNode.addEventListener("dblclick", function (event) {
+    event.preventDefault();
+    event.stopPropagation();
+    startTitleEdit(titleNode, session.id, session.title || "", function (value) {
+      session.title = value;
+      titleNode.setAttribute("title", value);
+    });
+  });
+  var main = el("span", { class: "row-main" },
+    titleNode,
+    meta);
+  return el("a", {
+    class: "row" + (session.id === activeID ? " active" : "")
+      + (session.archived ? " archived" : "")
+      + (session.source === "meta" ? " row-meta" : ""),
+    href: "/s/" + encodeURIComponent(session.id),
+    "data-link": "1",
+    "data-id": session.id,
+    "data-state": state
+  },
+    el("span", { class: "dot " + state, title: SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f" }),
+    main,
+    archiveRowControl(session));
+}
+
+/* The sidebar row is the other place the name appears. Renaming in the header
+ * updates it in place instead of refetching the list: the list is a derived
+ * view, and one rename does not justify a request. */
+/* The list is fetched separately from the record, so a rename can land before
+ * the rows exist: the new name is remembered and applied when they arrive. */
+export var renamedTitles = {};
+
+export function syncSidebarTitle(sessionID, title) {
+  if (!title) { return; }
+  renamedTitles[sessionID] = title;
+  if (!sidebar) { return; }
+  var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
+  if (!row) { return; }
+  var node = row.querySelector(".title");
+  if (!node) { return; }
+  node.textContent = title;
+  node.setAttribute("title", title);
+}
+
+/* The row shows the server's title. A session created moments ago has none
+ * until its first turn is recorded, and the list is fetched once per page, so
+ * the row keeps reading "（未命名）" until a reload. That first input is what
+ * the server turns into the title, so write it into the row as it is sent. */
+export function titleFromInput(text) {
+  var s = String(text || "").replace(/\n/g, " ").replace(/^\s+|\s+$/g, "");
+  var runes = Array.from(s);
+  return runes.length <= 60 ? s : runes.slice(0, 60).join("") + "\u2026";
+}
+
+export function setSidebarTitle(sessionID, input) {
+  if (!sidebar || !sessionID) { return; }
+  var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
+  if (!row) { return; }
+  var node = row.querySelector(".title");
+  /* Only a row the server has not named yet: a later input must not replace
+   * the title the first one produced. */
+  if (!node || node.textContent !== "(\u672a\u547d\u540d)") { return; }
+  var title = titleFromInput(input);
+  if (!title) { return; }
+  node.textContent = title;
+  node.setAttribute("title", title);
+}
+
+/* Archiving writes a marker beside the transcript, so the row only has to
+ * move between the list and the collapsed section. The list is derived from
+ * files, and refetching it for one row would drop the search term. */
+export var sidebarRows = null;
+export var sidebarArchive = null;
+export var sidebarArchiveRows = null;
+export var sidebarArchiveCount = null;
+
+export function archiveRowControl(session) {
+  var label = session.archived ? "\u53d6\u6d88\u5f52\u6863" : "\u5f52\u6863";
+  /* The icon follows the action, not the place the row sits in: a row inside
+     the archive list used to wear the archive icon, which reads as "archive
+     this" and leaves no way back out. */
+  var control = el("span", { class: "row-archive", role: "button", tabindex: "0",
+    title: label, "aria-label": label }, icon(session.archived ? "unarchive" : "archive", true));
+  function fire(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    setArchived(session, !session.archived);
+  }
+  control.addEventListener("click", fire);
+  control.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" || event.key === " ") { fire(event); }
+  });
+  return control;
+}
+
+export function setArchived(session, archived) {
+  apiFetch("/api/sessions/archive", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: session.id, archived: archived })
+  })
+    .then(function (response) {
+      if (response.ok) { return response.json(); }
+      return response.text().then(function (text) {
+        throw new Error((text || "").trim() || ("HTTP " + response.status));
+      });
+    })
+    .then(function () {
+      session.archived = archived;
+      // Archiving ends a conversation's work: it neither needs a stream nor
+      // deserves one of the six slots.
+      if (archived) { forgetSession(session.id); }
+      placeRow(session);
+      updateArchiveCount();
+    })
+    .catch(function (error) {
+      if (error && error.unauthorized) { return; }
+      say("\u5f52\u6863\u5931\u8d25\uff1a" + error.message);
+    });
+}
+
+export function placeRow(session) {
+  if (!sidebar) { return; }
+  var target = session.archived ? sidebarArchiveRows : sidebarRows;
+  if (!target) { return; }
+  var old = sidebar.querySelector('.row[data-id="' + session.id + '"]');
+  var active = old && old.classList.contains("active");
+  var row = sessionRow(session, active ? session.id : "");
+  // A row can arrive already running: the list is the first thing that knows.
+  if (row.getAttribute("data-state") === "running") { scheduleRowPoll(); }
+  if (session.archived) { target.appendChild(row); }
+  else { target.insertBefore(row, target.firstChild); }
+  if (old) { old.parentNode.removeChild(old); }
+}
+
+/* A session's state in the list comes from the server when the list loads and
+ * from the event stream afterwards. Refetching the list on every turn would
+ * drop the search term and reorder rows under the reader's cursor, so the row
+ * is updated where it stands. */
+export function applyRowState(sessionID, state) {
+  var session = sessionIndex[sessionID];
+  if (session) { session.state = state; }
+  // Something is running: keep watching the list until nothing is.
+  if (state === "running") { scheduleRowPoll(); }
+  if (!sidebar) { return; }
+  var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
+  if (!row) { return; }
+  row.setAttribute("data-state", state);
+  var dot = row.querySelector(".dot");
+  if (dot) {
+    dot.className = "dot " + state;
+    dot.title = SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f";
+  }
+  var badge = row.querySelector(".row-state");
+  if (!badge) { return; }
+  if (SESSION_STATE_LABELS[state]) {
+    badge.className = "row-state " + state;
+    badge.textContent = SESSION_STATE_LABELS[state];
+  } else {
+    badge.parentNode.removeChild(badge);
+  }
+}
+
+/* A conversation that is running somewhere else still has to show it here:
+ * the row is the only place a reader can watch work they are not looking at.
+ * Switching sessions closes that session's stream, so without this the badge
+ * froze at whatever it said when they left — the turn finished, failed or
+ * stopped, and the row kept claiming it was running.
+ *
+ * It asks the list instead of opening a stream per idle conversation: one
+ * request every few seconds while something is running, and none at all once
+ * nothing is. */
+export var ROW_POLL_MS = 3000;
+export var rowPollTimer = 0;
+
+/* Anything still running in the rail is reason enough to keep asking. Called
+ * after the list is painted and after a single row is added, because those are
+ * the two ways a running row can appear. */
+export function syncRowPollFromSidebar() {
+  if (!sidebar) { return; }
+  if (sidebar.querySelector('.row[data-state="running"]')) { scheduleRowPoll(); }
+}
+
+export function scheduleRowPoll() {
+  if (rowPollTimer || document.visibilityState === "hidden") { return; }
+  rowPollTimer = setTimeout(pollRowStates, ROW_POLL_MS);
+}
+
+export function stopRowPoll() {
+  if (!rowPollTimer) { return; }
+  clearTimeout(rowPollTimer);
+  rowPollTimer = 0;
+}
+
+/* ---------- watching sessions nobody is looking at ----------
+ * Switching sessions closes the stream, so a row for a conversation that is
+ * still working would freeze at whatever it said when the reader left. The
+ * sidebar is the only place work they are not reading can be watched, so the
+ * sessions they have opened keep a stream of their own — the most recent few,
+ * not every session they have ever touched: each stream costs a channel sized
+ * for that transcript, and a tab left open would accumulate them all day.
+ *
+ * One stream per row is the point: it turns the three-second poll into a
+ * fallback for rows that are not watched, instead of the only source of
+ * truth. */
+export var WATCH_LIMIT = 6;
+export var QUICK_POLL_MS = 800;
+export var watchedOrder = [];
+export var watchStops = {};
+export var quickPollTimer = 0;
+
+export function rememberSession(id) {
+  if (!id) { return; }
+  watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
+  watchedOrder.push(id);
+  while (watchedOrder.length > WATCH_LIMIT) {
+    stopWatching(watchedOrder.shift());
+  }
+  syncWatches();
+}
+
+export function stopWatching(id) {
+  var stop = watchStops[id];
+  if (!stop) { return; }
+  delete watchStops[id];
+  stop();
+}
+
+export function forgetSession(id) {
+  watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
+  stopWatching(id);
+}
+
+export function syncWatches() {
+  var activeID = currentSessionID();
+  watchedOrder.forEach(function (id) {
+    var session = sessionIndex[id];
+    // The session on screen has the rendering stream; a second one would just
+    // repeat it. An archived or vanished session is not worth a connection.
+    if (id === activeID || !session || session.archived) { stopWatching(id); return; }
+    if (watchStops[id]) { return; }
+    watchOne(id);
+  });
+}
+
+export function watchOne(id) {
+  var session = sessionIndex[id] || {};
+  watchStops[id] = subscribeLive(id, session.latest_seq || 0, function (event) {
+    var type = String((event && event.type) || "");
+    // A turn starting is the one transition the event itself states exactly.
+    if (type.indexOf("turn.started") >= 0) { applyRowState(id, "running"); return; }
+    // Everything else — finished, failed, waiting for a person — is what the
+    // list derives from the whole log. Ask it now rather than at the next
+    // poll, and keep one source of truth for what the badge says.
+    scheduleQuickPoll();
+  }, function () {
+    // A stream that dropped is not an error here: the poll still covers the
+    // row, and the next list request corrects it.
+    delete watchStops[id];
+  });
+}
+
+export function scheduleQuickPoll() {
+  if (quickPollTimer) { return; }
+  quickPollTimer = setTimeout(function () {
+    quickPollTimer = 0;
+    pollRowStates();
+  }, QUICK_POLL_MS);
+}
+
+export function pollRowStates() {
+  rowPollTimer = 0;
+  if (!sidebar) { return; }
+  apiFetch("/api/sessions")
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    })
+    .then(function (data) {
+      var running = false;
+      (data.sessions || []).forEach(function (row) {
+        var known = sessionIndex[row.id];
+        var state = row.state || "done";
+        // Only the change matters: rows that did not move keep their DOM.
+        if (!known || known.state !== state) { applyRowState(row.id, state); }
+        if (state === "running") { running = true; }
+      });
+      if (running) { scheduleRowPoll(); }
+    })
+    .catch(function () { scheduleRowPoll(); });
+}
+
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "hidden") {
+    stopRowPoll();
+    return;
+  }
+  // Coming back to a tab that was watching something: ask once now rather than
+  // waiting out the interval that was cleared.
+  if (Object.keys(sessionIndex).some(function (id) { return sessionIndex[id].state === "running"; })) {
+    pollRowStates();
+  }
+});
+
+/* A session this page created has no row until the list is refetched. Its
+ * first turn is when the reader expects to see it, so the row is built from
+ * what the stream already said and refined when the list next lands. */
+export function ensureSessionRow(sessionID) {
+  if (!sidebar || !sessionID) { return; }
+  if (sidebar.querySelector('.row[data-id="' + sessionID + '"]')) { return; }
+  var session = sessionIndex[sessionID] || {
+    id: sessionID,
+    title: "",
+    state: "running",
+    turns: 0,
+    tokens: 0,
+    updated_at: new Date().toISOString()
+  };
+  sessionIndex[sessionID] = session;
+  placeRow(session);
+}
+
+export function updateArchiveCount() {
+  if (!sidebarArchive || !sidebarArchiveRows || !sidebarArchiveCount) { return; }
+  var count = sidebarArchiveRows.querySelectorAll(".row").length;
+  sidebarArchiveCount.textContent = String(count);
+  sidebarArchive.classList.toggle("hidden", count === 0);
+  if (count === 0) {
+    sidebarArchiveRows.classList.add("hidden");
+    var toggle = sidebarArchive.querySelector(".archive-toggle");
+    if (toggle) { toggle.setAttribute("aria-expanded", "false"); }
+  }
+}
+
+export function applySidebarFilter(rows, keyword) {
+  var needle = String(keyword || "").trim().toLowerCase();
+  Array.prototype.forEach.call(rows.querySelectorAll(".row"), function (row) {
+    var haystack = (row.textContent + " " + (row.getAttribute("data-id") || "")).toLowerCase();
+    var hit = needle === "" || haystack.indexOf(needle) >= 0;
+    row.classList.toggle("hidden", !hit);
+  });
+}
+
+export function updateSidebarActive(activeID) {
+  if (!sidebar) { return; }
+  Array.prototype.forEach.call(sidebar.querySelectorAll(".row"), function (row) {
+    var isActive = row.getAttribute("href") === "/s/" + encodeURIComponent(activeID);
+    row.classList.toggle("active", isActive);
+  });
+}
+
+/* The configuration entry sits at the bottom, away from the list it does not
+ * act on: it opens the server's own settings, not a session. */
+/* The build this page was served from, asked for once and kept. A source
+ * build reports dev/unknown, which would make a working page look like an
+ * unconfigured install, so only a named build earns the row. */
+export var serveVersion = "";
+export function loadServeVersion(slot) {
+  apiFetch("/api/health").then(function (response) {
+    return response.ok ? response.json() : null;
+  }).then(function (body) {
+    var version = String((body && body.version) || "").trim();
+    var lowered = version.toLowerCase();
+    if (!version || lowered === "dev" || lowered === "unknown") { return; }
+    serveVersion = "v" + version;
+    slot.textContent = serveVersion;
+    slot.classList.remove("hidden");
+  }).catch(function () {
+    // The footer is worth nothing when the answer does not arrive.
+  });
+}
+
+export function renderSidebarFoot() {
+  var version = el("span", { class: "ver hidden" });
+  if (serveVersion) {
+    version.textContent = serveVersion;
+    version.classList.remove("hidden");
+  } else {
+    loadServeVersion(version);
+  }
+  var entry = el("a", { class: "side-foot-link", href: "/config", "data-link": "1" },
+    icon("settings", true), "\u914d\u7f6e", version);
+  // The entry doubles as the page's close: on the config page itself a second
+  // click goes back to the list instead of re-navigating to the same page.
+  entry.addEventListener("click", function (event) {
+    if (location.pathname !== "/config") { return; }
+    event.preventDefault();
+    event.stopPropagation();
+    navigate("/");
+  });
+  return el("div", { class: "side-foot" }, entry);
+}
+
+/* The entry's own highlight, kept apart from renderSidebarFoot so switching
+ * between a session and the settings page can update it without rebuilding
+ * the list — the same reason the rows get updateSidebarActive. */
+export function updateSidebarFoot() {
+  if (!sidebar) { return; }
+  var entry = sidebar.querySelector(".side-foot-link");
+  if (entry) { entry.classList.toggle("active", location.pathname === "/config"); }
+}
+
+/* Collapse control.
+ *
+ * It lives outside the sidebar so it stays reachable while the sidebar is
+ * gone; it is positioned against the sidebar's edge, half way down, where the
+ * eye looks for it. The state is remembered: collapsing is a preference about
+ * the page, not about one visit. */
+export var SIDEBAR_COLLAPSED_KEY = "heron.sidebar.collapsed";
+
+export function sidebarCollapsedPreference() {
+  try { return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1"; } catch (error) { return false; }
+}
+
+export function applySidebarCollapsed(collapsed) {
+  if (!shell) { return; }
+  shell.classList.toggle("side-collapsed", collapsed);
+  var button = shell.querySelector(".side-toggle");
+  if (button) {
+    button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    button.title = collapsed ? "\u5c55\u5f00\u4fa7\u680f" : "\u6536\u8d77\u4fa7\u680f";
+  }
+}
+
+export function renderSidebarToggle() {
+  if (!shell || shell.querySelector(".side-toggle")) { return; }
+  var button = el("button", { type: "button", class: "side-toggle", "aria-label": "\u6536\u8d77\u4fa7\u680f" },
+    el("span", { class: "chev" }));
+  button.addEventListener("click", function () {
+    var collapsed = !shell.classList.contains("side-collapsed");
+    applySidebarCollapsed(collapsed);
+    try { window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch (error) { /* storage disabled */ }
+  });
+  shell.insertBefore(button, app);
+  applySidebarCollapsed(sidebarCollapsedPreference());
+}
+
+/* Rebuilds the list from the server. Only used when a row's state can have
+ * changed underneath it: the highlight alone (renderSidebar on navigation) is
+ * enough for switching sessions, not for showing that a turn finished. */
+export function refreshSidebar() {
+  if (!sidebar || !sidebarReady) { return; }
+  sidebarReady = false;
+  renderSidebar(currentSessionID() || activeSessionID);
+}
+
+export function renderSidebar(activeID) {
+  if (!sidebar) { return; }
+  sidebar.classList.remove("hidden");
+  if (shell) { shell.classList.remove("logged-out"); }
+
+  // Switching sessions only moves the highlight; re-fetching the list on
+  // every click would make the sidebar flicker and drop the search term.
+  if (sidebarReady) {
+    updateSidebarActive(activeID);
+    updateSidebarFoot();
+    return;
+  }
+
+  /* Built off to the side and swapped in one go: clearing first left the rail
+     blank for a frame every time the list was rebuilt from the server. */
+  var staging = el("div");
+  var search = el("input", {
+    class: "side-search",
+    type: "search",
+    placeholder: "\u641c\u7d22\u4f1a\u8bdd",
+    value: sidebarSearch
+  });
+  // The name is the page's anchor and takes the full width; the two controls
+  // that act on the list below share the next row.
+  // The mark is the app icon itself, cropped to the bird: the tab and the rail
+  // then carry the same identity, and the wordmark gains the one thing a
+  // text-only lockup cannot have — a shape to recognise before reading.
+  staging.appendChild(el("div", { class: "side-brand" },
+    el("a", { class: "side-title", href: "/", "data-link": "1" },
+      el("img", { class: "wm-mark", src: "/static/brand-mark.png", alt: "", width: "22", height: "22" }),
+      el("span", { class: "wm" }, "heron-"),
+      el("span", { class: "wm-tail" }, "ai"))));
+  // A field with no mark reads as a line of text until the reader clicks it;
+  // the mark is what says "you can type here" from across the rail.
+  var searchField = el("div", { class: "side-search-wrap" }, icon("search", true), search);
+  staging.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
+  var rows = el("div", { class: "rows side-rows" });
+  staging.appendChild(rows);
+  /* Archived sessions sit below the list, collapsed. The count stays visible
+   * while it is closed: a section that looks identical empty and full would
+   * have to be opened to learn whether anything is in it. */
+  var archiveToggle = el("a", { class: "archive-toggle", href: "#", role: "button",
+    "aria-expanded": "false" },
+    el("span", null, "\u5df2\u5f52\u6863"),
+    el("span", { class: "archive-count" }, "0"),
+    icon("back", true));
+  var archiveRows = el("div", { class: "rows archive-rows hidden" });
+  var archive = el("div", { class: "side-archive hidden" }, archiveToggle, archiveRows);
+  staging.appendChild(archive);
+  staging.appendChild(renderSidebarFoot());
+  /* One swap, not a clear followed by five appends across a frame. */
+  clear(sidebar);
+  while (staging.firstChild) { sidebar.appendChild(staging.firstChild); }
+  sidebarRows = rows;
+  sidebarArchive = archive;
+  sidebarArchiveRows = archiveRows;
+  sidebarArchiveCount = archive.querySelector(".archive-count");
+  archiveToggle.addEventListener("click", function (event) {
+    event.preventDefault();
+    var open = archiveRows.classList.contains("hidden");
+    archiveRows.classList.toggle("hidden", !open);
+    archiveToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  updateSidebarFoot();
+
+  search.addEventListener("input", function () {
+    sidebarSearch = search.value;
+    applySidebarFilter(rows, sidebarSearch);
+    applySidebarFilter(archiveRows, sidebarSearch);
+  });
+
+  apiFetch("/api/sessions")
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    })
+    .then(function (payload) {
+      var sessions = payload.sessions || [];
+      rememberSessions(sessions);
+      sidebarReady = true;
+      /* The composer was rendered before the list arrived, so it could not
+       * know this is the meta conversation. Now it can. */
+      if (currentSessionID() && isMetaSession(currentSessionID())) {
+        syncAskComposer(!!document.querySelector(".ask-card"));
+      }
+      if (sessions.length === 0) {
+        /* A workspace with no conversations gets the meta one for free: it is
+         * the room a reader can always ask in, and creating it here means the
+         * next load shows it in the list. It does not navigate — the welcome
+         * page stays the first thing a new workspace shows. */
+        ensureMetaSession();
+        rows.appendChild(el("div", { class: "empty" },
+          "\u8fd8\u6ca1\u6709\u4f1a\u8bdd\u3002\u70b9\u4e0a\u9762\u7684\u300c\u65b0\u5efa\u4f1a\u8bdd\u300d\u5f00\u59cb\u7b2c\u4e00\u4e2a\u3002"));
+        return;
+      }
+      sessions.forEach(function (session) {
+        (session.archived ? archiveRows : rows).appendChild(sessionRow(session, activeID));
+      });
+      applySidebarFilter(rows, sidebarSearch);
+      applySidebarFilter(archiveRows, sidebarSearch);
+      updateArchiveCount();
+      syncWatches();
+      syncRowPollFromSidebar();
+    })
+    .catch(function (error) {
+      if (error && error.unauthorized) { return; }
+      rows.appendChild(el("div", { class: "empty" },
+        "\u8bfb\u53d6\u4f1a\u8bdd\u5217\u8868\u5931\u8d25\uff1a" + error.message));
+    });
+}
+
+export function renderWelcome() {
+  clear(app);
+  setRecordView(false);
+  app.appendChild(el("div", { class: "welcome" },
+    el("img", { class: "welcome-mark", src: "/static/brand-mark.png", alt: "" }),
+    el("h1", null, "heron-ai"),
+    el("p", null, "\u4ece\u5de6\u4fa7\u9009\u4e00\u4e2a\u4f1a\u8bdd\uff0c\u6216\u65b0\u5efa\u4e00\u4e2a\u3002"),
+    el("p", { class: "welcome-hint" }, "\u56de\u8f66\u53d1\u9001 \u00b7 Shift+\u56de\u8f66\u6362\u884c")));
+}
