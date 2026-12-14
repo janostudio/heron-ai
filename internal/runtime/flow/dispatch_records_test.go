@@ -140,6 +140,77 @@ func TestWaitIsScopedToCommandCallsReadingCallerOutput(t *testing.T) {
 	require.True(t, commandCallReadsCallerOutput(defs, "desk", binding))
 }
 
+// A command call that reads the caller's own output record waits for the
+// caller's turn to end, then reads the record that turn published. Without the
+// wait the record does not exist yet and the call fails on an empty input set.
+func TestRunTeamWaitsForCallerTurnBeforeCommandCall(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	worker := &recordCapturingTeam{}
+	defs := dispatchRecordDefinitions()
+	workerTeam := defs.Teams["worker-team"]
+	workerTeam.Calls = map[string]types.Call{
+		"run": {ID: "run", Type: types.CallCommand, Inputs: types.InputSpec{FlowRecords: []string{"DeskReply"}}},
+	}
+	defs.Teams["worker-team"] = workerTeam
+
+	rt := newTestRuntime(defs, worker,
+		storage.NewJSONLSessionWriter(files), storage.NewJSONLEvidenceStore(files))
+	session := types.FlowSession{
+		ID:        "fs_dispatch_wait",
+		FlowID:    "dispatch-records",
+		Status:    types.SessionIdle,
+		CreatedAt: time.Now().UTC().Add(-time.Hour),
+	}
+	writeFlowSession(t, rt, session)
+	writeTeamSession(t, rt, session.ID, "fs_dispatch_wait:desk", types.SessionRunning)
+
+	// The caller ends its turn a moment after dispatching, which is when it
+	// publishes the record the callee's command call interpolates.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		writeTeamSession(t, rt, session.ID, "fs_dispatch_wait:desk", types.SessionCompleted)
+		_ = rt.evidence.Publish(ctx, session.ID, types.SharedRecord{
+			RecordID: "desk-reply-turn", Name: "DeskReply", Kind: "agent_result",
+			Scope: types.RecordScopeFlow, Status: types.RecordActive, Revision: 1,
+			Summary: "this task", CreatedAt: time.Now().UTC(),
+		})
+	}()
+
+	started := time.Now()
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "desk",
+		TeamID:        "worker",
+		TaskKey:       "task-wait",
+		DispatchedAt:  started,
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs_dispatch_wait:desk", CallID: "call-1"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, outcome.Error)
+	require.GreaterOrEqual(t, time.Since(started), callerTurnPollInterval,
+		"the dispatch must wait for the caller's turn rather than run against an empty input set")
+
+	records := worker.lastRecords()
+	require.Len(t, records, 1)
+	require.Equal(t, "desk-reply-turn", records[0].RecordID)
+}
+
+// writeTeamSession appends one Team instance state event, which is what the
+// dispatch wait reads to decide whether the caller is still running.
+func writeTeamSession(t *testing.T, rt *Runtime, sessionID, teamSessionID string, status types.SessionStatus) {
+	t.Helper()
+	require.NoError(t, rt.appendSessionEvent(context.Background(), sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventTeamSessionUpdated, FlowSessionID: sessionID},
+		Payload: map[string]any{"team_session": types.TeamSession{
+			ID:            teamSessionID,
+			FlowSessionID: sessionID,
+			TeamID:        "desk",
+			Status:        status,
+		}},
+	}))
+}
+
 // The message a caller sees when the callee never got as far as an agent has to
 // name the call that broke. Without it the caller was told the Team "finished
 // without calling any tool" and went looking for an agent that never started.
