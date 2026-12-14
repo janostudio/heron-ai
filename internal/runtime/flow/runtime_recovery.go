@@ -483,6 +483,43 @@ func hasPendingCall(items []types.PendingToolTask, callID string) bool {
 	return false
 }
 
+// pendingProgressResume finds the checkpoint of an agent turn that stopped in
+// the middle of ordinary work: tool results were all in the conversation, and
+// that is where a later process can pick the turn up without re-running them.
+//
+// It is only a resume point when nothing closed the turn after it. A completed
+// turn, or one of the waiting states, means the turn is either over or already
+// handled by the waiting paths.
+func pendingProgressResume(events []storage.SessionEvent) (pendingAgentResumeInfo, bool) {
+	for index := len(events) - 1; index >= 0; index-- {
+		event := events[index]
+		if event.Type == types.EventAgentTurnProgress {
+			checkpointID := payloadString(event.Payload, "checkpoint_id")
+			if checkpointID == "" {
+				continue
+			}
+			return pendingAgentResumeInfo{
+				FlowTurnID:   event.FlowTurnID,
+				TeamID:       event.TeamID,
+				TeamTurnID:   event.TeamTurnID,
+				CallID:       event.CallID,
+				CallTurnID:   event.CallTurnID,
+				CallerTeam:   payloadString(event.Payload, "caller_team"),
+				Attempt:      event.Attempt,
+				CheckpointID: checkpointID,
+				Status:       types.TurnRunning,
+			}, true
+		}
+		if event.Type == types.EventAgentTurnCompleted ||
+			event.Type == types.EventAgentTurnWaitingInput ||
+			event.Type == types.EventAgentTurnWaitingTool ||
+			event.Type == types.EventAgentTurnWaitingApproval {
+			return pendingAgentResumeInfo{}, false
+		}
+	}
+	return pendingAgentResumeInfo{}, false
+}
+
 func pendingAgentResume(events []storage.SessionEvent) (pendingAgentResumeInfo, bool) {
 	for index := len(events) - 1; index >= 0; index-- {
 		event := events[index]
@@ -520,7 +557,9 @@ func pendingAgentResume(events []storage.SessionEvent) (pendingAgentResumeInfo, 
 			}(),
 		}, true
 	}
-	return pendingAgentResumeInfo{}, false
+	// No waiting state: the turn may still have stopped mid-work, in which case
+	// the last progress checkpoint is where it left off.
+	return pendingProgressResume(events)
 }
 
 func sortInterrupted(items []types.InterruptedExecution) {

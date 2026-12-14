@@ -1373,6 +1373,19 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil), nil
 			}
 		}
+		/* Every result of this batch is in the conversation now. That makes this
+		 * the one place where the turn can be picked up later without re-running
+		 * anything: a process that stops here leaves a checkpoint whose messages
+		 * already hold what the tools said. Without it the only recovery points
+		 * were the waiting states, so a stop in the middle of ordinary tool work
+		 * had nothing to resume from. */
+		if checkpoint, cpErr := t.saveCheckpoint(ctx, agent, req, contextManager, budget,
+			totalUsage, round+1, resp.Text, workspaceOps, nil, types.TurnRunning); cpErr == nil && checkpoint != nil {
+			t.emitAgentEvent(ctx, req, round, types.EventAgentTurnProgress, map[string]any{
+				"round":         round,
+				"checkpoint_id": checkpoint.ID,
+			})
+		}
 		progress := false
 		for _, toolResult := range results {
 			if toolResult != nil && (toolResult.Success || len(toolResult.WorkspaceOps) > 0 || len(toolResult.RecordRefs) > 0) {

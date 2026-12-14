@@ -103,6 +103,10 @@ const (
 	EventAgentTurnCompleted       = "session.agent_turn.completed"
 	EventAgentTurnWaitingInput    = "session.agent_turn.idle"
 	EventAgentTurnWaitingTool     = "session.agent_turn.waiting_tool"
+	// EventAgentTurnProgress marks a checkpoint taken between tool batches: the
+	// turn was running, its results are all in the conversation, and a later
+	// process can pick it up from here without re-running any of them.
+	EventAgentTurnProgress = "session.agent_turn.progress"
 	EventAgentTurnWaitingApproval = "session.agent_turn.waiting_approval"
 	EventApprovalRequested        = "session.approval.requested"
 	EventApprovalResolved         = "session.approval.resolved"

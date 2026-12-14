@@ -685,6 +685,18 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, replay.Events)...)
 	sortInterrupted(interrupted)
 	r.markReplayBlocked(r.definitions.Snapshot(), interrupted)
+	/* A progress checkpoint is a resume point that re-runs nothing: the turn
+	 * continues from where the tools left it. The replay policy that withdraws
+	 * "safe to retry" guards a whole-turn retry, which is a different thing. */
+	if progress, ok := pendingProgressResume(replay.Events); ok {
+		for index := range interrupted {
+			if interrupted[index].FlowTurnID != progress.FlowTurnID {
+				continue
+			}
+			interrupted[index].SafeToRetry = true
+			interrupted[index].RetryReason = ""
+		}
+	}
 	history := recoveryHistory(replay.Events)
 	if len(interrupted) > 0 &&
 		session.Status != types.SessionCompleted &&
