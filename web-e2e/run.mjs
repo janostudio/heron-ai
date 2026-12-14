@@ -1662,6 +1662,22 @@ await run("record: a folded question draws its calls and loads a body on demand"
     await worker.locator(".cs-body .tool-group > summary").first().textContent());
   checkEqual("同提问的第二个调用不再请求", state.turnEventRequests.length, before);
 
+  // The timeline reads calls when the events were folded away: without them it
+  // drew only the "never reached" list and made a whole session look idle.
+  await page.click('.seg button[data-mode="waterfall"]');
+  await page.waitForSelector(".wf-row", { timeout: 3000 });
+  const wfLabels = await page.locator(".wf-row .wf-label").allTextContents();
+  check("折叠页的时序用调用摘要画出 team 与 call",
+    wfLabels.some((label) => label.startsWith("team ")) && wfLabels.some((label) => label.includes(" / ")),
+    wfLabels.slice(0, 6).join(" | "));
+  const wfTimes = await page.locator(".wf-row .wf-time").allTextContents();
+  check("时序条带带真实时长或运行中",
+    wfTimes.every((text) => text === "运行中" || text === "—" || text === "未参与" || /\d/.test(text)),
+    wfTimes.join(" | "));
+  check("参与过的 team 不再列进未参与",
+    !(await page.locator(".wf-missing .wf-label").allTextContents()).some((label) => label === "team worker"),
+    (await page.locator(".wf-missing .wf-label").allTextContents()).slice(0, 6).join(" | "));
+
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
