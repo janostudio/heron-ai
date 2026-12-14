@@ -248,9 +248,12 @@ function speakerOf(text) {
  * first, the way a reader does — the assertions themselves stay about the
  * content, not about the fold. */
 async function openTimeline(page) {
-  const summary = page.locator(".ut-timeline > summary").first();
-  if (await summary.count()) { await summary.click(); }
-  await page.waitForTimeout(120);
+  for (let index = 0; index < 60; index += 1) {
+    const next = page.locator(".cs-node:not([open]) > summary").first();
+    if ((await next.count()) === 0) { break; }
+    await next.click();
+  }
+  await page.waitForTimeout(250);
 }
 
 /* ---------- mock API ---------- */
@@ -1504,7 +1507,7 @@ await run("record: single agent", async () => {
 
   const who = (await page.locator(".msg:not(.delivery) .who").allTextContents()).map(speakerOf);
   // One Team in this conversation: the name is not repeated on every message.
-  checkEqual("消息发送者", who.join("|"), "你|答复|coordinator");
+  checkEqual("消息发送者", who.join("|"), "你|coordinator|答复");
 
   const body = page.locator(".msg.from-agent .body").first();
   const bodyText = await body.innerText();
@@ -1543,7 +1546,8 @@ await run("record: single agent", async () => {
   /* The per-message duration repeated the turn's own total on a one-agent turn;
      the closing line still carries it. */
   checkEqual("单条消息不再重复耗时", await page.locator(".msg .took").count(), 0);
-  checkEqual("回合总耗时", await page.locator(".turn .turn-span").first().innerText(), "23.0s");
+  check("块头写出总耗时", (await page.locator(".ut-meta").innerText()).includes("23.0s"),
+    await page.locator(".ut-meta").innerText());
   check("侧栏在记录页仍然可见", await page.locator(".sidebar").isVisible());
   checkEqual("侧栏高亮当前会话", await page.locator(".row.active").count(), 1);
   check("高亮的是当前会话",
@@ -1568,126 +1572,95 @@ await run("record: single agent", async () => {
 });
 
 /* ---------- one question, one block, a tree of Teams ---------- */
-await run("record: one question is one block with a Team tree", async () => {
-  // Several Team sessions answer one question. The transcript groups them under
-  // the question, names each instance, and keeps the process one fold away.
+/* ---------- one question, one block, one row per call ---------- */
+await run("record: one question is one block of calls", async () => {
+  // A question is answered by a sequence of calls. The block lists them in
+  // order, opens the last one, and keeps the answer at the bottom.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_team_tree`);
   await page.waitForSelector(".user-turn", { timeout: 5000 });
 
   checkEqual("一个提问一个块", await page.locator(".chat .user-turn").count(), 1);
+  checkEqual("每次调用一行", await page.locator(".chat .cs-row").count(), 6);
+  const names = await page.locator(".chat .cs-name").allTextContents();
+  checkEqual("同一个 team-agent 的多次出现带序号", names.join("|"),
+    "lead-lead #1|worker-writer #1|lead-lead #2|lead-lead #3|verify-checker #1|coder-checker #1");
 
-  const rows = page.locator(".ts-row");
-  checkEqual("每个 Team 会话一行", await rows.count(), 4);
-  const names = await rows.evaluateAll((nodes) =>
-    nodes.map((node) => node.querySelector(".ts-name").textContent.trim()));
-  checkEqual("同一个 Team 的两次派发用序号分开", names.join("|"), "lead|worker #1|verify #2|coder #3");
+  // Only the last call is open; every earlier one is a single line, including
+  // the ones that already finished.
+  checkEqual("默认只开最后一个调用", await page.locator(".chat .cs-node[open]").count(), 1);
+  const openedName = await page.locator(".chat .cs-node[open] .cs-name").innerText();
+  checkEqual("开的是最后一行", openedName, "coder-checker #1");
 
-  const pads = await rows.evaluateAll((nodes) =>
-    nodes.map((node) => parseFloat(getComputedStyle(node).paddingLeft) || 0));
-  check("被派的会话缩进一层", pads[1] > pads[0] && pads[2] === pads[1] && pads[3] === pads[1], pads.join(","));
-  check("重复派发标出次数", (await rows.nth(3).innerText()).includes("×3"), await rows.nth(3).innerText());
-  check("失败的会话标出失败", (await rows.nth(3).innerText()).includes("失败"));
-  check("会话行带产物名", (await rows.nth(1).innerText()).includes("WorkerReport"));
+  // A tool that failed carries its own reason inside the call's body. This is
+  // the call that is open by default.
+  const coder = page.locator('.cs-node[data-call="tt_c1:checker"]');
+  await coder.locator(".cs-body .tool").first().waitFor({ state: "attached", timeout: 5000 });
+  check("失败的工具在组头计数",
+    (await coder.locator(".cs-body .tool-group > summary").first().textContent()).includes("1 失败"),
+    await coder.locator(".cs-body .tool-group > summary").first().textContent());
+  check("失败的工具写出原因",
+    (await coder.locator(".cs-body .tool pre.out").first().textContent()).includes("exit 1"),
+    await coder.locator(".cs-body .tool pre.out").first().textContent());
 
-  // A hand-off is progress, not an answer. The same record delivered twice is
-  // reported once and dropped the second time.
+  // Opening a call shows that call's thinking, tools and result.
+  await page.locator('.cs-node[data-call$="writer"] > summary').click();
+  const worker = page.locator('.cs-node[data-call$="writer"]');
+  await worker.locator(".cs-body .tool-group").first().waitFor({ state: "attached", timeout: 5000 });
+  check("调用体里是这一次的工具",
+    (await worker.locator(".cs-body .tool-group > summary").first().textContent()).includes("Bash ×2"),
+    await worker.locator(".cs-body .tool-group > summary").first().textContent());
+  check("调用体里带这一次说的话",
+    (await worker.locator(".cs-body").innerText()).includes("查到三条提交"),
+    (await worker.locator(".cs-body").innerText()).slice(0, 80));
+
+  // The verdict a report carries travels with the call that produced it.
+  await page.locator('.cs-node[data-call="tt_v1:checker"] > summary').click();
+  const verify = page.locator('.cs-node[data-call="tt_v1:checker"]');
+  await verify.locator(".cs-body").waitFor({ state: "attached", timeout: 5000 });
+  check("产物与结论写在调用体上",
+    (await verify.locator(".cs-products").innerText()).includes("confirmed") &&
+    (await verify.locator(".cs-products").innerText()).includes("不阻塞"),
+    await verify.locator(".cs-products").innerText());
+
+  // Hand-offs stay a folded line; the answer is the block's conclusion.
   checkEqual("受理与中间结论进进度", await page.locator(".ut-progress-list li").count(), 3);
-  // 同一条记录被另一个 Team 消费是正常分发，不是重复投递：痕迹只有一条。
   checkEqual("重复投递留一行痕迹", await page.locator(".ut-dropped").count(), 1);
-  check("痕迹写出时间与去向，且只丢一次",
-    /\d{2}:\d{2}:\d{2}/.test(await page.locator(".ut-dropped").textContent()) &&
-    (await page.locator(".ut-dropped").textContent()).includes("lead") &&
-    (await page.locator(".ut-dropped").textContent()).includes("已丢弃"),
-    await page.locator(".ut-dropped").textContent());
-  check("进度里写明重复投递",
-    (await page.locator(".ut-dropped").textContent()).includes("重复投递"),
-    await page.locator(".ut-dropped").textContent());
   checkEqual("答复只出现一次", await page.locator(".ut-answer").count(), 1);
-  check("答复是最后收口的结论，不是被重复投递的那条",
+  check("答复是最后收口的结论",
     (await page.locator(".ut-answer").innerText()).includes("检查通过"),
     await page.locator(".ut-answer").innerText());
-
-  checkEqual("时间线默认收起", await page.locator(".ut-timeline").evaluate((node) => node.open), false);
-  await openTimeline(page);
-  checkEqual("时间线里有全部回合", await page.locator(".ut-timeline-body .turn").count(), 6);
-  const labels = await page.locator(".ut-timeline-body .turn-head .tag").allTextContents();
-  check("回合块带会话标签", labels.some((text) => text.includes("worker #1")), labels.join("|"));
-  const toolSummary = await page.locator(".tool-group > summary").first().textContent();
-  check("同名工具合并成一条", toolSummary.includes("Bash ×2"), toolSummary);
-
-  // A row opens onto what that session did — L2, one line per model round —
-  // without unfolding the whole question.
-  checkEqual("树行默认不开", await page.locator(".ts-node[open]").count(), 0);
-  await page.locator('.ts-node[data-session$="worker:1"] > summary').click();
-  const workerNode = page.locator('.ts-node[data-session$="worker:1"]');
-  await workerNode.locator(".rd-row").first().waitFor({ state: "attached", timeout: 3000 });
-  checkEqual("点开树行看到按轮排列的 L2", await workerNode.locator(".rd-item").count(), 2);
-  check("L2 分节标出 agent 与轮数",
-    (await workerNode.locator(".rd-agent").innerText()).includes("writer（2 轮）"),
-    await workerNode.locator(".rd-agent").innerText());
-  const roundRows = await workerNode.locator(".rd-row").allTextContents();
-  check("一轮一行写出动作（同名合并）", roundRows[0].includes("Bash ×2"), roundRows[0]);
-  check("最后一轮写出结论", roundRows[1].includes("查到三条提交"), roundRows[1]);
-  check("轮次行带模型与用量", /demo-model/.test(roundRows[1]) && /\d/.test(roundRows[1]), roundRows[1]);
-
-  // L3 is not built until the round is opened.
-  checkEqual("L3 默认不渲染", await workerNode.locator(".rd-body").count(), 0);
-  await workerNode.locator(".rd-row").first().click();
-  await workerNode.locator(".rd-body").first().waitFor({ state: "attached", timeout: 3000 });
-  checkEqual("点开一轮才看到那两次调用", await workerNode.locator(".rd-body .tool").count(), 2);
-  check("L3 里是这次调用的参数与输出",
-    (await workerNode.locator(".rd-body .tool pre.args").first().textContent()).includes("command") &&
-    (await workerNode.locator(".rd-body .tool pre.out").first().textContent()).includes("ok"),
-    await workerNode.locator(".rd-body .tool pre.args").first().textContent());
-  checkEqual("别的会话不受影响", await page.locator(".ts-node[open]").count(), 1);
-
-  // The verdict a report carries and the reason a call failed are on the row:
-  // both decide what the reader does next.
-  check("结论标签在树行上",
-    (await rows.nth(2).innerText()).includes("confirmed") && (await rows.nth(2).innerText()).includes("不阻塞"),
-    await rows.nth(2).innerText());
-  check("失败原因在树行上", (await rows.nth(3).innerText()).includes("exit 1"), await rows.nth(3).innerText());
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
-/* ---------- a folded question still opens its sessions ---------- */
-await run("record: a folded question loads a session's rounds on demand", async () => {
-  // The record arrived folded: the question, the answer and one summary line
-  // per Team session, no process. Opening a row asks for the turn's events
-  // instead of claiming the session has nothing in it.
+/* ---------- a folded question still shows its calls ---------- */
+await run("record: a folded question draws its calls and loads a body on demand", async () => {
+  // The record arrived folded: the question, the answer and one summary per
+  // call. The rows are drawn from that summary; opening a call fetches the
+  // question's events once, and no row asks twice.
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_team_tree_folded`);
-  await page.waitForSelector(".ts-row", { timeout: 5000 });
+  await page.waitForSelector(".cs-row", { timeout: 5000 });
 
-  checkEqual("折叠页也有会话树", await page.locator(".ts-row").count(), 4);
+  checkEqual("折叠页也有调用流", await page.locator(".cs-row").count(), 6);
   check("行上有工具数与结论",
-    (await page.locator(".ts-row").nth(1).innerText()).includes("2 次工具") &&
-    (await page.locator(".ts-row").nth(2).innerText()).includes("confirmed"),
-    await page.locator(".ts-row").nth(2).innerText());
-  // A folded turn's own process is fetched when the page renders it; opening a
-  // row must reuse that and not ask again.
+    (await page.locator(".cs-row").nth(1).innerText()).includes("查到三条提交"),
+    await page.locator(".cs-row").nth(1).innerText());
+
+  // The open last call fetches the turn's events once.
+  await page.waitForTimeout(400);
+  checkEqual("打开调用体才取事件，且只取一次", state.turnEventRequests.length, 1);
   const before = state.turnEventRequests.length;
 
-  await page.locator('.ts-node[data-session$="worker:1"] > summary').click();
-  const worker = page.locator('.ts-node[data-session$="worker:1"]');
-  await worker.locator(".rd-row").first().waitFor({ state: "attached", timeout: 5000 });
-  checkEqual("点开树行才取回并画出轮次", await worker.locator(".rd-item").count(), 2);
-  check("轮次内容来自取回的事件",
-    (await worker.locator(".rd-row").first().innerText()).includes("Bash ×2"),
-    await worker.locator(".rd-row").first().innerText());
-  checkEqual("打开树行不额外请求", state.turnEventRequests.length, before);
-
-  await page.locator('.ts-node[data-session$="coder:3"] > summary').click();
-  const coder = page.locator('.ts-node[data-session$="coder:3"]');
-  await coder.locator(".rd-row").first().waitFor({ state: "attached", timeout: 5000 });
-  checkEqual("同提问的第二个会话也不重复请求", state.turnEventRequests.length, before);
-  check("失败轮标出原因",
-    (await coder.locator(".rd-row").first().innerText()).includes("✗") &&
-    (await coder.locator(".rd-row").first().innerText()).includes("exit 1"),
-    await coder.locator(".rd-row").first().innerText());
+  await page.locator('.cs-node[data-call$="writer"] > summary').click();
+  const worker = page.locator('.cs-node[data-call$="writer"]');
+  await worker.locator(".cs-body .tool-group").first().waitFor({ state: "attached", timeout: 5000 });
+  check("按需取回后画出这一次的工具",
+    (await worker.locator(".cs-body .tool-group > summary").first().textContent()).includes("Bash ×2"),
+    await worker.locator(".cs-body .tool-group > summary").first().textContent());
+  checkEqual("同提问的第二个调用不再请求", state.turnEventRequests.length, before);
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
@@ -1957,7 +1930,7 @@ await run("record: multiple agents", async () => {
 
   const who = (await page.locator(".msg:not(.delivery) .who").allTextContents()).map(speakerOf);
   checkEqual("同一回合内的发送者", who.join("|"),
-    "你|答复|default / coordinator|probe / terrain|facts / inspect|repo-info / inspect|analyze / analyst");
+    "你|default / coordinator|probe / terrain|facts / inspect|repo-info / inspect|analyze / analyst|答复");
   check("同名 agent 靠 team 区分", who.includes("facts / inspect") && who.includes("repo-info / inspect"));
   // Team and agent are two layers and both stay in the label. The analyze team's
   // analyze call is run by the analyst agent, and dropping the team would leave
@@ -2455,44 +2428,37 @@ await run("live: a running turn is as wide as the conversation", async () => {
 });
 
 /* ---------- thinking folds into one process block ---------- */
-await run("turn: thinking and tools fold into one 思考过程 block", async () => {
-  // One fold per turn, not one per step: a tool round produces thinking + tools +
-  // thinking + tools, and a fold each buried the answer under three summaries.
+await run("turn: a call body shows its thinking and its tools in order", async () => {
+  // The call row is the fold now: opening it shows what the model thought and
+  // what it ran, in the order it happened, without a second summary in between.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_reasoning`);
-  await page.waitForSelector(".chat .turn-process", { state: "attached", timeout: 5000 });
-  await openTimeline(page);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
 
-  const fold = page.locator(".chat .turn-process").first();
-  const summary = (await fold.locator(":scope > summary").innerText()).trim();
-  check("折叠标题是思考过程", summary.startsWith("思考过程"), summary);
-  check("标题带段数与工具数", summary.includes("段") && summary.includes("次工具"), summary);
-  check("默认收起", !(await fold.evaluate((n) => n.open)));
-
-  // Inside: thinking text and a nested tool fold, in one place.
-  const inner = await fold.evaluate((n) => ({
-    texts: Array.from(n.querySelectorAll(".think-text")).map((t) => t.textContent.trim().slice(0, 20)),
-    toolGroups: n.querySelectorAll(".tool-group").length,
-    nestedDetails: n.querySelectorAll("details.tool-group").length,
+  const body = page.locator(".chat .cs-node[open] .cs-body").first();
+  await body.waitFor({ state: "attached", timeout: 5000 });
+  const inner = await body.evaluate((node) => ({
+    texts: Array.from(node.querySelectorAll(".think-text")).map((t) => t.textContent.trim().slice(0, 20)),
+    toolGroups: node.querySelectorAll(".tool-group").length,
+    nestedDetails: node.querySelectorAll("details.tool-group").length,
   }));
-  check("折叠内含两段思考文字", inner.texts.length === 2, JSON.stringify(inner.texts));
+  check("调用体里有两段思考文字", inner.texts.length === 2, JSON.stringify(inner.texts));
   check("两段思考都在", inner.texts.some((t) => t.includes("ls -la")) && inner.texts.some((t) => t.includes("再看看")),
     JSON.stringify(inner.texts));
-  check("折叠内含两个工具组，且工具组自己还能展开", inner.toolGroups === 2 && inner.nestedDetails === 2,
+  check("调用体里有两个工具组，且工具组自己还能展开", inner.toolGroups === 2 && inner.nestedDetails === 2,
     JSON.stringify(inner));
 
-  // The answer is the conclusion: it stays outside the fold.
+  // The answer is the block's conclusion: it stays outside the call body.
   const outside = await page.evaluate(() => {
-    const foldNode = document.querySelector(".chat .turn-process");
+    const body = document.querySelector(".chat .cs-node[open] .cs-body");
     return Array.from(document.querySelectorAll(".chat .msg.from-agent"))
-      .filter((m) => !foldNode.contains(m)).length;
+      .filter((m) => !body.contains(m)).length;
   });
-  check("回答留在折叠之外", outside >= 1, String(outside));
+  check("回答留在调用之外", outside >= 1, String(outside));
 
-  await fold.locator(":scope > summary").click();
   check("展开后能看到思考全文",
-    (await fold.locator(".think-text").first().innerText()).includes("ls -la"),
-    (await fold.locator(".think-text").first().innerText()).slice(0, 40));
+    (await body.innerText()).includes("ls -la"),
+    (await body.innerText()).slice(0, 60));
   check("思考过程无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -2962,10 +2928,10 @@ await run("live: an open turn keeps growing", async () => {
 
   // The question's header follows the run: the session is listed as running
   // and carries the moment it started, so the page can tick on its own.
-  const runningRow = page.locator(".chat .ts-row", { hasText: "进行中" });
-  checkEqual("运行中的会话在树里标出来", await runningRow.count(), 1);
+  const runningRow = page.locator(".chat .cs-row", { hasText: "进行中" });
+  checkEqual("运行中的调用在流里标出来", await runningRow.count(), 1);
   check("运行中的行带开始时间",
-    Boolean(await page.locator(".chat .ts-running").first().getAttribute("data-started")));
+    Boolean(await page.locator(".chat .cs-running").first().getAttribute("data-started")));
 
   await page.waitForFunction(() => {
     const chat = document.querySelector(".chat");
@@ -2987,9 +2953,9 @@ await run("live: an open turn keeps growing", async () => {
   // shape a reload would produce: the tree drops the running mark and the
   // answer takes its place at the end of the block.
   await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
-  checkEqual("结束后不再有运行中的会话", await page.locator(".chat .ts-running").count(), 0);
-  checkEqual("结束后只剩一个已收口的会话",
-    await page.locator(".chat .ts-row", { hasText: "完成" }).count(), 1);
+  checkEqual("结束后不再有运行中的调用", await page.locator(".chat .cs-running").count(), 0);
+  checkEqual("结束后调用行写成已完成",
+    await page.locator(".chat .cs-row", { hasText: "完成" }).count(), 1);
   check("结束后答复落在块末",
     (await page.locator(".chat .ut-answer").innerText()).includes("第二个工具也回来了"),
     await page.locator(".chat .ut-answer").innerText());
@@ -3000,17 +2966,18 @@ await run("live: an open turn keeps growing", async () => {
 /* ---------- a turn that was stopped ---------- */
 await run("cancelled: the turn says how it ended", async () => {
   // finishTurn writes stop_reason on the terminal event. The turn has to read as
-  // stopped there, not as one that ended normally.
+  // stopped there, not as one that ended normally — and a cancelled turn is not
+  // a failure: no red row, no error box.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_cancelled`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await openTimeline(page);
 
-  const head = await page.locator(".chat .turn-head").first().innerText();
-  check("回合头标出已中断", head.includes("已中断"), head);
+  check("块头标出已中断", (await page.locator(".chat .ut-stopped").innerText()).includes("已中断"),
+    await page.locator(".chat .ut-stopped").innerText());
   const outcome = await page.locator(".chat .turn-outcome").first().innerText().catch(() => "");
   check("写清结束原因是取消", outcome.includes("已取消"), outcome);
-  checkEqual("取消的回合不算失败", await page.locator(".chat .turn.failed").count(), 0);
+  checkEqual("取消的调用不算失败", await page.locator(".chat .cs-state.bad").count(), 0);
   checkEqual("不把取消当错误弹红框", await page.locator(".chat .turn .error-box").count(), 0);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
@@ -3182,9 +3149,11 @@ await run("chat: tool folds follow the message that led to them", async () => {
   check("每组只含自己那两个工具",
     counts.every((text) => text.endsWith("2 \u6b21")) && counts[0] !== counts[1], counts.join(" | "));
 
-  // The alternation lives inside the process fold now; the conclusion stays out.
+  // Inside the call body the messages and the tool folds alternate; the answer
+  // stays outside it, at the bottom of the block.
   const shape = await page.evaluate(() => {
-    const turn = document.querySelector(".chat .turn");
+    const body = document.querySelector(".chat .cs-node[open] .cs-body");
+    const turn = body ? body.querySelector(".turn") : null;
     const kind = (node) => {
       if (node.classList.contains("msg")) {
         return node.classList.contains("from-agent") ? "msg" : null;
@@ -3192,17 +3161,13 @@ await run("chat: tool folds follow the message that led to them", async () => {
       if (node.classList.contains("tool-group")) { return "tools"; }
       return null;
     };
-    const body = turn.querySelector(".turn-process-body");
     return {
-      inside: [...(body ? body.children : [])].map(kind).filter(Boolean).join(">"),
-      outside: [...turn.children].map(kind).filter(Boolean).join(">"),
-      folded: Boolean(turn.querySelector(".turn-process")),
-      open: turn.querySelector(".turn-process") ? turn.querySelector(".turn-process").open : null,
+      inside: [...(turn ? turn.children : [])].map(kind).filter(Boolean).join(">"),
+      answers: document.querySelectorAll(".chat .user-turn .ut-answer").length,
     };
   });
-  checkEqual("折叠内消息与工具交替", shape.inside, "msg>tools>msg>tools");
-  checkEqual("折叠外只剩结论", shape.outside, "msg");
-  check("过程默认收起", shape.folded && shape.open === false);
+  checkEqual("调用体里消息与工具交替", shape.inside, "msg>tools>msg>tools>msg");
+  checkEqual("块底只有一个答复", shape.answers, 1);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -3215,8 +3180,7 @@ await run("chat: calls a program made render inside the call that ran it", async
   // call's `script_call_id` and the outer call's `script_id` — is what fixes it.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_repl_calls`);
-  await page.waitForSelector(".chat .turn-process", { state: "attached", timeout: 5000 });
-  await openTimeline(page);
+  await page.waitForSelector(".chat .cs-node[open] .cs-body .tool-group", { state: "attached", timeout: 5000 });
 
   const groups = page.locator(".chat .tool-group");
   checkEqual("两个程序各自成组", await groups.count(), 2);
@@ -3225,8 +3189,6 @@ await run("chat: calls a program made render inside the call that ran it", async
     .map((group) => group.querySelectorAll(":scope > .tool-group-body > .tool").length));
   checkEqual("组内只有 REPL 这一层", topLevel.join(","), "1,1");
 
-  // The folds live inside the process fold, which starts closed.
-  await page.locator(".chat .turn-process > summary").first().click();
   await groups.first().locator(":scope > summary").click();
   await groups.nth(1).locator(":scope > summary").click();
 
@@ -3246,9 +3208,9 @@ await run("chat: calls a program made render inside the call that ran it", async
   checkEqual("内层调用是 Bash 与 Read", inner.names.join(","), "Bash,Read");
   check("内层调用带着自己的输出", inner.out[0] === "7", JSON.stringify(inner.out));
 
-  // The process header counts the calls the model made, not the steps inside them.
-  const summary = (await page.locator(".chat .turn-process > summary").first().innerText()).trim();
-  check("过程统计只数顶层调用", summary.includes("2 次工具"), summary);
+  // The block header counts the calls the model made, not the steps inside them.
+  const summary = await page.locator(".chat .ut-meta").first().innerText();
+  check("块头统计只数顶层调用", summary.includes("2 次工具"), summary);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

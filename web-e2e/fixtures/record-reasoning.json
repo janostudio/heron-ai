@@ -70,7 +70,7 @@
       "type": "session.agent.model_response",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
@@ -92,14 +92,15 @@
           "prompt_tokens": 100,
           "completion_tokens": 20
         }
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 14,
       "type": "session.tool_call.started",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
@@ -108,28 +109,30 @@
         "arguments": {
           "command": "ls -la"
         }
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 15,
       "type": "session.tool_call.completed",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
         "tool_call_id": "r-c1",
         "tool_name": "Bash",
         "content": "total 12\ndrwxr-xr-x 1 root root 4096 .agents"
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 16,
       "type": "session.agent.model_response",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
@@ -151,14 +154,15 @@
           "prompt_tokens": 120,
           "completion_tokens": 18
         }
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 17,
       "type": "session.tool_call.started",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
@@ -167,28 +171,30 @@
         "arguments": {
           "file_path": "/path/to/file"
         }
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 18,
       "type": "session.tool_call.completed",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
         "tool_call_id": "r-c2",
         "tool_name": "Read",
         "content": "…"
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 19,
       "type": "session.agent.model_response",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "",
-      "call_turn_id": "",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "",
       "created_at": "2026-11-04T02:00:03.000Z",
       "payload": {
@@ -202,19 +208,21 @@
           "prompt_tokens": 140,
           "completion_tokens": 24
         }
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 20,
       "type": "session.agent_turn.completed",
       "flow_turn_id": "ft_reason",
       "team_turn_id": "tt_reason",
-      "call_turn_id": "tt_reason:coordinator",
+      "call_turn_id": "tt_reason:worker",
       "team_id": "default",
       "created_at": "2026-11-03T02:00:20.000Z",
       "payload": {
         "call_result": {}
-      }
+      },
+      "call_id": "worker"
     },
     {
       "seq": 21,
