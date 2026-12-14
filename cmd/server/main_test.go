@@ -51,6 +51,18 @@ func TestResolveModelProfile(t *testing.T) {
 	})
 }
 
+// Every mode that needs a workspace has to name the command that makes one: a
+// serve in a bare directory is a setup problem, and the answer is init, not a
+// --flow path the caller has to guess.
+func TestFlowMissingErrorPointsAtInit(t *testing.T) {
+	for _, mode := range []string{"--serve", "--json-rpc", "this command"} {
+		message := flowMissingError(mode).Error()
+		require.Contains(t, message, mode)
+		require.Contains(t, message, "`heron init`")
+		require.Contains(t, message, "--flow")
+	}
+}
+
 func TestResolveFlowPath(t *testing.T) {
 	t.Run("explicit path wins", func(t *testing.T) {
 		got := resolveFlowPath("/tmp/custom.yml")

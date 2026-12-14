@@ -160,8 +160,7 @@ func main() {
 	overrides := cliOverrides{model: *modelOverride, logLevel: *logLevel, maxRounds: *maxRounds}
 	if *jsonRPC {
 		if flowPath == "" {
-			fmt.Fprintln(os.Stderr, "Error: --json-rpc requires a new-format Flow config")
-			fmt.Fprintln(os.Stderr, "Use --flow .agents/flows/default.yml")
+			fmt.Fprintf(os.Stderr, "Error: %v\n", flowMissingError("--json-rpc"))
 			os.Exit(1)
 		}
 		runJSONRPC(flowPath, overrides)
@@ -176,7 +175,11 @@ func main() {
 		host := firstNonEmpty(*serveHost, settingsSrv.Host)
 		port := firstNonEmpty(*port, portString(settingsSrv.Port))
 		token := firstNonEmpty(*authToken, settingsSrv.Token)
-		startServer(flowPath, serveBindAddress(host), port, serveAuthToken(token), *exitWithParent, *imPlatform, overrides)
+		// A token the caller can already read somewhere else — a flag, a settings
+		// file — is safe to echo; one that only lives in the environment is shown
+		// only to a person looking at a terminal.
+		showToken := token != "" || isTerminal(os.Stdout)
+		startServer(flowPath, serveBindAddress(host), port, serveAuthToken(token), showToken, *exitWithParent, *imPlatform, overrides)
 		return
 	}
 	if strings.TrimSpace(*imPlatform) != "" {
@@ -184,8 +187,7 @@ func main() {
 		return
 	}
 	if flowPath == "" {
-		fmt.Fprintln(os.Stderr, "Error: a new-format Flow config is required")
-		fmt.Fprintln(os.Stderr, "Use --flow .agents/flows/default.yml")
+		fmt.Fprintf(os.Stderr, "Error: %v\n", flowMissingError("this command"))
 		os.Exit(1)
 	}
 
@@ -252,6 +254,15 @@ func runApproval(flowPath, sessionID, approvalID string, approved bool, o cliOve
 	}
 }
 
+// flowMissingError is what every mode says when it has no Flow to run.
+//
+// The remedy it names is `heron init`, not a --flow path: creating a workspace
+// is a step with its own command and its own preset, and running a directory is
+// not supposed to invent one on the way past.
+func flowMissingError(mode string) error {
+	return fmt.Errorf("no Flow config found for %s: run `heron init` in this directory to create a workspace, or pass --flow <path>", mode)
+}
+
 func resolveFlowPath(flowPath string) string {
 	if flowPath != "" {
 		return flowPath
@@ -267,15 +278,18 @@ func resolveFlowPath(flowPath string) string {
 	return ""
 }
 
-func startServer(flowPath, host, port, token string, exitWithParent bool, imPlatform string, o cliOverrides) {
+func startServer(flowPath, host, port, token string, showToken, exitWithParent bool, imPlatform string, o cliOverrides) {
 	// Before anything can fail: a serve that dies during load used to leave one
 	// line on stderr and nothing in .agents/data/logs, so "it never came up" and
 	// "it was never started" looked the same afterwards.
 	bootLogger := installBootstrapLogger(o.logLevel)
 
+	// Serving is not the same job as setting a workspace up: a directory with no
+	// Flow gets the command that creates one, not a workspace written on the way
+	// past. `heron init` is the only thing that decides what a new workspace
+	// contains.
 	if flowPath == "" {
-		failServe(bootLogger, "no-flow", map[string]any{"host": host, "port": port},
-			fmt.Errorf("--serve requires a new-format Flow config; pass --flow .agents/flows/default.yml"))
+		failServe(bootLogger, "no-flow", map[string]any{"host": host, "port": port}, flowMissingError("--serve"))
 	}
 	// Built-in skills are read from the binary, so there is nothing to install
 	// before the runtime reads them: see builtin.SkillScheme.
@@ -415,10 +429,7 @@ func startServer(flowPath, host, port, token string, exitWithParent bool, imPlat
 	// a request that is refused for its method should not be buffered first.
 	api := requireBearerToken(token, withMethodGuard(withBodyLimit(maxRequestBodyBytes, mux)))
 
-	fmt.Printf("Heron AI FlowRuntime server listening on %s:%s\n", host, port)
-	if !isLoopbackHost(host) {
-		fmt.Printf("Authentication: bearer token required\n")
-	}
+	printServeEndpoint(os.Stdout, host, port, token, showToken, localIPv4s())
 	// No read/write deadline: /api/sessions/stream is a long-lived SSE
 	// connection that a write deadline would cut mid-stream. The header
 	// timeout is enough to keep a stalled handshake from holding a slot.

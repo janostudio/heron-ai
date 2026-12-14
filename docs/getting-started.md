@@ -40,6 +40,39 @@ cd my-agent
 | `.agents/agents/<id>/AGENT.md` | Agent 定义；标识取 frontmatter 的 `name`，目录名只用于定位文件 |
 | `.agents/skills/`、`knowledge/`、`rules/` | 按需添加，用于 skill / 知识 / 规则 |
 
+建工作区只有一个入口：
+
+```bash
+cd my-agent
+heron init
+```
+
+它写出这份预置：`flows/default.yml`（`entry: help`）、`teams/help.yml`、
+`agents/help/AGENT.md`、`knowledge/index.md`（长期记忆的入口与写法），以及一份打开
+`tools.repl` 的 `settings.json`。已有文件默认不覆盖，`--force` 才重写——所以 init 也是
+"把缺的那几个补回来"的命令。**`--serve` 不会替你建工作区**：目录里没有 Flow 时它直接报错，
+并告诉你先跑 `heron init`。
+
+下面几节是这份预置的内容，也是手写时要对齐的结构；用 init 建好之后，只有 `models.json`
+还需要你写。
+
+预置里的 `help` 是**个人助手**：它先看 `.agents/knowledge/` 里关于你的条目（称谓、偏好、
+常用路径、项目约定），把「下次还用得上」的记在那儿，一次性的任务细节和凭据不写；它也能读、能改、
+能跑命令，边界写在正文里——编排定义归 `@meta`，对外发送、删除、推送先问一句。
+
+persona、工具集、回合预算、记忆规则都在 `agents/help/AGENT.md` 与 `knowledge/index.md` 里，
+想让它更贴合你，改这两个文件。
+
+入口是通用的 `help`，不是 `meta`：`meta` 回答的是"这套配置哪里不对、该改哪个键"，一条业务
+任务不该落到它身上。你直接说"帮我加一个审 PR 的 agent"，`help` 会用 `Team` 工具把这件事派给
+`meta`（异步：先把任务交出去，结果回来再转述给你）；也可以自己点名 `@meta`（Web 侧栏有一个
+只和 meta 对话的入口）。`meta` 写下的 team / agent 落盘即生效，不用重启。
+
+这条派发通道依赖预置 `flows/default.yml` 里显式声明的 `meta` 绑定：加载器自动补的那份带
+`user_only`，只有人能点名、模型派不过去，所以 init 会替你把这一条写进去。
+
+`@help`、`@meta` 是 Agent 名，不是命令；查命令行用法是 `heron --help`。
+
 ## 3. 配置模型
 
 `.agents/models.json`：
@@ -166,6 +199,18 @@ TUI 里 `/help` 看命令，`/usage` 看**累计** token 消耗（续聊会话�
 不是单轮值），`Ctrl+C` 退出。
 非交互模式会把答复打到 stdout。
 
+常驻服务用 `--serve`：
+
+```bash
+heron --serve --port 8080                    # 只给本机
+heron --serve --host 0.0.0.0 --port 8080 --auth-token <token>
+```
+
+启动后打印能访问的地址：绑 `127.0.0.1` 只列本机地址；绑 `0.0.0.0` 列出本机各网卡的局域网
+IPv4 地址加回环地址（`0.0.0.0` 本身没法直接打开）。配了 token 会一起打印，省得再去翻配置——
+例外是 token 只来自 `HERON_SERVE_TOKEN`、且 stdout 被重定向（服务单元、日志收集）时不打印值，
+只提示来源：那种场景下 stdout 会进日志，而终端不会。
+
 ## 7. 结果落在哪
 
 每一轮都会在 `.agents/data/sessions/<flow_session_id>/` 下追加记录：
@@ -221,11 +266,13 @@ teams:
     team: meta
     inputs:
       user_message: true
-  solo:                      # 其余 team 照旧
-    team: solo
+  help:                      # 其余 team 照旧
+    team: help
     inputs:
       user_message: true
 ```
+
+`heron init` 的预置就是这么写的（`help` 是入口，`meta` 是它派活的对象），下面这段是同一个形状。
 
 只写 `entry: meta` 而不声明绑定，会得到
 `entry team "meta" is declared user_only, which the entry already implies; drop the flag`
@@ -250,7 +297,7 @@ teams:
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `a new-format Flow config is required` | 当前目录没有 `.agents/flows/default.yml`，也没传 `--flow` | 确认在**工作区根**执行；或用 `--flow` 指相对路径 |
+| `no Flow config found for …` | 当前目录还没有工作区（没有 `.agents/flows/default.yml`），也没传 `--flow` | 先跑 `heron init`（会写一份预置工作区）；确认在**工作区根**执行；或用 `--flow` 指相对路径 |
 | `load .agents/models.json: no such file` | 缺少模型注册表 | 按第 3 步创建 |
 | `model "xxx" not found in models.json` | `model` / Agent 的 `model.model` 与条目的 `name` 不一致 | 对齐 `name` |
 | `API key for default model "xxx" is not set` | `${VAR}` 指向的环境变量为空，且没有其他 key 来源 | `export` 该变量，或直接写 key |

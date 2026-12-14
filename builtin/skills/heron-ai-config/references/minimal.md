@@ -48,10 +48,10 @@ tools:
 你是代码评审员。只读，不改文件。输出问题清单（文件:行 + 问题 + 建议）。
 ```
 
-`teams/solo.yml`：
+`teams/help.yml`：
 
 ```yaml
-id: solo
+id: help
 calls:
   work:
     type: agent
@@ -67,10 +67,10 @@ output:
 
 ```yaml
 id: main
-entry: solo
+entry: help
 teams:
-  solo:
-    team: solo
+  help:
+    team: help
 ```
 
 跑：
