@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -129,6 +130,7 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	spec := teamCallSpecFromContext(ctx, teamID, item)
 	spec.Summary = summary
 	spec.TaskKey = strings.TrimSpace(stringParam(params, "task_key"))
+	spec.DispatchedAt = time.Now().UTC()
 
 	if t.tasks == nil {
 		// No durable task runner (unit tests, or an engine built without one):
@@ -198,6 +200,7 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 		CallID:        stringParam(args, "call_id"),
 		AgentTurnID:   stringParam(args, "agent_turn_id"),
 		TaskKey:       stringParam(args, "task_key"),
+		DispatchedAt:  timeFromArgs(args, "dispatched_at"),
 		DispatchedBy:  dispatchedByFromArguments(rawDispatchedBy),
 		Item:          args["item"],
 	}
@@ -332,7 +335,25 @@ func teamRunArguments(spec types.TeamCallSpec) map[string]any {
 			"tool_call_id":    spec.DispatchedBy.ToolCallID,
 		}
 	}
+	if !spec.DispatchedAt.IsZero() {
+		arguments["dispatched_at"] = spec.DispatchedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return arguments
+}
+
+// timeFromArgs reads a timestamp that survived the JSON round trip through the
+// task store. An unreadable value reads as zero so the callee falls back to
+// starting now, which keeps a corrupt task from widening the record window.
+func timeFromArgs(args map[string]any, key string) time.Time {
+	raw, ok := args[key].(string)
+	if !ok || raw == "" {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed.UTC()
 }
 
 // dispatchedByFromArguments rebuilds the caller reference persisted with a

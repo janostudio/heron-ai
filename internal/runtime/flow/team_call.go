@@ -127,7 +127,27 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	}
 	defer r.clearTeamBusySeq(session.ID, spec.TeamID, seq)
 
+	// A dispatched Team reads the records its binding declares, selected from
+	// the session history. Passing none made `inputs.flow_records` a promise the
+	// dispatch path never kept: every command call that templated a record
+	// failed before any agent ran.
+	r.waitForCallerTurn(ctx, session.ID, defs, spec, binding)
+	records, loadErr := r.loadHistoricalFlowRecords(ctx, session.ID)
+	if loadErr != nil {
+		return types.TeamCallOutcome{
+			Status: "failed",
+			Error:  fmt.Sprintf("load flow records for dispatch: %v", loadErr),
+		}, nil
+	}
+
 	now := time.Now().UTC()
+	// The window opens when the caller handed the task over, so a record
+	// published after that instant — including the caller's own output — is
+	// readable while an older turn's verdict is not mistaken for this task's.
+	dispatchSince := spec.DispatchedAt
+	if dispatchSince.IsZero() {
+		dispatchSince = now
+	}
 	input := teamCallInputText(spec.Item)
 	// The call runs as its own Flow turn: the Team's events, budget and
 	// recovery stay attributable, and the caller's turn is not extended by the
@@ -154,7 +174,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			reopenCount:   plan.reopenCount,
 			reopened:      plan.reopened,
 		},
-		input, nil, now, nil)
+		input, records, dispatchSince, nil)
 	if runErr != nil {
 		return types.TeamCallOutcome{Status: "failed", Error: runErr.Error()}, nil
 	}
@@ -170,6 +190,18 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// (minimal A→B fixture, 2026-10-27: worker answered the version, was marked
 	// failed, and the entry agent retried twice before giving up).
 	if spec.CallerTeam != "" && totalToolCalls(execution.result) == 0 && teamDeclaresTools(defs, spec.TeamID) {
+		// A call that failed before any agent ran is the reason there was no
+		// work, and it names something the caller can act on. Reporting only
+		// "no tool was called" sends the caller looking for an agent that never
+		// started.
+		if detail := firstCallFailure(execution.result.CallResults); detail != "" {
+			return types.TeamCallOutcome{
+				Status: "failed",
+				Error: fmt.Sprintf(
+					"team %q could not start its calls: %s",
+					spec.TeamID, detail),
+			}, nil
+		}
 		return types.TeamCallOutcome{
 			Status: "failed",
 			Error: fmt.Sprintf(
@@ -503,6 +535,24 @@ func totalToolCalls(result types.TeamTurnResult) int {
 		total += call.ToolCalls
 	}
 	return total
+}
+
+// firstCallFailure names the first call that failed, in call-id order so the
+// same run always reports the same one. A batch whose calls failed before any
+// agent ran leaves no reply to explain itself, and the failed call's error is
+// the only thing that says why.
+func firstCallFailure(results map[string]types.CallResult) string {
+	ids := make([]string, 0, len(results))
+	for id := range results {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if err := strings.TrimSpace(results[id].Error); err != "" {
+			return fmt.Sprintf("call %q: %s", id, err)
+		}
+	}
+	return ""
 }
 
 // teamDeclaresTools reports whether any agent call of the given flow binding
