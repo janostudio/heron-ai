@@ -1,0 +1,243 @@
+{
+  "after_seq": 0,
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.created",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:00.000Z",
+      "payload": {
+        "session": {
+          "id": "fs_team_tree",
+          "flow_id": "demo",
+          "status": "created",
+          "created_at": "2026-05-01T10:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:01.000Z",
+      "flow_turn_id": "ft_q1",
+      "payload": {
+        "input": "看看仓库的历史",
+        "turn": {
+          "id": "ft_q1",
+          "origin": "user",
+          "input": "看看仓库的历史"
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:03.000Z",
+      "flow_turn_id": "ft_q1",
+      "payload": {
+        "origin": "user",
+        "intermediate": true,
+        "reply": "",
+        "stop_reason": "end_turn"
+      }
+    },
+    {
+      "seq": 46,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:16.000Z",
+      "flow_turn_id": "ft_v1",
+      "payload": {
+        "origin": "tool",
+        "intermediate": false,
+        "reply": "检查通过：三条提交里没有未完成的改动。",
+        "stop_reason": "end_turn"
+      }
+    }
+  ],
+  "facts": {
+    "turns": 1,
+    "internal_turns": 5,
+    "team_turns": 6,
+    "calls": 6,
+    "tool_calls": 3,
+    "tool_failures": 1,
+    "compactions": 0,
+    "mailbox_messages": 0,
+    "models": [
+      "demo-model"
+    ],
+    "input_tokens": 9200,
+    "output_tokens": 920,
+    "cache_hit_tokens": 0,
+    "cache_miss_tokens": 9200
+  },
+  "latest_seq": 55,
+  "nodes": [
+    {
+      "id": "fs_team_tree",
+      "kind": "flow_session",
+      "first_seq": 1,
+      "last_seq": 1
+    },
+    {
+      "id": "ft_q1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "fs_team_tree",
+      "origin": "user",
+      "user_turn": true
+    },
+    {
+      "id": "ft_d1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_w1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_w2",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_v1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_c1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    }
+  ],
+  "session": "fs_team_tree_folded",
+  "turns": [
+    {
+      "id": "ft_q1",
+      "first_seq": 2,
+      "last_seq": 46,
+      "origin": "user",
+      "user_turn": true,
+      "event_count": 55,
+      "folded": true,
+      "folded_events": 51,
+      "sessions": [
+        {
+          "id": "fs_team_tree:lead",
+          "team": "lead",
+          "instance": 0,
+          "task_key": "",
+          "lifecycle": "shared",
+          "dispatch_count": 0,
+          "dispatched_by": "",
+          "status": "completed",
+          "failed": false,
+          "first_seq": 3,
+          "last_seq": 36,
+          "started_at": "2026-05-01T10:00:01.000Z",
+          "ended_at": "2026-05-01T10:00:13.000Z",
+          "tool_calls": 0,
+          "tool_failures": 0,
+          "products": [
+            "CoordinatorReply"
+          ],
+          "verdict": "",
+          "error": "",
+          "duration_ms": 12000
+        },
+        {
+          "id": "fs_team_tree:worker:1",
+          "team": "worker",
+          "instance": 1,
+          "task_key": "task-a",
+          "lifecycle": "isolated",
+          "dispatch_count": 1,
+          "dispatched_by": "fs_team_tree:lead",
+          "status": "completed",
+          "failed": false,
+          "first_seq": 11,
+          "last_seq": 20,
+          "started_at": "2026-05-01T10:00:04.000Z",
+          "ended_at": "2026-05-01T10:00:08.000Z",
+          "tool_calls": 2,
+          "tool_failures": 0,
+          "products": [
+            "WorkerReport"
+          ],
+          "verdict": "",
+          "error": "",
+          "duration_ms": 4000
+        },
+        {
+          "id": "fs_team_tree:verify:2",
+          "team": "verify",
+          "instance": 2,
+          "task_key": "task-a",
+          "lifecycle": "isolated",
+          "dispatch_count": 2,
+          "dispatched_by": "fs_team_tree:lead",
+          "status": "completed",
+          "failed": false,
+          "first_seq": 39,
+          "last_seq": 45,
+          "started_at": "2026-05-01T10:00:14.000Z",
+          "ended_at": "2026-05-01T10:00:16.000Z",
+          "tool_calls": 0,
+          "tool_failures": 0,
+          "products": [
+            "VerifyReport"
+          ],
+          "verdict": "confirmed · 不阻塞",
+          "error": "",
+          "duration_ms": 2000
+        },
+        {
+          "id": "fs_team_tree:coder:3",
+          "team": "coder",
+          "instance": 3,
+          "task_key": "task-a",
+          "lifecycle": "isolated",
+          "dispatch_count": 3,
+          "dispatched_by": "fs_team_tree:lead",
+          "status": "failed",
+          "failed": true,
+          "first_seq": 48,
+          "last_seq": 54,
+          "started_at": "2026-05-01T10:00:17.000Z",
+          "ended_at": "2026-05-01T10:00:19.000Z",
+          "tool_calls": 1,
+          "tool_failures": 1,
+          "products": [
+            "CoderReport"
+          ],
+          "verdict": "",
+          "error": "exit 1",
+          "duration_ms": 2000
+        }
+      ]
+    }
+  ],
+  "truncated": 0
+}

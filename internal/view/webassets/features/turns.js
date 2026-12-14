@@ -1086,8 +1086,7 @@ export function turnExpandBar(box, turn, pageTurn) {
     if (!sessionID) { return; }
     loading = true;
     summary.textContent = "\u52a0\u8f7d\u4e2d\u2026";
-    loadTurnEvents(sessionID, turn.id).then(function (events) {
-      var expanded = groupByTurn(events);
+    loadTurnTurns(sessionID, turn.id).then(function (expanded) {
       if (!expanded.length) { return; }
       /* The record already knows what the turn cost; the events are the better
          source when they carry it, and the record is what keeps the numbers
@@ -1241,32 +1240,93 @@ function sessionTree(group, rows, turnPages, sessionIndex, sessionOf, answerID) 
   var page = turnPages || {};
   return renderTree(rows, {
     body: function (row) {
-      var detail = el("div", { class: "ts-detail" });
-      var mine = sessionEvents(group, row.id);
-      var calls = sessionRounds(mine);
-      if (calls.length) {
-        detail.appendChild(renderRounds(calls));
-        return detail;
-      }
-      /* A session whose record carries no agent rounds (a command-only Team, or
-       * an older record) still has its turns: draw those so the row is not a
-       * dead end. */
-      var turns = group.turns.slice()
-        .sort(function (a, b) { return a.firstSeq - b.firstSeq; })
-        .filter(function (turn) { return (sessionOf[turn.id] || []).indexOf(row.id) >= 0; });
-      turns.forEach(function (turn) {
-        detail.appendChild(renderTurn(turn, page[turn.id], {
-          hideInput: true,
-          hideReply: turn.id === answerID,
-          hideDeliveries: true
-        }));
-      });
-      if (!turns.length) {
-        detail.appendChild(el("div", { class: "ts-empty" }, "\u8fd9\u4e2a\u4f1a\u8bdd\u6ca1\u6709\u5f80\u8fd4\u8bb0\u5f55"));
-      }
-      return detail;
+      return buildSessionDetail(group, row, page, answerID);
     }
   });
+}
+
+/* Events fetched for a turn the record folded away, by turn id. One fetch per
+ * question serves every row of that question: the endpoint answers the whole
+ * user turn. */
+var fetchedTurnEvents = {};
+var pendingTurnEvents = {};
+
+/* One request per question, shared by every reader of it: the folded turn's
+ * own process control and each session row open ask for the same events. */
+function loadTurnTurns(sessionID, rootID) {
+  if (fetchedTurnEvents[rootID]) { return Promise.resolve(fetchedTurnEvents[rootID]); }
+  if (pendingTurnEvents[rootID]) { return pendingTurnEvents[rootID]; }
+  pendingTurnEvents[rootID] = loadTurnEvents(sessionID, rootID).then(function (events) {
+    var turns = groupByTurn(events);
+    fetchedTurnEvents[rootID] = turns;
+    delete pendingTurnEvents[rootID];
+    return turns;
+  }, function (error) {
+    delete pendingTurnEvents[rootID];
+    throw error;
+  });
+  return pendingTurnEvents[rootID];
+}
+
+/* A session row opens onto what that session did. The record a page arrives
+ * with may have folded the process away — then the rows are built from the
+ * server's session summary and there are no events to draw, so the detail asks
+ * for them on the first open instead of claiming there is nothing. */
+function buildSessionDetail(group, row, page, answerID) {
+  var detail = el("div", { class: "ts-detail" });
+  if (renderSessionDetail(detail, group, row, page, answerID)) { return detail; }
+
+  var sessionID = currentRecord && recordSessionID(currentRecord);
+  if (!sessionID) { return detail; }
+  var cached = fetchedTurnEvents[group.root];
+  if (cached) {
+    if (!renderSessionDetail(detail, { root: group.root, turns: cached }, row, page, answerID)) {
+      detail.appendChild(el("div", { class: "ts-empty" }, "这个会话没有往返记录"));
+    }
+    return detail;
+  }
+
+  detail.appendChild(el("div", { class: "ts-empty" }, "加载中…"));
+  loadTurnTurns(sessionID, group.root).then(function (turns) {
+    clear(detail);
+    if (!renderSessionDetail(detail, { root: group.root, turns: turns }, row, page, answerID)) {
+      detail.appendChild(el("div", { class: "ts-empty" }, "这个会话没有往返记录"));
+    }
+  }).catch(function (error) {
+    clear(detail);
+    detail.appendChild(el("div", { class: "ts-empty" },
+      "加载失败：" + ((error && error.message) || String(error))));
+  });
+  return detail;
+}
+
+/* Draws the session's own record into detail; false when there is nothing to
+ * draw from what is in hand. */
+function renderSessionDetail(detail, group, row, page, answerID) {
+  var mine = sessionEvents(group, row.id);
+  var calls = sessionRounds(mine);
+  if (calls.length) {
+    detail.appendChild(renderRounds(calls));
+    return true;
+  }
+  /* A session whose record carries no agent rounds (a command-only Team, or an
+   * older record) still has its turns: draw those so the row is not a dead
+   * end. The turn's own session list is recomputed here because a fetched
+   * question carries the turns the page never had. */
+  var events = [];
+  group.turns.forEach(function (turn) { turn.events.forEach(function (event) { events.push(event); }); });
+  var turnSessions = sessionsByTurn(events);
+  var turns = group.turns.slice()
+    .sort(function (a, b) { return a.firstSeq - b.firstSeq; })
+    .filter(function (turn) { return (turnSessions[turn.id] || []).indexOf(row.id) >= 0; });
+  turns.forEach(function (turn) {
+    detail.appendChild(renderTurn(turn, page[turn.id], {
+      hideInput: true,
+      hideReply: turn.id === answerID,
+      hideDeliveries: true
+    }));
+  });
+  return turns.length > 0;
 }
 
 /* ---------- L2: one row per model round ---------- */

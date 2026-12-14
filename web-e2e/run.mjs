@@ -50,6 +50,9 @@ const files = {
   // One question answered by an entry Team that dispatches two instances and is
   // woken again when they report back: the shape the transcript groups by.
   teamSessions: JSON.parse(await readFile(path.join(fixtures, "record-team-sessions.json"), "utf8")),
+  // The same question after the server folded its process away: the page gets
+  // the question, the answer and one summary line per Team session.
+  teamSessionsFolded: JSON.parse(await readFile(path.join(fixtures, "record-team-sessions-folded.json"), "utf8")),
   // Two programs, each with its own inner calls: one tagged with `script_id`,
   // one written before the outer call carried it.
   repl: JSON.parse(await readFile(path.join(fixtures, "record-repl.json"), "utf8")),
@@ -376,7 +379,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "" };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "" };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -730,6 +733,21 @@ function apiRouter(options = {}) {
     }
     const turnEvents = url.pathname.match(/^\/api\/sessions\/([^/]+)\/turns\/([^/]+)\/events$/);
     if (turnEvents) {
+      state.turnEventRequests.push(url.pathname);
+      if (turnEvents[1] === "fs_team_tree_folded") {
+        const all = files.teamSessions.events;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            turn_id: turnEvents[2],
+            root_id: turnEvents[2],
+            events: all,
+            latest_seq: all[all.length - 1].seq,
+            truncated: 0,
+          }),
+        });
+      }
       // The folded-usage session carries one turn that also reports a cache hit:
       // the same numbers the record folded into the turn, so the usage line reads
       // the same before and after the page fetches the process.
@@ -791,7 +809,8 @@ function apiRouter(options = {}) {
       const id = url.pathname.split("/")[3];
       // A session created from the UI has nothing in it yet: one created event,
       // zero counters. That is the shape the page has to announce.
-      const record = id === "fs_team_tree" ? files.teamSessions
+      const record = id === "fs_team_tree_folded" ? files.teamSessionsFolded
+        : id === "fs_team_tree" ? files.teamSessions
         : id === "fs_multi_agent" ? files.multi
         : id === "fs_created_from_ui" ? emptyRecord(id)
         : id === "fs_stale_status" ? files.staleStatus
@@ -1627,6 +1646,46 @@ await run("record: one question is one block with a Team tree", async () => {
     (await rows.nth(2).innerText()).includes("confirmed") && (await rows.nth(2).innerText()).includes("不阻塞"),
     await rows.nth(2).innerText());
   check("失败原因在树行上", (await rows.nth(3).innerText()).includes("exit 1"), await rows.nth(3).innerText());
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a folded question still opens its sessions ---------- */
+await run("record: a folded question loads a session's rounds on demand", async () => {
+  // The record arrived folded: the question, the answer and one summary line
+  // per Team session, no process. Opening a row asks for the turn's events
+  // instead of claiming the session has nothing in it.
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_team_tree_folded`);
+  await page.waitForSelector(".ts-row", { timeout: 5000 });
+
+  checkEqual("折叠页也有会话树", await page.locator(".ts-row").count(), 4);
+  check("行上有工具数与结论",
+    (await page.locator(".ts-row").nth(1).innerText()).includes("2 次工具") &&
+    (await page.locator(".ts-row").nth(2).innerText()).includes("confirmed"),
+    await page.locator(".ts-row").nth(2).innerText());
+  // A folded turn's own process is fetched when the page renders it; opening a
+  // row must reuse that and not ask again.
+  const before = state.turnEventRequests.length;
+
+  await page.locator('.ts-node[data-session$="worker:1"] > summary').click();
+  const worker = page.locator('.ts-node[data-session$="worker:1"]');
+  await worker.locator(".rd-row").first().waitFor({ state: "attached", timeout: 5000 });
+  checkEqual("点开树行才取回并画出轮次", await worker.locator(".rd-item").count(), 2);
+  check("轮次内容来自取回的事件",
+    (await worker.locator(".rd-row").first().innerText()).includes("Bash ×2"),
+    await worker.locator(".rd-row").first().innerText());
+  checkEqual("打开树行不额外请求", state.turnEventRequests.length, before);
+
+  await page.locator('.ts-node[data-session$="coder:3"] > summary').click();
+  const coder = page.locator('.ts-node[data-session$="coder:3"]');
+  await coder.locator(".rd-row").first().waitFor({ state: "attached", timeout: 5000 });
+  checkEqual("同提问的第二个会话也不重复请求", state.turnEventRequests.length, before);
+  check("失败轮标出原因",
+    (await coder.locator(".rd-row").first().innerText()).includes("✗") &&
+    (await coder.locator(".rd-row").first().innerText()).includes("exit 1"),
+    await coder.locator(".rd-row").first().innerText());
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
