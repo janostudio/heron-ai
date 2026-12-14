@@ -819,7 +819,7 @@
       "status": "idle"
     },
     {
-      "id": "ft_user",
+      "id": "ft_multi",
       "kind": "flow_turn",
       "parent": "fs_multi_agent",
       "user_turn": true,
@@ -830,7 +830,7 @@
     {
       "id": "ft_exec",
       "kind": "flow_turn",
-      "parent": "ft_user",
+      "parent": "ft_multi",
       "origin": "tool",
       "first_seq": 11,
       "last_seq": 20,

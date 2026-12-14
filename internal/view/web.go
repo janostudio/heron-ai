@@ -245,15 +245,18 @@ func writeRecallError(w http.ResponseWriter, err error) {
 // relay that pre-digested events would keep losing the fields nobody thought
 // to project (the same mistake the turn payload made with deliveries).
 type eventView struct {
-	Seq        int64          `json:"seq"`
-	Type       string         `json:"type"`
-	FlowTurnID string         `json:"flow_turn_id,omitempty"`
-	TeamTurnID string         `json:"team_turn_id,omitempty"`
-	CallTurnID string         `json:"call_turn_id,omitempty"`
-	TeamID     string         `json:"team_id,omitempty"`
-	CreatedAt  time.Time      `json:"created_at"`
-	Payload    map[string]any `json:"payload,omitempty"`
-	Truncated  bool           `json:"truncated,omitempty"`
+	Seq           int64          `json:"seq"`
+	Type          string         `json:"type"`
+	FlowTurnID    string         `json:"flow_turn_id,omitempty"`
+	TeamSessionID string         `json:"team_session_id,omitempty"`
+	TeamTurnID    string         `json:"team_turn_id,omitempty"`
+	CallTurnID    string         `json:"call_turn_id,omitempty"`
+	TeamID        string         `json:"team_id,omitempty"`
+	CallID        string         `json:"call_id,omitempty"`
+	CallType      types.CallType `json:"call_type,omitempty"`
+	CreatedAt     time.Time      `json:"created_at"`
+	Payload       map[string]any `json:"payload,omitempty"`
+	Truncated     bool           `json:"truncated,omitempty"`
 }
 
 // nodeView is one node of the execution tree.
@@ -269,12 +272,24 @@ type nodeView struct {
 	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
 	Attempt       int            `json:"attempt,omitempty"`
 	FlowTurnID    string         `json:"flow_turn_id,omitempty"`
+	TeamSessionID string         `json:"team_session_id,omitempty"`
 	TeamTurnID    string         `json:"team_turn_id,omitempty"`
 	CallID        string         `json:"call_id,omitempty"`
 	CallType      types.CallType `json:"call_type,omitempty"`
 	AgentID       string         `json:"agent_id,omitempty"`
 	TeamID        string         `json:"team_id,omitempty"`
 	FlowSessionID string         `json:"flow_session_id,omitempty"`
+	// Instance numbers the Team session when the Team runs isolated: the same
+	// Team dispatched twice is two sessions, and the page has to name which one
+	// a turn belongs to. Zero for a shared Team, which has one session.
+	Instance int `json:"instance,omitempty"`
+	// TaskKey groups the sessions that work on one task; DispatchCount says how
+	// many times the instance ran, which is what a retry is.
+	TaskKey          string `json:"task_key,omitempty"`
+	Lifecycle        string `json:"lifecycle,omitempty"`
+	DispatchCount    int    `json:"dispatch_count,omitempty"`
+	DispatchedBy     string `json:"dispatched_by,omitempty"`
+	DispatchedByCall string `json:"dispatched_by_call,omitempty"`
 	// Origin and UserTurn describe a flow_turn node: a dispatch or resume turn is
 	// an execution turn, not something the user asked for, and the tree labels
 	// the two differently.
@@ -535,6 +550,7 @@ func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool) map[s
 	}
 
 	nodes := make([]nodeView, 0, 32)
+	sessions := indexTeamSessions(facts.Events)
 	if facts.Graph != nil {
 		for _, node := range facts.Graph.NodesOfKind(eval.NodeFlowSession) {
 			nodes = append(nodes, projectNode(node))
@@ -545,6 +561,22 @@ func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool) map[s
 			view.Origin = origins[node.ID]
 			if cause, ok := causes[node.ID]; ok {
 				view.Parent = cause
+			}
+			nodes = append(nodes, view)
+		}
+		// The Team session is a level of the tree, not an implementation detail:
+		// it is what a reader names ("the second analyze instance") and what the
+		// turn events point at. It hangs off the Flow session (lifetime), and the
+		// dispatch edge says which session started it.
+		for _, node := range facts.Graph.NodesOfKind(eval.NodeTeamSession) {
+			view := projectNode(node)
+			if info := sessions[node.ID]; info != nil {
+				view.Instance = info.Instance
+				view.TaskKey = info.TaskKey
+				view.Lifecycle = info.Lifecycle
+				view.DispatchCount = info.DispatchCount
+				view.DispatchedBy = info.DispatchedBy
+				view.DispatchedByCall = info.DispatchedByCall
 			}
 			nodes = append(nodes, view)
 		}
@@ -770,14 +802,17 @@ func truncateRunes(s string, limit int) string {
 
 func projectEvent(event storage.SessionEvent) eventView {
 	view := eventView{
-		Seq:        event.Seq,
-		Type:       event.Type,
-		FlowTurnID: event.FlowTurnID,
-		TeamTurnID: event.TeamTurnID,
-		CallTurnID: event.CallTurnID,
-		TeamID:     event.TeamID,
-		CreatedAt:  event.CreatedAt,
-		Payload:    event.Payload,
+		Seq:           event.Seq,
+		Type:          event.Type,
+		FlowTurnID:    event.FlowTurnID,
+		TeamSessionID: event.TeamSessionID,
+		TeamTurnID:    event.TeamTurnID,
+		CallTurnID:    event.CallTurnID,
+		TeamID:        event.TeamID,
+		CallID:        event.CallID,
+		CallType:      event.CallType,
+		CreatedAt:     event.CreatedAt,
+		Payload:       event.Payload,
 	}
 	if encoded, err := json.Marshal(event.Payload); err == nil && len(encoded) > maxPayloadBytes {
 		view.Payload = map[string]any{
@@ -809,6 +844,7 @@ func projectNode(node *eval.Node) nodeView {
 		LastSeq:       node.LastSeq,
 		Attempt:       node.Attempt,
 		FlowTurnID:    node.FlowTurnID,
+		TeamSessionID: node.TeamSessionID,
 		TeamTurnID:    node.TeamTurnID,
 		CallID:        node.CallID,
 		CallType:      node.CallType,

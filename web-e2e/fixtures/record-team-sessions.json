@@ -1,0 +1,1032 @@
+{
+  "after_seq": 0,
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.created",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:00.000Z",
+      "payload": {
+        "session": {
+          "id": "fs_team_tree",
+          "flow_id": "demo",
+          "status": "created",
+          "created_at": "2026-05-01T10:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:01.000Z",
+      "flow_turn_id": "ft_q1",
+      "payload": {
+        "input": "看看仓库的历史",
+        "turn": {
+          "id": "ft_q1",
+          "origin": "user",
+          "input": "看看仓库的历史"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.team_session.created",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:01.000Z",
+      "team_session_id": "fs_team_tree:lead",
+      "team_id": "lead",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:lead",
+          "team_id": "lead",
+          "lifecycle": "shared",
+          "status": "running",
+          "created_at": "2026-05-01T10:00:01.000Z",
+          "updated_at": "2026-05-01T10:00:01.000Z"
+        }
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.team_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:01.000Z",
+      "flow_turn_id": "ft_q1",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_q1",
+      "team_id": "lead",
+      "payload": {
+        "team_turn": {
+          "id": "tt_q1",
+          "team_id": "lead",
+          "flow_turn_id": "ft_q1"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.agent.model_response",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:02.000Z",
+      "flow_turn_id": "ft_q1",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_q1",
+      "call_turn_id": "tt_q1:lead",
+      "call_id": "lead",
+      "team_id": "lead",
+      "payload": {
+        "reply": "已派给 worker 去查。",
+        "model": "demo-model",
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 100
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.record.published",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:02.000Z",
+      "flow_turn_id": "ft_q1",
+      "team_id": "lead",
+      "team_session_id": "fs_team_tree:lead",
+      "payload": {
+        "record": {
+          "record_id": "rc_ack",
+          "kind": "agent_result",
+          "name": "CoordinatorReply",
+          "scope": "flow",
+          "status": "active",
+          "summary": "已派给 worker 去查。",
+          "producer": {
+            "flow_session_id": "fs_team_tree",
+            "flow_turn_id": "ft_q1",
+            "team_id": "lead"
+          }
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "type": "session.team_turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:03.000Z",
+      "flow_turn_id": "ft_q1",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_q1",
+      "team_id": "lead",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_q1"
+          }
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "type": "session.team_session.updated",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:03.000Z",
+      "team_session_id": "fs_team_tree:lead",
+      "team_id": "lead",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:lead",
+          "team_id": "lead",
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:03.000Z",
+      "flow_turn_id": "ft_q1",
+      "payload": {
+        "origin": "user",
+        "intermediate": true,
+        "reply": "",
+        "stop_reason": "end_turn"
+      }
+    },
+    {
+      "seq": 10,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:04.000Z",
+      "flow_turn_id": "ft_d1",
+      "payload": {
+        "input": "",
+        "turn": {
+          "id": "ft_d1",
+          "origin": "tool",
+          "input": ""
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "type": "session.team_session.created",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:04.000Z",
+      "team_session_id": "fs_team_tree:worker:1",
+      "team_id": "worker",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:worker:1",
+          "team_id": "worker",
+          "lifecycle": "isolated",
+          "status": "running",
+          "created_at": "2026-05-01T10:00:04.000Z",
+          "updated_at": "2026-05-01T10:00:04.000Z",
+          "session_seq": 1,
+          "task_key": "task-a",
+          "dispatch_count": 1,
+          "dispatched_by": {
+            "team_session_id": "fs_team_tree:lead",
+            "call_id": "lead"
+          }
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "type": "session.team_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:04.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_session_id": "fs_team_tree:worker:1",
+      "team_turn_id": "tt_d1",
+      "team_id": "worker",
+      "payload": {
+        "team_turn": {
+          "id": "tt_d1",
+          "team_id": "worker",
+          "flow_turn_id": "ft_d1"
+        }
+      }
+    },
+    {
+      "seq": 13,
+      "type": "session.tool_call.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:05.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_session_id": "fs_team_tree:worker:1",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_call_id": "c1",
+        "arguments": {
+          "command": "ls"
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "type": "session.tool_call.completed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:05.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_session_id": "fs_team_tree:worker:1",
+      "payload": {
+        "tool_call_id": "c1",
+        "content": "ok"
+      }
+    },
+    {
+      "seq": 15,
+      "type": "session.tool_call.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:06.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_session_id": "fs_team_tree:worker:1",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_call_id": "c2",
+        "arguments": {
+          "command": "ls"
+        }
+      }
+    },
+    {
+      "seq": 16,
+      "type": "session.tool_call.completed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:06.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_session_id": "fs_team_tree:worker:1",
+      "payload": {
+        "tool_call_id": "c2",
+        "content": "ok"
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.agent.model_response",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:07.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_session_id": "fs_team_tree:worker:1",
+      "team_turn_id": "tt_d1",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
+      "team_id": "worker",
+      "payload": {
+        "text": "查到三条提交：a、b、c。",
+        "model": "demo-model",
+        "usage": {
+          "prompt_tokens": 2000,
+          "completion_tokens": 200
+        }
+      }
+    },
+    {
+      "seq": 18,
+      "type": "session.record.published",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:07.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_session_id": "fs_team_tree:worker:1",
+      "payload": {
+        "record": {
+          "record_id": "rec_worker",
+          "kind": "agent_result",
+          "name": "WorkerReport",
+          "scope": "flow",
+          "status": "active",
+          "summary": "三条提交：a、b、c。",
+          "producer": {
+            "flow_session_id": "fs_team_tree",
+            "flow_turn_id": "ft_d1",
+            "team_id": "worker"
+          }
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "type": "session.team_turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:08.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_session_id": "fs_team_tree:worker:1",
+      "team_turn_id": "tt_d1",
+      "team_id": "worker",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_d1"
+          }
+        }
+      }
+    },
+    {
+      "seq": 20,
+      "type": "session.team_session.updated",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:08.000Z",
+      "team_session_id": "fs_team_tree:worker:1",
+      "team_id": "worker",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:worker:1",
+          "team_id": "worker",
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:08.000Z",
+      "flow_turn_id": "ft_d1",
+      "payload": {
+        "origin": "tool",
+        "intermediate": false,
+        "reply": "",
+        "stop_reason": "end_turn"
+      }
+    },
+    {
+      "seq": 22,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:09.000Z",
+      "flow_turn_id": "ft_w1",
+      "payload": {
+        "input": "",
+        "turn": {
+          "id": "ft_w1",
+          "origin": "tool",
+          "input": ""
+        }
+      }
+    },
+    {
+      "seq": 23,
+      "type": "session.team_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:09.000Z",
+      "flow_turn_id": "ft_w1",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_w1",
+      "team_id": "lead",
+      "payload": {
+        "team_turn": {
+          "id": "tt_w1",
+          "team_id": "lead",
+          "flow_turn_id": "ft_w1"
+        }
+      }
+    },
+    {
+      "seq": 24,
+      "type": "session.record.consumed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:09.000Z",
+      "flow_turn_id": "ft_w1",
+      "team_id": "lead",
+      "team_session_id": "fs_team_tree:lead",
+      "payload": {
+        "consumer_team": "lead",
+        "record": {
+          "record_id": "rec_worker",
+          "name": "WorkerReport"
+        }
+      }
+    },
+    {
+      "seq": 25,
+      "type": "session.agent.model_response",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:10.000Z",
+      "flow_turn_id": "ft_w1",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_w1",
+      "call_turn_id": "tt_w1:lead",
+      "call_id": "lead",
+      "team_id": "lead",
+      "payload": {
+        "reply": "仓库历史里有三条提交：a、b、c。",
+        "model": "demo-model",
+        "usage": {
+          "prompt_tokens": 3000,
+          "completion_tokens": 300
+        }
+      }
+    },
+    {
+      "seq": 26,
+      "type": "session.record.published",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:10.000Z",
+      "flow_turn_id": "ft_w1",
+      "team_id": "lead",
+      "team_session_id": "fs_team_tree:lead",
+      "payload": {
+        "record": {
+          "record_id": "rc_answer",
+          "kind": "agent_result",
+          "name": "CoordinatorReply",
+          "scope": "flow",
+          "status": "active",
+          "summary": "仓库历史里有三条提交：a、b、c。",
+          "producer": {
+            "flow_session_id": "fs_team_tree",
+            "flow_turn_id": "ft_w1",
+            "team_id": "lead"
+          }
+        }
+      }
+    },
+    {
+      "seq": 27,
+      "type": "session.team_turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:11.000Z",
+      "flow_turn_id": "ft_w1",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_w1",
+      "team_id": "lead",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_w1"
+          }
+        }
+      }
+    },
+    {
+      "seq": 28,
+      "type": "session.team_session.updated",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:11.000Z",
+      "team_session_id": "fs_team_tree:lead",
+      "team_id": "lead",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:lead",
+          "team_id": "lead",
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "seq": 29,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:11.000Z",
+      "flow_turn_id": "ft_w1",
+      "payload": {
+        "origin": "tool",
+        "intermediate": false,
+        "reply": "仓库历史里有三条提交：a、b、c。",
+        "stop_reason": "end_turn"
+      }
+    },
+    {
+      "seq": 30,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:12.000Z",
+      "flow_turn_id": "ft_w2",
+      "payload": {
+        "input": "",
+        "turn": {
+          "id": "ft_w2",
+          "origin": "tool",
+          "input": ""
+        }
+      }
+    },
+    {
+      "seq": 31,
+      "type": "session.team_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:12.000Z",
+      "flow_turn_id": "ft_w2",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_w2",
+      "team_id": "lead",
+      "payload": {
+        "team_turn": {
+          "id": "tt_w2",
+          "team_id": "lead",
+          "flow_turn_id": "ft_w2"
+        }
+      }
+    },
+    {
+      "seq": 32,
+      "type": "session.record.consumed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:12.000Z",
+      "flow_turn_id": "ft_w2",
+      "team_id": "lead",
+      "team_session_id": "fs_team_tree:lead",
+      "payload": {
+        "consumer_team": "lead",
+        "record": {
+          "record_id": "rec_worker",
+          "name": "WorkerReport"
+        }
+      }
+    },
+    {
+      "seq": 33,
+      "type": "session.agent.model_response",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:12.000Z",
+      "flow_turn_id": "ft_w2",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_w2",
+      "call_turn_id": "tt_w2:lead",
+      "call_id": "lead",
+      "team_id": "lead",
+      "payload": {
+        "reply": "仓库历史里有三条提交：a、b、c。",
+        "model": "demo-model",
+        "usage": {
+          "prompt_tokens": 3000,
+          "completion_tokens": 300
+        }
+      }
+    },
+    {
+      "seq": 34,
+      "type": "session.record.published",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:13.000Z",
+      "flow_turn_id": "ft_w2",
+      "team_id": "lead",
+      "team_session_id": "fs_team_tree:lead",
+      "payload": {
+        "record": {
+          "record_id": "rc_dup",
+          "kind": "agent_result",
+          "name": "CoordinatorReply",
+          "scope": "flow",
+          "status": "active",
+          "summary": "仓库历史里有三条提交：a、b、c。",
+          "producer": {
+            "flow_session_id": "fs_team_tree",
+            "flow_turn_id": "ft_w2",
+            "team_id": "lead"
+          }
+        }
+      }
+    },
+    {
+      "seq": 35,
+      "type": "session.team_turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:13.000Z",
+      "flow_turn_id": "ft_w2",
+      "team_session_id": "fs_team_tree:lead",
+      "team_turn_id": "tt_w2",
+      "team_id": "lead",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_w2"
+          }
+        }
+      }
+    },
+    {
+      "seq": 36,
+      "type": "session.team_session.updated",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:13.000Z",
+      "team_session_id": "fs_team_tree:lead",
+      "team_id": "lead",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:lead",
+          "team_id": "lead",
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "seq": 37,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:13.000Z",
+      "flow_turn_id": "ft_w2",
+      "payload": {
+        "origin": "tool",
+        "intermediate": false,
+        "reply": "仓库历史里有三条提交：a、b、c。",
+        "stop_reason": "end_turn"
+      }
+    },
+    {
+      "seq": 38,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:14.000Z",
+      "flow_turn_id": "ft_v1",
+      "payload": {
+        "input": "",
+        "turn": {
+          "id": "ft_v1",
+          "origin": "tool",
+          "input": ""
+        }
+      }
+    },
+    {
+      "seq": 39,
+      "type": "session.team_session.created",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:14.000Z",
+      "team_session_id": "fs_team_tree:verify:2",
+      "team_id": "verify",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:verify:2",
+          "team_id": "verify",
+          "lifecycle": "isolated",
+          "status": "running",
+          "created_at": "2026-05-01T10:00:14.000Z",
+          "updated_at": "2026-05-01T10:00:14.000Z",
+          "session_seq": 2,
+          "task_key": "task-a",
+          "dispatch_count": 2,
+          "dispatched_by": {
+            "team_session_id": "fs_team_tree:lead",
+            "call_id": "lead"
+          }
+        }
+      }
+    },
+    {
+      "seq": 40,
+      "type": "session.team_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:14.000Z",
+      "flow_turn_id": "ft_v1",
+      "team_session_id": "fs_team_tree:verify:2",
+      "team_turn_id": "tt_v1",
+      "team_id": "verify",
+      "payload": {
+        "team_turn": {
+          "id": "tt_v1",
+          "team_id": "verify",
+          "flow_turn_id": "ft_v1"
+        }
+      }
+    },
+    {
+      "seq": 41,
+      "type": "session.record.consumed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:14.000Z",
+      "flow_turn_id": "ft_v1",
+      "team_id": "verify",
+      "team_session_id": "fs_team_tree:verify:2",
+      "payload": {
+        "consumer_team": "verify",
+        "record": {
+          "record_id": "rec_worker",
+          "name": "WorkerReport"
+        }
+      }
+    },
+    {
+      "seq": 42,
+      "type": "session.agent.model_response",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:15.000Z",
+      "flow_turn_id": "ft_v1",
+      "team_session_id": "fs_team_tree:verify:2",
+      "team_turn_id": "tt_v1",
+      "call_turn_id": "tt_v1:checker",
+      "call_id": "checker",
+      "team_id": "verify",
+      "payload": {
+        "reply": "检查通过：三条提交里没有未完成的改动。",
+        "model": "demo-model",
+        "usage": {
+          "prompt_tokens": 1200,
+          "completion_tokens": 120
+        }
+      }
+    },
+    {
+      "seq": 43,
+      "type": "session.record.published",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:15.000Z",
+      "flow_turn_id": "ft_v1",
+      "team_id": "verify",
+      "team_session_id": "fs_team_tree:verify:2",
+      "payload": {
+        "record": {
+          "record_id": "rec_verify",
+          "kind": "agent_result",
+          "name": "VerifyReport",
+          "scope": "flow",
+          "status": "active",
+          "summary": "检查通过。",
+          "producer": {
+            "flow_session_id": "fs_team_tree",
+            "flow_turn_id": "ft_v1",
+            "team_id": "verify"
+          }
+        }
+      }
+    },
+    {
+      "seq": 44,
+      "type": "session.team_turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:16.000Z",
+      "flow_turn_id": "ft_v1",
+      "team_session_id": "fs_team_tree:verify:2",
+      "team_turn_id": "tt_v1",
+      "team_id": "verify",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_v1"
+          }
+        }
+      }
+    },
+    {
+      "seq": 45,
+      "type": "session.team_session.updated",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:16.000Z",
+      "team_session_id": "fs_team_tree:verify:2",
+      "team_id": "verify",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:verify:2",
+          "team_id": "verify",
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "seq": 46,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:16.000Z",
+      "flow_turn_id": "ft_v1",
+      "payload": {
+        "origin": "tool",
+        "intermediate": false,
+        "reply": "检查通过：三条提交里没有未完成的改动。",
+        "stop_reason": "end_turn"
+      }
+    },
+    {
+      "seq": 47,
+      "type": "session.turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:17.000Z",
+      "flow_turn_id": "ft_c1",
+      "payload": {
+        "input": "",
+        "turn": {
+          "id": "ft_c1",
+          "origin": "tool",
+          "input": ""
+        }
+      }
+    },
+    {
+      "seq": 48,
+      "type": "session.team_session.created",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:17.000Z",
+      "team_session_id": "fs_team_tree:coder:3",
+      "team_id": "coder",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:coder:3",
+          "team_id": "coder",
+          "lifecycle": "isolated",
+          "status": "running",
+          "created_at": "2026-05-01T10:00:17.000Z",
+          "updated_at": "2026-05-01T10:00:17.000Z",
+          "session_seq": 3,
+          "task_key": "task-a",
+          "dispatch_count": 3,
+          "dispatched_by": {
+            "team_session_id": "fs_team_tree:lead",
+            "call_id": "lead"
+          }
+        }
+      }
+    },
+    {
+      "seq": 49,
+      "type": "session.team_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:17.000Z",
+      "flow_turn_id": "ft_c1",
+      "team_session_id": "fs_team_tree:coder:3",
+      "team_turn_id": "tt_c1",
+      "team_id": "coder",
+      "payload": {
+        "team_turn": {
+          "id": "tt_c1",
+          "team_id": "coder",
+          "flow_turn_id": "ft_c1"
+        }
+      }
+    },
+    {
+      "seq": 50,
+      "type": "session.tool_call.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:18.000Z",
+      "flow_turn_id": "ft_c1",
+      "team_id": "coder",
+      "team_session_id": "fs_team_tree:coder:3",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_call_id": "c3",
+        "arguments": {
+          "command": "ls"
+        }
+      }
+    },
+    {
+      "seq": 51,
+      "type": "session.tool_call.failed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:18.000Z",
+      "flow_turn_id": "ft_c1",
+      "team_id": "coder",
+      "team_session_id": "fs_team_tree:coder:3",
+      "payload": {
+        "tool_call_id": "c3",
+        "error": "exit 1"
+      }
+    },
+    {
+      "seq": 52,
+      "type": "session.record.published",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:18.000Z",
+      "flow_turn_id": "ft_c1",
+      "team_id": "coder",
+      "team_session_id": "fs_team_tree:coder:3",
+      "payload": {
+        "record": {
+          "record_id": "rec_coder",
+          "kind": "agent_result",
+          "name": "CoderReport",
+          "scope": "flow",
+          "status": "active",
+          "summary": "脚本跑不起来。",
+          "producer": {
+            "flow_session_id": "fs_team_tree",
+            "flow_turn_id": "ft_c1",
+            "team_id": "coder"
+          }
+        }
+      }
+    },
+    {
+      "seq": 53,
+      "type": "session.team_turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:19.000Z",
+      "flow_turn_id": "ft_c1",
+      "team_session_id": "fs_team_tree:coder:3",
+      "team_turn_id": "tt_c1",
+      "team_id": "coder",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_c1"
+          }
+        }
+      }
+    },
+    {
+      "seq": 54,
+      "type": "session.team_session.updated",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:19.000Z",
+      "team_session_id": "fs_team_tree:coder:3",
+      "team_id": "coder",
+      "payload": {
+        "team_session": {
+          "id": "fs_team_tree:coder:3",
+          "team_id": "coder",
+          "status": "failed"
+        }
+      }
+    },
+    {
+      "seq": 55,
+      "type": "session.turn.ended",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:19.000Z",
+      "flow_turn_id": "ft_c1",
+      "payload": {
+        "origin": "tool",
+        "intermediate": false,
+        "reply": "",
+        "stop_reason": "end_turn",
+        "error": "team \"coder\" could not complete the task"
+      }
+    }
+  ],
+  "facts": {
+    "turns": 1,
+    "internal_turns": 5,
+    "team_turns": 6,
+    "calls": 6,
+    "tool_calls": 3,
+    "tool_failures": 1,
+    "compactions": 0,
+    "mailbox_messages": 0,
+    "models": [
+      "demo-model"
+    ],
+    "input_tokens": 9200,
+    "output_tokens": 920,
+    "cache_hit_tokens": 0,
+    "cache_miss_tokens": 9200
+  },
+  "latest_seq": 55,
+  "nodes": [
+    {
+      "id": "fs_team_tree",
+      "kind": "flow_session",
+      "first_seq": 1,
+      "last_seq": 1
+    },
+    {
+      "id": "ft_q1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "fs_team_tree",
+      "origin": "user",
+      "user_turn": true
+    },
+    {
+      "id": "ft_d1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_w1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_w2",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_v1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    },
+    {
+      "id": "ft_c1",
+      "kind": "flow_turn",
+      "first_seq": 1,
+      "last_seq": 1,
+      "parent": "ft_q1",
+      "origin": "tool"
+    }
+  ],
+  "session": "fs_team_tree",
+  "turns": [],
+  "truncated": 0
+}
