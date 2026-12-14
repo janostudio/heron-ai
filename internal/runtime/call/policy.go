@@ -85,43 +85,37 @@ func resolveTemplate(value string, req types.CallRequest) (string, error) {
 	return value, nil
 }
 
-// maxRecordTemplateExpansions bounds one expansion pass. A record's Summary and
-// Data are model-authored, so they can contain a ${records....} placeholder of
-// their own: "${records.A}" whose summary is literally "${records.A}" expands to
-// itself forever. The bound turns that (and a two-record cycle) into a
-// configuration error instead of a goroutine pinned at 100% CPU that no context
-// cancellation can reach.
-const maxRecordTemplateExpansions = 64
-
-// expandRecordTemplates resolves every ${records....} placeholder against the
-// given records.
+// expandRecordTemplates resolves every ${records....} placeholder written in
+// the template itself, left to right, once each.
+//
+// Record text is data, not a template: a Summary that quotes a placeholder —
+// a model citing the configuration it just read, for instance — is inserted
+// as-is. Re-sanning substituted text made such a quote a reference, and a
+// reference to a record this call does not take failed the whole call.
 func expandRecordTemplates(value string, records []types.SharedRecord) (string, error) {
-	for expansions := 0; ; expansions++ {
-		if expansions >= maxRecordTemplateExpansions {
-			return "", fmt.Errorf("record placeholders did not converge after %d expansions: %q", maxRecordTemplateExpansions, value)
-		}
-		start := strings.Index(value, "${records.")
+	var out strings.Builder
+	rest := value
+	for {
+		start := strings.Index(rest, "${records.")
 		if start < 0 {
-			return value, nil
+			out.WriteString(rest)
+			break
 		}
-		end := strings.IndexByte(value[start:], '}')
+		end := strings.IndexByte(rest[start:], '}')
 		if end < 0 {
-			return "", fmt.Errorf("unterminated record placeholder in %q", value)
+			return "", fmt.Errorf("unterminated record placeholder in %q", rest)
 		}
 		end += start
-		placeholder := value[start : end+1]
+		placeholder := rest[start : end+1]
 		resolved, err := resolveRecordPlaceholder(placeholder, records)
 		if err != nil {
 			return "", err
 		}
-		expanded := value[:start] + resolved + value[end+1:]
-		if expanded == value {
-			// The placeholder resolved to itself: the record echoes the template
-			// it was substituted into. No number of retries changes the answer.
-			return "", fmt.Errorf("record placeholder %q resolves to itself", placeholder)
-		}
-		value = expanded
+		out.WriteString(rest[:start])
+		out.WriteString(resolved)
+		rest = rest[end+1:]
 	}
+	return out.String(), nil
 }
 
 // resolveRecordPlaceholder resolves one ${records....} placeholder.

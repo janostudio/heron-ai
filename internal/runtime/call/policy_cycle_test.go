@@ -8,44 +8,50 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// TestRecordTemplatesRejectSelfReference covers the escaping placeholder: a
-// record's Summary is model-generated, so it can contain the very template it
-// is substituted into. The old loop replaced it with itself forever, pinning the
-// Call's goroutine at 100% CPU with no context able to interrupt it.
-func TestRecordTemplatesRejectSelfReference(t *testing.T) {
+// A record whose text quotes a placeholder must come through as text. Models
+// do this: a reply citing the configuration it just read contains the very
+// template somebody is substituting it into, and re-expanding it referenced a
+// record the call never took — failing an unrelated call.
+func TestRecordTemplatesDoNotExpandRecordText(t *testing.T) {
 	records := []types.SharedRecord{{
 		RecordID: "r1",
 		Name:     "Self",
 		Status:   types.RecordActive,
 		Revision: 1,
-		Summary:  "${records.Self}",
+		Summary:  "config now reads ${records.ChangeSet.Data.reply}",
 	}}
 
-	_, err := expandRecordTemplates("${records.Self}", records)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "resolves to itself")
+	got, err := expandRecordTemplates("query: ${records.Self}", records)
+	require.NoError(t, err)
+	require.Equal(t, "query: config now reads ${records.ChangeSet.Data.reply}", got)
 }
 
-// TestRecordTemplatesRejectCycle covers the two-record version: neither
-// placeholder resolves to itself, but expanding one reintroduces the other.
-func TestRecordTemplatesRejectCycle(t *testing.T) {
+// Two records that quote each other stay literal: expansion walks the template,
+// never the text it inserts.
+func TestRecordTemplatesDoNotFollowRecordQuotes(t *testing.T) {
 	records := []types.SharedRecord{
 		{RecordID: "r1", Name: "A", Status: types.RecordActive, Revision: 1, Summary: "${records.B}"},
 		{RecordID: "r2", Name: "B", Status: types.RecordActive, Revision: 1, Summary: "${records.A}"},
 	}
 
-	_, err := expandRecordTemplates("${records.A}", records)
-	require.Error(t, err, "a cyclic expansion must terminate with an error")
+	got, err := expandRecordTemplates("${records.A}", records)
+	require.NoError(t, err)
+	require.Equal(t, "${records.B}", got)
 }
 
-// TestRecordTemplatesStillExpandPlainValues keeps the guard from rejecting
-// ordinary use: a record that merely mentions text expands in one hop.
-func TestRecordTemplatesStillExpandPlainValues(t *testing.T) {
+// Every placeholder the template itself carries still resolves, and an unknown
+// one is still an error.
+func TestRecordTemplatesExpandTemplatePlaceholders(t *testing.T) {
 	records := []types.SharedRecord{
 		{RecordID: "r1", Name: "Report", Status: types.RecordActive, Revision: 1, Summary: "all green"},
+		{RecordID: "r2", Name: "Task", Status: types.RecordActive, Revision: 1, Summary: "zip"},
 	}
 
-	got, err := expandRecordTemplates("result: ${records.Report}", records)
+	got, err := expandRecordTemplates("result: ${records.Report} / ${records.Task}", records)
 	require.NoError(t, err)
-	require.Equal(t, "result: all green", got)
+	require.Equal(t, "result: all green / zip", got)
+
+	_, err = expandRecordTemplates("result: ${records.Missing}", records)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `record "Missing" not found among call inputs`)
 }
