@@ -5934,6 +5934,12 @@
       var typed = input.value;
       var value = typed.trim();
       if (!value && pending.length === 0) { return; }
+      /* The first message turns a blank session into a named one. Everything the
+       * header shows — the title, the turn counter, the running state — is
+       * derived from the record, and the record on screen still says "no turns
+       * yet"; only the sidebar row was patched here, which is why the row named
+       * the conversation while the header above it stayed empty. */
+      var wasBlank = !!app.querySelector(".chat .empty");
       var payload = { input: value };
       /* The runtime takes the start binding from the request, so the message the
        * reader typed is what the transcript shows — no "@meta " prefix to read
@@ -5997,6 +6003,9 @@
           // Accepted but not yet running: keep the stop button where it is until
           // this turn's own event lands.
           if (!document.body.classList.contains("turn-active")) { markSendPending(); }
+          // A blank page has no title, no counters and no run state to update in
+          // place: re-read the record once now that the first turn exists.
+          if (wasBlank) { refreshRecord(sessionID); }
           // A message is an answer too: leaving the card armed would invite a
           // second answer to the same question.
           Array.prototype.forEach.call(document.querySelectorAll(".ask-card"), function (card) {
