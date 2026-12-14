@@ -170,9 +170,11 @@ func TestRunTeamWaitsForCallerTurnBeforeCommandCall(t *testing.T) {
 	// publishes the record the callee's command call interpolates.
 	go func() {
 		time.Sleep(300 * time.Millisecond)
+		// The caller publishes its output as pending while the work it handed on
+		// is in flight: that line carries the dispatch parameters.
 		_ = rt.evidence.Publish(ctx, session.ID, types.SharedRecord{
 			RecordID: "desk-reply-turn", Name: "DeskReply", Kind: "agent_result",
-			Scope: types.RecordScopeFlow, Status: types.RecordActive, Revision: 1,
+			Scope: types.RecordScopeFlow, Status: types.RecordPending, Revision: 1,
 			Summary: "this task", CreatedAt: time.Now().UTC(),
 		})
 	}()
