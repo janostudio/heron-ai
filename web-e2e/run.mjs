@@ -1574,8 +1574,10 @@ await run("record: one question is one block with a Team tree", async () => {
   checkEqual("受理与中间结论进进度", await page.locator(".ut-progress-list li").count(), 3);
   // 同一条记录被另一个 Team 消费是正常分发，不是重复投递：痕迹只有一条。
   checkEqual("重复投递留一行痕迹", await page.locator(".ut-dropped").count(), 1);
-  check("只丢一次：另一个 Team 读同一条记录不算重复",
-    (await page.locator(".ut-dropped").textContent()).includes("1 次"),
+  check("痕迹写出时间与去向，且只丢一次",
+    /\d{2}:\d{2}:\d{2}/.test(await page.locator(".ut-dropped").textContent()) &&
+    (await page.locator(".ut-dropped").textContent()).includes("lead") &&
+    (await page.locator(".ut-dropped").textContent()).includes("已丢弃"),
     await page.locator(".ut-dropped").textContent());
   check("进度里写明重复投递",
     (await page.locator(".ut-dropped").textContent()).includes("重复投递"),
@@ -1593,20 +1595,38 @@ await run("record: one question is one block with a Team tree", async () => {
   const toolSummary = await page.locator(".tool-group > summary").first().textContent();
   check("同名工具合并成一条", toolSummary.includes("Bash ×2"), toolSummary);
 
-  // A row opens onto what that session did — its own turns, calls and words —
+  // A row opens onto what that session did — L2, one line per model round —
   // without unfolding the whole question.
   checkEqual("树行默认不开", await page.locator(".ts-node[open]").count(), 0);
   await page.locator('.ts-node[data-session$="worker:1"] > summary').click();
   const workerNode = page.locator('.ts-node[data-session$="worker:1"]');
-  await workerNode.locator(".ts-detail .turn").first().waitFor({ state: "attached", timeout: 3000 });
-  checkEqual("点开树行才展开该会话的回合", await workerNode.locator(".ts-detail .turn").count(), 1);
-  check("展开里是这回合并的工具",
-    (await workerNode.locator(".ts-detail .tool-group > summary").first().textContent()).includes("Bash ×2"),
-    await workerNode.locator(".ts-detail .tool-group > summary").first().textContent());
-  check("展开里带该会话自己说的话",
-    (await workerNode.locator(".ts-detail").textContent()).includes("查到三条提交"),
-    (await workerNode.locator(".ts-detail").textContent()).slice(0, 80));
+  await workerNode.locator(".rd-row").first().waitFor({ state: "attached", timeout: 3000 });
+  checkEqual("点开树行看到按轮排列的 L2", await workerNode.locator(".rd-item").count(), 2);
+  check("L2 分节标出 agent 与轮数",
+    (await workerNode.locator(".rd-agent").innerText()).includes("writer（2 轮）"),
+    await workerNode.locator(".rd-agent").innerText());
+  const roundRows = await workerNode.locator(".rd-row").allTextContents();
+  check("一轮一行写出动作（同名合并）", roundRows[0].includes("Bash ×2"), roundRows[0]);
+  check("最后一轮写出结论", roundRows[1].includes("查到三条提交"), roundRows[1]);
+  check("轮次行带模型与用量", /demo-model/.test(roundRows[1]) && /\d/.test(roundRows[1]), roundRows[1]);
+
+  // L3 is not built until the round is opened.
+  checkEqual("L3 默认不渲染", await workerNode.locator(".rd-body").count(), 0);
+  await workerNode.locator(".rd-row").first().click();
+  await workerNode.locator(".rd-body").first().waitFor({ state: "attached", timeout: 3000 });
+  checkEqual("点开一轮才看到那两次调用", await workerNode.locator(".rd-body .tool").count(), 2);
+  check("L3 里是这次调用的参数与输出",
+    (await workerNode.locator(".rd-body .tool pre.args").first().textContent()).includes("command") &&
+    (await workerNode.locator(".rd-body .tool pre.out").first().textContent()).includes("ok"),
+    await workerNode.locator(".rd-body .tool pre.args").first().textContent());
   checkEqual("别的会话不受影响", await page.locator(".ts-node[open]").count(), 1);
+
+  // The verdict a report carries and the reason a call failed are on the row:
+  // both decide what the reader does next.
+  check("结论标签在树行上",
+    (await rows.nth(2).innerText()).includes("confirmed") && (await rows.nth(2).innerText()).includes("不阻塞"),
+    await rows.nth(2).innerText());
+  check("失败原因在树行上", (await rows.nth(3).innerText()).includes("exit 1"), await rows.nth(3).innerText());
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
