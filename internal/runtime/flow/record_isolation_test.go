@@ -44,6 +44,30 @@ func TestSelectFlowRecordsIsolatesTaskContexts(t *testing.T) {
 	require.Equal(t, "shared", wide[0].RecordID)
 }
 
+// A flow-scope record is the hand-off channel between teams: what one task
+// produced reaches the team that verifies it, even though the two run in
+// different task contexts. Team-scope records stay inside their task.
+func TestSelectFlowRecordsSharesFlowScopeAcrossTaskContexts(t *testing.T) {
+	spec := types.InputSpec{FlowRecords: []string{"ChangeSet"}}
+	now := time.Now().UTC()
+	records := []types.SharedRecord{
+		{
+			RecordID: "flow", Name: "ChangeSet", Scope: types.RecordScopeFlow,
+			Status: types.RecordActive, CreatedAt: now,
+			Producer: types.ProducerRef{TeamID: "coding", TaskContextID: "fs:fix:1"},
+		},
+		{
+			RecordID: "team", Name: "ChangeSet", Scope: types.RecordScopeTeam,
+			Status: types.RecordActive, CreatedAt: now,
+			Producer: types.ProducerRef{TeamID: "coding", TaskContextID: "fs:fix:1"},
+		},
+	}
+
+	got := selectFlowRecordsInContext(records, spec, time.Time{}, "fs:verify:1", "check", "")
+	require.Len(t, got, 1)
+	require.Equal(t, "flow", got[0].RecordID)
+}
+
 // TestSelectFlowRecordsSkipsProducerAndSettledProgress covers what a Team may
 // read as input: not a progress line whose call has already come back, and not
 // its own words from an earlier turn.
