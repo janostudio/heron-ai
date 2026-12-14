@@ -42,26 +42,21 @@ func runInit(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	files := map[string]string{
-		filepath.Join(".agents", "flows", "default.yml"):       flowScaffold,
-		filepath.Join(".agents", "teams", "solo.yml"):          teamScaffold,
-		filepath.Join(".agents", "agents", "solo", "AGENT.md"): agentScaffold,
-	}
 
 	written, kept := []string{}, []string{}
-	for rel, content := range files {
-		path := filepath.Join(root, rel)
+	for _, file := range workspacePreset {
+		path := filepath.Join(root, file.path)
 		if _, statErr := os.Stat(path); statErr == nil && !force {
-			kept = append(kept, rel)
+			kept = append(kept, file.path)
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(file.content), 0o644); err != nil {
 			return err
 		}
-		written = append(written, rel)
+		written = append(written, file.path)
 	}
 
 	report := func(format string, args ...any) {
@@ -77,60 +72,6 @@ func runInit(args []string, stdout io.Writer) error {
 	report("  1. 在 .agents/models.json 里写模型与凭据（或用 heron 的模型目录）\n")
 	report("  2. heron --check-config            验证定义\n")
 	report("  3. heron --serve --port 8080       起服务\n")
+	report("\n入口是 help。要加角色或改编排，起服务后把消息发给 @meta。\n")
 	return nil
 }
-
-const flowScaffold = `id: default
-entry: solo
-
-# 一个入口 team、一个 call、一个 agent：先能跑起来，再按需要加分支。
-teams:
-  solo:
-    team: solo
-    lifecycle: shared
-    inputs:
-      user_message: true
-`
-
-const teamScaffold = `id: solo
-goal: 用一个 Agent 完成用户交给的任务。
-
-state:
-  enabled: true
-  max_items: 20
-  max_chars: 4000
-
-calls:
-  respond:
-    type: agent
-    agent: solo
-    responsibility: 理解用户诉求并给出完整答复。
-    inputs:
-      user_message: true
-
-output:
-  from: respond
-  record: SoloReply
-  scope: flow
-`
-
-const agentScaffold = `---
-name: solo
-persona:
-  role: "通用助手"
-  goal: "完成分配给你的任务，并给出清晰、可验证的结果"
-  backstory: "一个通用型 AI Agent"
-model:
-  model: ""
-tools:
-  builtin:
-    - Read
-    - Grep
-    - Glob
-    - Bash
-loop:
-  max_rounds: 14
----
-
-你是这个工作区的助手。回答直接落在结论上，需要证据时给出能核对的位置。
-`

@@ -44,7 +44,7 @@ flow 叫 default 时 `heron` 或 `heron --serve --port 8080` 就够。
 `init` 把一个空目录变成能跑的工作区：
 
 ```bash
-heron init [dir]          # 写 flows/default.yml + teams/solo.yml + agents/solo/AGENT.md
+heron init [dir]          # 写 flows/default.yml + teams/help.yml + agents/help/AGENT.md
 heron init --force        # 覆盖已存在的同名文件；不加则保留并报告"kept"
 ```
 
@@ -148,7 +148,7 @@ cd <项目根>            # 必须在含 .agents/ 的目录：定义以 cwd 的 
 heron --check-config
 ```
 
-输出形如 `solo team=solo lifecycle=shared` / `flow main: 1 bindings ok (0 isolated)`。
+输出形如 `help team=help lifecycle=shared` / `flow main: 1 bindings ok (0 isolated)`。
 能拦什么、拦不住什么见 `../SKILL.md` §5。校验通过后再 `--prompt "ping"` 试一轮——那一步会花 token，
 但能暴露校验看不见的问题（模型名、key、MCP、工具被拒）。
 

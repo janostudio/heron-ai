@@ -98,6 +98,20 @@ Some combinations are refused at startup rather than resolved silently:
 
 `--host`, `--port` and `--auth-token` are only meaningful with `--serve`.
 
+A started server prints the addresses it can be reached at, plus the token when
+one is configured. A wildcard bind (`0.0.0.0`, `::`) lists this machine's LAN
+IPv4 addresses and loopback, since the wildcard itself is not an address you can
+open. The token is printed when it comes from `--auth-token` or `settings.json`,
+and when stdout is a terminal; a token that exists only in `HERON_SERVE_TOKEN`
+is withheld from a redirected stdout, because that variable exists to keep it out
+of process arguments and a redirected stdout ends up in a log file.
+
+Creating a workspace is `heron init`'s job, not a side effect of running one:
+every mode that needs a Flow fails with the same message when neither `--flow`,
+`settings.server.flow` nor `.agents/flows/default.yml` names one, and that
+message names `heron init`. A `--flow` that points at a missing file is an
+error too — the engine never substitutes a preset for a path you chose.
+
 `--im` selects IM instances, it does not enable them: a `--serve` start always
 connects whatever `settings.json`'s `im` section lists, and `--im wecom` narrows
 that to one platform. Without `--serve`, `--im` runs IM on its own and binds no
