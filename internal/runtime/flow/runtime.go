@@ -3030,7 +3030,13 @@ func selectFlowRecordsInContext(records []types.SharedRecord, spec types.InputSp
 		// context is invisible outside it. Records with no context belong to the
 		// session-wide layer (coordination output) and stay visible to everyone,
 		// which is what keeps a shared coordinator readable to its tasks.
-		if record.Producer.TaskContextID != "" && record.Producer.TaskContextID != taskContextID {
+		//
+		// A flow-scope record is the exception: promoting an output to the flow
+		// layer is how a team hands its result to the next one (a fix result to
+		// the verification team), so it must not also be walled off by the
+		// context of the task that produced it.
+		if record.Scope != types.RecordScopeFlow &&
+			record.Producer.TaskContextID != "" && record.Producer.TaskContextID != taskContextID {
 			continue
 		}
 		selected = append(selected, record)
