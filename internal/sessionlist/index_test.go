@@ -216,3 +216,25 @@ func TestSetArchivedUpdatesTheIndexInPlace(t *testing.T) {
 	assert.Equal(t, 1, store.flowReads("fs_active"),
 		"archiving did not re-read the transcript")
 }
+
+// An archived conversation keeps its log compressed. Its row still has to show a
+// title and a turn count — reporting it as an empty conversation is what a reader
+// sees as "the archive lost my history".
+func TestListSummarizesAPackedSession(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_packed", []string{
+		`{"seq":1,"type":"session.created","created_at":"2026-10-09T09:00:00Z","payload":{"session":{"id":"fs_packed","flow_id":"default","status":"idle","updated_at":"2026-10-09T09:00:00Z"}}}`,
+		`{"seq":2,"type":"session.turn.started","created_at":"2026-10-09T09:00:01Z","payload":{"input":"压缩后的标题"}}`,
+		`{"seq":3,"type":"session.turn.ended","created_at":"2026-10-09T09:00:02Z","payload":{}}`,
+	}, nil)
+	store := storage.NewFileStore(root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, SessionsDir, "fs_packed", ArchiveMarker), nil, 0644))
+	require.NoError(t, storage.PackLayer(store, filepath.Join(SessionsDir, "fs_packed", "flow.jsonl")))
+
+	sessions, err := List(store, SessionsDir)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, "压缩后的标题", sessions[0].Title)
+	assert.Equal(t, 1, sessions[0].Turns)
+	assert.True(t, sessions[0].Archived)
+}
