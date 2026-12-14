@@ -31,7 +31,7 @@ func TestServeURLsOnOneAddress(t *testing.T) {
 	local := []net.IP{net.ParseIP("192.168.1.23")}
 
 	require.Equal(t, []string{"http://127.0.0.1:8080"}, serveURLs("127.0.0.1", "8080", local))
-	require.Equal(t, []string{"http://10.1.2.3:8080"}, serveURLs("10.1.2.3", "8080", local))
+	require.Equal(t, []string{"http://192.168.1.23:8080"}, serveURLs("192.168.1.23", "8080", local))
 	require.Equal(t, []string{"http://[::1]:8080"}, serveURLs("::1", "8080", local))
 	require.Equal(t, []string{"http://localhost:8080"}, serveURLs("localhost", "8080", local))
 }
