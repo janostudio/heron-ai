@@ -56,6 +56,10 @@ type Session struct {
 	// the marker sits beside the transcript, and the page can still open the
 	// session by URL.
 	Archived bool
+	// LatestSeq is the last event the flow log holds. A reader that only wants
+	// what happens next starts here: subscribing from zero would replay the whole
+	// transcript into a channel sized for it.
+	LatestSeq int64
 }
 
 // SessionState is the three states a list row distinguishes.
@@ -265,6 +269,9 @@ func readSession(fs storage.FileStore, id, dir string) (Session, bool) {
 	recalled := recalledTurns(flowEvents)
 
 	for _, event := range flowEvents {
+		if event.Seq > session.LatestSeq {
+			session.LatestSeq = event.Seq
+		}
 		if !event.CreatedAt.IsZero() {
 			session.UpdatedAt = event.CreatedAt
 		}
@@ -385,6 +392,7 @@ func sumTeamTokens(fs storage.FileStore, path string) int64 {
 // listing a workspace cost a full parse of every transcript — the summary needs
 // four event types, so it decodes four shapes and skips the rest.
 type event struct {
+	Seq        int64           `json:"seq"`
 	Type       string          `json:"type"`
 	FlowTurnID string          `json:"flow_turn_id"`
 	CreatedAt  time.Time       `json:"created_at"`

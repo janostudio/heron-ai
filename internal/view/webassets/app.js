@@ -1123,6 +1123,9 @@
       })
       .then(function () {
         session.archived = archived;
+        // Archiving ends a conversation's work: it neither needs a stream nor
+        // deserves one of the six slots.
+        if (archived) { forgetSession(session.id); }
         placeRow(session);
         updateArchiveCount();
       })
@@ -1139,6 +1142,8 @@
     var old = sidebar.querySelector('.row[data-id="' + session.id + '"]');
     var active = old && old.classList.contains("active");
     var row = sessionRow(session, active ? session.id : "");
+    // A row can arrive already running: the list is the first thing that knows.
+    if (row.getAttribute("data-state") === "running") { scheduleRowPoll(); }
     if (session.archived) { target.appendChild(row); }
     else { target.insertBefore(row, target.firstChild); }
     if (old) { old.parentNode.removeChild(old); }
@@ -1151,6 +1156,8 @@
   function applyRowState(sessionID, state) {
     var session = sessionIndex[sessionID];
     if (session) { session.state = state; }
+    // Something is running: keep watching the list until nothing is.
+    if (state === "running") { scheduleRowPoll(); }
     if (!sidebar) { return; }
     var row = sidebar.querySelector('.row[data-id="' + sessionID + '"]');
     if (!row) { return; }
@@ -1169,6 +1176,147 @@
       badge.parentNode.removeChild(badge);
     }
   }
+
+  /* A conversation that is running somewhere else still has to show it here:
+   * the row is the only place a reader can watch work they are not looking at.
+   * Switching sessions closes that session's stream, so without this the badge
+   * froze at whatever it said when they left — the turn finished, failed or
+   * stopped, and the row kept claiming it was running.
+   *
+   * It asks the list instead of opening a stream per idle conversation: one
+   * request every few seconds while something is running, and none at all once
+   * nothing is. */
+  var ROW_POLL_MS = 3000;
+  var rowPollTimer = 0;
+
+  /* Anything still running in the rail is reason enough to keep asking. Called
+   * after the list is painted and after a single row is added, because those are
+   * the two ways a running row can appear. */
+  function syncRowPollFromSidebar() {
+    if (!sidebar) { return; }
+    if (sidebar.querySelector('.row[data-state="running"]')) { scheduleRowPoll(); }
+  }
+
+  function scheduleRowPoll() {
+    if (rowPollTimer || document.visibilityState === "hidden") { return; }
+    rowPollTimer = setTimeout(pollRowStates, ROW_POLL_MS);
+  }
+
+  function stopRowPoll() {
+    if (!rowPollTimer) { return; }
+    clearTimeout(rowPollTimer);
+    rowPollTimer = 0;
+  }
+
+  /* ---------- watching sessions nobody is looking at ----------
+   * Switching sessions closes the stream, so a row for a conversation that is
+   * still working would freeze at whatever it said when the reader left. The
+   * sidebar is the only place work they are not reading can be watched, so the
+   * sessions they have opened keep a stream of their own — the most recent few,
+   * not every session they have ever touched: each stream costs a channel sized
+   * for that transcript, and a tab left open would accumulate them all day.
+   *
+   * One stream per row is the point: it turns the three-second poll into a
+   * fallback for rows that are not watched, instead of the only source of
+   * truth. */
+  var WATCH_LIMIT = 6;
+  var QUICK_POLL_MS = 800;
+  var watchedOrder = [];
+  var watchStops = {};
+  var quickPollTimer = 0;
+
+  function rememberSession(id) {
+    if (!id) { return; }
+    watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
+    watchedOrder.push(id);
+    while (watchedOrder.length > WATCH_LIMIT) {
+      stopWatching(watchedOrder.shift());
+    }
+    syncWatches();
+  }
+
+  function stopWatching(id) {
+    var stop = watchStops[id];
+    if (!stop) { return; }
+    delete watchStops[id];
+    stop();
+  }
+
+  function forgetSession(id) {
+    watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
+    stopWatching(id);
+  }
+
+  function syncWatches() {
+    var activeID = currentSessionID();
+    watchedOrder.forEach(function (id) {
+      var session = sessionIndex[id];
+      // The session on screen has the rendering stream; a second one would just
+      // repeat it. An archived or vanished session is not worth a connection.
+      if (id === activeID || !session || session.archived) { stopWatching(id); return; }
+      if (watchStops[id]) { return; }
+      watchOne(id);
+    });
+  }
+
+  function watchOne(id) {
+    var session = sessionIndex[id] || {};
+    watchStops[id] = subscribeLive(id, session.latest_seq || 0, function (event) {
+      var type = String((event && event.type) || "");
+      // A turn starting is the one transition the event itself states exactly.
+      if (type.indexOf("turn.started") >= 0) { applyRowState(id, "running"); return; }
+      // Everything else — finished, failed, waiting for a person — is what the
+      // list derives from the whole log. Ask it now rather than at the next
+      // poll, and keep one source of truth for what the badge says.
+      scheduleQuickPoll();
+    }, function () {
+      // A stream that dropped is not an error here: the poll still covers the
+      // row, and the next list request corrects it.
+      delete watchStops[id];
+    });
+  }
+
+  function scheduleQuickPoll() {
+    if (quickPollTimer) { return; }
+    quickPollTimer = setTimeout(function () {
+      quickPollTimer = 0;
+      pollRowStates();
+    }, QUICK_POLL_MS);
+  }
+
+  function pollRowStates() {
+    rowPollTimer = 0;
+    if (!sidebar) { return; }
+    apiFetch("/api/sessions")
+      .then(function (response) {
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.json();
+      })
+      .then(function (data) {
+        var running = false;
+        (data.sessions || []).forEach(function (row) {
+          var known = sessionIndex[row.id];
+          var state = row.state || "done";
+          // Only the change matters: rows that did not move keep their DOM.
+          if (!known || known.state !== state) { applyRowState(row.id, state); }
+          if (state === "running") { running = true; }
+        });
+        if (running) { scheduleRowPoll(); }
+      })
+      .catch(function () { scheduleRowPoll(); });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      stopRowPoll();
+      return;
+    }
+    // Coming back to a tab that was watching something: ask once now rather than
+    // waiting out the interval that was cleared.
+    if (Object.keys(sessionIndex).some(function (id) { return sessionIndex[id].state === "running"; })) {
+      pollRowStates();
+    }
+  });
 
   /* A session this page created has no row until the list is refetched. Its
    * first turn is when the reader expects to see it, so the row is built from
@@ -2480,6 +2628,8 @@
         applySidebarFilter(rows, sidebarSearch);
         applySidebarFilter(archiveRows, sidebarSearch);
         updateArchiveCount();
+        syncWatches();
+        syncRowPollFromSidebar();
       })
       .catch(function (error) {
         if (error && error.unauthorized) { return; }
@@ -6550,6 +6700,10 @@
     }
     var container = body.querySelector(".chat");
     if (!sessionID || !container) { return; }
+
+    // Opening a conversation puts it in the watch set: when the reader moves on,
+    // this one keeps a stream of its own so its row stays honest.
+    rememberSession(sessionID);
 
     var known = {};   // flow turns already rendered from the record
     groupByTurn(currentRecord.events || []).forEach(function (turn) { known[turn.id] = true; });

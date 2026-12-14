@@ -49,6 +49,10 @@ type sessionRow struct {
 	Source    string `json:"source,omitempty"`
 	SourceRef string `json:"source_ref,omitempty"`
 	Archived  bool   `json:"archived,omitempty"`
+	// LatestSeq is where a new event starts. A sidebar that watches a session it
+	// is not showing subscribes from here, so the stream carries what happens
+	// next instead of the transcript it already has.
+	LatestSeq int64 `json:"latest_seq,omitempty"`
 }
 
 // HandleSessionList returns the session index.
@@ -86,6 +90,7 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			Source:    session.Source,
 			SourceRef: session.SourceRef,
 			Archived:  session.Archived,
+			LatestSeq: session.LatestSeq,
 		})
 	}
 	writeJSON(w, map[string]any{"sessions": rows})

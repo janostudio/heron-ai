@@ -19,7 +19,7 @@ import (
 // session on every request.
 const IndexPath = ".agents/data/sessions-index.json"
 
-const indexVersion = 1
+const indexVersion = 2
 
 // indexMu serializes the read-modify-write of the index. A list is cheap once
 // the index is warm, so serializing it costs far less than two requests racing
@@ -35,6 +35,7 @@ type indexEntry struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	Archived  bool      `json:"archived"`
 	FlowSize  int64     `json:"flow_size"`
+	LatestSeq int64     `json:"latest_seq"`
 	Source    string    `json:"source,omitempty"`
 	SourceRef string    `json:"source_ref,omitempty"`
 }
@@ -53,6 +54,7 @@ func (e indexEntry) session() Session {
 		UpdatedAt: e.UpdatedAt,
 		State:     SessionState(e.State),
 		Archived:  e.Archived,
+		LatestSeq: e.LatestSeq,
 		Source:    e.Source,
 		SourceRef: e.SourceRef,
 	}
@@ -67,6 +69,7 @@ func entryOf(session Session, flowSize int64) indexEntry {
 		State:     string(session.State),
 		UpdatedAt: session.UpdatedAt,
 		Archived:  session.Archived,
+		LatestSeq: session.LatestSeq,
 		FlowSize:  flowSize,
 		Source:    session.Source,
 		SourceRef: session.SourceRef,
