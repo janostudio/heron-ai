@@ -1123,6 +1123,9 @@
       })
       .then(function () {
         session.archived = archived;
+        // Archiving ends a conversation's work: it neither needs a stream nor
+        // deserves one of the six slots.
+        if (archived) { forgetSession(session.id); }
         placeRow(session);
         updateArchiveCount();
       })
@@ -1203,6 +1206,82 @@
     if (!rowPollTimer) { return; }
     clearTimeout(rowPollTimer);
     rowPollTimer = 0;
+  }
+
+  /* ---------- watching sessions nobody is looking at ----------
+   * Switching sessions closes the stream, so a row for a conversation that is
+   * still working would freeze at whatever it said when the reader left. The
+   * sidebar is the only place work they are not reading can be watched, so the
+   * sessions they have opened keep a stream of their own — the most recent few,
+   * not every session they have ever touched: each stream costs a channel sized
+   * for that transcript, and a tab left open would accumulate them all day.
+   *
+   * One stream per row is the point: it turns the three-second poll into a
+   * fallback for rows that are not watched, instead of the only source of
+   * truth. */
+  var WATCH_LIMIT = 6;
+  var QUICK_POLL_MS = 800;
+  var watchedOrder = [];
+  var watchStops = {};
+  var quickPollTimer = 0;
+
+  function rememberSession(id) {
+    if (!id) { return; }
+    watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
+    watchedOrder.push(id);
+    while (watchedOrder.length > WATCH_LIMIT) {
+      stopWatching(watchedOrder.shift());
+    }
+    syncWatches();
+  }
+
+  function stopWatching(id) {
+    var stop = watchStops[id];
+    if (!stop) { return; }
+    delete watchStops[id];
+    stop();
+  }
+
+  function forgetSession(id) {
+    watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
+    stopWatching(id);
+  }
+
+  function syncWatches() {
+    var activeID = currentSessionID();
+    watchedOrder.forEach(function (id) {
+      var session = sessionIndex[id];
+      // The session on screen has the rendering stream; a second one would just
+      // repeat it. An archived or vanished session is not worth a connection.
+      if (id === activeID || !session || session.archived) { stopWatching(id); return; }
+      if (watchStops[id]) { return; }
+      watchOne(id);
+    });
+  }
+
+  function watchOne(id) {
+    var session = sessionIndex[id] || {};
+    watchStops[id] = subscribeLive(id, session.latest_seq || 0, function (event) {
+      var type = String((event && event.type) || "");
+      // A turn starting is the one transition the event itself states exactly.
+      if (type.indexOf("turn.started") >= 0) { applyRowState(id, "running"); return; }
+      // Everything else — finished, failed, waiting for a person — is what the
+      // list derives from the whole log. Ask it now rather than at the next
+      // poll, and keep one source of truth for what the badge says.
+      scheduleQuickPoll();
+    }, function () {
+      // A stream that dropped is not an error here: the poll still covers the
+      // row, and the next list request corrects it.
+      delete watchStops[id];
+    });
+  }
+
+  function scheduleQuickPoll() {
+    if (quickPollTimer) { return; }
+    quickPollTimer = setTimeout(function () {
+      quickPollTimer = 0;
+      pollRowStates();
+    }, QUICK_POLL_MS);
   }
 
   function pollRowStates() {
@@ -2549,6 +2628,7 @@
         applySidebarFilter(rows, sidebarSearch);
         applySidebarFilter(archiveRows, sidebarSearch);
         updateArchiveCount();
+        syncWatches();
         syncRowPollFromSidebar();
       })
       .catch(function (error) {
@@ -6620,6 +6700,10 @@
     }
     var container = body.querySelector(".chat");
     if (!sessionID || !container) { return; }
+
+    // Opening a conversation puts it in the watch set: when the reader moves on,
+    // this one keeps a stream of its own so its row stays honest.
+    rememberSession(sessionID);
 
     var known = {};   // flow turns already rendered from the record
     groupByTurn(currentRecord.events || []).forEach(function (turn) { known[turn.id] = true; });

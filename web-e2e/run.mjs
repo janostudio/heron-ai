@@ -3127,7 +3127,7 @@ await run("sidebar: a running session keeps reporting after you leave it", async
   const listBefore = state.listRequests;
   state.sessionStates = { fs_multi_agent: "done" };
   await page.waitForTimeout(4500);
-  check("侧栏在没有订阅时仍会问列表", state.listRequests > listBefore,
+  check("侧栏会问列表确认状态", state.listRequests > listBefore,
     `list 请求 ${listBefore} -> ${state.listRequests}`);
   checkEqual("离开后仍能看到它结束", await row.getAttribute("data-state"), "done");
   check("结束状态不再占着标签位", (await row.locator(".row-state").count()) === 0);
