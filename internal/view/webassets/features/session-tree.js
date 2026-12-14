@@ -35,6 +35,28 @@ export var STATUS_LABELS = {
  * model responses) names the Team turn and leaves the session out. Resolving
  * through the turn is what keeps one session from being drawn twice: once as
  * the session that published a record, once as an anonymous Team. */
+/* verdictOf reads the conclusion a report carries, when it carries one: a
+ * review says confirmed and how many concerns block, a skeptic says how many of
+ * its concerns are severe. Those numbers decide what the reader does next. */
+function verdictOf(record) {
+  var data = (record && record.data) || {};
+  if (typeof data.verdict === "string" && data.verdict) {
+    if (typeof data.blocking_concerns === "number") {
+      return data.verdict + " \u00b7 " + (data.blocking_concerns ? data.blocking_concerns + " blocking" : "\u4e0d\u963b\u585e");
+    }
+    return data.verdict;
+  }
+  if (typeof data.high_severity_concerns === "number") {
+    return data.high_severity_concerns + " high";
+  }
+  return "";
+}
+
+function firstLine(text) {
+  var line = String(text || "").trim().split("\n")[0] || "";
+  return line.length > 120 ? line.slice(0, 120) : line;
+}
+
 export function teamTurnIndex(events) {
   var index = {};
   events.forEach(function (event) {
@@ -71,7 +93,7 @@ export function indexSessions(events) {
         id: id, team: team || "", instance: 0, taskKey: "", lifecycle: "",
         dispatchCount: 0, dispatchedBy: "", status: "", failed: false,
         firstSeq: null, lastSeq: null, startedAt: "", endedAt: "",
-        tools: 0, failures: 0, products: [], activeTurns: {}
+        tools: 0, failures: 0, products: [], verdict: "", error: "", activeTurns: {}
       };
       order.push(sessions[id]);
     }
@@ -121,10 +143,14 @@ export function indexSessions(events) {
       delete row.activeTurns[event.team_turn_id];
     }
     if (event.type === "session.tool_call.started") { row.tools += 1; }
-    if (event.type === "session.tool_call.failed") { row.failures += 1; }
+    if (event.type === "session.tool_call.failed") {
+      row.failures += 1;
+      if (!row.error) { row.error = firstLine(payload.error || ""); }
+    }
     if (event.type === "session.record.published") {
       var record = payload.record || {};
       if (record.name && row.products.indexOf(record.name) < 0) { row.products.push(record.name); }
+      if (!row.verdict) { row.verdict = verdictOf(record); }
     }
   });
 
@@ -255,6 +281,17 @@ export function markRedelivered(turns) {
   return duplicates;
 }
 
+/* The Team a turn's record was delivered to, from the consumption it made. */
+function consumerOf(turn) {
+  var consumers = [];
+  (turn.consumed || []).forEach(function (key) {
+    var cut = key.indexOf("\u0000");
+    var consumer = cut > 0 ? key.slice(0, cut) : key;
+    if (consumer && consumers.indexOf(consumer) < 0) { consumers.push(consumer); }
+  });
+  return consumers.join("\u3001");
+}
+
 /* progressAndAnswer decides what a reader sees before expanding anything.
  *
  * The last finished turn that was not a hand-off carries the answer. Every
@@ -289,15 +326,16 @@ export function progressAndAnswer(turns, redelivered) {
   }
 
   var progress = [];
-  var dropped = 0;
+  var dropped = [];
   ordered.forEach(function (turn) {
     if (turn === answer) { return; }
     if (!turn.reply || !String(turn.reply).trim()) { return; }
     /* Any turn that re-answers a record its consumer already delivered is a
      * repeat, whether or not it is the one holding the answer: printing it as
-     * progress is the second copy the reader was seeing. */
+     * progress is the second copy the reader was seeing. The line keeps when it
+     * arrived and who received it, which is what makes the trace actionable. */
     if (redelivered && redelivered[turn.id]) {
-      dropped += 1;
+      dropped.push({ time: turn.endedAt || turn.startedAt, consumer: consumerOf(turn) });
       return;
     }
     progress.push({ time: turn.endedAt || turn.startedAt, text: turn.reply });
@@ -345,7 +383,7 @@ export function rowsFor(groupSessions, pageSessions, sessionsByID) {
         failed: row.failed === true || row.status === "failed",
         durationMS: row.duration_ms || 0, startedAt: row.started_at || "",
         tools: row.tool_calls || 0, failures: row.tool_failures || 0,
-        products: row.products || [],
+        products: row.products || [], verdict: row.verdict || "", error: row.error || "",
         depth: depthOf(sessionsByID, row.id)
       };
     });
@@ -357,7 +395,8 @@ export function rowsFor(groupSessions, pageSessions, sessionsByID) {
       dispatchCount: row.dispatchCount, dispatchedBy: row.dispatchedBy,
       status: row.status, failed: row.failed, startedAt: row.startedAt || "",
       durationMS: durationMSOf(row), tools: row.tools, failures: row.failures,
-      products: row.products, depth: depthOf(sessionsByID, row.id)
+      products: row.products, verdict: row.verdict, error: row.error,
+      depth: depthOf(sessionsByID, row.id)
     };
   });
 }
@@ -408,6 +447,12 @@ export function renderTree(rows, options) {
     if (row.taskKey) { line.appendChild(el("span", { class: "ts-task" }, row.taskKey)); }
     if (row.products && row.products.length) {
       line.appendChild(el("span", { class: "ts-products" }, row.products.join("\u3001")));
+    }
+    if (row.verdict) {
+      line.appendChild(tag(row.verdict, row.failed ? "warn" : null, "\u4ea7\u7269\u91cc\u7684\u7ed3\u8bba"));
+    }
+    if (row.failed && row.error) {
+      line.appendChild(el("span", { class: "ts-error" }, row.error));
     }
     if (row.tools) {
       line.appendChild(el("span", { class: "ts-tools" }, row.tools + " \u6b21\u5de5\u5177" +

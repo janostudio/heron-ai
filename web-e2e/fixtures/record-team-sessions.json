@@ -81,7 +81,9 @@
         "usage": {
           "prompt_tokens": 1000,
           "completion_tokens": 100
-        }
+        },
+        "round": 0,
+        "duration_ms": 1500
       }
     },
     {
@@ -218,11 +220,12 @@
       "flow_turn_id": "ft_d1",
       "team_id": "worker",
       "team_turn_id": "tt_d1",
-      "call_turn_id": "tt_d1:c1",
-      "call_id": "c1",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
       "payload": {
         "tool_name": "Bash",
         "tool_call_id": "c1",
+        "round": 0,
         "arguments": {
           "command": "ls"
         }
@@ -236,8 +239,8 @@
       "flow_turn_id": "ft_d1",
       "team_id": "worker",
       "team_turn_id": "tt_d1",
-      "call_turn_id": "tt_d1:c1",
-      "call_id": "c1",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
       "payload": {
         "tool_call_id": "c1",
         "content": "ok"
@@ -251,11 +254,12 @@
       "flow_turn_id": "ft_d1",
       "team_id": "worker",
       "team_turn_id": "tt_d1",
-      "call_turn_id": "tt_d1:c2",
-      "call_id": "c2",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
       "payload": {
         "tool_name": "Bash",
         "tool_call_id": "c2",
+        "round": 0,
         "arguments": {
           "command": "ls"
         }
@@ -269,8 +273,8 @@
       "flow_turn_id": "ft_d1",
       "team_id": "worker",
       "team_turn_id": "tt_d1",
-      "call_turn_id": "tt_d1:c2",
-      "call_id": "c2",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
       "payload": {
         "tool_call_id": "c2",
         "content": "ok"
@@ -292,7 +296,9 @@
         "usage": {
           "prompt_tokens": 2000,
           "completion_tokens": 200
-        }
+        },
+        "round": 1,
+        "duration_ms": 1500
       }
     },
     {
@@ -428,7 +434,9 @@
         "usage": {
           "prompt_tokens": 3000,
           "completion_tokens": 300
-        }
+        },
+        "round": 0,
+        "duration_ms": 1500
       }
     },
     {
@@ -564,7 +572,9 @@
         "usage": {
           "prompt_tokens": 3000,
           "completion_tokens": 300
-        }
+        },
+        "round": 0,
+        "duration_ms": 1500
       }
     },
     {
@@ -725,7 +735,9 @@
         "usage": {
           "prompt_tokens": 1200,
           "completion_tokens": 120
-        }
+        },
+        "round": 0,
+        "duration_ms": 1500
       }
     },
     {
@@ -748,6 +760,10 @@
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_v1",
             "team_id": "verify"
+          },
+          "data": {
+            "verdict": "confirmed",
+            "blocking_concerns": 0
           }
         }
       }
@@ -862,11 +878,12 @@
       "flow_turn_id": "ft_c1",
       "team_id": "coder",
       "team_turn_id": "tt_c1",
-      "call_turn_id": "tt_c1:c3",
-      "call_id": "c3",
+      "call_turn_id": "tt_c1:checker",
+      "call_id": "checker",
       "payload": {
         "tool_name": "Bash",
         "tool_call_id": "c3",
+        "round": 0,
         "arguments": {
           "command": "ls"
         }
@@ -880,8 +897,8 @@
       "flow_turn_id": "ft_c1",
       "team_id": "coder",
       "team_turn_id": "tt_c1",
-      "call_turn_id": "tt_c1:c3",
-      "call_id": "c3",
+      "call_turn_id": "tt_c1:checker",
+      "call_id": "checker",
       "payload": {
         "tool_call_id": "c3",
         "error": "exit 1"

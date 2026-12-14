@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -110,6 +111,13 @@ type turnSessionView struct {
 	ToolCalls     int        `json:"tool_calls,omitempty"`
 	ToolFailures  int        `json:"tool_failures,omitempty"`
 	Products      []string   `json:"products,omitempty"`
+	// Verdict is the conclusion a report carries (a review's confirmed /
+	// blocking count, a skeptic's high-severity count). It decides what the
+	// reader does next, so it belongs on the row, not behind a click.
+	Verdict string `json:"verdict,omitempty"`
+	// Error is the first reason something failed. A row that says "failed" and
+	// nothing else sends the reader hunting; the reason is usually one line.
+	Error string `json:"error,omitempty"`
 
 	startedAt  time.Time
 	finishedAt time.Time
@@ -224,10 +232,16 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 			view.ToolCalls++
 		case types.EventToolCallFailed:
 			view.ToolFailures++
+			if view.Error == "" {
+				view.Error = firstLine(stringField(event.Payload, "error"))
+			}
 		case types.EventSharedRecordPublished:
 			if record, ok := event.Payload["record"].(map[string]any); ok {
 				if name := stringField(record, "name"); name != "" && !containsString(view.Products, name) {
 					view.Products = append(view.Products, name)
+				}
+				if view.Verdict == "" {
+					view.Verdict = verdictOf(record)
 				}
 			}
 		}
@@ -248,6 +262,38 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 		view.Failed = view.Status == string(types.SessionFailed)
 	}
 	return views
+}
+
+// verdictOf reads the conclusion a report carries, when it carries one.
+func verdictOf(record map[string]any) string {
+	data, ok := record["data"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	if verdict := stringField(data, "verdict"); verdict != "" {
+		if blocking, ok := data["blocking_concerns"].(float64); ok {
+			if blocking > 0 {
+				return verdict + " · " + strconv.Itoa(int(blocking)) + " blocking"
+			}
+			return verdict + " · \u4e0d\u963b\u585e"
+		}
+		return verdict
+	}
+	if high, ok := data["high_severity_concerns"].(float64); ok {
+		return strconv.Itoa(int(high)) + " high"
+	}
+	return ""
+}
+
+func firstLine(text string) string {
+	text = strings.TrimSpace(text)
+	if cut := strings.IndexAny(text, "\r\n"); cut >= 0 {
+		text = text[:cut]
+	}
+	if len(text) > 120 {
+		text = text[:120]
+	}
+	return strings.TrimSpace(text)
 }
 
 func stringField(source map[string]any, key string) string {

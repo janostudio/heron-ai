@@ -11,7 +11,7 @@ import { humanSize, writeDraft } from "./composer.js";
 import { HISTORY_PAGE_TURNS, createLiveTurn, dropEmptyHint, oldestSeqOf, openTurnIds } from "./live.js";
 import { openPreview, previewBaseName } from "./preview.js";
 import { fetchRecordPage, loadTurnEvents, mergeRecordEvents, recordSessionID, reloadRecord, rememberHistory, syncRefreshNotice } from "./record.js";
-import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, rowsFor, renderTree, sessionsByTurn, tickRunning } from "./session-tree.js";
+import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, rowsFor, renderTree, sessionOfEvent, sessionsByTurn, teamTurnIndex, tickRunning } from "./session-tree.js";
 import { isMetaSession } from "./sidebar.js";
 
 /* ---------- pause requests ---------- */
@@ -1167,10 +1167,12 @@ function progressNode(split) {
       el("span", { class: "ut-progress-time" }, clock(entry.time)),
       el("span", { class: "ut-progress-text" }, String(entry.text).replace(/\s+/g, " "))));
   });
-  if (split.dropped) {
+  (split.dropped || []).forEach(function (entry) {
     list.appendChild(el("li", { class: "ut-dropped" },
-      "\u540c\u4e00\u7ed3\u8bba\u91cd\u590d\u6295\u9012\u5df2\u4e22\u5f03 " + split.dropped + " \u6b21"));
-  }
+      clock(entry.time),
+      " \u540c\u4e00\u7ed3\u8bba\u91cd\u590d\u6295\u9012\u5df2\u4e22\u5f03" +
+        (entry.consumer ? "\uff08" + entry.consumer + "\uff09" : "")));
+  });
   details.appendChild(list);
   return details;
 }
@@ -1240,22 +1242,210 @@ function sessionTree(group, rows, turnPages, sessionIndex, sessionOf, answerID) 
   return renderTree(rows, {
     body: function (row) {
       var detail = el("div", { class: "ts-detail" });
-      var mine = group.turns.slice()
+      var mine = sessionEvents(group, row.id);
+      var calls = sessionRounds(mine);
+      if (calls.length) {
+        detail.appendChild(renderRounds(calls));
+        return detail;
+      }
+      /* A session whose record carries no agent rounds (a command-only Team, or
+       * an older record) still has its turns: draw those so the row is not a
+       * dead end. */
+      var turns = group.turns.slice()
         .sort(function (a, b) { return a.firstSeq - b.firstSeq; })
         .filter(function (turn) { return (sessionOf[turn.id] || []).indexOf(row.id) >= 0; });
-      mine.forEach(function (turn) {
+      turns.forEach(function (turn) {
         detail.appendChild(renderTurn(turn, page[turn.id], {
           hideInput: true,
           hideReply: turn.id === answerID,
           hideDeliveries: true
         }));
       });
-      if (!mine.length) {
+      if (!turns.length) {
         detail.appendChild(el("div", { class: "ts-empty" }, "\u8fd9\u4e2a\u4f1a\u8bdd\u6ca1\u6709\u5f80\u8fd4\u8bb0\u5f55"));
       }
       return detail;
     }
   });
+}
+
+/* ---------- L2: one row per model round ---------- */
+
+/* The events of one session, with the agent layer's missing session id resolved
+ * through the Team turn it belongs to. */
+function sessionEvents(group, sessionID) {
+  var events = [];
+  group.turns.forEach(function (turn) {
+    turn.events.forEach(function (event) { events.push(event); });
+  });
+  var turnIndex = teamTurnIndex(events);
+  return events.filter(function (event) {
+    return sessionOfEvent(event, turnIndex) === sessionID;
+  });
+}
+
+function pad2(value) { return value < 10 ? "0" + value : String(value); }
+
+function firstLine(text) {
+  var line = String(text || "").trim().split("\n")[0] || "";
+  return line.length > 120 ? line.slice(0, 120) : line;
+}
+
+function formatDuration(ms) {
+  if (!ms || ms < 1000) { return ""; }
+  var seconds = Math.round(ms / 1000);
+  if (seconds < 60) { return seconds + "s"; }
+  var minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? minutes + "m" + (seconds % 60 ? (seconds % 60) + "s" : "")
+    : Math.floor(minutes / 60) + "h" + (minutes % 60 ? (minutes % 60) + "m" : "");
+}
+
+/* What the model asked for in one round, in one line: consecutive calls of the
+ * same tool collapse to `Bash x3`, and the first call's key argument says what
+ * it was run on. */
+function roundAction(tools) {
+  if (!tools.length) { return ""; }
+  var parts = [];
+  var run = null;
+  tools.forEach(function (tool) {
+    var payload = tool.payload || {};
+    var name = payload.tool_name || "tool";
+    if (run && run.name === name) { run.count += 1; return; }
+    run = { name: name, count: 1, arg: toolSummary(name, payload.arguments || {}) };
+    parts.push(run);
+  });
+  return parts.slice(0, 3).map(function (item) {
+    var label = item.count > 1 ? item.name + " \u00d7" + item.count : item.name;
+    return item.arg ? label + " " + String(item.arg).slice(0, 48) : label;
+  }).join(" \u00b7 ") + (parts.length > 3 ? " \u00b7 \u2026" : "");
+}
+
+/* sessionRounds groups a session's events by agent call and round number.
+ *
+ * The engine writes the round number on both the model response and the tool
+ * calls it asked for, so one round is that response plus its calls: what was
+ * asked, what came back, and how long the model itself took. */
+export function sessionRounds(events) {
+  var calls = [];
+  var byCall = {};
+  events.forEach(function (event) {
+    var callID = event.call_turn_id || "";
+    if (!callID) { return; }
+    var payload = event.payload || {};
+    var isResponse = event.type === "session.agent.model_response";
+    var isStarted = event.type === "session.tool_call.started";
+    var isEnded = event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed";
+    if (!isResponse && !isStarted && !isEnded) { return; }
+
+    var call = byCall[callID];
+    if (!call) {
+      call = { id: callID, agent: callID.slice(callID.lastIndexOf(":") + 1), rounds: [], byNumber: {} };
+      byCall[callID] = call;
+      calls.push(call);
+    }
+    var number = typeof payload.round === "number" ? payload.round : 0;
+    var round = call.byNumber[number];
+    if (!round) {
+      round = {
+        number: number, agent: call.agent, firstSeq: event.seq, tools: [], toolByID: {},
+        response: null, durationMS: 0, model: "", tokens: 0,
+        failed: false, error: "", conclusion: ""
+      };
+      call.byNumber[number] = round;
+      call.rounds.push(round);
+    }
+    if (isResponse) {
+      round.response = event;
+      round.durationMS = payload.duration_ms || 0;
+      round.model = payload.model || "";
+      var usage = payload.usage || {};
+      round.tokens = (usage.prompt_tokens || 0) + (usage.completion_tokens || 0);
+      var view = modelReply(payload);
+      if (view.body) { round.conclusion = view.body; }
+      return;
+    }
+    if (isStarted) {
+      var key = payload.tool_call_id || ("seq-" + event.seq);
+      var tool = { id: key, payload: payload, started: event, ended: null, failed: false, error: "", took: "" };
+      round.toolByID[key] = tool;
+      round.tools.push(tool);
+      return;
+    }
+    var done = round.toolByID[payload.tool_call_id || ""];
+    if (!done) { return; }
+    done.ended = event;
+    done.failed = event.type === "session.tool_call.failed";
+    done.error = payload.error || "";
+    done.took = elapsed(done.started.created_at || "", event.created_at || "");
+    if (done.failed && !round.error) { round.error = firstLine(done.error); }
+  });
+
+  calls.forEach(function (call) {
+    call.rounds.sort(function (a, b) { return a.number - b.number; });
+    call.rounds.forEach(function (round) {
+      round.action = roundAction(round.tools);
+      round.failed = round.tools.some(function (tool) { return tool.failed; });
+    });
+  });
+  return calls;
+}
+
+function roundBody(round) {
+  var body = el("div", { class: "rd-body" });
+  var payload = (round.response && round.response.payload) || {};
+  var thought = reasoningText(payload);
+  if (thought) { body.appendChild(thinkingText(thought)); }
+  round.tools.forEach(function (tool) {
+    var card = buildTool(tool.payload);
+    if (tool.ended) {
+      var state = card.querySelector(".state");
+      if (state) {
+        state.textContent = (tool.failed ? "\u5931\u8d25" : "\u6210\u529f") + (tool.took ? " \u00b7 " + tool.took : "");
+      }
+      var pre = card.querySelector("pre.out");
+      if (pre) {
+        var content = (tool.ended.payload || {}).content;
+        pre.textContent = tool.failed ? tool.error
+          : (typeof content === "string" ? content : JSON.stringify(content || "", null, 2));
+      }
+      if (tool.failed) { card.open = true; }
+    }
+    body.appendChild(card);
+  });
+  if (round.conclusion) {
+    body.appendChild(el("div", { class: "body markdown" }, renderMarkdown(round.conclusion)));
+  }
+  return body;
+}
+
+function roundRow(round) {
+  var summary = el("summary", { class: "rd-row" },
+    el("span", { class: "rd-no" }, pad2(round.number + 1)),
+    el("span", { class: "rd-action" }, round.action || "\uff08\u65e0\u5de5\u5177\u8c03\u7528\uff09"),
+    round.failed ? el("span", { class: "rd-bad" }, "\u2717 " + (round.error || "\u5931\u8d25")) : null,
+    el("span", { class: "rd-conclusion" }, firstLine(round.conclusion).slice(0, 60)),
+    el("span", { class: "rd-usage" }, [round.model, round.tokens ? tokenCount(round.tokens) : ""].filter(Boolean).join(" ")),
+    el("span", { class: "rd-took" }, formatDuration(round.durationMS)));
+  var node = el("details", { class: "rd" }, summary);
+  var built = false;
+  node.addEventListener("toggle", function () {
+    if (!node.open || built) { return; }
+    built = true;
+    node.appendChild(roundBody(round));
+  });
+  return el("li", { class: "rd-item" }, node);
+}
+
+function renderRounds(calls) {
+  var wrap = el("div", { class: "rd-list" });
+  calls.forEach(function (call) {
+    wrap.appendChild(el("div", { class: "rd-agent" },
+      call.agent + "\uff08" + call.rounds.length + " \u8f6e\uff09"));
+    var list = el("ol", { class: "rd-rows" });
+    call.rounds.forEach(function (round) { list.appendChild(roundRow(round)); });
+    wrap.appendChild(list);
+  });
+  return wrap;
 }
 
 export function renderQuestion(group, turnPages, sessionIndex, sessionOf) {
@@ -1274,7 +1464,7 @@ export function renderQuestion(group, turnPages, sessionIndex, sessionOf) {
   if (rows.length) {
     section.appendChild(sessionTree(group, rows, turnPages, sessionIndex, sessionOf, split.answer && split.answer.id));
   }
-  if (split.progress.length || split.dropped) { section.appendChild(progressNode(split)); }
+  if (split.progress.length || (split.dropped && split.dropped.length)) { section.appendChild(progressNode(split)); }
   if (split.answer) {
     section.appendChild(answerNode(split.answer));
     /* A delivery is a message a Team sent the user: it belongs with the answer,
@@ -1380,7 +1570,7 @@ function renderOpenGroup(group, turnPages, sessionIndex, sessionOf, record) {
       });
     }
     clear(progressSlot);
-    if (split.progress.length || split.dropped) { progressSlot.appendChild(progressNode(split)); }
+    if (split.progress.length || (split.dropped && split.dropped.length)) { progressSlot.appendChild(progressNode(split)); }
 
     if (!running) {
       var replacement = renderQuestion(current, turnPages, index, byTurn);
