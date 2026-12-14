@@ -674,6 +674,75 @@ export function collectSpans(events) {
   return order;
 }
 
+/* A folded question ships its calls with the page and leaves their events
+ * behind: the timeline reads the calls then, so a big session still has a
+ * timeline instead of only the "never reached" list.
+ *
+ * A call names its Team turn in the id (`<team_turn>:<call>`), which is the
+ * row the event path keys a Team bar on, so both sources draw the same shape. */
+export function collectCallSpans(turns) {
+  var spans = {};
+  var order = [];
+
+  function slot(id, label) {
+    if (!spans[id]) {
+      spans[id] = { id: id, label: label || "", start: "", end: "" };
+      order.push(spans[id]);
+    }
+    if (!spans[id].label && label) { spans[id].label = label; }
+    return spans[id];
+  }
+
+  (turns || []).forEach(function (turn) {
+    (turn.calls || []).forEach(function (call) {
+      var id = call.id || "";
+      if (!id) { return; }
+      var team = call.team || "?";
+      var cut = id.lastIndexOf(":");
+      var teamTurn = cut > 0 ? id.slice(0, cut) : id;
+      var start = call.started_at || "";
+      var end = "";
+      if (start && call.duration_ms > 0) {
+        var startMS = Date.parse(start);
+        if (!isNaN(startMS)) { end = new Date(startMS + call.duration_ms).toISOString(); }
+      }
+      /* A call that finished without a duration is still finished: marking it
+       * running would say the work is going on when it is over. */
+      var status = call.status || "";
+      var finished = status !== "" && status !== "running";
+      if (finished && !end) { end = start; }
+
+      var teamSlot = slot(teamTurn, "team " + team);
+      if (start && (!teamSlot.start || start < teamSlot.start)) { teamSlot.start = start; }
+      if (end && (!teamSlot.end || end > teamSlot.end)) { teamSlot.end = end; }
+
+      var callSlot = slot(id, team + " / " + (call.call_id || call.call_type || "call"));
+      if (start && (!callSlot.start || start < callSlot.start)) { callSlot.start = start; }
+      if (end && (!callSlot.end || end > callSlot.end)) { callSlot.end = end; }
+      if (!finished) {
+        callSlot.running = true;
+        teamSlot.running = true;
+      }
+    });
+  });
+
+  return order;
+}
+
+/* recordSpans prefers the events — they carry every call the page loaded — and
+ * fills in the calls whose events the page folded away. */
+export function recordSpans(record) {
+  var listed = collectSpans((record && record.events) || []);
+  var seen = {};
+  listed.forEach(function (span) { seen[span.id] = true; });
+  collectCallSpans((record && record.turns) || []).forEach(function (span) {
+    if (seen[span.id]) { return; }
+    seen[span.id] = true;
+    listed.push(span);
+  });
+  return listed;
+}
+
 /* Which configured Teams and Calls this session never reached.
  *
  * The timeline and the tree are built from events, so anything that has not
@@ -699,7 +768,7 @@ export function spanTeamName(span) {
 export function missingTopologyRows() {
   var visible = visibleTopologyTeams();
   if (!visible.length) { return []; }
-  var spans = collectSpans((currentRecord && currentRecord.events) || []);
+  var spans = recordSpans(currentRecord);
   var seenTeams = {};
   spans.forEach(function (span) {
     var name = spanTeamName(span);
@@ -725,7 +794,7 @@ export function missingTopologyRows() {
 
 export function renderWaterfall(record) {
   var wrap = el("div", { class: "waterfall" });
-  var spans = collectSpans((record && record.events) || []);
+  var spans = recordSpans(record);
   var missing = missingTopologyRows();
   if (spans.length === 0 && missing.length === 0) {
     wrap.appendChild(el("div", { class: "empty" }, "\u8fd9\u4e2a\u4f1a\u8bdd\u6ca1\u6709 team / call \u65f6\u5e8f\u3002"));
@@ -758,7 +827,8 @@ export function renderWaterfall(record) {
             class: isTeam ? "wf-team" : "wf-call",
             style: "left:" + left.toFixed(2) + "%;width:" + width.toFixed(2) + "%"
           })),
-        el("span", { class: "wf-time" }, elapsed(span.start, span.end) || "\u8fd0\u884c\u4e2d")));
+        el("span", { class: "wf-time" },
+          elapsed(span.start, span.end) || (span.running ? "\u8fd0\u884c\u4e2d" : "\u2014"))));
     });
   }
 
