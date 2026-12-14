@@ -363,7 +363,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [], configFailures: 0 };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "" };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -799,12 +799,18 @@ function apiRouter(options = {}) {
        * asked for deltas would appear to notice a recall it cannot actually
        * see — which is exactly the bug this suite is supposed to catch. */
       const afterSeq = Number(url.searchParams.get("after_seq") || 0);
+      if (id === "fs_recall_calls") { state.recordRequests.push(url.search || "(no query)"); }
       if (afterSeq > 0) {
         const appended = (record.events || []).filter((event) => (event.seq || 0) > afterSeq);
+        /* The turn the stream just delivered is the latest user turn, so what
+         * the server would take back moved to it. That derivation lives in the
+         * store; the mock states its result. */
+        const recallable = state.recallableAfter || record.recallable_turn_id;
         return route.fulfill({
           status: 200,
           contentType: "application/json",
           body: JSON.stringify(Object.assign({}, record, {
+            recallable_turn_id: recallable,
             events: appended,
             page: Object.assign({}, record.page || {}, { latest_seq: afterSeq }),
           })),
@@ -2940,6 +2946,33 @@ await run("recall: the control sits on the latest turn and takes it back", async
   await page.reload();
   await page.waitForSelector(".composer-input", { timeout: 5000 });
   checkEqual("刷新后回填的文字还在草稿里", await page.inputValue(".composer-input"), "第二问：把结论写成报告");
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- the control follows a turn that ends while the page is open ---------- */
+await run("recall: a turn that ends on screen brings the control with it", async () => {
+  // The stream delivers one whole turn (ft_live) and the record answers that the
+  // control moved to it: the control has to land on that turn without a reload.
+  const { context, page, state, errors } = await newPage(browser, { stream: true });
+  state.recallableAfter = "ft_live";
+  await page.goto(`${base}/s/fs_recall_calls`);
+  await page.waitForSelector(".chat .msg.from-user", { timeout: 5000 });
+
+  await page.waitForFunction(() => {
+    const control = document.querySelector(".recall-msg");
+    const host = control && control.closest(".turn");
+    return Boolean(host) && host.getAttribute("data-turn") === "ft_live";
+  }, null, { timeout: 8000 });
+
+  checkEqual("回合结束后按钮自己出现，且只有一个", await page.locator(".recall-msg").count(), 1);
+  checkEqual("按钮落在刚结束那一轮的用户消息里",
+    await page.locator('.turn[data-turn="ft_live"] .msg.from-user .recall-msg').count(), 1);
+  // Asked for what the page is missing, not for the conversation again: a full
+  // reload here would drop the reader's scroll position and open folds.
+  check("只为可撤回判定取增量",
+    state.recordRequests.some((query) => query.includes("after_seq=") && query.includes("limit=1")),
+    state.recordRequests.join(" | "));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

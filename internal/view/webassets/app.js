@@ -627,6 +627,17 @@
     fallback();
   }
 
+  /* After the text rather than in the header: the controls of a message sit where
+   * its reading ends. */
+  function messageCopyButton(text) {
+    var button = el("button", { type: "button", class: "copy-msg",
+      title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
+      icon("copy", true));
+    button.dataset.icon = "1";
+    button.addEventListener("click", function () { copyText(text, button); });
+    return button;
+  }
+
   /* ---------- auth ---------- */
   /* The server leaves the page itself open and guards /api/. That split is what
    * makes a token field possible: the browser can load this script and ask for
@@ -6405,13 +6416,8 @@
           speaker.agent || "\u52a9\u624b",
           stamp(event.created_at),
           el("span", { class: "interim-tag" }, "\u8fc7\u7a0b"));
-        var copy = el("button", { type: "button", class: "copy-msg",
-          title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
-          icon("copy", true));
-        copy.dataset.icon = "1";
-        copy.addEventListener("click", function () { copyText(reply.body, copy); });
-        who.appendChild(copy);
-        var message = el("div", { class: "msg from-agent interim" }, who, body);
+        var message = el("div", { class: "msg from-agent interim" }, who, body,
+          messageCopyButton(reply.body));
         view.body.appendChild(message);
         return;
       }
@@ -6829,6 +6835,13 @@
         return;
       }
 
+      /* The turn starting now is the newest one, so the control the previous
+       * turn was showing has nothing left to take back. */
+      if (event.type === "session.turn.started") {
+        recallEpoch += 1;
+        markRecallable("");
+      }
+
       var id = event.flow_turn_id;
       /* Notices that belong to no turn (session.created, mailbox enqueued and
        * claimed) used to fall back to the id "flow" and open a card of their
@@ -6841,7 +6854,10 @@
           // Drawing its later events would duplicate it; the record is what the
           // page renders from. Its terminal event still has to settle the
           // counter primed from the record.
-          if (isTerminalTurn(event.type)) { settleTurn(id); }
+          if (isTerminalTurn(event.type)) {
+            settleTurn(id);
+            syncRecallable(sessionID, lastSeq);
+          }
           return;
         }
         // The record was read while this turn was still running, so the page
@@ -6851,6 +6867,7 @@
         if (isTerminalTurn(event.type)) {
           settleTurn(id);
           live.finish(event);
+          syncRecallable(sessionID, lastSeq);
         } else {
           applyRunEvent(event);
           refreshRunView();
@@ -6869,6 +6886,7 @@
       if (isTerminalTurn(event.type)) {
         settleTurn(id);
         view.finish(event);
+        syncRecallable(sessionID, lastSeq);
         return;
       }
       applyRunEvent(event);
@@ -7908,6 +7926,41 @@
     return button;
   }
 
+  /* The page keeps at most one recall control: the turn the server says can
+   * still be taken back is always the latest user turn, so drawing the new one
+   * is what removes the previous one. Two would offer a recall the endpoint
+   * refuses with a 409. */
+  function markRecallable(turnID, sessionID) {
+    Array.prototype.forEach.call(document.querySelectorAll(".recall-msg"), function (node) {
+      node.remove();
+    });
+    if (!turnID || !sessionID) { return; }
+    var message = document.querySelector('.turn[data-turn="' + turnID + '"] .msg.from-user');
+    if (!message) { return; }
+    message.appendChild(recallControl(turnID, sessionID));
+  }
+
+  /* The stream carries no answer to "what can be taken back": it is derived from
+   * the whole timeline on the server, so the page asks for it once per finished
+   * turn. One event is enough — the head fields come with any page.
+   *
+   * Every turn that starts bumps the epoch; a response landing afterwards is
+   * about a turn that is no longer the latest and must be dropped. */
+  var recallEpoch = 0;
+
+  function syncRecallable(sessionID, afterSeq) {
+    if (!currentRecord || recordSessionID(currentRecord) !== sessionID) { return; }
+    var epoch = recallEpoch;
+    fetchRecordPage(sessionID, "after_seq=" + (afterSeq || 0) + "&limit=1")
+      .then(function (head) {
+        if (epoch !== recallEpoch) { return; }
+        if (!currentRecord || recordSessionID(currentRecord) !== sessionID) { return; }
+        currentRecord.recallable_turn_id = head.recallable_turn_id || "";
+        markRecallable(currentRecord.recallable_turn_id, sessionID);
+      })
+      .catch(function () { /* the next turn, or a reload, asks again */ });
+  }
+
   /* The control a folded turn owes a reader: the page kept the question and the
    * answer, and this says how much of the process is behind them. */
   /* A turn the record folded arrives as its question and its answer, plus the
@@ -8086,13 +8139,8 @@
             multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
             speaker.agent || "\u52a9\u624b",
             stamp(event.created_at));
-          var copy = el("button", { type: "button", class: "copy-msg",
-            title: "\u590d\u5236\u8fd9\u6761\u56de\u590d", "aria-label": "\u590d\u5236\u8fd9\u6761\u56de\u590d" },
-            icon("copy", true));
-          copy.dataset.icon = "1";
-          copy.addEventListener("click", function () { copyText(view.body, copy); });
-          who.appendChild(copy);
-          var message = el("div", { class: "msg from-agent" }, who, body);
+          var message = el("div", { class: "msg from-agent" }, who, body,
+            messageCopyButton(view.body));
           box.appendChild(message);
         }
         return;
