@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -88,6 +89,46 @@ func structuredReply(raw string) string {
 		return ""
 	}
 	return strings.TrimSpace(reply)
+}
+
+// structuredOutputRetries bounds how many corrective turns a structured Agent
+// gets before the turn fails. One was too few: a model that answered in prose
+// once repeated the same shape, and the retry carried no reminder of which keys
+// the schema requires.
+const structuredOutputRetries = 2
+
+// structuredRetryInstruction is the corrective turn sent after a response that
+// was not valid JSON. Naming the required keys is the part that makes it
+// actionable — the model already knows a schema exists, not what is in it at
+// this point in a long context.
+func structuredRetryInstruction(schema *types.StructuredOutput) string {
+	keys := requiredStructuredKeys(schema)
+	if len(keys) == 0 {
+		return "The previous response was not valid JSON for the required schema. Return one complete JSON object only; do not explain, use Markdown, or omit required fields."
+	}
+	return fmt.Sprintf(
+		"The previous response was not valid JSON for the required schema. Return one complete JSON object with these required keys: %s. No prose, no Markdown, no code fences.",
+		strings.Join(keys, ", "))
+}
+
+// requiredStructuredKeys lists the schema's required fields in declaration order
+// where the parser preserves it, sorted otherwise.
+func requiredStructuredKeys(schema *types.StructuredOutput) []string {
+	if schema == nil || len(schema.Schema) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(schema.Schema))
+	for key, raw := range schema.Schema {
+		field, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if required, ok := field["required"].(bool); ok && required {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (m *StructuredOutputManager) ParseAndValidate(raw string, schema *types.StructuredOutput) (any, error) {
