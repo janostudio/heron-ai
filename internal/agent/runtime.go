@@ -1073,14 +1073,14 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if agent.Structured != nil {
 				parsed, err = NewStructuredOutputManager().ParseAndValidate(cleanText, agent.Structured)
 				if err != nil {
-					if structuredRetries < 1 && round+1 < maxRounds {
+					if structuredRetries < structuredOutputRetries && round+1 < maxRounds {
 						structuredRetries++
 						if addErr := contextManager.AddMessageContext(ctx, types.Message{
 							Role: "assistant", Content: resp.Text,
 						}); addErr != nil {
 							return nil, addErr
 						}
-						invalidMsg := "The previous response was not valid JSON for the required schema. Return one complete JSON object only; do not explain, use Markdown, or omit required fields."
+						invalidMsg := structuredRetryInstruction(agent.Structured)
 						if addErr := contextManager.AddMessageContext(ctx, types.Message{
 							Role:    "user",
 							Content: invalidMsg,
