@@ -394,13 +394,21 @@ type event struct {
 // readEvents parses a jsonl file, skipping blank and malformed lines. A missing
 // file returns an empty slice, not an error, so a session with no team.jsonl
 // still lists.
+//
+// An archived conversation keeps its log compressed, and its row still needs a
+// title and a turn count: the packed copy is read here rather than reported as
+// an empty conversation.
 func readEvents(fs storage.FileStore, path string) ([]event, error) {
 	data, err := fs.Read(path)
 	if err != nil {
-		if err == storage.ErrNotFound {
+		if err != storage.ErrNotFound {
+			return nil, err
+		}
+		packed, packedErr := storage.Unpack(fs, path+storage.PackedSuffix)
+		if packedErr != nil {
 			return nil, nil
 		}
-		return nil, err
+		data = packed
 	}
 
 	var events []event
