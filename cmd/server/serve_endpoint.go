@@ -26,21 +26,21 @@ import (
 // service unit can keep the value out of process arguments, and a log file does
 // not expire the way a terminal does.
 func printServeEndpoint(out io.Writer, host, port, token string, showToken bool, local []net.IP) {
-	fmt.Fprintf(out, "Heron AI FlowRuntime server listening on %s:%s\n", host, port)
+	_, _ = fmt.Fprintf(out, "Heron AI FlowRuntime server listening on %s:%s\n", host, port)
 	for _, url := range serveURLs(host, port, local) {
-		fmt.Fprintf(out, "  %s\n", url)
+		_, _ = fmt.Fprintf(out, "  %s\n", url)
 	}
 	token = strings.TrimSpace(token)
 	switch {
 	case token == "" && isLoopbackHost(host):
-		fmt.Fprintf(out, "  token (none — loopback only)\n")
+		_, _ = fmt.Fprintf(out, "  token (none — loopback only)\n")
 	case token == "":
 		// Unreachable: a non-loopback bind without a token is refused before
 		// this point.
 	case showToken:
-		fmt.Fprintf(out, "  token %s\n", token)
+		_, _ = fmt.Fprintf(out, "  token %s\n", token)
 	default:
-		fmt.Fprintf(out, "  token (hidden: stdout is not a terminal; pass --auth-token or set HERON_SERVE_TOKEN)\n")
+		_, _ = fmt.Fprintf(out, "  token (hidden: stdout is not a terminal; pass --auth-token or set HERON_SERVE_TOKEN)\n")
 	}
 }
 
