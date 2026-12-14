@@ -260,3 +260,27 @@ func TestCollectTurnSessionsFallsBackToTheTeam(t *testing.T) {
 	assert.Equal(t, 1, sessions[0].ToolCalls)
 	assert.Equal(t, 1, sessions[0].ToolFailures)
 }
+
+// The agent layer names the Team turn and leaves the session id out. An event
+// that arrives that way belongs to the session the turn belongs to — filing it
+// under the Team instead is what drew one session as two rows.
+func TestCollectTurnSessionsResolvesTheSessionFromTheTeamTurn(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	group := []storage.SessionEvent{
+		{EventHeader: types.EventHeader{
+			Seq: 1, Type: types.EventTeamTurnStarted, TeamSessionID: "fs_test_session:worker:1",
+			TeamTurnID: "tt_1", TeamID: "worker", CreatedAt: at,
+		}},
+		{EventHeader: types.EventHeader{
+			Seq: 2, Type: types.EventToolCallStarted, TeamTurnID: "tt_1", TeamID: "worker", CreatedAt: at.Add(time.Second),
+		}},
+		{EventHeader: types.EventHeader{
+			Seq: 3, Type: types.EventAgentModelResponse, CallTurnID: "tt_1:writer", TeamID: "worker", CreatedAt: at.Add(2 * time.Second),
+		}},
+	}
+
+	sessions := collectTurnSessions(group, nil)
+	require.Len(t, sessions, 1, "the tool call is the same session, not a second row")
+	assert.Equal(t, "fs_test_session:worker:1", sessions[0].ID)
+	assert.Equal(t, 1, sessions[0].ToolCalls)
+}

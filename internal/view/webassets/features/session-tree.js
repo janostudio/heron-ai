@@ -29,9 +29,41 @@ export var STATUS_LABELS = {
  * kept (how many times it ran). Records written before the instance id existed
  * fall back to the Team: the row still says who did the work, it just cannot
  * say which instance. */
+/* teamTurnIndex maps a Team turn to the session it ran in.
+ *
+ * Only the flow layer writes `team_session_id`; the agent layer (tool calls,
+ * model responses) names the Team turn and leaves the session out. Resolving
+ * through the turn is what keeps one session from being drawn twice: once as
+ * the session that published a record, once as an anonymous Team. */
+export function teamTurnIndex(events) {
+  var index = {};
+  events.forEach(function (event) {
+    if (event && event.team_turn_id && event.team_session_id) {
+      index[event.team_turn_id] = event.team_session_id;
+    }
+  });
+  return index;
+}
+
+export function sessionOfEvent(event, turnIndex) {
+  if (!event) { return ""; }
+  if (event.team_session_id) { return event.team_session_id; }
+  if (event.team_turn_id && turnIndex[event.team_turn_id]) { return turnIndex[event.team_turn_id]; }
+  var call = event.call_turn_id || "";
+  var cut = call.lastIndexOf(":");
+  if (cut > 0 && turnIndex[call.slice(0, cut)]) { return turnIndex[call.slice(0, cut)]; }
+  if (event.team_id) { return "team:" + event.team_id; }
+  return "";
+}
+
 export function indexSessions(events) {
   var sessions = {};
   var order = [];
+  var turnIndex = teamTurnIndex(events);
+  // team turn -> the flow turn it runs in, so a flow turn that ended closes the
+  // team turns it opened: a turn that ended without its team turn's own end
+  // event is finished, not still running.
+  var turnFlow = {};
 
   function entry(id, team) {
     if (!sessions[id]) {
@@ -39,7 +71,7 @@ export function indexSessions(events) {
         id: id, team: team || "", instance: 0, taskKey: "", lifecycle: "",
         dispatchCount: 0, dispatchedBy: "", status: "", failed: false,
         firstSeq: null, lastSeq: null, startedAt: "", endedAt: "",
-        tools: 0, failures: 0, products: []
+        tools: 0, failures: 0, products: [], activeTurns: {}
       };
       order.push(sessions[id]);
     }
@@ -48,14 +80,22 @@ export function indexSessions(events) {
 
   events.forEach(function (event) {
     if (!event) { return; }
-    var teamSession = event.team_session_id || "";
-    var id = teamSession || (event.team_id ? "team:" + event.team_id : "");
+    /* A flow turn that ended closes the team turns it opened; the event itself
+     * belongs to no session, so this runs before the session lookup. */
+    if (event.type === "session.turn.ended" && event.flow_turn_id) {
+      Object.keys(turnFlow).forEach(function (teamTurn) {
+        if (turnFlow[teamTurn].flow !== event.flow_turn_id) { return; }
+        var owner = sessions[turnFlow[teamTurn].session];
+        if (owner) { delete owner.activeTurns[teamTurn]; }
+      });
+      return;
+    }
+    var id = sessionOfEvent(event, turnIndex);
     if (!id) { return; }
     var row = entry(id, event.team_id || "");
     if (row.firstSeq === null) { row.firstSeq = event.seq; row.startedAt = event.created_at || ""; }
     row.lastSeq = event.seq;
     if (event.created_at) { row.endedAt = event.created_at; }
-    if (!teamSession) { return; }
 
     var payload = event.payload || {};
     if (event.type === "session.team_session.created") {
@@ -73,6 +113,13 @@ export function indexSessions(events) {
       var updated = payload.team_session || {};
       if (updated.status) { row.status = updated.status; }
     }
+    if (event.type === "session.team_turn.started" && event.team_turn_id) {
+      row.activeTurns[event.team_turn_id] = true;
+      turnFlow[event.team_turn_id] = { session: id, flow: event.flow_turn_id || "" };
+    }
+    if (event.type === "session.team_turn.ended" && event.team_turn_id) {
+      delete row.activeTurns[event.team_turn_id];
+    }
     if (event.type === "session.tool_call.started") { row.tools += 1; }
     if (event.type === "session.tool_call.failed") { row.failures += 1; }
     if (event.type === "session.record.published") {
@@ -86,6 +133,9 @@ export function indexSessions(events) {
       var tail = row.id.slice(row.id.lastIndexOf(":") + 1);
       if (/^\d+$/.test(tail)) { row.instance = parseInt(tail, 10); }
     }
+    /* A turn that started and has not ended is what "running" means; a record
+     * that never wrote the status update still has to read as running. */
+    if (Object.keys(row.activeTurns).length) { row.status = "running"; }
     row.failed = row.status === "failed";
   });
   return { rows: order, byID: sessions };
@@ -117,9 +167,10 @@ export function depthOf(sessions, id) {
  * still says who did the work, under the same key indexSessions uses. */
 export function sessionsByTurn(events) {
   var map = {};
+  var turnIndex = teamTurnIndex(events);
   events.forEach(function (event) {
     if (!event || !event.flow_turn_id) { return; }
-    var id = event.team_session_id || (event.team_id ? "team:" + event.team_id : "");
+    var id = sessionOfEvent(event, turnIndex);
     if (!id) { return; }
     var list = map[event.flow_turn_id] || (map[event.flow_turn_id] = []);
     if (list.indexOf(id) < 0) { list.push(id); }
@@ -292,7 +343,7 @@ export function rowsFor(groupSessions, pageSessions, sessionsByID) {
         dispatchCount: row.dispatch_count || 0,
         dispatchedBy: row.dispatched_by || "", status: row.status || "",
         failed: row.failed === true || row.status === "failed",
-        durationMS: row.duration_ms || 0,
+        durationMS: row.duration_ms || 0, startedAt: row.started_at || "",
         tools: row.tool_calls || 0, failures: row.tool_failures || 0,
         products: row.products || [],
         depth: depthOf(sessionsByID, row.id)
@@ -304,7 +355,7 @@ export function rowsFor(groupSessions, pageSessions, sessionsByID) {
       id: row.id, team: row.team, instance: row.instance,
       taskKey: row.taskKey, lifecycle: row.lifecycle,
       dispatchCount: row.dispatchCount, dispatchedBy: row.dispatchedBy,
-      status: row.status, failed: row.failed,
+      status: row.status, failed: row.failed, startedAt: row.startedAt || "",
       durationMS: durationMSOf(row), tools: row.tools, failures: row.failures,
       products: row.products, depth: depthOf(sessionsByID, row.id)
     };
@@ -336,16 +387,21 @@ function durationText(ms) {
 /* renderTree draws one line per session: who it is, how it ended, how long it
  * ran, and what it produced. Nothing here is a model sentence: every field is
  * a structured one, so the line cannot disagree with the events below it. */
-export function renderTree(rows) {
+export function renderTree(rows, options) {
+  var settings = options || {};
   var list = el("ol", { class: "ts-tree" });
   rows.forEach(function (row) {
-    var line = el("li", { class: "ts-row" + (row.depth ? " ts-depth-" + Math.min(row.depth, 4) : ""), "data-session": row.id });
+    var line = el("summary", { class: "ts-row" + (row.depth ? " ts-depth-" + Math.min(row.depth, 4) : "") });
     line.appendChild(el("span", { class: "ts-name" }, instanceLabel(row)));
     var state = row.failed ? "\u2717 " + (STATUS_LABELS[row.status] || "\u5931\u8d25")
       : (row.status === "running" ? "\u25cf \u8fdb\u884c\u4e2d" : "\u2713 " + (STATUS_LABELS[row.status] || "\u5b8c\u6210"));
     line.appendChild(el("span", { class: "ts-state" + (row.failed ? " bad" : "") }, state));
-    var took = durationText(row.durationMS);
-    if (took) { line.appendChild(el("span", { class: "ts-took" }, took)); }
+    if (row.status === "running" && row.startedAt) {
+      line.appendChild(el("span", { class: "ts-took ts-running", "data-started": row.startedAt }, durationText(row.durationMS)));
+    } else {
+      var took = durationText(row.durationMS);
+      if (took) { line.appendChild(el("span", { class: "ts-took" }, took)); }
+    }
     if (row.dispatchCount > 1) {
       line.appendChild(tag("\u00d7" + row.dispatchCount, "warn", "\u540c\u4e00\u4f1a\u8bdd\u88ab\u6d3e\u53d1 " + row.dispatchCount + " \u6b21"));
     }
@@ -357,7 +413,45 @@ export function renderTree(rows) {
       line.appendChild(el("span", { class: "ts-tools" }, row.tools + " \u6b21\u5de5\u5177" +
         (row.failures ? " \u00b7 " + row.failures + " \u5931\u8d25" : "")));
     }
-    list.appendChild(line);
+
+    /* A row is a disclosure, not a label: what the session did — its turns,
+     * calls and thinking — is one click away on the row itself instead of only
+     * behind one fold for the whole question. The body is built on the first
+     * open so a page of finished sessions pays nothing for the folds nobody
+     * opens. */
+    var node = el("details", { class: "ts-node", "data-session": row.id }, line);
+    if (settings.body) {
+      var built = false;
+      node.addEventListener("toggle", function () {
+        if (!node.open || built) { return; }
+        built = true;
+        var content = settings.body(row);
+        if (content) { node.appendChild(content); }
+      });
+    } else {
+      node.className = "ts-node ts-leaf";
+    }
+    list.appendChild(el("li", { class: "ts-item" }, node));
   });
   return list;
+}
+
+/* A running row's clock ticks without waiting for the next event: a session
+ * that has been quiet for a minute still has to look alive. One interval for
+ * the page, started only while a running row exists. */
+var tickTimer = 0;
+export function tickRunning(root) {
+  var rows = (root || document).querySelectorAll(".ts-running");
+  Array.prototype.forEach.call(rows, function (node) {
+    var started = Date.parse(node.getAttribute("data-started"));
+    if (isNaN(started)) { return; }
+    node.textContent = durationText(Date.now() - started);
+  });
+  if (rows.length && !tickTimer) {
+    tickTimer = setInterval(function () { tickRunning(); }, 1000);
+  }
+  if (!rows.length && tickTimer) {
+    clearInterval(tickTimer);
+    tickTimer = 0;
+  }
 }
