@@ -10,7 +10,7 @@ import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
 import { applyInterruptedState, bumpHeaderStat, reloadRecord } from "./record.js";
 import { applyRowState, ensureSessionRow, refreshSidebar, rememberSession } from "./sidebar.js";
-import { attachmentChips, buildTool, foldProcess, groupByTurn, markRecallable, modelReply, multiTeam, reasoningText, renderAskInto, renderContributors, renderDeliveries, renderTurnOutcome, speakerLabel, syncRecallable, thinkingText, toolRun, toolSummary, turnAttachments } from "./turns.js";
+import { attachmentChips, buildTool, foldProcess, groupByTurn, markRecallable, modelReply, multiTeam, reasoningText, refreshLiveGroups, renderAskInto, renderContributors, renderDeliveries, renderTurnOutcome, speakerLabel, syncRecallable, thinkingText, toolRun, toolSummary, turnAttachments } from "./turns.js";
 import { app } from "../core/refs.js";
 
 /* ---------- live run ---------- */
@@ -673,6 +673,9 @@ export function attachSessionStream(body) {
     /* Keep the loaded record in step: switching mode re-renders from it, and
      * resuming the stream uses its last seq. */
     if (currentRecord) { (currentRecord.events = currentRecord.events || []).push(event); }
+    /* The open question's header (which sessions are working, for how long) is
+     * derived from the record, so it is repainted from it as events land. */
+    refreshLiveGroups();
 
     // A pause request arrives mid-stream; the card has to appear now.
     if (currentRecord && (event.type === "session.agent_turn.idle" ||

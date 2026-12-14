@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -93,21 +94,22 @@ func indexTeamSessions(events []storage.SessionEvent) map[string]*teamSessionInf
 // A folded page sends no events for the turns inside the question, so the tree
 // has to travel with the page instead of being derived by the client.
 type turnSessionView struct {
-	ID            string   `json:"id"`
-	Team          string   `json:"team"`
-	Instance      int      `json:"instance,omitempty"`
-	TaskKey       string   `json:"task_key,omitempty"`
-	Lifecycle     string   `json:"lifecycle,omitempty"`
-	DispatchCount int      `json:"dispatch_count,omitempty"`
-	DispatchedBy  string   `json:"dispatched_by,omitempty"`
-	Status        string   `json:"status,omitempty"`
-	Failed        bool     `json:"failed,omitempty"`
-	FirstSeq      int64    `json:"first_seq"`
-	LastSeq       int64    `json:"last_seq"`
-	DurationMS    int64    `json:"duration_ms,omitempty"`
-	ToolCalls     int      `json:"tool_calls,omitempty"`
-	ToolFailures  int      `json:"tool_failures,omitempty"`
-	Products      []string `json:"products,omitempty"`
+	ID            string     `json:"id"`
+	Team          string     `json:"team"`
+	Instance      int        `json:"instance,omitempty"`
+	TaskKey       string     `json:"task_key,omitempty"`
+	Lifecycle     string     `json:"lifecycle,omitempty"`
+	DispatchCount int        `json:"dispatch_count,omitempty"`
+	DispatchedBy  string     `json:"dispatched_by,omitempty"`
+	Status        string     `json:"status,omitempty"`
+	Failed        bool       `json:"failed,omitempty"`
+	FirstSeq      int64      `json:"first_seq"`
+	LastSeq       int64      `json:"last_seq"`
+	DurationMS    int64      `json:"duration_ms,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	ToolCalls     int        `json:"tool_calls,omitempty"`
+	ToolFailures  int        `json:"tool_failures,omitempty"`
+	Products      []string   `json:"products,omitempty"`
 
 	startedAt  time.Time
 	finishedAt time.Time
@@ -119,12 +121,54 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 	views := make([]turnSessionView, 0, 4)
 	byID := make(map[string]int)
 
+	// Only the flow-layer events carry both ids. The agent-layer events (tool
+	// calls, model responses) name the Team turn and leave the session out, so
+	// an event that arrives without one is looked up here instead of being
+	// filed under the Team and drawn as a second row.
+	turnToSession := make(map[string]string, len(group))
 	for _, event := range group {
+		if event.TeamTurnID != "" && event.TeamSessionID != "" {
+			turnToSession[event.TeamTurnID] = event.TeamSessionID
+		}
+	}
+	// A Team turn that started and has not ended is a session that is still
+	// running, even when the record never wrote the status update. A flow turn
+	// that ended closes the Team turns it opened: the end of the flow turn is
+	// the end of everything it ran, whether or not the inner end event made it
+	// into the record.
+	openTurns := make(map[string]map[string]bool)
+	type turnOwner struct {
+		session string
+		flow    string
+	}
+	turnOwners := make(map[string]turnOwner)
+
+	for _, event := range group {
+		if event.Type == types.EventFlowTurnEnded {
+			for teamTurn, owner := range turnOwners {
+				if owner.flow != event.FlowTurnID {
+					continue
+				}
+				if openTurns[owner.session] != nil {
+					delete(openTurns[owner.session], teamTurn)
+				}
+			}
+			continue
+		}
+		id := event.TeamSessionID
+		if id == "" && event.TeamTurnID != "" {
+			id = turnToSession[event.TeamTurnID]
+		}
+		if id == "" && event.CallTurnID != "" {
+			// call_turn_id is "<team_turn_id>:<call>".
+			if cut := strings.LastIndex(event.CallTurnID, ":"); cut > 0 {
+				id = turnToSession[event.CallTurnID[:cut]]
+			}
+		}
 		/* A record written before the instance id existed carries only the Team.
 		 * Falling back to it keeps the tree a team-level list instead of an
 		 * empty one — the work still happened, the page just cannot say which
 		 * instance of the Team did it. */
-		id := event.TeamSessionID
 		if id == "" && event.TeamID != "" {
 			id = "team:" + event.TeamID
 		}
@@ -159,6 +203,17 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 		}
 
 		switch event.Type {
+		case types.EventTeamTurnStarted:
+			if event.TeamTurnID != "" {
+				if openTurns[id] == nil {
+					openTurns[id] = make(map[string]bool)
+				}
+				openTurns[id][event.TeamTurnID] = true
+				turnOwners[event.TeamTurnID] = turnOwner{session: id, flow: event.FlowTurnID}
+			}
+		case types.EventTeamTurnEnded:
+			delete(openTurns[id], event.TeamTurnID)
+
 		case types.EventTeamSessionUpdated:
 			if session, ok := event.Payload["team_session"].(map[string]any); ok {
 				if status := stringField(session, "status"); status != "" {
@@ -182,6 +237,13 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 		view := &views[position]
 		if view.finishedAt.After(view.startedAt) {
 			view.DurationMS = view.finishedAt.Sub(view.startedAt).Milliseconds()
+		}
+		if !view.startedAt.IsZero() {
+			started := view.startedAt
+			view.StartedAt = &started
+		}
+		if len(openTurns[view.ID]) > 0 {
+			view.Status = string(types.SessionRunning)
 		}
 		view.Failed = view.Status == string(types.SessionFailed)
 	}

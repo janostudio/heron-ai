@@ -11,7 +11,7 @@ import { humanSize, writeDraft } from "./composer.js";
 import { HISTORY_PAGE_TURNS, createLiveTurn, dropEmptyHint, oldestSeqOf, openTurnIds } from "./live.js";
 import { openPreview, previewBaseName } from "./preview.js";
 import { fetchRecordPage, loadTurnEvents, mergeRecordEvents, recordSessionID, reloadRecord, rememberHistory, syncRefreshNotice } from "./record.js";
-import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, rowsFor, renderTree, sessionsByTurn } from "./session-tree.js";
+import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, rowsFor, renderTree, sessionsByTurn, tickRunning } from "./session-tree.js";
 import { isMetaSession } from "./sidebar.js";
 
 /* ---------- pause requests ---------- */
@@ -456,7 +456,7 @@ export function renderChat(record) {
     var hasOpen = group.turns.some(function (turn) { return open[turn.id]; });
     if (hasOpen) {
       group.turns.forEach(function (turn) { rendered[turn.id] = true; });
-      wrap.appendChild(renderOpenGroup(group, sessionIndex, sessionOf, record));
+      wrap.appendChild(renderOpenGroup(group, turnPages, sessionIndex, sessionOf, record));
       dropEmptyHint();
       return;
     }
@@ -1231,6 +1231,33 @@ function sessionLabel(session) {
   return session.instance ? team + " #" + session.instance : team;
 }
 
+/* The tree's rows open onto what that session did: its own turns, their tool
+ * folds and thinking. A session's rows are a subset of the question's turns —
+ * a turn can hold two sessions (a dispatch and the reply that came back inside
+ * it), so the same turn can appear under both, which is the truth of it. */
+function sessionTree(group, rows, turnPages, sessionIndex, sessionOf, answerID) {
+  var page = turnPages || {};
+  return renderTree(rows, {
+    body: function (row) {
+      var detail = el("div", { class: "ts-detail" });
+      var mine = group.turns.slice()
+        .sort(function (a, b) { return a.firstSeq - b.firstSeq; })
+        .filter(function (turn) { return (sessionOf[turn.id] || []).indexOf(row.id) >= 0; });
+      mine.forEach(function (turn) {
+        detail.appendChild(renderTurn(turn, page[turn.id], {
+          hideInput: true,
+          hideReply: turn.id === answerID,
+          hideDeliveries: true
+        }));
+      });
+      if (!mine.length) {
+        detail.appendChild(el("div", { class: "ts-empty" }, "\u8fd9\u4e2a\u4f1a\u8bdd\u6ca1\u6709\u5f80\u8fd4\u8bb0\u5f55"));
+      }
+      return detail;
+    }
+  });
+}
+
 export function renderQuestion(group, turnPages, sessionIndex, sessionOf) {
   var turns = group.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
   var root = turns[0];
@@ -1244,7 +1271,9 @@ export function renderQuestion(group, turnPages, sessionIndex, sessionOf) {
   if (root.input) { section.appendChild(questionBlock(root)); }
   var meta = metaText(stats, rows.length);
   if (meta) { section.appendChild(el("div", { class: "ut-meta" }, meta)); }
-  if (rows.length) { section.appendChild(renderTree(rows)); }
+  if (rows.length) {
+    section.appendChild(sessionTree(group, rows, turnPages, sessionIndex, sessionOf, split.answer && split.answer.id));
+  }
   if (split.progress.length || split.dropped) { section.appendChild(progressNode(split)); }
   if (split.answer) {
     section.appendChild(answerNode(split.answer));
@@ -1256,24 +1285,60 @@ export function renderQuestion(group, turnPages, sessionIndex, sessionOf) {
   return section;
 }
 
-/* A question whose turn is still running: the live renderer owns the open turn
- * (it appends events as they arrive), so the section draws the question and the
- * live box, and the finished turns keep their place inside the fold. */
-function renderOpenGroup(group, sessionIndex, sessionOf, record) {
+/* A question whose turn is still running.
+ *
+ * The live renderer owns the open turn and appends its events. This section
+ * owns what the question looks like from the outside: which sessions are
+ * working, for how long, and what they have said so far. It is repainted on
+ * streamed events and, once nothing in it runs any more, swapped for the
+ * finished rendering — a page left open ends up the same shape as a reload. */
+var liveGroups = {};
+var liveRefreshTimer = 0;
+
+export function refreshLiveGroups() {
+  if (!currentRecord) { return; }
+  if (liveRefreshTimer) { return; }
+  liveRefreshTimer = setTimeout(function () {
+    liveRefreshTimer = 0;
+    Object.keys(liveGroups).forEach(function (root) {
+      var entry = liveGroups[root];
+      if (!entry || !entry.section || !entry.section.isConnected) {
+        delete liveGroups[root];
+        return;
+      }
+      entry.refresh();
+    });
+    tickRunning();
+  }, 150);
+}
+
+function groupForRoot(events, nodes, root) {
+  var found = null;
+  questionGroups(groupByTurn(events), nodes || []).forEach(function (group) {
+    if (group.root === root) { found = group; }
+  });
+  return found;
+}
+
+function renderOpenGroup(group, turnPages, sessionIndex, sessionOf, record) {
+  var root = group.root;
+  var rootID = root;
   var turns = group.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
-  var root = turns[0];
-  var open = openTurnIds(record.events || {});
-  var section = el("section", { class: "user-turn", "data-question": group.root });
+  var openNow = openTurnIds(record.events || {});
+  var section = el("section", { class: "user-turn", "data-question": rootID });
   /* The live renderer replays the open turn's own events, starting with the
    * question: drawing it here as well is how the same sentence appeared twice. */
-  if (root.input && !open[root.id]) { section.appendChild(questionBlock(root)); }
+  if (turns[0].input && !openNow[turns[0].id]) { section.appendChild(questionBlock(turns[0])); }
 
-  var rows = rowsFor(groupSessionRows(group, sessionIndex, sessionOf), null, sessionIndex.byID);
-  if (rows.length) { section.appendChild(renderTree(rows)); }
+  var metaSlot = el("div", { class: "ut-meta" });
+  var treeSlot = el("div", { class: "ut-tree-slot" });
+  var progressSlot = el("div", { class: "ut-progress-slot" });
+  section.appendChild(metaSlot);
+  section.appendChild(treeSlot);
+  section.appendChild(progressSlot);
 
-  var finished = el("div", { class: "ut-timeline-body" });
   turns.forEach(function (turn, position) {
-    if (openTurnIds(record.events || [])[turn.id]) {
+    if (openNow[turn.id]) {
       var live = createLiveTurn(turn.id);
       live.replaying = true;
       turn.events.forEach(function (past) { live.push(past); });
@@ -1282,9 +1347,50 @@ function renderOpenGroup(group, sessionIndex, sessionOf, record) {
       section.appendChild(live.box);
       return;
     }
-    finished.appendChild(renderTurn(turn, null, { hideInput: position === 0, hideReply: true }));
+    section.appendChild(renderTurn(turn, turnPages && turnPages[turn.id], {
+      hideInput: position === 0, hideReply: true, hideDeliveries: true
+    }));
   });
-  if (finished.childNodes.length) { section.appendChild(finished); }
+
+  function paint() {
+    var events = (currentRecord && currentRecord.events) || [];
+    var current = groupForRoot(events, currentRecord && currentRecord.nodes, rootID);
+    if (!current) { return; }
+    var open = openTurnIds(events);
+    var running = current.turns.some(function (turn) { return open[turn.id]; });
+    var index = indexSessions(events);
+    var byTurn = sessionsByTurn(events);
+    var rows = rowsFor(groupSessionRows(current, index, byTurn), null, index.byID);
+    var ordered = current.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
+    var split = progressAndAnswer(ordered, markRedelivered(ordered));
+
+    /* A row the reader opened stays open: the list is rebuilt on every event,
+     * and folding itself under their hands is worse than a stale row. */
+    var opened = {};
+    Array.prototype.forEach.call(treeSlot.querySelectorAll(".ts-node[open]"), function (node) {
+      opened[node.getAttribute("data-session")] = true;
+    });
+
+    metaSlot.textContent = metaText(groupStats(current.turns), rows.length);
+    clear(treeSlot);
+    if (rows.length) {
+      treeSlot.appendChild(sessionTree(current, rows, turnPages, index, byTurn, split.answer && split.answer.id));
+      Array.prototype.forEach.call(treeSlot.querySelectorAll(".ts-node"), function (node) {
+        if (opened[node.getAttribute("data-session")]) { node.open = true; }
+      });
+    }
+    clear(progressSlot);
+    if (split.progress.length || split.dropped) { progressSlot.appendChild(progressNode(split)); }
+
+    if (!running) {
+      var replacement = renderQuestion(current, turnPages, index, byTurn);
+      section.replaceWith(replacement);
+      delete liveGroups[rootID];
+    }
+  }
+
+  liveGroups[rootID] = { section: section, refresh: paint };
+  paint();
   return section;
 }
 

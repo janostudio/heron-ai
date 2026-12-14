@@ -1593,6 +1593,21 @@ await run("record: one question is one block with a Team tree", async () => {
   const toolSummary = await page.locator(".tool-group > summary").first().textContent();
   check("同名工具合并成一条", toolSummary.includes("Bash ×2"), toolSummary);
 
+  // A row opens onto what that session did — its own turns, calls and words —
+  // without unfolding the whole question.
+  checkEqual("树行默认不开", await page.locator(".ts-node[open]").count(), 0);
+  await page.locator('.ts-node[data-session$="worker:1"] > summary').click();
+  const workerNode = page.locator('.ts-node[data-session$="worker:1"]');
+  await workerNode.locator(".ts-detail .turn").first().waitFor({ state: "attached", timeout: 3000 });
+  checkEqual("点开树行才展开该会话的回合", await workerNode.locator(".ts-detail .turn").count(), 1);
+  check("展开里是这回合并的工具",
+    (await workerNode.locator(".ts-detail .tool-group > summary").first().textContent()).includes("Bash ×2"),
+    await workerNode.locator(".ts-detail .tool-group > summary").first().textContent());
+  check("展开里带该会话自己说的话",
+    (await workerNode.locator(".ts-detail").textContent()).includes("查到三条提交"),
+    (await workerNode.locator(".ts-detail").textContent()).slice(0, 80));
+  checkEqual("别的会话不受影响", await page.locator(".ts-node[open]").count(), 1);
+
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -2741,6 +2756,13 @@ await run("live: an open turn keeps growing", async () => {
   const runningSpan = await page.locator(".chat .turn.live .turn-span").first().innerText();
   check("执行中的回合带上已运行时长", runningSpan.includes("执行中 · 已"), runningSpan);
 
+  // The question's header follows the run: the session is listed as running
+  // and carries the moment it started, so the page can tick on its own.
+  const runningRow = page.locator(".chat .ts-row", { hasText: "进行中" });
+  checkEqual("运行中的会话在树里标出来", await runningRow.count(), 1);
+  check("运行中的行带开始时间",
+    Boolean(await page.locator(".chat .ts-running").first().getAttribute("data-started")));
+
   await page.waitForFunction(() => {
     const chat = document.querySelector(".chat");
     return Boolean(chat) && chat.innerText.includes("第二个工具也回来了");
@@ -2756,6 +2778,17 @@ await run("live: an open turn keeps growing", async () => {
     null, { timeout: 5000 });
   check("回合结束后不再显示运行中",
     await page.locator(".composer-stop").isVisible() === false);
+
+  // Once nothing in the question runs any more the block settles into the same
+  // shape a reload would produce: the tree drops the running mark and the
+  // answer takes its place at the end of the block.
+  await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
+  checkEqual("结束后不再有运行中的会话", await page.locator(".chat .ts-running").count(), 0);
+  checkEqual("结束后只剩一个已收口的会话",
+    await page.locator(".chat .ts-row", { hasText: "完成" }).count(), 1);
+  check("结束后答复落在块末",
+    (await page.locator(".chat .ut-answer").innerText()).includes("第二个工具也回来了"),
+    await page.locator(".chat .ut-answer").innerText());
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
