@@ -643,7 +643,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 			// finished just before a restart is not lost. Past this window the
 			// replay is noise: the conversation has moved on, or the session is
 			// long gone and would sit in "still running" until the wait limit.
-			if task.FinishedAt != nil && time.Since(*task.FinishedAt) > teamResultReplayWindow {
+			if !teamResultReplayable(task) {
 				return
 			}
 			// The caller already returned a handle to the model and its loop
@@ -689,6 +689,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 			if task.Status == types.ToolTaskCompleted ||
 				task.Status == types.ToolTaskFailed ||
 				task.Status == types.ToolTaskCancelled {
+				if task.ToolName == agent.TeamRunToolName && !teamResultReplayable(task) {
+					continue
+				}
 				replay = append(replay, task)
 			}
 		}
@@ -855,6 +858,17 @@ var toolWakeupWaitLimit = 60 * time.Second
 // teamResultReplayWindow bounds how old a finished Team task may be for the
 // startup re-scan to deliver it.
 const teamResultReplayWindow = 10 * time.Minute
+
+// teamResultReplayable reports whether a terminal TeamRun task is recent
+// enough to resume. A task without FinishedAt was terminated without a stamp
+// (older records, restart recovery); its transcript is usually gone as well,
+// so replaying it on every start only repeats the same resume error.
+func teamResultReplayable(task types.ToolTask) bool {
+	if task.FinishedAt == nil {
+		return false
+	}
+	return time.Since(*task.FinishedAt) <= teamResultReplayWindow
+}
 
 // teamResultSignal reconstructs what a Team call returned from its task record.
 func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {

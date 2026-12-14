@@ -44,3 +44,22 @@ func TestReplayTerminalTasksWithNoTasksIsANoop(t *testing.T) {
 		t.Fatal("handler ran for an empty replay")
 	}
 }
+
+func TestTeamResultReplayableSkipsTasksWithoutFinishedAt(t *testing.T) {
+	old := time.Now().Add(-2 * teamResultReplayWindow)
+	fresh := time.Now()
+	cases := []struct {
+		name string
+		task types.ToolTask
+		want bool
+	}{
+		{"missing finished_at", types.ToolTask{FinishedAt: nil}, false},
+		{"finished long ago", types.ToolTask{FinishedAt: &old}, false},
+		{"finished just now", types.ToolTask{FinishedAt: &fresh}, true},
+	}
+	for _, tc := range cases {
+		if got := teamResultReplayable(tc.task); got != tc.want {
+			t.Fatalf("%s: teamResultReplayable = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

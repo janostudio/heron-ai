@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -276,3 +277,39 @@ func TestPrimaryAlwaysTried(t *testing.T) {
 		t.Fatalf("primaryCalls = %d, want 2 (primary must always be tried)", primaryCalls)
 	}
 }
+
+// A single-model chain has no fallback to switch to. Logging "model fallback
+// triggered" with an empty target made a plain provider error look like a
+// routing decision and left operators chasing a backup that does not exist.
+func TestNoFallbackWarningWhenChainHasNoNextModel(t *testing.T) {
+	recorder := &warnMsgRecorder{}
+	logging.SetDefault(recorder)
+	defer logging.SetDefault(nil)
+
+	router := newTestRouter("primary",
+		[]types.ModelProfile{{ID: "primary", Name: "primary"}},
+		map[string]types.ModelProvider{
+			"primary": &fakeProvider{chatFn: func() (*types.ChatResponse, error) { return errProvider(types.KindRateLimit) }},
+		},
+		nil,
+	)
+
+	_, err := router.Chat(context.Background(), nil, nil, types.ModelConfig{Model: "primary"})
+	if err == nil {
+		t.Fatal("Chat error = nil, want an error")
+	}
+	for _, msg := range recorder.warns {
+		if msg == "model fallback triggered" {
+			t.Fatalf("fallback logged without a next model: %v", recorder.warns)
+		}
+	}
+}
+
+type warnMsgRecorder struct{ warns []string }
+
+func (w *warnMsgRecorder) Debug(string, map[string]any) {}
+func (w *warnMsgRecorder) Info(string, map[string]any)  {}
+func (w *warnMsgRecorder) Warn(msg string, _ map[string]any) {
+	w.warns = append(w.warns, msg)
+}
+func (w *warnMsgRecorder) Error(string, map[string]any) {}

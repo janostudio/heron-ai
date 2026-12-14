@@ -619,9 +619,11 @@ func (e *AsyncToolExecutor) Cancel(ctx context.Context, id string) error {
 			return err
 		}
 		if task.Status == types.ToolTaskQueued || task.Status == types.ToolTaskRunning {
+			now := time.Now().UTC()
 			task.Status = types.ToolTaskCancelled
 			task.Error = "task cancelled"
-			task.UpdatedAt = time.Now().UTC()
+			task.FinishedAt = &now
+			task.UpdatedAt = now
 			if err := e.tasks.Save(ctx, *task); err != nil {
 				return err
 			}
@@ -634,9 +636,11 @@ func (e *AsyncToolExecutor) Cancel(ctx context.Context, id string) error {
 		return err
 	}
 	if task.Status == types.ToolTaskQueued || task.Status == types.ToolTaskRunning {
+		now := time.Now().UTC()
 		task.Status = types.ToolTaskCancelled
 		task.Error = "task cancelled"
-		task.UpdatedAt = time.Now().UTC()
+		task.FinishedAt = &now
+		task.UpdatedAt = now
 		if err := e.tasks.Save(ctx, *task); err != nil {
 			return err
 		}
@@ -678,9 +682,11 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 			continue
 		}
 		if task.Status == types.ToolTaskRunning && !task.RestartSafe {
+			now := time.Now().UTC()
 			task.Status = types.ToolTaskFailed
 			task.Error = "task was interrupted by process restart; explicit retry is required"
-			task.UpdatedAt = time.Now().UTC()
+			task.FinishedAt = &now
+			task.UpdatedAt = now
 			if err := e.tasks.Save(ctx, task); err != nil {
 				return err
 			}

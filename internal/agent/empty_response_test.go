@@ -106,6 +106,25 @@ func TestTurnLoopEmptyModelResponseRespectsDisabledRetries(t *testing.T) {
 	require.Equal(t, 1, model.callCount)
 }
 
+// Empty-response retries have their own whole-turn budget: a generous
+// per-round retry allowance must still stop at that cap, without consuming the
+// structured schema-correction budget.
+func TestTurnLoopEmptyResponseRetriesRespectWholeTurnBudget(t *testing.T) {
+	responses := make([]types.ChatResponse, 1+emptyResponseRetryBudget+2)
+	for i := range responses {
+		responses[i] = types.ChatResponse{Text: "", FinishReason: "stop"}
+	}
+	model := &mockModelProvider{responses: responses}
+	loop := newEmptyResponseLoop(model)
+
+	result, err := loop.Run(context.Background(), structuredReplyAgent(types.LoopConfig{MaxRounds: 3, MaxModelRetries: emptyResponseRetryBudget + 1}), types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnFailed, result.Status)
+	require.Contains(t, result.Error, "empty response")
+	require.Equal(t, 1+emptyResponseRetryBudget, model.callCount,
+		"empty-response retries must stop at their whole-turn budget")
+}
+
 // The same hard failure applies to agents without a structured contract: an
 // empty reply used to end such a turn as "completed" with an empty reply, which
 // silently reported success for a call that produced nothing.

@@ -261,3 +261,9 @@ func TestFirstCallFailureNamesTheBrokenCall(t *testing.T) {
 		"fix": {ToolCalls: 2},
 	}))
 }
+
+func TestNextCallerTurnPollIntervalBacksOffAndCaps(t *testing.T) {
+	require.Equal(t, 2*callerTurnPollInterval, nextCallerTurnPollInterval(callerTurnPollInterval))
+	require.Equal(t, callerTurnPollMaxInterval, nextCallerTurnPollInterval(callerTurnPollMaxInterval))
+	require.Equal(t, callerTurnPollMaxInterval, nextCallerTurnPollInterval(callerTurnPollMaxInterval-1))
+}

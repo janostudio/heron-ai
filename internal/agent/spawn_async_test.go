@@ -678,5 +678,6 @@ func TestSpawnTool_AsyncRunningTaskFailsOnRestart(t *testing.T) {
 	final := fixture.waitForTask(t, task.ID)
 	assert.Equal(t, types.ToolTaskFailed, final.Status)
 	assert.Contains(t, final.Error, "interrupted")
+	require.NotNil(t, final.FinishedAt, "recovery must stamp FinishedAt on the failed task")
 	assert.Empty(t, fixture.runner.recorded(), "an interrupted child must not re-run")
 }

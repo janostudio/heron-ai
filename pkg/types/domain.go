@@ -403,6 +403,11 @@ func (f Flow) ValidateWithTeams(teams map[string]Team) error {
 			if userOnly[target] {
 				return fmt.Errorf("%s: routes to user_only team %q; a person-started Team cannot be routed to", context, target)
 			}
+			if targetBinding, ok := f.Teams[target]; ok && targetBinding.EffectiveLifecycle().IsIsolated() {
+				return fmt.Errorf(
+					"%s: routes to isolated team %q; isolated teams must be dispatched with the Team tool and a task_key, not by route",
+					context, target)
+			}
 		}
 		// Every destination a record-driven route can name has to be a binding in
 		// this Flow. A verdict pointing at a Team that does not exist would only

@@ -118,7 +118,9 @@ func (r *ProviderRouter) ChatStream(ctx context.Context, messages []types.Messag
 		var pe *types.ProviderError
 		if errors.As(err, &pe) && pe.Retryable() {
 			r.markCooling(modelName, r.cooldownSeconds(modelName))
-			logFallback(ctx, modelName, pe, nextModel(chain, modelName))
+			if next := nextModel(chain, modelName); next != "" {
+				logFallback(ctx, modelName, pe, next)
+			}
 			continue
 		}
 		return nil, err
@@ -163,7 +165,9 @@ func (r *ProviderRouter) chatWithFallback(ctx context.Context, messages []types.
 		var pe *types.ProviderError
 		if errors.As(err, &pe) && pe.Retryable() {
 			r.markCooling(modelName, r.cooldownSeconds(modelName))
-			logFallback(ctx, modelName, pe, nextModel(chain, modelName))
+			if next := nextModel(chain, modelName); next != "" {
+				logFallback(ctx, modelName, pe, next)
+			}
 			continue
 		}
 		// Non-retryable ProviderError (auth/bad_request) or a non-ProviderError

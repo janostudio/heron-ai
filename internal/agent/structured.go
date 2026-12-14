@@ -117,6 +117,19 @@ func structuredRetryInstruction(schema *types.StructuredOutput) string {
 		strings.Join(keys, ", "))
 }
 
+// emptyStructuredRetryInstruction is the corrective turn for an empty response.
+// It says what actually happened (no output, not invalid JSON) and restates the
+// required keys so the retry is actionable in a long context.
+func emptyStructuredRetryInstruction(schema *types.StructuredOutput) string {
+	keys := requiredStructuredKeys(schema)
+	if len(keys) == 0 {
+		return "The previous response was empty (no text and no tool calls). Return one complete JSON object only; with every required field, and no explanation or Markdown."
+	}
+	return fmt.Sprintf(
+		"The previous response was empty (no text and no tool calls). Return one complete JSON object with these required keys: %s. No prose, no Markdown, no code fences.",
+		strings.Join(keys, ", "))
+}
+
 // requiredStructuredKeys lists the schema's required fields in declaration order
 // where the parser preserves it, sorted otherwise.
 func requiredStructuredKeys(schema *types.StructuredOutput) []string {

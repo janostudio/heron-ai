@@ -17,10 +17,13 @@ const (
 	// limit: a coordinator that dispatches first and keeps working is the normal
 	// shape, and its turn is the thing being waited for.
 	callerTurnWaitLimit = 5 * time.Minute
-	// callerTurnPollInterval is how often the wait re-reads the caller's
-	// instance status. The read replays the session's events, so it is not
-	// something to do on a tight loop.
+	// callerTurnPollInterval is how often the wait first re-reads the caller's
+	// records and events. Each read replays the session's event log, so the
+	// wait backs off up to callerTurnPollMaxInterval instead of polling at a
+	// fixed rate for the whole window.
 	callerTurnPollInterval = time.Second
+	// callerTurnPollMaxInterval caps the backoff of the dispatch wait poll.
+	callerTurnPollMaxInterval = 10 * time.Second
 )
 
 // waitForCallerTurn holds a dispatch until the calling Team has published its
@@ -80,11 +83,15 @@ func (r *Runtime) waitForCallerTurn(
 		"caller_turn_wait_max": callerTurnWaitLimit.String(),
 	})
 	deadline := time.Now().Add(callerTurnWaitLimit)
+	pollInterval := callerTurnPollInterval
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(callerTurnPollInterval):
+		case <-time.After(pollInterval):
+		}
+		if pollInterval < callerTurnPollMaxInterval {
+			pollInterval = nextCallerTurnPollInterval(pollInterval)
 		}
 		if r.recordPublishedSince(ctx, sessionID, output, since) {
 			return
@@ -224,4 +231,13 @@ func calleeCommandReadsRecord(defs *types.Definitions, binding types.FlowTeamBin
 		return false
 	}
 	return callee.CommandCallReadsRecord(record)
+}
+
+// nextCallerTurnPollInterval doubles a poll interval up to the cap.
+func nextCallerTurnPollInterval(current time.Duration) time.Duration {
+	next := current * 2
+	if next > callerTurnPollMaxInterval {
+		return callerTurnPollMaxInterval
+	}
+	return next
 }
