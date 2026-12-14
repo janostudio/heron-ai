@@ -36,6 +36,7 @@ func (l Limits) withDefaults() Limits {
 			"application/json":   true,
 			"application/rtf":    true,
 			"application/msword": true,
+			"application/zip":    true,
 			"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
 			"application/vnd.ms-excel": true,
 			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         true,
