@@ -1713,7 +1713,7 @@ func (r *Runtime) executeTeamTurn(
 	lifecycle := binding.EffectiveLifecycle()
 	if lifecycle.IsIsolated() && current.sessionSeq <= 0 {
 		return execution, fmt.Errorf(
-			"team %q uses lifecycle isolated and must be dispatched as a task (Team tool with task_key), not activated by route",
+			"team %q uses lifecycle isolated; dispatch it with the Team tool and a task_key — route activation cannot own an isolated instance",
 			current.teamID)
 	}
 	if !lifecycle.IsIsolated() && current.sessionSeq > 0 {
@@ -3057,7 +3057,6 @@ func recordIDs(records []types.SharedRecord) []string {
 	}
 	return ids
 }
-
 
 // ReconcileInterrupted writes an interrupted status for sessions whose previous
 // process left an execution unfinished.
