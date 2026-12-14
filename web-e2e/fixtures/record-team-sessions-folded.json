@@ -31,7 +31,7 @@
       }
     },
     {
-      "seq": 9,
+      "seq": 11,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:03.000Z",
@@ -44,7 +44,7 @@
       }
     },
     {
-      "seq": 46,
+      "seq": 56,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:16.000Z",
@@ -74,7 +74,7 @@
     "cache_hit_tokens": 0,
     "cache_miss_tokens": 9200
   },
-  "latest_seq": 55,
+  "latest_seq": 67,
   "nodes": [
     {
       "id": "fs_team_tree",
@@ -137,12 +137,12 @@
     {
       "id": "ft_q1",
       "first_seq": 2,
-      "last_seq": 46,
+      "last_seq": 56,
       "origin": "user",
       "user_turn": true,
-      "event_count": 55,
+      "event_count": 67,
       "folded": true,
-      "folded_events": 51,
+      "folded_events": 63,
       "sessions": [
         {
           "id": "fs_team_tree:lead",
@@ -155,7 +155,7 @@
           "status": "completed",
           "failed": false,
           "first_seq": 3,
-          "last_seq": 36,
+          "last_seq": 44,
           "started_at": "2026-05-01T10:00:01.000Z",
           "ended_at": "2026-05-01T10:00:13.000Z",
           "tool_calls": 0,
@@ -177,8 +177,8 @@
           "dispatched_by": "fs_team_tree:lead",
           "status": "completed",
           "failed": false,
-          "first_seq": 11,
-          "last_seq": 20,
+          "first_seq": 13,
+          "last_seq": 24,
           "started_at": "2026-05-01T10:00:04.000Z",
           "ended_at": "2026-05-01T10:00:08.000Z",
           "tool_calls": 2,
@@ -200,8 +200,8 @@
           "dispatched_by": "fs_team_tree:lead",
           "status": "completed",
           "failed": false,
-          "first_seq": 39,
-          "last_seq": 45,
+          "first_seq": 47,
+          "last_seq": 55,
           "started_at": "2026-05-01T10:00:14.000Z",
           "ended_at": "2026-05-01T10:00:16.000Z",
           "tool_calls": 0,
@@ -223,8 +223,8 @@
           "dispatched_by": "fs_team_tree:lead",
           "status": "failed",
           "failed": true,
-          "first_seq": 48,
-          "last_seq": 54,
+          "first_seq": 58,
+          "last_seq": 66,
           "started_at": "2026-05-01T10:00:17.000Z",
           "ended_at": "2026-05-01T10:00:19.000Z",
           "tool_calls": 1,
@@ -235,6 +235,94 @@
           "verdict": "",
           "error": "exit 1",
           "duration_ms": 2000
+        }
+      ],
+      "calls": [
+        {
+          "id": "tt_q1:lead",
+          "call_id": "lead",
+          "call_type": "agent",
+          "team": "lead",
+          "team_session_id": "fs_team_tree:lead",
+          "seq": 5,
+          "started_at": "2026-05-01T10:00:02.000Z",
+          "rounds": 1,
+          "responses": 1,
+          "result": "已派给 worker 去查。",
+          "status": "completed",
+          "entry": true
+        },
+        {
+          "id": "tt_d1:writer",
+          "call_id": "writer",
+          "call_type": "agent",
+          "team": "worker",
+          "team_session_id": "fs_team_tree:worker:1",
+          "instance": 1,
+          "seq": 15,
+          "started_at": "2026-05-01T10:00:05.000Z",
+          "tools": 2,
+          "rounds": 1,
+          "responses": 1,
+          "result": "查到三条提交：a、b、c。",
+          "status": "completed",
+          "duration_ms": 2000
+        },
+        {
+          "id": "tt_w1:lead",
+          "call_id": "lead",
+          "call_type": "agent",
+          "team": "lead",
+          "team_session_id": "fs_team_tree:lead",
+          "seq": 29,
+          "started_at": "2026-05-01T10:00:10.000Z",
+          "rounds": 1,
+          "responses": 1,
+          "result": "仓库历史里有三条提交：a、b、c。",
+          "status": "completed",
+          "entry": true
+        },
+        {
+          "id": "tt_w2:lead",
+          "call_id": "lead",
+          "call_type": "agent",
+          "team": "lead",
+          "team_session_id": "fs_team_tree:lead",
+          "seq": 39,
+          "started_at": "2026-05-01T10:00:12.000Z",
+          "rounds": 1,
+          "responses": 1,
+          "result": "仓库历史里有三条提交：a、b、c。",
+          "status": "completed",
+          "entry": true
+        },
+        {
+          "id": "tt_v1:checker",
+          "call_id": "checker",
+          "call_type": "agent",
+          "team": "verify",
+          "team_session_id": "fs_team_tree:verify:2",
+          "instance": 2,
+          "seq": 50,
+          "started_at": "2026-05-01T10:00:15.000Z",
+          "rounds": 1,
+          "responses": 1,
+          "result": "检查通过：三条提交里没有未完成的改动。",
+          "status": "completed"
+        },
+        {
+          "id": "tt_c1:checker",
+          "call_id": "checker",
+          "call_type": "agent",
+          "team": "coder",
+          "team_session_id": "fs_team_tree:coder:3",
+          "instance": 3,
+          "seq": 60,
+          "started_at": "2026-05-01T10:00:18.000Z",
+          "tools": 1,
+          "tool_failures": 1,
+          "error": "exit 1",
+          "status": "completed"
         }
       ]
     }

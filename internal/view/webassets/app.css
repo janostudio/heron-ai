@@ -1822,53 +1822,31 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 
 /* The session tree: one line per instance. Indentation is the dispatch chain,
    so "the second analyze" sits under the Team that dispatched it. */
-.ts-tree { list-style: none; margin: 0 0 var(--s3); padding: 0; }
-.ts-item + .ts-item { border-top: 1px dashed var(--border); }
-.ts-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
-  padding: 3px 0; font-size: var(--fs-xs); color: var(--text-2); cursor: pointer; }
-.ts-node:not([open]) > .ts-row { border-radius: var(--r-ctl); }
-.ts-node > .ts-row:hover { color: var(--text-1); }
-.ts-node.ts-leaf > .ts-row { cursor: default; }
-/* A row is a disclosure: the caret says so, and the summary marker is the
-   browser's, which differs per platform. */
-.ts-row::-webkit-details-marker { display: none; }
-.ts-row::before { content: "\25b8"; color: var(--text-4); font-size: 10px; }
-.ts-node[open] > .ts-row::before { content: "\25be"; }
-.ts-node.ts-leaf > .ts-row::before { content: ""; }
-.ts-detail { margin: 2px 0 var(--s3) 12px; padding-left: 12px;
-  border-left: 2px solid var(--bg-sunken); }
-.ts-detail .turn { margin-bottom: var(--s3); }
-.ts-empty { font-size: var(--fs-xs); color: var(--text-3); padding: 2px 0; }
-.ts-error { color: var(--danger); }
-
-/* L2: one line per model round inside an opened session. */
-.rd-list { margin: 2px 0 var(--s2); }
-.rd-agent { padding: 4px 0 2px; font-size: var(--fs-xs); color: var(--text-3); }
-.rd-rows { list-style: none; margin: 0; padding: 0; }
-.rd-item + .rd-item { border-top: 1px solid var(--bg-sunken); }
-.rd-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+/* The call stream: one row per call, the last one open. */
+.cs-stream { margin: 0 0 var(--s3); }
+.cs-node + .cs-node { border-top: 1px dashed var(--border); }
+.cs-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
   padding: 4px 0; font-size: var(--fs-xs); color: var(--text-2); cursor: pointer; }
-.rd-row::-webkit-details-marker { display: none; }
-.rd-row::before { content: "\25b8"; color: var(--text-4); font-size: 10px; }
-.rd[open] > .rd-row::before { content: "\25be"; }
-.rd-no { font-family: var(--mono); color: var(--text-4); font-variant-numeric: tabular-nums; }
-.rd-action { font-family: var(--mono); color: var(--text-1); }
-.rd-bad { color: var(--danger); }
-.rd-conclusion { color: var(--text-2); }
-.rd-usage { color: var(--text-4); font-variant-numeric: tabular-nums; }
-.rd-took { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.rd-body { margin: 4px 0 8px 14px; padding-left: 12px; border-left: 2px solid var(--bg-sunken); }
-.rd-body .tool-group { margin: 6px 0; }
-.ts-depth-1 { padding-left: 14px; }
-.ts-depth-2 { padding-left: 28px; }
-.ts-depth-3 { padding-left: 42px; }
-.ts-depth-4 { padding-left: 56px; }
-.ts-name { font-family: var(--mono); color: var(--text-1); }
-.ts-state { color: var(--text-3); }
-.ts-state.bad { color: var(--danger); }
-.ts-took, .ts-tools { color: var(--text-3); font-variant-numeric: tabular-nums; }
-.ts-task { font-family: var(--mono); color: var(--text-3); }
-.ts-products { color: var(--text-2); }
+.cs-row::-webkit-details-marker { display: none; }
+.cs-row::before { content: "\25b8"; color: var(--text-4); font-size: 10px; }
+.cs-node[open] > .cs-row::before { content: "\25be"; }
+.cs-node > .cs-row:hover { color: var(--text-1); }
+.cs-name { font-family: var(--mono); color: var(--text-1); }
+.cs-state { color: var(--text-3); }
+.cs-state.bad { color: var(--danger); }
+.cs-state.run { color: var(--accent); }
+.cs-state.warn { color: var(--warn, var(--text-2)); }
+.ut-stopped { margin-top: var(--s2); }
+.cs-took { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.cs-summary { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 60ch; }
+.cs-body { margin: 4px 0 var(--s3) 12px; padding-left: 12px; border-left: 2px solid var(--bg-sunken); }
+.cs-body .tool-group { margin: 6px 0; }
+.cs-result-block { margin: 8px 0 4px; }
+.cs-result-title { font-size: var(--fs-xs); color: var(--text-4); margin-bottom: 2px; }
+.cs-result-ref { margin: 8px 0 4px; font-size: var(--fs-xs); color: var(--text-3); }
+.cs-products { margin: 4px 0; font-size: var(--fs-xs); color: var(--text-2); }
+.cs-empty { font-size: var(--fs-xs); color: var(--text-3); padding: 2px 0; }
 
 /* Progress: hand-offs, not answers. One line each, folded. */
 .ut-progress { margin: var(--s2) 0; }
@@ -1886,15 +1864,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .ut-answer { margin-top: var(--s3); }
 .ut-answer .who::before { content: "\2713"; color: var(--ok, var(--accent)); margin-right: 4px; }
 
-/* The process of the whole question, one level in. Closed: the answer above is
-   what the reader came for, and the timeline is how it was reached. */
-.ut-timeline { margin-top: var(--s3); }
-.ut-timeline > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
-  width: fit-content; padding: 2px 8px; border-radius: var(--r-ctl);
-  font-size: var(--fs-xs); color: var(--text-3); background: var(--bg-subtle); }
-.ut-timeline > summary::-webkit-details-marker { display: none; }
-.ut-timeline-body { margin-top: var(--s3); padding-left: 10px; border-left: 2px solid var(--bg-sunken); }
-.ut-timeline-body .turn { margin-bottom: var(--s4); }
+
 
 /* Below 16px iOS zooms the whole page when the field takes focus, which leaves
    the reader on a magnified page with no obvious way back. Last rule on purpose:

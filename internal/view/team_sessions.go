@@ -133,12 +133,7 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 	// calls, model responses) name the Team turn and leave the session out, so
 	// an event that arrives without one is looked up here instead of being
 	// filed under the Team and drawn as a second row.
-	turnToSession := make(map[string]string, len(group))
-	for _, event := range group {
-		if event.TeamTurnID != "" && event.TeamSessionID != "" {
-			turnToSession[event.TeamTurnID] = event.TeamSessionID
-		}
-	}
+	turnToSession := teamTurnSessionIndex(group)
 	// A Team turn that started and has not ended is a session that is still
 	// running, even when the record never wrote the status update. A flow turn
 	// that ended closes the Team turns it opened: the end of the flow turn is
@@ -163,16 +158,7 @@ func collectTurnSessions(group []storage.SessionEvent, index map[string]*teamSes
 			}
 			continue
 		}
-		id := event.TeamSessionID
-		if id == "" && event.TeamTurnID != "" {
-			id = turnToSession[event.TeamTurnID]
-		}
-		if id == "" && event.CallTurnID != "" {
-			// call_turn_id is "<team_turn_id>:<call>".
-			if cut := strings.LastIndex(event.CallTurnID, ":"); cut > 0 {
-				id = turnToSession[event.CallTurnID[:cut]]
-			}
-		}
+		id := eventSessionID(event, turnToSession)
 		/* A record written before the instance id existed carries only the Team.
 		 * Falling back to it keeps the tree a team-level list instead of an
 		 * empty one — the work still happened, the page just cannot say which

@@ -284,3 +284,89 @@ func TestCollectTurnSessionsResolvesTheSessionFromTheTeamTurn(t *testing.T) {
 	assert.Equal(t, "fs_test_session:worker:1", sessions[0].ID)
 	assert.Equal(t, 1, sessions[0].ToolCalls)
 }
+
+// One call is one step of the transcript: its own start and end, what it said,
+// what it ran, what came out. A command call is grouped the same way as an
+// agent call.
+func TestCollectTurnCallsGroupsByCallTurn(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	call := func(seq int64, eventType, callTurnID, callID string, callType types.CallType, seconds int, payload map[string]any) storage.SessionEvent {
+		event := storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Seq:           seq,
+				Type:          eventType,
+				FlowSessionID: "fs_test_session",
+				TeamTurnID:    "tt_1",
+				CallTurnID:    callTurnID,
+				CallID:        callID,
+				CallType:      callType,
+				TeamID:        "worker",
+				CreatedAt:     at.Add(time.Duration(seconds) * time.Second),
+			},
+			Payload: payload,
+		}
+		return event
+	}
+
+	group := []storage.SessionEvent{
+		storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Seq: 0, Type: types.EventTeamTurnStarted, FlowSessionID: "fs_test_session",
+				TeamSessionID: "fs_test_session:lead", TeamTurnID: "tt_1", TeamID: "worker", CreatedAt: at,
+			},
+			Payload: map[string]any{"team_turn": map[string]any{"id": "tt_1", "team_id": "worker"}},
+		},
+		call(2, types.EventAgentTurnStarted, "tt_1:writer", "writer", types.CallAgent, 0, map[string]any{}),
+		call(3, types.EventAgentModelResponse, "tt_1:writer", "writer", types.CallAgent, 1, map[string]any{
+			"round": float64(0), "reply": "先看目录结构",
+		}),
+		call(4, types.EventToolCallStarted, "tt_1:writer", "writer", types.CallAgent, 2, map[string]any{
+			"tool_name": "Bash", "tool_call_id": "c1",
+		}),
+		call(5, types.EventToolCallCompleted, "tt_1:writer", "writer", types.CallAgent, 3, map[string]any{
+			"tool_call_id": "c1",
+		}),
+		call(6, types.EventToolCallStarted, "tt_1:writer", "writer", types.CallAgent, 3, map[string]any{
+			"tool_name": "Read", "tool_call_id": "c2",
+		}),
+		call(7, types.EventToolCallFailed, "tt_1:writer", "writer", types.CallAgent, 4, map[string]any{
+			"tool_call_id": "c2", "error": "no such file",
+		}),
+		call(8, types.EventAgentModelResponse, "tt_1:writer", "writer", types.CallAgent, 5, map[string]any{
+			"round": float64(1), "reply": "目录里有三个文件",
+		}),
+		call(9, types.EventAgentTurnCompleted, "tt_1:writer", "writer", types.CallAgent, 6, map[string]any{
+			"call_result": map[string]any{"status": "completed", "reply": "目录里有三个文件"},
+		}),
+		call(10, types.EventCommandTurnStarted, "tt_1:verify", "verify", types.CallCommand, 7, map[string]any{}),
+		call(11, types.EventCommandTurnCompleted, "tt_1:verify", "verify", types.CallCommand, 9, map[string]any{
+			"call_result": map[string]any{"status": "failed", "error": "exit status 127"},
+		}),
+	}
+
+	index := indexTeamSessions(group)
+	calls := collectTurnCalls(group, index)
+	require.Len(t, calls, 2)
+
+	writer := calls[0]
+	assert.Equal(t, "tt_1:writer", writer.ID)
+	assert.Equal(t, "writer", writer.CallID)
+	assert.Equal(t, "agent", writer.CallType)
+	assert.Equal(t, "worker", writer.Team)
+	assert.Equal(t, "fs_test_session:lead", writer.TeamSessionID)
+	assert.Equal(t, 2, writer.Rounds)
+	assert.Equal(t, 2, writer.Tools)
+	assert.Equal(t, 1, writer.ToolFailures)
+	assert.Equal(t, "目录里有三个文件", writer.Result)
+	assert.Equal(t, "completed", writer.Status)
+	assert.Equal(t, int64(6000), writer.DurationMS)
+	assert.True(t, writer.Entry, "the session nothing dispatched is the one the user addressed")
+
+	verify := calls[1]
+	assert.Equal(t, "verify", verify.CallID)
+	assert.Equal(t, "command", verify.CallType)
+	assert.Equal(t, "failed", verify.Status)
+	assert.Equal(t, "exit status 127", verify.Error)
+	assert.Equal(t, int64(2000), verify.DurationMS)
+	assert.False(t, verify.Entry)
+}

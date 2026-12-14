@@ -67,6 +67,26 @@
     },
     {
       "seq": 5,
+      "type": "session.agent_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_q1",
+      "team_turn_id": "tt_q1",
+      "team_session_id": null,
+      "call_turn_id": "tt_q1:lead",
+      "call_id": "lead",
+      "call_type": "agent",
+      "team_id": "lead",
+      "created_at": "2026-05-01T10:00:02.000Z",
+      "payload": {
+        "call": {
+          "id": "lead",
+          "type": "agent",
+          "agent": "lead"
+        }
+      }
+    },
+    {
+      "seq": 6,
       "type": "session.agent.model_response",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:02.000Z",
@@ -87,7 +107,27 @@
       }
     },
     {
-      "seq": 6,
+      "seq": 7,
+      "type": "session.agent_turn.completed",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_q1",
+      "team_turn_id": "tt_q1",
+      "team_session_id": null,
+      "call_turn_id": "tt_q1:lead",
+      "call_id": "lead",
+      "call_type": "agent",
+      "team_id": "lead",
+      "created_at": "2026-05-01T10:00:02.000Z",
+      "payload": {
+        "call_result": {
+          "status": "completed",
+          "reply": "已派给 worker 去查。",
+          "error": ""
+        }
+      }
+    },
+    {
+      "seq": 8,
       "type": "session.record.published",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:02.000Z",
@@ -105,13 +145,15 @@
           "producer": {
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_q1",
-            "team_id": "lead"
+            "team_id": "lead",
+            "call_turn_id": "tt_q1:lead",
+            "call_id": "lead"
           }
         }
       }
     },
     {
-      "seq": 7,
+      "seq": 9,
       "type": "session.team_turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:03.000Z",
@@ -128,7 +170,7 @@
       }
     },
     {
-      "seq": 8,
+      "seq": 10,
       "type": "session.team_session.updated",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:03.000Z",
@@ -143,7 +185,7 @@
       }
     },
     {
-      "seq": 9,
+      "seq": 11,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:03.000Z",
@@ -156,7 +198,7 @@
       }
     },
     {
-      "seq": 10,
+      "seq": 12,
       "type": "session.turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:04.000Z",
@@ -171,7 +213,7 @@
       }
     },
     {
-      "seq": 11,
+      "seq": 13,
       "type": "session.team_session.created",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:04.000Z",
@@ -196,7 +238,7 @@
       }
     },
     {
-      "seq": 12,
+      "seq": 14,
       "type": "session.team_turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:04.000Z",
@@ -213,60 +255,80 @@
       }
     },
     {
-      "seq": 13,
-      "type": "session.tool_call.started",
-      "flow_session_id": "fs_team_tree",
-      "created_at": "2026-05-01T10:00:05.000Z",
-      "flow_turn_id": "ft_d1",
-      "team_id": "worker",
-      "team_turn_id": "tt_d1",
-      "call_turn_id": "tt_d1:writer",
-      "call_id": "writer",
-      "payload": {
-        "tool_name": "Bash",
-        "tool_call_id": "c1",
-        "round": 0,
-        "arguments": {
-          "command": "ls"
-        }
-      }
-    },
-    {
-      "seq": 14,
-      "type": "session.tool_call.completed",
-      "flow_session_id": "fs_team_tree",
-      "created_at": "2026-05-01T10:00:05.000Z",
-      "flow_turn_id": "ft_d1",
-      "team_id": "worker",
-      "team_turn_id": "tt_d1",
-      "call_turn_id": "tt_d1:writer",
-      "call_id": "writer",
-      "payload": {
-        "tool_call_id": "c1",
-        "content": "ok"
-      }
-    },
-    {
       "seq": 15,
-      "type": "session.tool_call.started",
+      "type": "session.agent_turn.started",
       "flow_session_id": "fs_team_tree",
-      "created_at": "2026-05-01T10:00:06.000Z",
       "flow_turn_id": "ft_d1",
-      "team_id": "worker",
       "team_turn_id": "tt_d1",
+      "team_session_id": null,
       "call_turn_id": "tt_d1:writer",
       "call_id": "writer",
+      "call_type": "agent",
+      "team_id": "worker",
+      "created_at": "2026-05-01T10:00:05.000Z",
       "payload": {
-        "tool_name": "Bash",
-        "tool_call_id": "c2",
-        "round": 0,
-        "arguments": {
-          "command": "ls"
+        "call": {
+          "id": "writer",
+          "type": "agent",
+          "agent": "writer"
         }
       }
     },
     {
       "seq": 16,
+      "type": "session.tool_call.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:05.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_turn_id": "tt_d1",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_call_id": "c1",
+        "round": 0,
+        "arguments": {
+          "command": "ls"
+        }
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.tool_call.completed",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:05.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_turn_id": "tt_d1",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
+      "payload": {
+        "tool_call_id": "c1",
+        "content": "ok"
+      }
+    },
+    {
+      "seq": 18,
+      "type": "session.tool_call.started",
+      "flow_session_id": "fs_team_tree",
+      "created_at": "2026-05-01T10:00:06.000Z",
+      "flow_turn_id": "ft_d1",
+      "team_id": "worker",
+      "team_turn_id": "tt_d1",
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
+      "payload": {
+        "tool_name": "Bash",
+        "tool_call_id": "c2",
+        "round": 0,
+        "arguments": {
+          "command": "ls"
+        }
+      }
+    },
+    {
+      "seq": 19,
       "type": "session.tool_call.completed",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:06.000Z",
@@ -281,7 +343,7 @@
       }
     },
     {
-      "seq": 17,
+      "seq": 20,
       "type": "session.agent.model_response",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:07.000Z",
@@ -302,7 +364,27 @@
       }
     },
     {
-      "seq": 18,
+      "seq": 21,
+      "type": "session.agent_turn.completed",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_d1",
+      "team_turn_id": "tt_d1",
+      "team_session_id": null,
+      "call_turn_id": "tt_d1:writer",
+      "call_id": "writer",
+      "call_type": "agent",
+      "team_id": "worker",
+      "created_at": "2026-05-01T10:00:07.000Z",
+      "payload": {
+        "call_result": {
+          "status": "completed",
+          "reply": "查到三条提交：a、b、c。",
+          "error": ""
+        }
+      }
+    },
+    {
+      "seq": 22,
       "type": "session.record.published",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:07.000Z",
@@ -320,13 +402,15 @@
           "producer": {
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_d1",
-            "team_id": "worker"
+            "team_id": "worker",
+            "call_turn_id": "tt_d1:writer",
+            "call_id": "writer"
           }
         }
       }
     },
     {
-      "seq": 19,
+      "seq": 23,
       "type": "session.team_turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:08.000Z",
@@ -343,7 +427,7 @@
       }
     },
     {
-      "seq": 20,
+      "seq": 24,
       "type": "session.team_session.updated",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:08.000Z",
@@ -358,7 +442,7 @@
       }
     },
     {
-      "seq": 21,
+      "seq": 25,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:08.000Z",
@@ -371,7 +455,7 @@
       }
     },
     {
-      "seq": 22,
+      "seq": 26,
       "type": "session.turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:09.000Z",
@@ -386,7 +470,7 @@
       }
     },
     {
-      "seq": 23,
+      "seq": 27,
       "type": "session.team_turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:09.000Z",
@@ -403,7 +487,7 @@
       }
     },
     {
-      "seq": 24,
+      "seq": 28,
       "type": "session.record.consumed",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:09.000Z",
@@ -419,7 +503,27 @@
       }
     },
     {
-      "seq": 25,
+      "seq": 29,
+      "type": "session.agent_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_w1",
+      "team_turn_id": "tt_w1",
+      "team_session_id": null,
+      "call_turn_id": "tt_w1:lead",
+      "call_id": "lead",
+      "call_type": "agent",
+      "team_id": "lead",
+      "created_at": "2026-05-01T10:00:10.000Z",
+      "payload": {
+        "call": {
+          "id": "lead",
+          "type": "agent",
+          "agent": "lead"
+        }
+      }
+    },
+    {
+      "seq": 30,
       "type": "session.agent.model_response",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:10.000Z",
@@ -440,7 +544,27 @@
       }
     },
     {
-      "seq": 26,
+      "seq": 31,
+      "type": "session.agent_turn.completed",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_w1",
+      "team_turn_id": "tt_w1",
+      "team_session_id": null,
+      "call_turn_id": "tt_w1:lead",
+      "call_id": "lead",
+      "call_type": "agent",
+      "team_id": "lead",
+      "created_at": "2026-05-01T10:00:10.000Z",
+      "payload": {
+        "call_result": {
+          "status": "completed",
+          "reply": "仓库历史里有三条提交：a、b、c。",
+          "error": ""
+        }
+      }
+    },
+    {
+      "seq": 32,
       "type": "session.record.published",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:10.000Z",
@@ -458,13 +582,15 @@
           "producer": {
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_w1",
-            "team_id": "lead"
+            "team_id": "lead",
+            "call_turn_id": "tt_w1:lead",
+            "call_id": "lead"
           }
         }
       }
     },
     {
-      "seq": 27,
+      "seq": 33,
       "type": "session.team_turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:11.000Z",
@@ -481,7 +607,7 @@
       }
     },
     {
-      "seq": 28,
+      "seq": 34,
       "type": "session.team_session.updated",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:11.000Z",
@@ -496,7 +622,7 @@
       }
     },
     {
-      "seq": 29,
+      "seq": 35,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:11.000Z",
@@ -509,7 +635,7 @@
       }
     },
     {
-      "seq": 30,
+      "seq": 36,
       "type": "session.turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:12.000Z",
@@ -524,7 +650,7 @@
       }
     },
     {
-      "seq": 31,
+      "seq": 37,
       "type": "session.team_turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:12.000Z",
@@ -541,7 +667,7 @@
       }
     },
     {
-      "seq": 32,
+      "seq": 38,
       "type": "session.record.consumed",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:12.000Z",
@@ -557,7 +683,27 @@
       }
     },
     {
-      "seq": 33,
+      "seq": 39,
+      "type": "session.agent_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_w2",
+      "team_turn_id": "tt_w2",
+      "team_session_id": null,
+      "call_turn_id": "tt_w2:lead",
+      "call_id": "lead",
+      "call_type": "agent",
+      "team_id": "lead",
+      "created_at": "2026-05-01T10:00:12.000Z",
+      "payload": {
+        "call": {
+          "id": "lead",
+          "type": "agent",
+          "agent": "lead"
+        }
+      }
+    },
+    {
+      "seq": 40,
       "type": "session.agent.model_response",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:12.000Z",
@@ -578,7 +724,27 @@
       }
     },
     {
-      "seq": 34,
+      "seq": 41,
+      "type": "session.agent_turn.completed",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_w2",
+      "team_turn_id": "tt_w2",
+      "team_session_id": null,
+      "call_turn_id": "tt_w2:lead",
+      "call_id": "lead",
+      "call_type": "agent",
+      "team_id": "lead",
+      "created_at": "2026-05-01T10:00:12.000Z",
+      "payload": {
+        "call_result": {
+          "status": "completed",
+          "reply": "仓库历史里有三条提交：a、b、c。",
+          "error": ""
+        }
+      }
+    },
+    {
+      "seq": 42,
       "type": "session.record.published",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:13.000Z",
@@ -596,13 +762,15 @@
           "producer": {
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_w2",
-            "team_id": "lead"
+            "team_id": "lead",
+            "call_turn_id": "tt_w2:lead",
+            "call_id": "lead"
           }
         }
       }
     },
     {
-      "seq": 35,
+      "seq": 43,
       "type": "session.team_turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:13.000Z",
@@ -619,7 +787,7 @@
       }
     },
     {
-      "seq": 36,
+      "seq": 44,
       "type": "session.team_session.updated",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:13.000Z",
@@ -634,7 +802,7 @@
       }
     },
     {
-      "seq": 37,
+      "seq": 45,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:13.000Z",
@@ -647,7 +815,7 @@
       }
     },
     {
-      "seq": 38,
+      "seq": 46,
       "type": "session.turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:14.000Z",
@@ -662,7 +830,7 @@
       }
     },
     {
-      "seq": 39,
+      "seq": 47,
       "type": "session.team_session.created",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:14.000Z",
@@ -687,7 +855,7 @@
       }
     },
     {
-      "seq": 40,
+      "seq": 48,
       "type": "session.team_turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:14.000Z",
@@ -704,7 +872,7 @@
       }
     },
     {
-      "seq": 41,
+      "seq": 49,
       "type": "session.record.consumed",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:14.000Z",
@@ -720,7 +888,27 @@
       }
     },
     {
-      "seq": 42,
+      "seq": 50,
+      "type": "session.agent_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_v1",
+      "team_turn_id": "tt_v1",
+      "team_session_id": null,
+      "call_turn_id": "tt_v1:checker",
+      "call_id": "checker",
+      "call_type": "agent",
+      "team_id": "verify",
+      "created_at": "2026-05-01T10:00:15.000Z",
+      "payload": {
+        "call": {
+          "id": "checker",
+          "type": "agent",
+          "agent": "checker"
+        }
+      }
+    },
+    {
+      "seq": 51,
       "type": "session.agent.model_response",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:15.000Z",
@@ -741,7 +929,27 @@
       }
     },
     {
-      "seq": 43,
+      "seq": 52,
+      "type": "session.agent_turn.completed",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_v1",
+      "team_turn_id": "tt_v1",
+      "team_session_id": null,
+      "call_turn_id": "tt_v1:checker",
+      "call_id": "checker",
+      "call_type": "agent",
+      "team_id": "verify",
+      "created_at": "2026-05-01T10:00:15.000Z",
+      "payload": {
+        "call_result": {
+          "status": "completed",
+          "reply": "检查通过：三条提交里没有未完成的改动。",
+          "error": ""
+        }
+      }
+    },
+    {
+      "seq": 53,
       "type": "session.record.published",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:15.000Z",
@@ -759,7 +967,9 @@
           "producer": {
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_v1",
-            "team_id": "verify"
+            "team_id": "verify",
+            "call_turn_id": "tt_v1:checker",
+            "call_id": "checker"
           },
           "data": {
             "verdict": "confirmed",
@@ -769,7 +979,7 @@
       }
     },
     {
-      "seq": 44,
+      "seq": 54,
       "type": "session.team_turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:16.000Z",
@@ -786,7 +996,7 @@
       }
     },
     {
-      "seq": 45,
+      "seq": 55,
       "type": "session.team_session.updated",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:16.000Z",
@@ -801,7 +1011,7 @@
       }
     },
     {
-      "seq": 46,
+      "seq": 56,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:16.000Z",
@@ -814,7 +1024,7 @@
       }
     },
     {
-      "seq": 47,
+      "seq": 57,
       "type": "session.turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:17.000Z",
@@ -829,7 +1039,7 @@
       }
     },
     {
-      "seq": 48,
+      "seq": 58,
       "type": "session.team_session.created",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:17.000Z",
@@ -854,7 +1064,7 @@
       }
     },
     {
-      "seq": 49,
+      "seq": 59,
       "type": "session.team_turn.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:17.000Z",
@@ -871,7 +1081,27 @@
       }
     },
     {
-      "seq": 50,
+      "seq": 60,
+      "type": "session.agent_turn.started",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_c1",
+      "team_turn_id": "tt_c1",
+      "team_session_id": null,
+      "call_turn_id": "tt_c1:checker",
+      "call_id": "checker",
+      "call_type": "agent",
+      "team_id": "coder",
+      "created_at": "2026-05-01T10:00:18.000Z",
+      "payload": {
+        "call": {
+          "id": "checker",
+          "type": "agent",
+          "agent": "checker"
+        }
+      }
+    },
+    {
+      "seq": 61,
       "type": "session.tool_call.started",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:18.000Z",
@@ -890,7 +1120,7 @@
       }
     },
     {
-      "seq": 51,
+      "seq": 62,
       "type": "session.tool_call.failed",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:18.000Z",
@@ -905,7 +1135,27 @@
       }
     },
     {
-      "seq": 52,
+      "seq": 63,
+      "type": "session.agent_turn.completed",
+      "flow_session_id": "fs_team_tree",
+      "flow_turn_id": "ft_c1",
+      "team_turn_id": "tt_c1",
+      "team_session_id": null,
+      "call_turn_id": "tt_c1:checker",
+      "call_id": "checker",
+      "call_type": "agent",
+      "team_id": "coder",
+      "created_at": "2026-05-01T10:00:18.000Z",
+      "payload": {
+        "call_result": {
+          "status": "completed",
+          "reply": "",
+          "error": "exit 1"
+        }
+      }
+    },
+    {
+      "seq": 64,
       "type": "session.record.published",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:18.000Z",
@@ -923,13 +1173,15 @@
           "producer": {
             "flow_session_id": "fs_team_tree",
             "flow_turn_id": "ft_c1",
-            "team_id": "coder"
+            "team_id": "coder",
+            "call_turn_id": "tt_c1:checker",
+            "call_id": "checker"
           }
         }
       }
     },
     {
-      "seq": 53,
+      "seq": 65,
       "type": "session.team_turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:19.000Z",
@@ -946,7 +1198,7 @@
       }
     },
     {
-      "seq": 54,
+      "seq": 66,
       "type": "session.team_session.updated",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:19.000Z",
@@ -961,7 +1213,7 @@
       }
     },
     {
-      "seq": 55,
+      "seq": 67,
       "type": "session.turn.ended",
       "flow_session_id": "fs_team_tree",
       "created_at": "2026-05-01T10:00:19.000Z",
@@ -992,7 +1244,7 @@
     "cache_hit_tokens": 0,
     "cache_miss_tokens": 9200
   },
-  "latest_seq": 55,
+  "latest_seq": 67,
   "nodes": [
     {
       "id": "fs_team_tree",

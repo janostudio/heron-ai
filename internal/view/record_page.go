@@ -329,6 +329,7 @@ func projectTurnPage(facts *eval.SessionFacts, group *turnPage, eventCount, fold
 		Folded:       folded > 0,
 		FoldedEvents: folded,
 		Sessions:     collectTurnSessions(group.events, sessions),
+		Calls:        collectTurnCalls(group.events, sessions),
 	}
 	if turn := findTurnFact(facts.FlowTurns, group.root); turn != nil {
 		applyTurnFacts(&view, *turn, group.events)
@@ -477,6 +478,7 @@ type turnPageView struct {
 	Usage        *turnUsageView    `json:"usage,omitempty"`
 	Models       []string          `json:"models,omitempty"`
 	Sessions     []turnSessionView `json:"sessions,omitempty"`
+	Calls        []callView        `json:"calls,omitempty"`
 }
 
 // turnEvents returns every event of one user-visible turn, oldest first.
