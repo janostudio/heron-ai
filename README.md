@@ -5,7 +5,7 @@
 # Heron AI
 
 <p align="center">
-  A multi-agent engine in pure Go — Flow routes, Team schedules, Agent executes.<br>
+  A multi-agent engine in pure Go — Flow routes, Team schedules, Call executes.<br>
   All configuration is plain files under <code>.agents/</code>: no database, no daemon.
 </p>
 
@@ -22,36 +22,55 @@
 
 ---
 
-## Why Heron
+**Contents** — [What it is](#what-it-is) · [Quick start](#quick-start) · [Architecture](#architecture) · [Capabilities](#capabilities) · [Documentation](#documentation) · [Development](#development) · [Roadmap](#roadmap)
 
-Most agent frameworks start from "a loop that calls tools" and grow an orchestration
-layer on top. Heron starts from the orchestration and keeps the loop small:
+## What it is
 
-- **The orchestration is data, not code.** A Flow is a YAML file describing which Team
-  runs, what it receives, and where its output goes. Changing the shape of your pipeline
-  is a config edit, not a refactor.
-- **Three layers, no more.** Flow routes, Team schedules Calls, Call runs an Agent,
-  a shell command or a webhook. `Call` is an execution item, not a fourth layer, and
-  only the Agent's turn loop talks to a model.
-- **Everything is a file.** Sessions are append-only JSONL, state is Markdown,
-  knowledge is Markdown, Teams are directories. You can read a whole run with `jq`,
-  diff it, or replay it without a special tool.
-- **Shareable by construction.** `heron teams` packs a Team with the Agents, Skills
-  and rules it references into one artifact with a manifest and a dependency
-  closure — and never packs your `models.json`, and never packs knowledge
-  (knowledge is where private data accumulates; there is no opt-in).
+Most agent frameworks start from "a loop that calls tools" and grow an
+orchestration layer on top. Heron starts from the orchestration and keeps the
+loop small:
 
-## Install
+```text
+user message
+  → Flow            routes by signal, holds the whole orchestration graph
+    → Team          schedules dependent or parallel Calls
+      → Call        one Agent, shell command, webhook, or classify
+        → AgentTurn the one place a model is called: LLM + tool loop
+```
+
+- **The orchestration is data, not code.** A Flow is a YAML file describing
+  which Team runs, what it receives, and where its output goes. Changing the
+  shape of your pipeline is a config edit, not a refactor.
+- **Three layers, no more.** Flow routes, Team schedules Calls, Call executes.
+  `Call` is an execution item, not a fourth layer, and only the Agent's turn
+  loop talks to a model.
+- **Everything is a file.** Sessions are append-only JSONL (compressed once
+  archived), state is Markdown, knowledge is Markdown, Teams are directories.
+  You can read a whole run with `jq`, diff it, or replay it without a special
+  tool.
+- **Shareable by construction.** `heron teams` packs a Team with the Agents,
+  Skills and rules it references into one artifact with a manifest and a
+  dependency closure — and never packs your `models.json`, and never packs
+  knowledge (knowledge is where private data accumulates; there is no opt-in).
+
+## Quick start
+
+Go 1.26+ to build from source, or Node.js 18+ to install from npm.
+
+### 1. Install
 
 ```bash
 npm install -g @qinghuangniao/heron-ai
 heron --version
 ```
 
-The binary comes from a per-platform npm package (`@qinghuangniao/heron-ai-<platform>`),
-so installation only talks to the npm registry — no GitHub download is involved.
+The binary normally comes from a per-platform npm package
+(`@qinghuangniao/heron-ai-<platform>`), so installation talks to the npm
+registry only. `install.js` keeps a GitHub Releases download as the fallback for
+the cases where the platform package is absent (`--no-optional`, or a mirror
+that has not synced this version yet).
 
-From source (Go 1.26+):
+From source:
 
 ```bash
 git clone git@github.com:janostudio/heron-ai.git
@@ -59,42 +78,56 @@ cd heron-ai
 go build -o bin/heron ./cmd/server/
 ```
 
-## Quick start
-
-Four files and you have a working agent. The walk-through with copy-paste content is in
-[docs/getting-started.md](docs/getting-started.md); the shape is:
+### 2. Scaffold a workspace
 
 ```bash
-mkdir -p my-agent/.agents/{flows,teams,agents/assistant}
+heron init my-agent      # flows/default.yml + teams/solo.yml + agents/solo/AGENT.md
 cd my-agent
+```
 
-# 1. .agents/models.json            model registry (required)
-# 2. .agents/flows/default.yml      who runs first (required — without a flow the engine exits)
-# 3. .agents/teams/hello_team.yml   what gets called
-# 4. .agents/agents/assistant/AGENT.md   who does the work
+`heron init` writes those three definitions and nothing else. `models.json`
+stays yours to write: addresses and keys belong to your environment, not to the
+scaffold.
 
+```bash
+cat > .agents/models.json <<'JSON'
+{
+  "model": "gpt-4o-mini",
+  "models": [
+    {
+      "id": "gpt-4o-mini",
+      "name": "gpt-4o-mini",
+      "protocol": "openai_chat",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "${OPENAI_API_KEY}"
+    }
+  ]
+}
+JSON
+```
+
+`model` selects the default profile by `name`; with it empty, the first entry
+wins. `api_key` expands `${ENV_VAR}`; when omitted, the protocol's conventional
+variable (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) is used, and a key for one
+provider is never borrowed for another. A `${VAR}` that expands to nothing counts
+as unset and fails with `API key for default model "..." is not set`, instead of
+silently borrowing another provider's key.
+
+### 3. Validate, then run
+
+```bash
 export OPENAI_API_KEY=sk-your-key
-heron --check-config    # validate definitions before spending tokens
+heron --check-config    # load and validate; no model client, no session, no tokens
 heron                   # interactive TUI
 heron --prompt "hello"  # one turn, then exit
 ```
 
-`heron --check-config` is the cheap gate: it loads and validates everything without
-building a model client or opening a session, and prints each Team binding's lifecycle.
+`--check-config` is the cheap gate: it runs the real loader, prints the resolved
+lifecycle of every Team binding, and reports unknown settings keys with the
+closest accepted name. Exit code 0 means the configuration is valid.
 
-## What it does
-
-| Capability | How |
-|---|---|
-| **Orchestration** | `Flow → Team → Call → AgentTurn`, with signal routing (`continue` / `wait_input` / `goal_achieved` / `goal_failed` / `goal_impossible`) and typed records passed between layers |
-| **Agents** | Persona, per-agent tools, skills, knowledge, rules, guardrails, hooks, structured output, handoff, HITL approvals |
-| **Tools** | 20 builtin (`Read`, `Write`, `Bash`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, `CodeNav`, `TodoWrite`, `Spawn`, `Team`, `State`, `Define`, …), plus custom tools and MCP servers. `REPL` is a 21st, enabled only via `settings.json` |
-| **Run modes** | TUI · one-shot `--prompt` · long-lived JSON-RPC over stdin/stdout · HTTP server with SSE and a bundled Web UI · `stream-json` client |
-| **Team packages** | `heron teams` — install / remove / export, with manifest, dependency closure and script review |
-| **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt` |
-| **Multimedia** | Image / file content blocks over HTTP and CLI |
-| **Storage** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl` — one append-only log split by producing layer |
-| **Observability** | `GET /metrics` (Prometheus text) reports turns started / finished / in flight and wake-ups fired / rescheduled / pending; `GET /api/health` reports readiness |
+Writing the files by hand instead of scaffolding works too — the copy-paste
+version of all four is in [docs/getting-started.md](docs/getting-started.md).
 
 ## Architecture
 
@@ -104,19 +137,38 @@ flowchart LR
     Team --> A["Call: Agent"]
     Team --> C["Call: Command"]
     Team --> W["Call: Webhook"]
+    Team --> K["Call: Classify"]
     A --> Turn["AgentTurn<br/>model + tool loop"]
     Team -.->|SharedRecord| Flow
 ```
 
-Only `AgentTurn` talks to a model. Team-to-Team hand-off, retries and termination are
-decided by signals, and every turn leaves the session continuable — a failure is
-reported on that turn's result, never as a dead session. Package layout and the full
-data model are in [docs/architecture.md](docs/architecture.md).
+| Layer | Job | Talks to a model? |
+|---|---|---|
+| **Flow** | The orchestration graph: entry Team, Team bindings, signal routing | No |
+| **Team** | Schedules dependent or parallel Calls, owns the turn's records | No |
+| **Call** | One execution item — Agent, Command, Webhook, or Classify | Depends on the type |
+| **AgentTurn** | One Agent's LLM + tool loop | **Yes** |
+
+A **Classify** call is not an agent call: it asks a decision model a few typed
+questions and writes the verdict into a record the Flow can branch on, so
+nothing is generated and no prose reaches the user.
+
+Signals an Agent call produces, and what they do:
+
+| Signal | Effect |
+|---|---|
+| `continue` | Proceed with the next orchestration step |
+| `wait_input` | Same as `continue` — waiting for the user is the end of the turn, not a route |
+| `goal_achieved` | Same as `continue` |
+| `goal_failed` / `goal_impossible` | End the turn as failed |
+
+A finished turn always leaves the session resumable: a failure is reported on
+that turn's result, never as a dead session.
 
 ```text
 .agents/
 ├── flows/         # Flow definitions (YAML)
-├── teams/         # Team configurations (YAML)
+├── teams/         # Team definitions (YAML)
 ├── agents/        # <id>/AGENT.md + knowledge/ + rules/
 ├── skills/        # SKILL.md + scripts/ + references/
 ├── knowledge/     # Knowledge base (Markdown)
@@ -124,72 +176,85 @@ data model are in [docs/architecture.md](docs/architecture.md).
 ├── _teams/        # Installed Team packages (managed by `heron teams`)
 ├── models.json    # Model registry
 ├── settings.json  # Engine settings (optional)
-└── data/          # Runtime data: sessions/, logs/
+└── data/          # Runtime data: sessions/, logs/ (do not commit)
 ```
 
-### models.json
+`settings.json` is optional and carries log policy, runtime safety backstops,
+the `WebSearch` / `WebFetch` data source, MCP servers, extra Bash policy
+phrases, and env vars for subprocesses. Sections that no longer have a reader are
+listed explicitly in
+[docs/configuration/settings.md](docs/configuration/settings.md#inert-sections) —
+so nobody tunes a knob that does nothing.
 
-```json
-{
-  "model": "gpt-4o-mini",
-  "models": [
-    {
-      "id": "gpt-4o-mini",
-      "name": "gpt-4o-mini",
-      "protocol": "openai_chat",
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "${OPENAI_API_KEY}",
-      "maxOutputTokens": 64000
-    }
-  ]
-}
-```
+Package layout, the full data model, and where each fact lands on disk are in
+[docs/architecture.md](docs/architecture.md).
 
-`model` selects the default profile by `name`. `api_key` expands `${ENV_VAR}`; when
-omitted, the protocol's conventional variable (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`)
-is used. A `${VAR}` that resolves to nothing is an error, not a silent fallback to
-another provider's key.
+## Capabilities
 
-### settings.json
+| Capability | How |
+|---|---|
+| **Orchestration** | `Flow → Team → Call → AgentTurn`, signal routing, typed records passed between layers, parallel Calls with `depends_on`, `isolated` lifecycle |
+| **Agents** | Persona, per-agent tool surface, skills, knowledge, rules, hooks, structured output, HITL approvals. An Agent reaches other Teams through the `Team` / `ListTeams` / `Spawn` tools and the Flow's `can_activate` — there is no `handoffs` field |
+| **Tools** | 21 built-in tools, 5 conditional, 1 opt-in — inventory [below](#built-in-tools) — plus custom tools and MCP servers |
+| **Run modes** | TUI · one-shot `--prompt` · long-lived JSON-RPC over stdin/stdout · HTTP server with SSE and a bundled Web UI · IM transport (`--im` for Feishu / WeCom) · `stream-json` client |
+| **Team packages** | `heron teams` lists installed packages; `add` / `remove` / `export` manage them, with manifest, dependency closure and script review |
+| **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt` |
+| **Built-in skills** | `heron skill` reads and runs the Skills compiled into the binary; nothing is installed into the workspace |
+| **Multimedia** | Image / file content blocks over HTTP and CLI |
+| **Storage** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`, plus `evidence.jsonl` once a Flow-scope record is published. An archived session keeps its logs gzipped and reads back transparently |
+| **Observability** | `GET /metrics` (Prometheus text) reports turns started / finished / in flight and wake-ups fired / rescheduled / pending — process-local, reset on restart; `GET /api/health` reports readiness and sits behind the same bearer token as the rest of `/api/` |
 
-Optional. Carries log policy, runtime safety backstops, the `WebSearch` / `WebFetch`
-data source, MCP servers, extra Bash policy phrases and env vars for subprocesses.
-Fields that no longer have a reader are listed explicitly in
-[docs/configuration/settings.md](docs/configuration/settings.md#inert-sections) — so
-nobody tunes a knob that does nothing.
+### Built-in tools
 
-## Examples
+A tool reaches the model only when it is both compiled in and declared in the
+agent's `tools.builtin`. Three groups:
 
-Each example is a complete `.agents/` tree you can copy as a starting point. They are
-loaded by CI through the real config loader, so one that stops validating fails the
-build instead of rotting.
+**Always available** (21)
 
-| Example | Description | Agents | Teams | Flow |
-|---|---|---|---|---|
-| [simple-qa](examples/simple-qa/) | Single agent Q&A | 1 | 1 | `flows/default.yml` |
-| [code-review](examples/code-review/) | Parallel reviewers + aggregate | 3 | 1 | `code_review.yml` |
-| [blog-writer](examples/blog-writer/) | Three-stage content pipeline | 4 | 3 | `flows/blog.yml` |
-| [novel-rp](examples/novel-rp/) | Multi-character roleplay | 3 | 3 | `flows/flow.yml` |
+`Read` · `Write` · `Bash` · `Grep` · `Glob` · `CodeNav` · `WebSearch` · `WebFetch` ·
+`AskUserQuestion` · `TodoWrite` · `TodoRead` · `Spawn` · `Collect` · `ListTeams` ·
+`Team` · `TeamSession` · `State` · `Config` · `Record` · `Logs` · `Define`
 
-Models and keys are local to the receiving side and never shipped with a sample — see
-[examples/README.md](examples/README.md) for the one-file template and per-example run
-commands.
+**Conditional** (5)
+
+| Tool | Switched on by |
+|---|---|
+| `ScheduleWakeup` / `CancelWakeup` | `--serve` only — the one mode whose process outlives its turns |
+| `Image` / `Judge` / `Speech` | The `settings.json` section is enabled **and** the model catalog offers a usable model |
+
+**Opt-in** (1)
+
+| Tool | Switched on by |
+|---|---|
+| `REPL` | `tools.repl.enabled` in `settings.json`. A program has no permission settings of its own: every step runs under the runtime `permissions` section, and a step that needs approval parks the turn |
+
+Declaring a name the registry does not know has no effect and no load-time error.
+Per-tool parameters, and the `tools.direct` variant that moves a tool into the
+REPL program, are in [docs/configuration/agent.md](docs/configuration/agent.md).
 
 ## Documentation
 
-Start at [docs/INDEX.md](docs/INDEX.md) — it routes by task and marks each document's
-language. The most-used entries:
+Start at [docs/INDEX.md](docs/INDEX.md) — it routes by task and marks each
+document's language.
 
-| Document | What it answers |
+| I want to… | Read |
 |---|---|
-| [Getting Started](docs/getting-started.md) | Four files from nothing to a working agent |
-| [Architecture](docs/architecture.md) | Layers, package structure, signal routing, where data lives |
-| [Configuration](docs/CONFIGURATION.md) | Every config file, with per-file detail |
-| [CLI](docs/CLI.md) | Every flag, TUI, HTTP server, JSON-RPC, `stream-json`, `teams` |
-| [Context Management](docs/context-management.md) | What one AgentTurn actually sends to the model |
-| [Multimedia Input](docs/MULTIMEDIA-INPUT.md) | Image and file content blocks |
-| [Team Sharing](docs/generic-engine/30-team-sharing.md) | Package manifest, dependency closure, install rules |
-| [Troubleshooting](builtin/skills/heron-ai-config/SKILL.md) | Where a session's data lives and how to read it |
+| Go from nothing to a working agent | [Getting Started](docs/getting-started.md) |
+| Understand the layers, package structure, where data lives | [Architecture](docs/architecture.md) |
+| Configure one file | [Configuration](docs/CONFIGURATION.md) → [`AGENT.md`](docs/configuration/agent.md) · [Flow](docs/configuration/flow.md) · [Team](docs/configuration/team.md) · [`settings.json`](docs/configuration/settings.md) |
+| Use the CLI, TUI, HTTP server, JSON-RPC, IM | [CLI](docs/CLI.md) |
+| Know what one turn sends to the model | [Context Management](docs/context-management.md) |
+| Send images and files | [Multimedia Input](docs/MULTIMEDIA-INPUT.md) |
+| Pack and install a Team | [Team Sharing](docs/generic-engine/30-team-sharing.md) |
+| Diagnose a run that did not do what I meant | [Troubleshooting](builtin/skills/heron-ai-config/SKILL.md) |
+
+Every directory under [`examples/`](examples/) is a complete `.agents/` tree to
+copy as a starting point — [simple-qa](examples/simple-qa/),
+[code-review](examples/code-review/), [blog-writer](examples/blog-writer/),
+[novel-rp](examples/novel-rp/). CI loads all of them through the real config
+loader, so one that stops validating fails the build instead of rotting. Models
+and keys are local to the receiving side and never shipped with a sample; see
+[examples/README.md](examples/README.md).
 
 ## Development
 
@@ -199,14 +264,21 @@ go test ./...
 golangci-lint run     # config in .golangci.yml
 ```
 
-CI runs build, docs-link check, full tests with `-race`, and golangci-lint on every
-push and pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
+Touching docs adds one more:
+
+```bash
+python3 scripts/check-docs-links.py --verbose
+```
+
+CI runs build, docs-link check, full tests with `-race`, and golangci-lint on
+every push and pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+workflow, and `web-e2e/` for the browser regression suite over the Web UI.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). The short version: the orchestration core is done. Open
-items are the extension runtime (Lua / WASM), a browsable docs site, and surfacing eval
-output in the CLI.
+See [ROADMAP.md](ROADMAP.md). The short version: the orchestration core is done.
+Open items are the extension runtime (Lua / WASM), a browsable docs site, and
+surfacing eval output in the CLI.
 
 ## License
 
