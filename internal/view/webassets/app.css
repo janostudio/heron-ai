@@ -1523,6 +1523,19 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .code-copy:hover { background: var(--bg-sunken); color: var(--text); }
 .code-block pre { margin: 0; padding: 10px 12px; max-height: 420px; overflow: auto; }
 .code-block code { padding: 0; background: transparent; font-size: var(--fs-sm); line-height: 20px; }
+/* A `mermaid` fence that parsed into a flowchart. The shell stays the code
+   block's; the diagram paints from the theme tokens so both themes follow. */
+.md-mermaid-body { padding: 12px; overflow-x: auto; }
+.md-mermaid-body svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.mm-node-shape { fill: var(--bg); stroke: var(--border-strong); stroke-width: 1.2; }
+.mm-node-shape.mm-node-rule { fill: none; }
+.mm-node-text { fill: var(--text); font-size: 13px; }
+.mm-edge { fill: none; stroke: var(--text-3); stroke-width: 1.5; stroke-linecap: round; }
+.mm-edge.dotted { stroke-dasharray: 4 4; }
+.mm-edge.thick { stroke-width: 2.5; }
+.mm-arrow { fill: var(--text-3); }
+.mm-edge-label { fill: var(--text-2); font-size: 12px; paint-order: stroke;
+  stroke: var(--bg-subtle); stroke-width: 4px; stroke-linejoin: round; }
 .copy-area { position: fixed; left: -9999px; top: 0; }
 
 /* Message copy appears on hover so it never competes with the text. */

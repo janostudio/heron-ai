@@ -45,6 +45,7 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | live: an open turn keeps growing | 打开时会话已在跑：记录快照先渲染，流推送的后续工具与消息追加到同一回合，不重复画回合，回合结束后收起停止按钮 |
 | chat: tool folds follow the message that led to them | 一个回合里消息与工具交错时，工具按消息边界分成多个折组（单个工具也折叠并写出工具名）；结束后整段过程（消息+工具）收进默认收起的「思考过程」折叠，只露最后一条结论 |
 | chat: opens at the bottom, jump button returns | 打开会话落在底部、悬浮按钮按距底距离显隐、点击回到底部后收起 |
+| markdown: a mermaid fence renders as a flowchart | `mermaid` 代码块画成 SVG 流程图（节点、边、虚线边、边标签），仍保留语言标签与复制源码按钮；不认识的 mermaid 语法退回普通代码块 |
 
 `live stream` 的 SSE **不用 route mock**：mock 会把整个 body 一次吐出，页面在断言之前就跑完了，看不到任何中间态。所以本地 HTTP server 按 120ms 一帧真实地写，POST 也按住 2.2s 再返回，模拟同步接口的真实时序。
 

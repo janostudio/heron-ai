@@ -10,6 +10,8 @@
  * those arrive as dependencies: this module only decides what the reader
  * clicked.
  */
+import { renderMermaid } from "./mermaid.js";
+
 export function createMarkdown(deps) {
   var el = deps.el;
   var text = deps.text;
@@ -46,7 +48,9 @@ export function createMarkdown(deps) {
           i += 1;
         }
         i += 1; // closing fence (a missing one just ends the block)
-        root.appendChild(codeBlock(code.join("\n"), lang));
+        var fenced = code.join("\n");
+        var diagram = /^mermaid$/i.test(lang) ? renderMermaid(fenced) : null;
+        root.appendChild(diagram ? mermaidBlock(fenced, diagram) : codeBlock(fenced, lang));
         continue;
       }
 
@@ -334,6 +338,18 @@ export function createMarkdown(deps) {
         el("span", { class: "code-lang" }, lang || "text"),
         copy),
       el("pre", null, el("code", null, code)));
+  }
+
+  /* A recognised mermaid diagram keeps the code-block chrome (language label
+     and copy button), so the source is still one click away. */
+  function mermaidBlock(source, diagram) {
+    var copy = el("button", { type: "button", class: "code-copy" }, "\u590d\u5236");
+    copy.addEventListener("click", function () { copyText(source, copy); });
+    return el("div", { class: "code-block md-mermaid" },
+      el("div", { class: "code-head" },
+        el("span", { class: "code-lang" }, "mermaid"),
+        copy),
+      el("div", { class: "md-mermaid-body" }, diagram));
   }
 
   /* Clipboard with a fallback: the page is also served over plain HTTP on a LAN
