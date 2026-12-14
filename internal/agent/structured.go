@@ -97,6 +97,12 @@ func structuredReply(raw string) string {
 // the schema requires.
 const structuredOutputRetries = 2
 
+// structuredRetryBudget bounds corrective turns across the whole run. A
+// per-failure budget alone does not bound a long tool loop: every successful
+// answer resets the consecutive count, so the total is what keeps the turn
+// finite.
+const structuredRetryBudget = 4
+
 // structuredRetryInstruction is the corrective turn sent after a response that
 // was not valid JSON. Naming the required keys is the part that makes it
 // actionable — the model already knows a schema exists, not what is in it at
@@ -199,19 +205,35 @@ func parseJSONDocument(raw string) (any, error) {
 		appendCandidate(candidate)
 	}
 
-	var lastErr error
+	var firstErr error
 	for _, candidate := range candidates {
 		var result any
 		if err := json.Unmarshal([]byte(candidate), &result); err != nil {
-			lastErr = err
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		return result, nil
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no JSON object found")
+	if firstErr == nil {
+		firstErr = fmt.Errorf("no JSON object found")
 	}
-	return nil, lastErr
+	// The first candidate is the response itself: its error describes what the
+	// model wrote. Reporting the last candidate's error described a fragment
+	// extracted from prose, which read as a syntax typo in JSON the model never
+	// emitted.
+	return nil, fmt.Errorf("%w (response starts %q)", firstErr, leadingRunes(text, 24))
+}
+
+// leadingRunes is the first n runes of s, for an error message that has to fit
+// on one line.
+func leadingRunes(s string, n int) string {
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) <= n {
+		return string(runes)
+	}
+	return string(runes[:n]) + "…"
 }
 
 func fencedJSONCandidates(text string) []string {

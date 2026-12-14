@@ -414,6 +414,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	lastModelText := ""
 	sameModelTexts := 0
 	structuredRetries := 0
+	structuredRetryTotal := 0
 	// Repeats of one read-only call. Identical arguments return identical
 	// bytes, so the newest result replaces the older ones (token cost) and the
 	// count feeds the stuck guard (loop cost). Both are per turn: a resumed
@@ -987,8 +988,9 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		})
 		if agent.Structured != nil && isStructuredOutputTruncated(resp.FinishReason) {
 			truncatedErr := errors.New("structured output truncated: model stopped at the output token limit")
-			if structuredRetries < 1 && round+1 < maxRounds {
+			if structuredRetries < 1 && structuredRetryTotal < structuredRetryBudget && round+1 < maxRounds {
 				structuredRetries++
+				structuredRetryTotal++
 				if addErr := contextManager.AddMessageContext(ctx, types.Message{
 					Role: "assistant", Content: resp.Text,
 				}); addErr != nil {
@@ -1073,8 +1075,9 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if agent.Structured != nil {
 				parsed, err = NewStructuredOutputManager().ParseAndValidate(cleanText, agent.Structured)
 				if err != nil {
-					if structuredRetries < structuredOutputRetries && round+1 < maxRounds {
+					if structuredRetries < structuredOutputRetries && structuredRetryTotal < structuredRetryBudget && round+1 < maxRounds {
 						structuredRetries++
+						structuredRetryTotal++
 						if addErr := contextManager.AddMessageContext(ctx, types.Message{
 							Role: "assistant", Content: resp.Text,
 						}); addErr != nil {
@@ -1099,6 +1102,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 					return &types.AgentResult{Status: types.TurnFailed, Reply: cleanText, Error: fmt.Sprintf("structured output: %v", err), Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls, Next: &types.Route{Action: types.NextCoordinate, Reason: err.Error()}}, nil
 				}
 			}
+			structuredRetries = 0
 			route := routeFromAction(action)
 			if parsedRoute := routeFromParsed(parsed); parsedRoute != nil {
 				route = parsedRoute
