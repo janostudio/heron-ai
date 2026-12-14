@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
@@ -56,7 +57,18 @@ func (r *Runtime) waitForCallerTurn(
 	if since.IsZero() {
 		since = time.Now().UTC()
 	}
+	callerTurnID := teamTurnIDOf(spec.AgentTurnID)
 	if r.recordPublishedSince(ctx, sessionID, output, since) {
+		return
+	}
+	if r.callerTurnEnded(ctx, sessionID, callerTurnID) {
+		logging.Info("dispatch skipped waiting: caller turn ended without the record", map[string]any{
+			"flow_session_id": sessionID,
+			"caller_team":     spec.CallerTeam,
+			"team_id":         spec.TeamID,
+			"record":          output,
+			"caller_turn_id":  callerTurnID,
+		})
 		return
 	}
 	logging.Info("dispatch held for caller output record", map[string]any{
@@ -75,6 +87,16 @@ func (r *Runtime) waitForCallerTurn(
 		case <-time.After(callerTurnPollInterval):
 		}
 		if r.recordPublishedSince(ctx, sessionID, output, since) {
+			return
+		}
+		if r.callerTurnEnded(ctx, sessionID, callerTurnID) {
+			logging.Info("dispatch resumed: caller turn ended without the record", map[string]any{
+				"flow_session_id": sessionID,
+				"caller_team":     spec.CallerTeam,
+				"team_id":         spec.TeamID,
+				"record":          output,
+				"caller_turn_id":  callerTurnID,
+			})
 			return
 		}
 		if time.Now().After(deadline) {
@@ -149,6 +171,35 @@ func promoteDispatchRecords(records []types.SharedRecord, name string, since tim
 		out[index].Status = types.RecordActive
 	}
 	return out
+}
+
+// callerTurnEnded reports whether the turn that dispatched this task has ended.
+// A turn that ended without publishing its output record never will, so a callee
+// waiting on that record has nothing left to wait for — waiting the full window
+// only delays the failure and keeps the task exposed to the next restart.
+func (r *Runtime) callerTurnEnded(ctx context.Context, sessionID, teamTurnID string) bool {
+	if teamTurnID == "" {
+		return false
+	}
+	events, err := r.replayFlowEvents(ctx, sessionID)
+	if err != nil {
+		return false
+	}
+	for _, event := range events {
+		if event.Type == types.EventTeamTurnEnded && event.TeamTurnID == teamTurnID {
+			return true
+		}
+	}
+	return false
+}
+
+// teamTurnIDOf is the team turn inside an agent turn id ("<team_turn>:<call>").
+func teamTurnIDOf(agentTurnID string) string {
+	head, _, found := strings.Cut(agentTurnID, ":")
+	if !found || !strings.HasPrefix(head, "tt_") {
+		return ""
+	}
+	return head
 }
 
 // callerOutputRecord is the record the caller publishes when its turn ends.
