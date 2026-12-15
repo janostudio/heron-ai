@@ -57,6 +57,10 @@ const files = {
   // Two programs, each with its own inner calls: one tagged with `script_id`,
   // one written before the outer call carried it.
   repl: JSON.parse(await readFile(path.join(fixtures, "record-repl.json"), "utf8")),
+  // One turn whose tools exercise every output kind — JSON, diff, highlighted
+  // source, a long log — and a reply with highlighted fences, a table and a
+  // long block.
+  formats: JSON.parse(await readFile(path.join(fixtures, "record-formats.json"), "utf8")),
   // Two user turns, the second one recallable: the control belongs to it and
   // disappears with it.
   recall: JSON.parse(await readFile(path.join(fixtures, "record-recall.json"), "utf8")),
@@ -852,6 +856,7 @@ function apiRouter(options = {}) {
         : id === "fs_cancelled" ? files.cancelled
         : id === "fs_process" ? files.process
         : id === "fs_repl_calls" ? files.repl
+        : id === "fs_formats_demo" ? files.formats
         : id === "fs_ask" ? files.ask
 
         : id === "fs_links" ? files.links
@@ -1583,7 +1588,10 @@ await run("record: single agent", async () => {
   check("工具状态", toolState.startsWith("成功"), toolState);
   check("工具输出已填入", (await page.locator(".tool pre.out").first().textContent()).includes("drwxr-xr-x"));
   checkEqual("工具摘要显示命令而非 JSON", (await page.locator(".tool .arg").first().textContent()).trim(), "ls -la");
-  check("完整参数保留在展开区", (await page.locator(".tool pre.args").first().textContent()).includes("\"command\""));
+  check("命令以代码块展示",
+    (await page.locator(".tool .tool-args .code-block code").first().textContent()).includes("ls -la"));
+  checkEqual("命令块标出语言", (await page.locator(".tool .tool-args .code-lang").first().textContent()).trim(), "bash");
+  checkEqual("输出带复制按钮", await page.locator(".tool .tool-copy").count(), 1);
 
   checkEqual("答复块只有一份", await page.locator(".ut-answer").count(), 1);
   check("无 console error", errors.length === 0, errors.join(" | "));
@@ -2509,14 +2517,21 @@ await run("turn: a call body shows its thinking and its tools in order", async (
   await page.locator(".chat .cs-node > summary").first().click();
   await page.waitForSelector(".chat .cs-node[open] .cs-body .think-text", { state: "attached", timeout: 5000 });
   const body = page.locator(".chat .cs-node[open] .cs-body").first();
-  const inner = await body.evaluate((node) => ({
-    texts: Array.from(node.querySelectorAll(".think-text")).map((t) => t.textContent.trim().slice(0, 20)),
-    toolGroups: node.querySelectorAll(".tool-group").length,
-    nestedDetails: node.querySelectorAll("details.tool-group").length,
-  }));
+  await body.waitFor({ state: "attached", timeout: 5000 });
+  const inner = await body.evaluate((node) => {
+    const first = node.querySelector(".think-text.md");
+    const firstP = first && first.querySelector(":scope > p");
+    return {
+      texts: Array.from(node.querySelectorAll(".think-text")).map((t) => t.textContent.trim().slice(0, 20)),
+      toolGroups: node.querySelectorAll(".tool-group").length,
+      nestedDetails: node.querySelectorAll("details.tool-group").length,
+      thinkMarkdown: Boolean(firstP) && getComputedStyle(firstP).display === "inline",
+    };
+  });
   check("调用体里有两段思考文字", inner.texts.length === 2, JSON.stringify(inner.texts));
   check("两段思考都在", inner.texts.some((t) => t.includes("ls -la")) && inner.texts.some((t) => t.includes("再看看")),
     JSON.stringify(inner.texts));
+  check("思考按 markdown 渲染且首段与标签同行", inner.thinkMarkdown, JSON.stringify(inner));
   check("调用体里有两个工具组，且工具组自己还能展开", inner.toolGroups === 2 && inner.nestedDetails === 2,
     JSON.stringify(inner));
 
@@ -2850,6 +2865,89 @@ await run("markdown: a mermaid fence renders as a flowchart", async () => {
   check("回退块保留源码", (await fallback.first().locator("pre code").textContent()).includes("sequenceDiagram"),
     await fallback.first().locator("pre code").textContent());
   check("普通代码块不受影响", (await fallback.last().locator("pre code").textContent()).includes("ls -la"));
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- markdown and tool output render by kind ---------- */
+await run("record: code, JSON and diffs render by kind", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_formats_demo`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
+
+  // A fence the user pasted renders like the answer's own.
+  checkEqual("用户消息里的围栏渲染成代码块",
+    await page.locator(".msg.from-user .code-block").count(), 1);
+
+  const answer = page.locator(".ut-answer");
+  const blocks = answer.locator(".code-block");
+  checkEqual("答复里的代码块数量", await blocks.count(), 5);
+  const goBlock = blocks.filter({ hasText: "func main" }).first();
+  check("代码块按语言高亮", await goBlock.locator("code .hljs-keyword").count() > 0);
+  const diffBlock = blocks.filter({ hasText: "@@" }).first();
+  check("diff 块标出新增行", await diffBlock.locator("code .hljs-addition").count() > 0);
+  const jsonBlock = blocks.filter({ hasText: "\"ok\"" }).first();
+  check("压缩 JSON 围栏展开成多行",
+    (await jsonBlock.locator("code").textContent()).includes("\n  \"ok\": true"));
+  const unknownBlock = blocks.filter({ hasText: "plain body" }).first();
+  checkEqual("未知语言保留标签", (await unknownBlock.locator(".code-lang").innerText()).trim(), "weirdlang");
+
+  const longBlock = blocks.filter({ hasText: "line 01 of the generated fixture" }).first();
+  check("长代码块只显示开头", !(await longBlock.locator("code").textContent()).includes("line 70"));
+  const longMore = longBlock.locator(".code-more");
+  check("长代码块给出剩余行数", (await longMore.innerText()).includes("还有 40 行"),
+    await longMore.innerText());
+  await longMore.click();
+  check("展开后显示全文", (await longBlock.locator("code").textContent()).includes("line 70"));
+
+  checkEqual("表格可横向滚动", await answer.locator(".md-table-wrap").count(), 1);
+  check("表格对齐写出", await answer.locator(".md-align-right").count() > 0 &&
+    await answer.locator(".md-align-center").count() > 0);
+  check("目录路径可点开文件浏览",
+    await answer.locator("code.path-link").filter({ hasText: "docs/" }).count() === 1);
+
+  // Tools: arguments by what the tool does, output by what came back.
+  await page.locator(".chat .tool-group").evaluateAll((nodes) => nodes.forEach((node) => { node.open = true; }));
+  await page.locator(".chat .tool").evaluateAll((nodes) => nodes.forEach((node) => { node.open = true; }));
+
+  const jsonTool = page.locator(".chat .tool").filter({ hasText: "cat data.json" }).first();
+  check("JSON 输出格式化并高亮",
+    (await jsonTool.locator("pre.out").textContent()).includes("\"name\": \"alpha\"") &&
+    await jsonTool.locator("pre.out .hljs-attr").count() > 0);
+
+  const readTool = page.locator(".chat .tool").filter({ hasText: "src/main.go" }).first();
+  checkEqual("Read 摘要显示路径", (await readTool.locator(".arg").first().textContent()).trim(), "src/main.go");
+  checkEqual("Read 行给出打开按钮", await readTool.locator(".tool-open").count(), 1);
+  check("Read 行范围写明", (await readTool.locator(".tool-meta").first().textContent()).includes("行 1–120"),
+    await readTool.locator(".tool-meta").first().textContent());
+  check("Read 输出按扩展名高亮", await readTool.locator("pre.out .hljs-keyword").count() > 0);
+
+  const diffTool = page.locator(".chat .tool").filter({ hasText: "git diff" }).first();
+  check("diff 输出标出新增行", await diffTool.locator("pre.out .hljs-addition").count() > 0);
+
+  const longTool = page.locator(".chat .tool").filter({ hasText: "tail -n 200" }).first();
+  check("长输出默认折叠", !(await longTool.locator("pre.out").textContent()).includes("worker 150 processed"));
+  const outMore = longTool.locator(".out-more");
+  const moreText = await outMore.innerText();
+  check("折叠行注明剩余行数与体积", moreText.includes("还有 110 行") && moreText.includes("~"), moreText);
+  await outMore.click();
+  check("展开后输出全文", (await longTool.locator("pre.out").textContent()).includes("worker 150 processed"));
+  const longNotes = await longTool.locator(".tool-notes").textContent();
+  check("工具结果标出退出码与截断", longNotes.includes("退出码 2") && longNotes.includes("输出已截断"), longNotes);
+
+  const replTool = page.locator(".chat .tool").filter({ hasText: "REPL" }).first();
+  checkEqual("REPL 代码参数用 javascript 块",
+    await replTool.locator(".tool-args .code-lang").first().innerText(), "javascript");
+  check("REPL 摘要取首行", (await replTool.locator(".arg").first().textContent()).startsWith("const r = tools.Bash"));
+  check("REPL 标出步骤数", (await replTool.locator(".tool-notes").textContent()).includes("步骤 2"));
+
+  checkEqual("每个工具输出都有复制按钮", await page.locator(".chat .tool .tool-copy").count(), 5);
+  const rawReply = page.locator("details.raw-reply");
+  check("原始输出 JSON 高亮",
+    (await rawReply.locator("pre").innerHTML()).includes("hljs-attr") &&
+    (await rawReply.locator("pre").textContent()).includes("intent_hint"));
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();

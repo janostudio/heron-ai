@@ -1025,10 +1025,12 @@ tr.hidden { display: none; }
 /* The reasoning behind an answer, folded once the turn is over. The conclusion
    stays outside, so a finished turn reads as a result with its process one
    click away. */
-/* A paragraph of the model's thinking, inside 思考过程. Muted and pre-wrapped:
-   the reader is reading a draft, not a result. */
-.think-text { white-space: pre-wrap; color: var(--text-2);
+/* A block of the model's thinking, inside 思考过程. Muted: the reader is
+   reading a draft, not a result. Markdown carries its own wrapping; the first
+   paragraph sits inline so the 思考 tag shares its first line. */
+.think-text { color: var(--text-2);
   font-size: var(--fs-sm); line-height: 1.65; }
+.think-text > p:first-child { display: inline; }
 /* A step and a thought are both plain paragraphs next to the answer; the tag is
    the only thing that says which is which while the turn is still running. The
    think tag is generated content so the paragraph stays the model's own text. */
@@ -1499,13 +1501,17 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   text-decoration-thickness: 1px; }
 .md code.path-link:hover { background: var(--accent-soft); }
 /* A table is a report, not a spreadsheet: header rule and row rules only. Vertical
-   lines on every cell turned a three-column table into a grid. */
-.md-table { margin: 0 0 var(--s3); border-collapse: collapse; font-size: var(--fs-sm); }
+   lines on every cell turned a three-column table into a grid. A wide table
+   scrolls inside the message instead of widening it past the transcript. */
+.md-table-wrap { margin: 0 0 var(--s3); overflow-x: auto; }
+.md-table { margin: 0; border-collapse: collapse; font-size: var(--fs-sm); }
 .md-table th { text-align: left; font-weight: 600; font-size: var(--fs-xs); letter-spacing: .04em;
   color: var(--text-3); padding: 0 10px 6px 0; border-bottom: 1px solid var(--border-strong);
   background: transparent; }
 .md-table td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--border); text-align: left;
   vertical-align: top; }
+.md-table th.md-align-center, .md-table td.md-align-center { text-align: center; }
+.md-table th.md-align-right, .md-table td.md-align-right { text-align: right; }
 .md-table tr:last-child td { border-bottom: 0; }
 
 /* Fenced code keeps its own copy button: the point of showing a command is
@@ -1523,6 +1529,10 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .code-copy:hover { background: var(--bg-sunken); color: var(--text); }
 .code-block pre { margin: 0; padding: 10px 12px; max-height: 420px; overflow: auto; }
 .code-block code { padding: 0; background: transparent; font-size: var(--fs-sm); line-height: 20px; }
+.code-more { display: block; width: 100%; padding: 6px 12px; border: 0;
+  border-top: 1px solid var(--border); background: transparent; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); color: var(--text-3); text-align: center; }
+.code-more:hover { background: var(--bg-sunken); color: var(--text); }
 /* A `mermaid` fence that parsed into a flowchart. The shell stays the code
    block's; the diagram paints from the theme tokens so both themes follow. */
 .md-mermaid-body { padding: 12px; overflow-x: auto; }
@@ -1610,6 +1620,18 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 audio.msg-media { width: min(360px, 100%); height: 40px; }
 .tool pre.args { margin: 0; padding: 8px 10px; border: 0; background: transparent; color: var(--text-2);
   white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-meta { padding: 8px 10px; border-top: 1px solid var(--border); font-family: var(--mono);
+  font-size: var(--fs-sm); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-args .code-block { margin: 0; border-radius: 0; background: transparent; }
+.tool-args .code-block pre { max-height: 320px; }
+.tool-notes { padding: 6px 10px; border-top: 1px solid var(--border);
+  font-size: var(--fs-xs); color: var(--text-3); }
+.tool-actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px 6px;
+  border-top: 1px solid var(--border); }
+.tool-copy, .out-more { display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  border: 0; border-radius: 5px; background: transparent; cursor: pointer; font: inherit;
+  font-size: var(--fs-xs); color: var(--text-3); }
+.tool-copy:hover, .out-more:hover { background: var(--bg-sunken); color: var(--text); }
 /* Same box as 发送 — the size mismatch came from this rule redeclaring height,
  * padding and font while missing display:inline-flex, so the button sat on a
  * different baseline. Only the colours differ now. */

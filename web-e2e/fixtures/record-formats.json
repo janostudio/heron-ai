@@ -1,0 +1,297 @@
+{
+  "session": "fs_formats_demo",
+  "nodes": [],
+  "facts": {
+    "turns": 1,
+    "team_turns": 1,
+    "calls": 1,
+    "tool_calls": 5,
+    "tool_failures": 0,
+    "input_tokens": 1000,
+    "output_tokens": 200,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 1
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-20T03:00:00.000Z",
+      "payload": {
+        "input": "看看这些格式，顺便贴一段：\n\n```bash\necho hi\n```",
+        "turn": {
+          "id": "ft_formats",
+          "flow_session_id": "fs_formats_demo",
+          "attempt": 1,
+          "input": "看看这些格式，顺便贴一段：\n\n```bash\necho hi\n```",
+          "status": "running",
+          "started_at": "2026-11-20T03:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:00.500Z",
+      "payload": {
+        "input": "看看这些格式，顺便贴一段：\n\n```bash\necho hi\n```",
+        "team_turn": {
+          "id": "tt_formats",
+          "team_id": "default",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:01.000Z",
+      "payload": {
+        "call": "coordinator"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:02.000Z",
+      "payload": {
+        "tool_call_id": "c_json",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "cat data.json",
+          "timeout_ms": 5000
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:02.500Z",
+      "payload": {
+        "tool_call_id": "c_json",
+        "tool_name": "Bash",
+        "content": "{\"ok\":true,\"items\":[{\"id\":1,\"name\":\"alpha\"},{\"id\":2,\"name\":\"beta\"}]}",
+        "exit_code": 0
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:03.000Z",
+      "payload": {
+        "tool_call_id": "c_read",
+        "tool_name": "Read",
+        "arguments": {
+          "file": "src/main.go",
+          "line_start": 1,
+          "line_end": 120
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:03.500Z",
+      "payload": {
+        "tool_call_id": "c_read",
+        "tool_name": "Read",
+        "content": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n"
+      }
+    },
+    {
+      "seq": 8,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:04.000Z",
+      "payload": {
+        "tool_call_id": "c_diff",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "git diff\ngit status"
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:04.500Z",
+      "payload": {
+        "tool_call_id": "c_diff",
+        "tool_name": "Bash",
+        "content": "diff --git a/src/main.go b/src/main.go\n--- a/src/main.go\n+++ b/src/main.go\n@@ -1,3 +1,4 @@\n package main\n+// added\n \n func main() {}\n",
+        "exit_code": 0
+      }
+    },
+    {
+      "seq": 10,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:05.000Z",
+      "payload": {
+        "tool_call_id": "c_long",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "tail -n 200 build.log"
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:05.500Z",
+      "payload": {
+        "tool_call_id": "c_long",
+        "tool_name": "Bash",
+        "content": "2026-11-20 00:01:00 INFO worker 1 processed example.com item\n2026-11-20 00:02:00 INFO worker 2 processed example.com item\n2026-11-20 00:03:00 INFO worker 3 processed example.com item\n2026-11-20 00:04:00 INFO worker 4 processed example.com item\n2026-11-20 00:05:00 INFO worker 5 processed example.com item\n2026-11-20 00:06:00 INFO worker 6 processed example.com item\n2026-11-20 00:07:00 INFO worker 7 processed example.com item\n2026-11-20 00:08:00 INFO worker 8 processed example.com item\n2026-11-20 00:09:00 INFO worker 9 processed example.com item\n2026-11-20 00:10:00 INFO worker 10 processed example.com item\n2026-11-20 00:11:00 INFO worker 11 processed example.com item\n2026-11-20 00:12:00 INFO worker 12 processed example.com item\n2026-11-20 00:13:00 INFO worker 13 processed example.com item\n2026-11-20 00:14:00 INFO worker 14 processed example.com item\n2026-11-20 00:15:00 INFO worker 15 processed example.com item\n2026-11-20 00:16:00 INFO worker 16 processed example.com item\n2026-11-20 00:17:00 INFO worker 17 processed example.com item\n2026-11-20 00:18:00 INFO worker 18 processed example.com item\n2026-11-20 00:19:00 INFO worker 19 processed example.com item\n2026-11-20 00:20:00 INFO worker 20 processed example.com item\n2026-11-20 00:21:00 INFO worker 21 processed example.com item\n2026-11-20 00:22:00 INFO worker 22 processed example.com item\n2026-11-20 00:23:00 INFO worker 23 processed example.com item\n2026-11-20 00:24:00 INFO worker 24 processed example.com item\n2026-11-20 00:25:00 INFO worker 25 processed example.com item\n2026-11-20 00:26:00 INFO worker 26 processed example.com item\n2026-11-20 00:27:00 INFO worker 27 processed example.com item\n2026-11-20 00:28:00 INFO worker 28 processed example.com item\n2026-11-20 00:29:00 INFO worker 29 processed example.com item\n2026-11-20 00:30:00 INFO worker 30 processed example.com item\n2026-11-20 00:31:00 INFO worker 31 processed example.com item\n2026-11-20 00:32:00 INFO worker 32 processed example.com item\n2026-11-20 00:33:00 INFO worker 33 processed example.com item\n2026-11-20 00:34:00 INFO worker 34 processed example.com item\n2026-11-20 00:35:00 INFO worker 35 processed example.com item\n2026-11-20 00:36:00 INFO worker 36 processed example.com item\n2026-11-20 00:37:00 INFO worker 37 processed example.com item\n2026-11-20 00:38:00 INFO worker 38 processed example.com item\n2026-11-20 00:39:00 INFO worker 39 processed example.com item\n2026-11-20 00:40:00 INFO worker 40 processed example.com item\n2026-11-20 00:41:00 INFO worker 41 processed example.com item\n2026-11-20 00:42:00 INFO worker 42 processed example.com item\n2026-11-20 00:43:00 INFO worker 43 processed example.com item\n2026-11-20 00:44:00 INFO worker 44 processed example.com item\n2026-11-20 00:45:00 INFO worker 45 processed example.com item\n2026-11-20 00:46:00 INFO worker 46 processed example.com item\n2026-11-20 00:47:00 INFO worker 47 processed example.com item\n2026-11-20 00:48:00 INFO worker 48 processed example.com item\n2026-11-20 00:49:00 INFO worker 49 processed example.com item\n2026-11-20 00:50:00 INFO worker 50 processed example.com item\n2026-11-20 00:51:00 INFO worker 51 processed example.com item\n2026-11-20 00:52:00 INFO worker 52 processed example.com item\n2026-11-20 00:53:00 INFO worker 53 processed example.com item\n2026-11-20 00:54:00 INFO worker 54 processed example.com item\n2026-11-20 00:55:00 INFO worker 55 processed example.com item\n2026-11-20 00:56:00 INFO worker 56 processed example.com item\n2026-11-20 00:57:00 INFO worker 57 processed example.com item\n2026-11-20 00:58:00 INFO worker 58 processed example.com item\n2026-11-20 00:59:00 INFO worker 59 processed example.com item\n2026-11-20 01:00:00 INFO worker 60 processed example.com item\n2026-11-20 01:01:00 INFO worker 61 processed example.com item\n2026-11-20 01:02:00 INFO worker 62 processed example.com item\n2026-11-20 01:03:00 INFO worker 63 processed example.com item\n2026-11-20 01:04:00 INFO worker 64 processed example.com item\n2026-11-20 01:05:00 INFO worker 65 processed example.com item\n2026-11-20 01:06:00 INFO worker 66 processed example.com item\n2026-11-20 01:07:00 INFO worker 67 processed example.com item\n2026-11-20 01:08:00 INFO worker 68 processed example.com item\n2026-11-20 01:09:00 INFO worker 69 processed example.com item\n2026-11-20 01:10:00 INFO worker 70 processed example.com item\n2026-11-20 01:11:00 INFO worker 71 processed example.com item\n2026-11-20 01:12:00 INFO worker 72 processed example.com item\n2026-11-20 01:13:00 INFO worker 73 processed example.com item\n2026-11-20 01:14:00 INFO worker 74 processed example.com item\n2026-11-20 01:15:00 INFO worker 75 processed example.com item\n2026-11-20 01:16:00 INFO worker 76 processed example.com item\n2026-11-20 01:17:00 INFO worker 77 processed example.com item\n2026-11-20 01:18:00 INFO worker 78 processed example.com item\n2026-11-20 01:19:00 INFO worker 79 processed example.com item\n2026-11-20 01:20:00 INFO worker 80 processed example.com item\n2026-11-20 01:21:00 INFO worker 81 processed example.com item\n2026-11-20 01:22:00 INFO worker 82 processed example.com item\n2026-11-20 01:23:00 INFO worker 83 processed example.com item\n2026-11-20 01:24:00 INFO worker 84 processed example.com item\n2026-11-20 01:25:00 INFO worker 85 processed example.com item\n2026-11-20 01:26:00 INFO worker 86 processed example.com item\n2026-11-20 01:27:00 INFO worker 87 processed example.com item\n2026-11-20 01:28:00 INFO worker 88 processed example.com item\n2026-11-20 01:29:00 INFO worker 89 processed example.com item\n2026-11-20 01:30:00 INFO worker 90 processed example.com item\n2026-11-20 01:31:00 INFO worker 91 processed example.com item\n2026-11-20 01:32:00 INFO worker 92 processed example.com item\n2026-11-20 01:33:00 INFO worker 93 processed example.com item\n2026-11-20 01:34:00 INFO worker 94 processed example.com item\n2026-11-20 01:35:00 INFO worker 95 processed example.com item\n2026-11-20 01:36:00 INFO worker 96 processed example.com item\n2026-11-20 01:37:00 INFO worker 97 processed example.com item\n2026-11-20 01:38:00 INFO worker 98 processed example.com item\n2026-11-20 01:39:00 INFO worker 99 processed example.com item\n2026-11-20 01:40:00 INFO worker 100 processed example.com item\n2026-11-20 01:41:00 INFO worker 101 processed example.com item\n2026-11-20 01:42:00 INFO worker 102 processed example.com item\n2026-11-20 01:43:00 INFO worker 103 processed example.com item\n2026-11-20 01:44:00 INFO worker 104 processed example.com item\n2026-11-20 01:45:00 INFO worker 105 processed example.com item\n2026-11-20 01:46:00 INFO worker 106 processed example.com item\n2026-11-20 01:47:00 INFO worker 107 processed example.com item\n2026-11-20 01:48:00 INFO worker 108 processed example.com item\n2026-11-20 01:49:00 INFO worker 109 processed example.com item\n2026-11-20 01:50:00 INFO worker 110 processed example.com item\n2026-11-20 01:51:00 INFO worker 111 processed example.com item\n2026-11-20 01:52:00 INFO worker 112 processed example.com item\n2026-11-20 01:53:00 INFO worker 113 processed example.com item\n2026-11-20 01:54:00 INFO worker 114 processed example.com item\n2026-11-20 01:55:00 INFO worker 115 processed example.com item\n2026-11-20 01:56:00 INFO worker 116 processed example.com item\n2026-11-20 01:57:00 INFO worker 117 processed example.com item\n2026-11-20 01:58:00 INFO worker 118 processed example.com item\n2026-11-20 01:59:00 INFO worker 119 processed example.com item\n2026-11-20 02:00:00 INFO worker 120 processed example.com item\n2026-11-20 02:01:00 INFO worker 121 processed example.com item\n2026-11-20 02:02:00 INFO worker 122 processed example.com item\n2026-11-20 02:03:00 INFO worker 123 processed example.com item\n2026-11-20 02:04:00 INFO worker 124 processed example.com item\n2026-11-20 02:05:00 INFO worker 125 processed example.com item\n2026-11-20 02:06:00 INFO worker 126 processed example.com item\n2026-11-20 02:07:00 INFO worker 127 processed example.com item\n2026-11-20 02:08:00 INFO worker 128 processed example.com item\n2026-11-20 02:09:00 INFO worker 129 processed example.com item\n2026-11-20 02:10:00 INFO worker 130 processed example.com item\n2026-11-20 02:11:00 INFO worker 131 processed example.com item\n2026-11-20 02:12:00 INFO worker 132 processed example.com item\n2026-11-20 02:13:00 INFO worker 133 processed example.com item\n2026-11-20 02:14:00 INFO worker 134 processed example.com item\n2026-11-20 02:15:00 INFO worker 135 processed example.com item\n2026-11-20 02:16:00 INFO worker 136 processed example.com item\n2026-11-20 02:17:00 INFO worker 137 processed example.com item\n2026-11-20 02:18:00 INFO worker 138 processed example.com item\n2026-11-20 02:19:00 INFO worker 139 processed example.com item\n2026-11-20 02:20:00 INFO worker 140 processed example.com item\n2026-11-20 02:21:00 INFO worker 141 processed example.com item\n2026-11-20 02:22:00 INFO worker 142 processed example.com item\n2026-11-20 02:23:00 INFO worker 143 processed example.com item\n2026-11-20 02:24:00 INFO worker 144 processed example.com item\n2026-11-20 02:25:00 INFO worker 145 processed example.com item\n2026-11-20 02:26:00 INFO worker 146 processed example.com item\n2026-11-20 02:27:00 INFO worker 147 processed example.com item\n2026-11-20 02:28:00 INFO worker 148 processed example.com item\n2026-11-20 02:29:00 INFO worker 149 processed example.com item\n2026-11-20 02:30:00 INFO worker 150 processed example.com item",
+        "exit_code": 2,
+        "truncated": true
+      }
+    },
+    {
+      "seq": 12,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:06.000Z",
+      "payload": {
+        "tool_call_id": "c_repl",
+        "tool_name": "REPL",
+        "arguments": {
+          "code": "const r = tools.Bash({command: \"ls\"});\nreturn r.content;"
+        }
+      }
+    },
+    {
+      "seq": 13,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:06.500Z",
+      "payload": {
+        "tool_call_id": "c_repl",
+        "tool_name": "REPL",
+        "content": "app.log\nmain.go",
+        "steps": 2
+      }
+    },
+    {
+      "seq": 14,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:07.000Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "## 结论\n\n`src/main.go` 与 `docs/` 都看过了。\n\n| 项 | 数量 | 说明 |\n|:---|---:|:---:|\n| 文件 | 2 | 只读 |\n| 目录 | 1 | 说明文字 |\n\n```go\npackage main\n\nfunc main() { println(\"hi\") }\n```\n\n```diff\n@@ -1,2 +1,3 @@\n package main\n+// added\n func main() {}\n```\n\n```json\n{\"ok\":true,\"items\":[1,2]}\n```\n\n```weirdlang\nplain body\n```\n\n```text\nline 01 of the generated fixture\nline 02 of the generated fixture\nline 03 of the generated fixture\nline 04 of the generated fixture\nline 05 of the generated fixture\nline 06 of the generated fixture\nline 07 of the generated fixture\nline 08 of the generated fixture\nline 09 of the generated fixture\nline 10 of the generated fixture\nline 11 of the generated fixture\nline 12 of the generated fixture\nline 13 of the generated fixture\nline 14 of the generated fixture\nline 15 of the generated fixture\nline 16 of the generated fixture\nline 17 of the generated fixture\nline 18 of the generated fixture\nline 19 of the generated fixture\nline 20 of the generated fixture\nline 21 of the generated fixture\nline 22 of the generated fixture\nline 23 of the generated fixture\nline 24 of the generated fixture\nline 25 of the generated fixture\nline 26 of the generated fixture\nline 27 of the generated fixture\nline 28 of the generated fixture\nline 29 of the generated fixture\nline 30 of the generated fixture\nline 31 of the generated fixture\nline 32 of the generated fixture\nline 33 of the generated fixture\nline 34 of the generated fixture\nline 35 of the generated fixture\nline 36 of the generated fixture\nline 37 of the generated fixture\nline 38 of the generated fixture\nline 39 of the generated fixture\nline 40 of the generated fixture\nline 41 of the generated fixture\nline 42 of the generated fixture\nline 43 of the generated fixture\nline 44 of the generated fixture\nline 45 of the generated fixture\nline 46 of the generated fixture\nline 47 of the generated fixture\nline 48 of the generated fixture\nline 49 of the generated fixture\nline 50 of the generated fixture\nline 51 of the generated fixture\nline 52 of the generated fixture\nline 53 of the generated fixture\nline 54 of the generated fixture\nline 55 of the generated fixture\nline 56 of the generated fixture\nline 57 of the generated fixture\nline 58 of the generated fixture\nline 59 of the generated fixture\nline 60 of the generated fixture\nline 61 of the generated fixture\nline 62 of the generated fixture\nline 63 of the generated fixture\nline 64 of the generated fixture\nline 65 of the generated fixture\nline 66 of the generated fixture\nline 67 of the generated fixture\nline 68 of the generated fixture\nline 69 of the generated fixture\nline 70 of the generated fixture\n```\n",
+        "text": "{\"reply\": \"## 结论\\n\\n`src/main.go` 与 `docs/` 都看过了。\\n\\n| 项 | 数量 | 说明 |\\n|:---|---:|:---:|\\n| 文件 | 2 | 只读 |\\n| 目录 | 1 | 说明文字 |\\n\\n```go\\npackage main\\n\\nfunc main() { println(\\\"hi\\\") }\\n```\\n\\n```diff\\n@@ -1,2 +1,3 @@\\n package main\\n+// added\\n func main() {}\\n```\\n\\n```json\\n{\\\"ok\\\":true,\\\"items\\\":[1,2]}\\n```\\n\\n```weirdlang\\nplain body\\n```\\n\\n```text\\nline 01 of the generated fixture\\nline 02 of the generated fixture\\nline 03 of the generated fixture\\nline 04 of the generated fixture\\nline 05 of the generated fixture\\nline 06 of the generated fixture\\nline 07 of the generated fixture\\nline 08 of the generated fixture\\nline 09 of the generated fixture\\nline 10 of the generated fixture\\nline 11 of the generated fixture\\nline 12 of the generated fixture\\nline 13 of the generated fixture\\nline 14 of the generated fixture\\nline 15 of the generated fixture\\nline 16 of the generated fixture\\nline 17 of the generated fixture\\nline 18 of the generated fixture\\nline 19 of the generated fixture\\nline 20 of the generated fixture\\nline 21 of the generated fixture\\nline 22 of the generated fixture\\nline 23 of the generated fixture\\nline 24 of the generated fixture\\nline 25 of the generated fixture\\nline 26 of the generated fixture\\nline 27 of the generated fixture\\nline 28 of the generated fixture\\nline 29 of the generated fixture\\nline 30 of the generated fixture\\nline 31 of the generated fixture\\nline 32 of the generated fixture\\nline 33 of the generated fixture\\nline 34 of the generated fixture\\nline 35 of the generated fixture\\nline 36 of the generated fixture\\nline 37 of the generated fixture\\nline 38 of the generated fixture\\nline 39 of the generated fixture\\nline 40 of the generated fixture\\nline 41 of the generated fixture\\nline 42 of the generated fixture\\nline 43 of the generated fixture\\nline 44 of the generated fixture\\nline 45 of the generated fixture\\nline 46 of the generated fixture\\nline 47 of the generated fixture\\nline 48 of the generated fixture\\nline 49 of the generated fixture\\nline 50 of the generated fixture\\nline 51 of the generated fixture\\nline 52 of the generated fixture\\nline 53 of the generated fixture\\nline 54 of the generated fixture\\nline 55 of the generated fixture\\nline 56 of the generated fixture\\nline 57 of the generated fixture\\nline 58 of the generated fixture\\nline 59 of the generated fixture\\nline 60 of the generated fixture\\nline 61 of the generated fixture\\nline 62 of the generated fixture\\nline 63 of the generated fixture\\nline 64 of the generated fixture\\nline 65 of the generated fixture\\nline 66 of the generated fixture\\nline 67 of the generated fixture\\nline 68 of the generated fixture\\nline 69 of the generated fixture\\nline 70 of the generated fixture\\n```\\n\", \"intent_hint\": \"看格式\"}",
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 200,
+          "total_tokens": 1200
+        }
+      }
+    },
+    {
+      "seq": 15,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "tt_formats:coordinator",
+      "team_id": "default",
+      "created_at": "2026-11-20T03:00:07.500Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 16,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "tt_formats",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-20T03:00:08.000Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_formats",
+            "team_id": "default",
+            "status": "completed",
+            "started_at": "2026-11-20T03:00:00.500Z"
+          }
+        }
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_formats",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-20T03:00:08.500Z",
+      "payload": {
+        "reply": "## 结论\n\n`src/main.go` 与 `docs/` 都看过了。\n\n| 项 | 数量 | 说明 |\n|:---|---:|:---:|\n| 文件 | 2 | 只读 |\n| 目录 | 1 | 说明文字 |\n\n```go\npackage main\n\nfunc main() { println(\"hi\") }\n```\n\n```diff\n@@ -1,2 +1,3 @@\n package main\n+// added\n func main() {}\n```\n\n```json\n{\"ok\":true,\"items\":[1,2]}\n```\n\n```weirdlang\nplain body\n```\n\n```text\nline 01 of the generated fixture\nline 02 of the generated fixture\nline 03 of the generated fixture\nline 04 of the generated fixture\nline 05 of the generated fixture\nline 06 of the generated fixture\nline 07 of the generated fixture\nline 08 of the generated fixture\nline 09 of the generated fixture\nline 10 of the generated fixture\nline 11 of the generated fixture\nline 12 of the generated fixture\nline 13 of the generated fixture\nline 14 of the generated fixture\nline 15 of the generated fixture\nline 16 of the generated fixture\nline 17 of the generated fixture\nline 18 of the generated fixture\nline 19 of the generated fixture\nline 20 of the generated fixture\nline 21 of the generated fixture\nline 22 of the generated fixture\nline 23 of the generated fixture\nline 24 of the generated fixture\nline 25 of the generated fixture\nline 26 of the generated fixture\nline 27 of the generated fixture\nline 28 of the generated fixture\nline 29 of the generated fixture\nline 30 of the generated fixture\nline 31 of the generated fixture\nline 32 of the generated fixture\nline 33 of the generated fixture\nline 34 of the generated fixture\nline 35 of the generated fixture\nline 36 of the generated fixture\nline 37 of the generated fixture\nline 38 of the generated fixture\nline 39 of the generated fixture\nline 40 of the generated fixture\nline 41 of the generated fixture\nline 42 of the generated fixture\nline 43 of the generated fixture\nline 44 of the generated fixture\nline 45 of the generated fixture\nline 46 of the generated fixture\nline 47 of the generated fixture\nline 48 of the generated fixture\nline 49 of the generated fixture\nline 50 of the generated fixture\nline 51 of the generated fixture\nline 52 of the generated fixture\nline 53 of the generated fixture\nline 54 of the generated fixture\nline 55 of the generated fixture\nline 56 of the generated fixture\nline 57 of the generated fixture\nline 58 of the generated fixture\nline 59 of the generated fixture\nline 60 of the generated fixture\nline 61 of the generated fixture\nline 62 of the generated fixture\nline 63 of the generated fixture\nline 64 of the generated fixture\nline 65 of the generated fixture\nline 66 of the generated fixture\nline 67 of the generated fixture\nline 68 of the generated fixture\nline 69 of the generated fixture\nline 70 of the generated fixture\n```\n",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": "",
+        "contributors": [],
+        "deliveries": []
+      }
+    }
+  ]
+}

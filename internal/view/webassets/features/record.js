@@ -2,6 +2,7 @@
  * interrupted-turn recovery, the KPI strip and the timeline. */
 import { clear, el, icon, link, tag, text } from "../core/dom.js";
 import { cacheRate, clock, elapsed, eventClass, relativeTime, tokenCount } from "../core/format.js";
+import { paintHighlight } from "../core/code.js";
 import { app, sidebar } from "../core/refs.js";
 import { activeSessionID, askSlot, chatFollow, currentMode, currentRecord, scrollToBottom, topologyState, setActiveSessionID, setActiveTurns, setChatFollow, setCurrentMode, setCurrentRecord, setScrollToBottom, setTopologyState } from "../core/state.js";
 import { chatAtBottom, recordPane, scrollRecordToBottom, setRecordView } from "../core/shell.js";
@@ -1165,13 +1166,15 @@ export function eventDetail(record, event) {
     var row = document.getElementById("ev-" + event.seq);
     if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
   });
+  var pre = el("pre");
+  paintHighlight(pre, JSON.stringify(payload, null, 2), "json");
   return el("div", { class: "event-detail" },
     el("div", { class: "event-detail-head" },
       el("span", { class: "seq" }, "#" + event.seq),
       el("span", { class: "type" }, event.type),
       el("span", { class: "when" }, clock(event.created_at || "")),
       link),
-    el("pre", null, JSON.stringify(payload, null, 2)));
+    pre);
 }
 
 export function legendItem(cls, label, count) {

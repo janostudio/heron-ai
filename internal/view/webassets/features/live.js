@@ -10,7 +10,7 @@ import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
 import { applyInterruptedState, bumpHeaderStat, reloadRecord } from "./record.js";
 import { applyRowState, ensureSessionRow, refreshSidebar, rememberSession } from "./sidebar.js";
-import { attachmentChips, buildTool, foldProcess, groupByTurn, markRecallable, modelReply, mountLiveTurn, multiTeam, reasoningText, refreshLiveGroups, renderAskInto, renderContributors, renderDeliveries, renderTurnOutcome, speakerLabel, syncRecallable, thinkingText, toolRun, toolSummary, turnAttachments } from "./turns.js";
+import { attachmentChips, buildTool, fillToolOutput, foldProcess, groupByTurn, markRecallable, modelReply, mountLiveTurn, multiTeam, rawReplyDetails, reasoningText, refreshLiveGroups, renderAskInto, renderContributors, renderDeliveries, renderTurnOutcome, speakerLabel, syncRecallable, thinkingText, toolRun, toolSummary, turnAttachments } from "./turns.js";
 import { app } from "../core/refs.js";
 
 /* ---------- live run ---------- */
@@ -207,7 +207,7 @@ export function createLiveTurn(flowTurnID) {
       if (payload.input || turnAttachments(payload).length) {
         var liveMessage = el("div", { class: "msg from-user" },
           el("div", { class: "who" }, "\u4f60", stamp(event.created_at)),
-          el("div", { class: "body" }, payload.input || ""));
+          el("div", { class: "body markdown" }, renderMarkdown(payload.input || "")));
         var liveAttachments = turnAttachments(payload);
         if (liveAttachments.length) { liveMessage.appendChild(attachmentChips(liveAttachments)); }
         view.body.appendChild(liveMessage);
@@ -223,7 +223,7 @@ export function createLiveTurn(flowTurnID) {
       view.run.segment();
       view.body.appendChild(el("div", { class: "msg from-user" },
         el("div", { class: "who" }, "\u4f60\uff08\u63d2\u8bdd\uff09", stamp(event.created_at)),
-        el("div", { class: "body" }, payload.input || "")));
+        el("div", { class: "body markdown" }, renderMarkdown(payload.input || ""))));
       return;
     }
 
@@ -282,11 +282,7 @@ export function createLiveTurn(flowTurnID) {
       view.lastText = reply.body;
       view.lastSeqOfCall[call] = event.seq;
       var body = el("div", { class: "body markdown" }, renderMarkdown(reply.body));
-      if (reply.raw) {
-        body.appendChild(el("details", { class: "raw-reply" },
-          el("summary", null, "\u539f\u59cb\u8f93\u51fa"),
-          el("pre", null, reply.raw)));
-      }
+      if (reply.raw) { body.appendChild(rawReplyDetails(reply.raw)); }
       var speaker = speakerLabel(event);
       /* Marked as a step while the turn runs: the model says things on the
          way to the answer, and at this point the page cannot tell the reader
@@ -336,12 +332,7 @@ export function createLiveTurn(flowTurnID) {
       }
       view.runningTools = view.runningTools.filter(function (item) { return item.id !== doneKey; });
       view.refreshNow();
-      var pre = target.querySelector("pre.out");
-      if (pre) {
-        pre.textContent = event.type === "session.tool_call.failed"
-          ? (payload.error || "")
-          : (typeof payload.content === "string" ? payload.content : JSON.stringify(payload.content || "", null, 2));
-      }
+      fillToolOutput(target, payload, event);
       if (event.type === "session.tool_call.failed") {
         target.classList.add("failed");
         /* A failure is the one row worth opening without being asked: its
