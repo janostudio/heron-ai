@@ -11,7 +11,7 @@ import (
 )
 
 func TestBuiltinTemplates(t *testing.T) {
-	expected := []string{"execution-management", "tool-usage", "state-management", "knowledge-query", "perspective-isolation", "output-format", "file-references"}
+	expected := []string{"execution-management", "tool-usage", "state-management", "knowledge-query", "perspective-isolation", "output-format", "file-references", "harness-reminders", "delegation", "permissions-and-approval"}
 	if len(BuiltinTemplates) != len(expected) {
 		t.Fatalf("templates=%d want=%d", len(BuiltinTemplates), len(expected))
 	}
@@ -395,6 +395,35 @@ func TestRenderInjectsTaskListExactlyOnce(t *testing.T) {
 	require.Contains(t, carriers[0].Content, list)
 }
 
+// The engine injects <system-reminder> content every turn and compacts long
+// conversations automatically. Both are engine behaviour the model cannot
+// observe from its own messages: without naming them, a reminder reads like
+// another request to answer and a summary reads like the whole history.
+func TestBuildSystemPromptExplainsRemindersAndCompaction(t *testing.T) {
+	prompt := NewPromptRenderer(nil).BuildSystemPrompt(types.AgentConfig{}, RenderContext{})
+
+	require.Contains(t, prompt, "## Harness Reminders")
+	require.Contains(t, prompt, "<system-reminder>")
+	require.Contains(t, prompt, "compacted automatically")
+	require.Contains(t, prompt, "survive compaction")
+}
+
+// Delegation policy only binds an Agent that can hand work to a spawned
+// instance or another Team; handing it to a lone Agent is an instruction it
+// cannot follow.
+func TestDelegationPolicyRequiresDelegatingTools(t *testing.T) {
+	withSpawn := NewPromptRenderer(nil).BuildSystemPrompt(
+		types.AgentConfig{Tools: types.ToolConfig{Builtin: []string{"Spawn"}}}, RenderContext{})
+	withTeam := NewPromptRenderer(nil).BuildSystemPrompt(
+		types.AgentConfig{Tools: types.ToolConfig{Builtin: []string{"Team"}}}, RenderContext{})
+	without := NewPromptRenderer(nil).BuildSystemPrompt(
+		types.AgentConfig{Tools: types.ToolConfig{Builtin: []string{"Read", "Bash"}}}, RenderContext{})
+
+	require.Contains(t, withSpawn, "## Delegating Work")
+	require.Contains(t, withTeam, "## Delegating Work")
+	require.NotContains(t, without, "## Delegating Work")
+}
+
 // The file-reference convention has to reach every Agent's prompt: it is the one
 // place the model can learn that [label](path) is a link the reader can click,
 // because the renderer is not part of the conversation.
@@ -406,4 +435,16 @@ func TestBuildSystemPromptStatesFileReferences(t *testing.T) {
 	require.Contains(t, prompt, "[label](path/to/file)")
 	require.Contains(t, prompt, "![alt](path/to/image.png)")
 	require.Contains(t, prompt, "relative to the workspace root")
+}
+
+// The permission posture and approval pauses are runtime behaviour the model
+// cannot infer: without naming them, a refusal reads as a defect to work
+// around and the model pre-empts the system by asking the user for permission.
+func TestBuildSystemPromptStatesPermissionBoundaries(t *testing.T) {
+	prompt := NewPromptRenderer(nil).BuildSystemPrompt(types.AgentConfig{}, RenderContext{})
+
+	require.Contains(t, prompt, "## Permissions and Approval")
+	require.Contains(t, prompt, "allow, ask or deny")
+	require.Contains(t, prompt, "A refusal is final")
+	require.Contains(t, prompt, "rm -rf")
 }

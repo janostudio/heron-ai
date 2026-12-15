@@ -208,6 +208,18 @@ func (m *MessageContextManager) EstimateTokens() int {
 	return m.estimateMessagesLocked()
 }
 
+// UsageRatio is the estimated share of the model's input window this request
+// occupies. It is 0 when the window is unknown (MaxInputTokens <= 0): a ratio
+// against an unknown denominator is not a fact the model should act on.
+func (m *MessageContextManager) UsageRatio() float64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.config.MaxInputTokens <= 0 {
+		return 0
+	}
+	return float64(m.estimateMessagesLocked()) / float64(m.config.MaxInputTokens)
+}
+
 func (m *MessageContextManager) NeedsCompaction() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

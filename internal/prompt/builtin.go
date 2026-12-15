@@ -10,13 +10,16 @@ import (
 
 // BuiltinTemplates contains all built-in prompt templates
 var BuiltinTemplates = map[string]string{
-	"execution-management":  executionManagementTemplate,
-	"tool-usage":            toolUsageTemplate,
-	"state-management":      stateManagementTemplate,
-	"knowledge-query":       knowledgeQueryTemplate,
-	"perspective-isolation": perspectiveIsolationTemplate,
-	"output-format":         outputFormatTemplate,
-	"file-references":       fileReferencesTemplate,
+	"execution-management":     executionManagementTemplate,
+	"tool-usage":               toolUsageTemplate,
+	"state-management":         stateManagementTemplate,
+	"knowledge-query":          knowledgeQueryTemplate,
+	"perspective-isolation":    perspectiveIsolationTemplate,
+	"output-format":            outputFormatTemplate,
+	"file-references":          fileReferencesTemplate,
+	"harness-reminders":        harnessRemindersTemplate,
+	"delegation":               delegationTemplate,
+	"permissions-and-approval": permissionsAndApprovalTemplate,
 }
 
 // GetTemplate returns a template by name
@@ -220,6 +223,24 @@ func (p *PromptRenderer) BuildSystemPrompt(agent types.AgentConfig, rctx RenderC
 	// explicit without introducing direct call-to-call handoff state.
 	parts = append(parts, GetTemplate("perspective-isolation"))
 
+	// The reminder channel and automatic compaction are engine behaviour the
+	// model meets every turn. Without naming them, a <system-reminder> reads
+	// like one more message to answer, and a compaction summary reads like the
+	// session's whole history.
+	parts = append(parts, GetTemplate("harness-reminders"))
+
+	// The permission posture and approval pauses are runtime behaviour too:
+	// without naming them, a refused call reads as a defect to work around and
+	// the model pre-empts the system by asking the user for permission.
+	parts = append(parts, GetTemplate("permissions-and-approval"))
+
+	// Delegation policy only binds an Agent that can hand work to a spawned
+	// instance or another Team; an instruction to delegate handed to a lone
+	// Agent is an instruction it cannot follow.
+	if delegates(agent.Tools) {
+		parts = append(parts, GetTemplate("delegation"))
+	}
+
 	// Output format
 	if agent.Structured != nil {
 		parts = append(parts, GetTemplate("output-format"))
@@ -232,6 +253,20 @@ func (p *PromptRenderer) BuildSystemPrompt(agent types.AgentConfig, rctx RenderC
 	parts = append(parts, systemBlocksByStability(rctx.ContextBlocks, types.ContextStabilityDynamic)...)
 
 	return strings.Join(parts, "\n\n")
+}
+
+// delegates reports whether the Agent declares a tool that hands work to a
+// spawned instance or another Team. Direct is checked with Builtin because a
+// tool named only in Direct is still one the model can call.
+func delegates(tools types.ToolConfig) bool {
+	for _, names := range [][]string{tools.Builtin, tools.Direct} {
+		for _, name := range names {
+			if name == "Spawn" || name == "Team" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // systemBlocksByStability renders the system-placed blocks whose stability
@@ -500,3 +535,58 @@ Your reply is rendered as Markdown in a web page beside a file panel.
 - ` + "`[label](path/to/file)`" + ` opens that file in the panel; ` + "`![alt](path/to/image.png)`" + ` shows the image in the reply and opens it full size when clicked. Use these when the reader should look at a file.
 - Write paths the way a Tool sees them: relative to the workspace root (e.g. ` + "`.agents/data/report.md`" + `), or absolute. A leading ` + "`./`" + ` means the workspace root, not the directory you wrote to last.
 - Do not put a path in backticks and in a link in the same breath; the link already shows the path.`
+
+const harnessRemindersTemplate = `## Harness Reminders
+
+The engine wraps the per-turn context it supplies in <system-reminder> tags:
+why this turn exists, where knowledge lives, and the task ledger. That is the
+engine speaking, not a user message and not another agent's report: treat it
+as the current state of the work, and answer the task rather than the reminder.
+
+Rules that the paths a turn touched bring into force arrive as their own
+system message headed [rule-notes]; they apply to that turn, not to the
+conversation.
+
+A long conversation is compacted automatically: the summary replaces the
+earlier analysis with its conclusions. The system prompt, the reminders and
+the task ledger are rebuilt every turn and survive compaction; when a summary
+and a fresh reminder disagree, the reminder is current.`
+
+const delegationTemplate = `## Delegating Work
+
+An Agent or Team you hand work to starts from what you pass it and sees none
+of your conversation, the files you read, or the reasons behind your plan.
+
+- Make the task self-contained: the goal, the concrete scope, the paths and
+  identifiers involved, the definition of done, and what to return. "Based on
+  your findings" hands over the thinking instead of the task.
+- Read what comes back and decide the next step yourself. A report states what
+  a worker believes, not what the workspace now contains; check what you act
+  on before reporting it as done.
+- Continue an existing child when its context is what the next step needs;
+  start a new one when it is not.
+- Do not delegate work you can finish in one call, and do not repeat the work
+  of a child that is already running.`
+
+const permissionsAndApprovalTemplate = `## Permissions and Approval
+
+The runtime applies a permission posture — allow, ask or deny — to Bash, Write,
+WebSearch and WebFetch, and always asks about a few actions regardless of it:
+shell commands such as ` + "`rm -rf`" + `, ` + "`sudo`" + `, ` + "`shutdown`" + `, ` + "`mkfs`" + ` or
+` + "`git reset --hard`" + `, and writing a ` + "`.env*`" + ` file.
+
+- Whether a call needs approval is the runtime's decision: call the tool and let
+  the system ask. Do not ask the user in advance for something the runtime
+  already handles, and do not ask again for an action the user has already
+  authorized in this session; authorization covers the scope the user gave,
+  not beyond it.
+- An approval request pauses the turn until the user answers. That is a wait,
+  not a failure.
+- A refusal is final. When a call comes back denied — by the posture, by the
+  user, or by a guard — do not retry the same effect through another command,
+  tool or script. Say what was blocked and continue with the work that is still
+  authorized.
+- If the runtime reports that approval is unavailable for this Agent, the
+  action cannot be done: report it instead of trying another route.
+- When you know a step will need approval, finish the parts that do not need it
+  first, so the user approves a concrete step.`
