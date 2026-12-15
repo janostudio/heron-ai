@@ -199,10 +199,8 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 			MaxTeamTurns:          100,
 			MaxCallsPerTeamTurn:   100,
 			MaxAgentRounds:        200,
-			MaxParallelTeams:      20,
-			MaxParallelCalls:      20,
+			MaxParallel:           20,
 			MaxCoordinateRetries:  20,
-			MaxParallelTools:      20,
 			MaxActiveTeamSessions: 8,
 			MaxTaskContextDepth:   3,
 		}, got)
@@ -213,10 +211,8 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 			MaxTeamTurns:          -1,
 			MaxCallsPerTeamTurn:   -1,
 			MaxAgentRounds:        -1,
-			MaxParallelTeams:      -1,
-			MaxParallelCalls:      -1,
+			MaxParallel:           -1,
 			MaxCoordinateRetries:  -1,
-			MaxParallelTools:      -1,
 			MaxActiveTeamSessions: -1,
 			MaxTaskContextDepth:   -1,
 		}
@@ -225,10 +221,8 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 			MaxTeamTurns:          100,
 			MaxCallsPerTeamTurn:   100,
 			MaxAgentRounds:        200,
-			MaxParallelTeams:      20,
-			MaxParallelCalls:      20,
+			MaxParallel:           20,
 			MaxCoordinateRetries:  20,
-			MaxParallelTools:      20,
 			MaxActiveTeamSessions: 8,
 			MaxTaskContextDepth:   3,
 		}, got)
@@ -239,10 +233,8 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 			MaxTeamTurns:          5,
 			MaxCallsPerTeamTurn:   6,
 			MaxAgentRounds:        7,
-			MaxParallelTeams:      8,
-			MaxParallelCalls:      9,
+			MaxParallel:           9,
 			MaxCoordinateRetries:  10,
-			MaxParallelTools:      12,
 			MaxActiveTeamSessions: 4,
 			MaxTaskContextDepth:   2,
 		}
@@ -262,7 +254,18 @@ func TestRuntimeLimitsUnmarshalJSONLegacyAliases(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 5, l.MaxCallsPerTeamTurn)
 		require.Equal(t, 6, l.MaxAgentRounds)
-		require.Equal(t, 7, l.MaxParallelCalls)
+		require.Equal(t, 7, l.MaxParallel, "legacy max_parallel_calls maps to max_parallel")
+	})
+
+	t.Run("three legacy parallel knobs fold into max_parallel by the strictest", func(t *testing.T) {
+		var l RuntimeLimits
+		err := json.Unmarshal([]byte(`{
+			"max_parallel_teams": 4,
+			"max_parallel_calls": 3,
+			"max_parallel_tools": 8
+		}`), &l)
+		require.NoError(t, err)
+		require.Equal(t, 3, l.MaxParallel)
 	})
 
 	t.Run("current fields take priority over legacy", func(t *testing.T) {

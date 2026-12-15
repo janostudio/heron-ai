@@ -250,7 +250,7 @@ func TestRuntimeLimitsCallsPerTeamTurnNotAcrossFlow(t *testing.T) {
 		},
 		Limits: types.RuntimeLimits{
 			MaxCallsPerTeamTurn: 2,
-			MaxParallelCalls:    2,
+			MaxParallel:         2,
 		},
 	})
 	require.ErrorContains(t, err, "team turn exceeded max calls: 2")

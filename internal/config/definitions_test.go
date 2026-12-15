@@ -458,9 +458,7 @@ func TestLoadDefinitionsLoadsRuntimeLimits(t *testing.T) {
     "max_team_turns": 7,
     "max_calls_per_team_turn": 8,
     "max_agent_rounds": 99,
-    "max_parallel_teams": 3,
-    "max_parallel_calls": 4,
-    "max_parallel_tools": 4
+    "max_parallel": 3
   }
 }`), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".agents", "flows", "default.yml"), []byte(`
@@ -482,9 +480,7 @@ calls: {}
 	require.Equal(t, 7, definitions.Limits.MaxTeamTurns)
 	require.Equal(t, 8, definitions.Limits.MaxCallsPerTeamTurn)
 	require.Equal(t, 99, definitions.Limits.MaxAgentRounds)
-	require.Equal(t, 3, definitions.Limits.MaxParallelTeams)
-	require.Equal(t, 4, definitions.Limits.MaxParallelCalls)
-	require.Equal(t, 4, definitions.Limits.MaxParallelTools)
+	require.Equal(t, 3, definitions.Limits.MaxParallel)
 }
 
 func TestLoadLoggingSettings_ReadsConfig(t *testing.T) {

@@ -58,7 +58,14 @@ func repeatReadAgent(maxRounds int) types.AgentConfig {
 	return types.AgentConfig{
 		Model: types.ModelConfig{Model: "test-model"},
 		Tools: types.ToolConfig{Builtin: []string{"Read", "Write"}},
-		Loop:  types.LoopConfig{MaxRounds: maxRounds},
+		Loop: types.LoopConfig{
+			MaxRounds: maxRounds,
+			Stuck: types.StuckConfig{
+				MaxSameToolCalls: 20,
+				MaxRepeatedReads: 3,
+				Action:           "fail",
+			},
+		},
 	}
 }
 

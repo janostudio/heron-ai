@@ -40,7 +40,7 @@
 
 - **能一个 Agent 解决就不要拆 Team**：每多一层，就多一次上下文重组与一个可能错的路由。
 - **record 只在被读时才声明**：没人读的 record 只是多写一份日志。
-- **不要预防性配置**：`max_rounds`、`max_tool_calls`、`context.max_input_tokens` 这些键，没有具体症状就不要写。
+- **不要预防性配置**：`max_rounds`、`loop.stuck.*`、`context.max_input_tokens` 这些键，没有具体症状就不要写。
 
 ## 3. 写最小配置
 

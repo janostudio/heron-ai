@@ -77,7 +77,7 @@ func main() {
 	sessionID := flag.String("session", "", "Resume an existing FlowSession")
 	modelOverride := flag.String("model", "", "Override the default model (models.json \"model\" field)")
 	logLevel := flag.String("log-level", "", "Override log level (debug/info/warn/error)")
-	maxRounds := flag.Int("max-rounds", 0, "Override max agent rounds (0 = use config)")
+	maxRounds := flag.Int("max-rounds", 0, "Default max rounds for agents that do not set loop.max_rounds (0 = use settings)")
 	jsonRPC := flag.Bool("json-rpc", false, "Run a long-lived JSON-RPC 2.0 server over stdin/stdout")
 	inputFormat := flag.String("input-format", "", "Machine input format (stream-json)")
 	outputFormat := flag.String("output-format", "", "Machine output format (stream-json)")

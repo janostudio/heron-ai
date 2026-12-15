@@ -126,9 +126,7 @@ them only when you want a runaway loop to fail earlier.
     "max_team_turns": 100,
     "max_calls_per_team_turn": 100,
     "max_agent_rounds": 200,
-    "max_parallel_teams": 20,
-    "max_parallel_calls": 20,
-    "max_parallel_tools": 20,
+    "max_parallel": 20,
     "max_coordinate_retries": 20,
     "max_active_team_sessions": 8,
     "max_task_context_depth": 3
@@ -140,10 +138,8 @@ them only when you want a runaway loop to fail earlier.
 |-------|-------|---------|---------|
 | `max_team_turns` | one `FlowTurn` | `100` | Team turns one FlowTurn may run. Exceeding it fails that turn; the session can still start a new turn. |
 | `max_calls_per_team_turn` | one `TeamTurn` | `100` | Agent / Command / Webhook calls one TeamTurn may execute. |
-| `max_agent_rounds` | one `AgentTurn` | `200` | Model/tool loop iterations inside one AgentTurn. |
-| `max_parallel_teams` | one batch | `20` | Teams running at once. Activations beyond it are deferred to the next batch, not dropped. |
-| `max_parallel_calls` | one `TeamTurn` | `20` | Calls running at once. Calls beyond it are deferred to the next batch, not dropped. |
-| `max_parallel_tools` | one `AgentTurn` | `20` | Tool calls running at once inside the agent loop. |
+| `max_agent_rounds` | one `AgentTurn` | `200` | Default model/tool loop iterations for an AgentTurn whose definition does not set `loop.max_rounds`. |
+| `max_parallel` | each batch | `20` | Things running at once at any scheduling point: Teams per batch, Calls per TeamTurn, Tool calls per AgentTurn. Excess is deferred to the next batch, not dropped. |
 | `max_coordinate_retries` | per Team, per `FlowTurn` | `20` | How often one Team may hand a decision back to its activator. Over the limit that route is **skipped**; the turn itself does not fail. |
 | `max_active_team_sessions` | one `FlowSession` | `8` | `isolated` Team instances kept open at once. Closed instances do not count. |
 | `max_task_context_depth` | one `Flow` | `3` | How deeply `isolated` Team instances may nest. |
@@ -151,6 +147,11 @@ them only when you want a runaway loop to fail earlier.
 `max_team_turns` is deliberately per-turn, not a session total: a session-wide
 counter would eventually make a long-running conversation stop accepting input,
 which is a worse failure than a bounded loop.
+
+Legacy settings keys `max_parallel_teams` / `max_parallel_calls` /
+`max_parallel_tools` are read and folded into `max_parallel` (the smallest
+positive value wins); `max_call_turns` and `max_tool_calls` remain accepted as
+older aliases for `max_calls_per_team_turn` and `max_agent_rounds`.
 
 ## knowledge
 
@@ -529,7 +530,7 @@ editing the file its author wrote.
     "assistant": {
       "model": { "model": "claude-sonnet-5", "max_output_tokens": 8192 },
       "tools": { "builtin": ["Read", "Grep"] },
-      "budget": { "max_model_rounds": 40 }
+      "loop": { "max_rounds": 40 }
     }
   }
 }

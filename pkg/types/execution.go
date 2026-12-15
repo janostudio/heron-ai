@@ -466,14 +466,15 @@ type RuntimeLimits struct {
 	// NextCoordinate so its activator decides what to do next.
 	MaxCallsPerTeamTurn int `json:"max_calls_per_team_turn"`
 
-	// MaxAgentRounds bounds the model/tool iterations inside one AgentTurn.
-	// The effective value is the smallest of this, the Agent's
-	// loop.max_rounds, and its budget.max_model_rounds.
+	// MaxAgentRounds is the default model/tool iteration limit for an
+	// AgentTurn. An Agent's loop.max_rounds wins when it sets one; this value
+	// applies only when the definition leaves it unset.
 	MaxAgentRounds int `json:"max_agent_rounds"`
 
-	// MaxParallelTeams bounds how many Teams run at once within one batch.
-	// Activations beyond it are deferred to the next batch, not dropped.
-	MaxParallelTeams int `json:"max_parallel_teams"`
+	// MaxParallel bounds how many things run at once at any scheduling point:
+	// Teams within one batch, Calls within one TeamTurn, and Tool calls within
+	// one AgentTurn. Excess items are deferred to the next batch, not dropped.
+	MaxParallel int `json:"max_parallel"`
 
 	// MaxActiveTeamSessions bounds how many isolated Team instances one Flow
 	// session may keep open. Closed instances do not count, so a long session
@@ -484,20 +485,11 @@ type RuntimeLimits struct {
 	// dispatched task may hand work to another task, but only this far.
 	MaxTaskContextDepth int `json:"max_task_context_depth"`
 
-	// MaxParallelCalls bounds how many Calls run at once within one TeamTurn.
-	// Calls beyond it are deferred to the next batch, not dropped.
-	MaxParallelCalls int `json:"max_parallel_calls"`
-
 	// MaxCoordinateRetries bounds how often one Team may hand a decision back
 	// to its activator (the coordinate route) within a FlowTurn. Counted per
 	// Team, per FlowTurn. A Team over the limit has that route skipped; the
 	// turn itself is not failed by it.
 	MaxCoordinateRetries int `json:"max_coordinate_retries"`
-
-	// MaxParallelTools bounds tool calls running at once inside one
-	// AgentTurn. Tool parallelism lives inside the Agent loop and is not a
-	// Flow/Team orchestration level.
-	MaxParallelTools int `json:"max_parallel_tools"`
 }
 
 func (l RuntimeLimits) WithDefaults() RuntimeLimits {
@@ -510,17 +502,11 @@ func (l RuntimeLimits) WithDefaults() RuntimeLimits {
 	if l.MaxAgentRounds <= 0 {
 		l.MaxAgentRounds = 200
 	}
-	if l.MaxParallelTeams <= 0 {
-		l.MaxParallelTeams = 20
-	}
-	if l.MaxParallelCalls <= 0 {
-		l.MaxParallelCalls = 20
+	if l.MaxParallel <= 0 {
+		l.MaxParallel = 20
 	}
 	if l.MaxCoordinateRetries <= 0 {
 		l.MaxCoordinateRetries = 20
-	}
-	if l.MaxParallelTools <= 0 {
-		l.MaxParallelTools = 20
 	}
 	if l.MaxActiveTeamSessions <= 0 {
 		l.MaxActiveTeamSessions = 8
@@ -540,7 +526,9 @@ func (l *RuntimeLimits) UnmarshalJSON(data []byte) error {
 		current
 		LegacyCallTurns     int `json:"max_call_turns"`
 		LegacyToolCalls     int `json:"max_tool_calls"`
+		LegacyParallelTeams int `json:"max_parallel_teams"`
 		LegacyParallelCalls int `json:"max_parallel_calls"`
+		LegacyParallelTools int `json:"max_parallel_tools"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -552,10 +540,22 @@ func (l *RuntimeLimits) UnmarshalJSON(data []byte) error {
 	if l.MaxAgentRounds <= 0 {
 		l.MaxAgentRounds = raw.LegacyToolCalls
 	}
-	if l.MaxParallelCalls <= 0 {
-		l.MaxParallelCalls = raw.LegacyParallelCalls
+	if l.MaxParallel <= 0 {
+		l.MaxParallel = minPositive(raw.LegacyParallelTeams, raw.LegacyParallelCalls, raw.LegacyParallelTools)
 	}
 	return nil
+}
+
+// minPositive picks the smallest positive value; the three ceiling knobs this
+// replaces used to apply independently, so the strictest one is the equivalent.
+func minPositive(values ...int) int {
+	best := 0
+	for _, v := range values {
+		if v > 0 && (best == 0 || v < best) {
+			best = v
+		}
+	}
+	return best
 }
 
 // FlowRuntime owns FlowSession and FlowTurn lifecycle.

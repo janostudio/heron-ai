@@ -64,7 +64,7 @@
 - **不覆盖同名文件**：`hero.png` 存在时写 `hero-2.png`。所以"重新生成同一张"会得到新文件，旧文件还在。
 - **超时默认 120 秒**。超时返回失败而不是挂住回合；重试或换更快的模型。
 - **编辑是 multipart 上传**源图，源图必须在工作区内（`source` 走工作区路径解析）。
-- **每次调用都计费**。是否值得由 agent 判断，护栏用 `budget.max_tool_calls`。
+- **每次调用都计费**。是否值得由 agent 判断；调用量由 `loop.max_rounds` 与 `runtime.max_parallel` 兜住。
 
 ## Judge：问一个能分支的判定
 
@@ -151,7 +151,7 @@ metadata 带 `provider` / `model` / `voice` / `format` / `bytes` / `path`。
 - **`elevenlabs` 必须有 voice id**：`tools.speech.voice` 或调用时传，否则报
   `elevenlabs 需要一个 voice id`。它的输出格式是查询参数，不是请求体字段。
 - **`speed` / `instructions` 只有 openai 形状有**：换 provider 后这两个值被忽略。
-- **每次调用都计费**，护栏同样是 `budget.max_tool_calls`。
+- **每次调用都计费**，调用量同样由 `loop.max_rounds` 与 `runtime.max_parallel` 兜住。
 
 ## 三者的共同点
 

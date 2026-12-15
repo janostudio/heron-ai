@@ -76,7 +76,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, req types.CallRequest) (typ
 		ContextBlocks:      req.ContextBlocks,
 		Variables:          req.Variables,
 		MaxAgentRounds:     req.Limits.WithDefaults().MaxAgentRounds,
-		MaxParallelTools:   req.Limits.WithDefaults().MaxParallelTools,
+		MaxParallelTools:   req.Limits.WithDefaults().MaxParallel,
 		AllowedTeams:       req.AllowedTeams,
 		Steering:           req.Steering,
 		ConditionalRules:   req.ConditionalRules,

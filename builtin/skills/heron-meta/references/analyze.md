@@ -31,7 +31,7 @@ Config(section=flow|teams|agents, name=…)              # 这件事发生时，
 | Team 起不来，提示缺依赖 | 依赖在这一会话有没有产出过 | 输入 |
 | 一轮明显变慢 | `trace.totals`：`model_ms` 大还是 `tool_ms` 大；两者都小则是 `orchestration_ms`（调度/压缩/审批等待） | 执行 |
 | `stop_reason=max_rounds` | 任务真大，还是提示词不收口 | 执行 |
-| `max_tool_calls` / `max_input_tokens` | 预算键是被显式写的，还是默认值撞上了 | 执行 |
+| `max_input_tokens` | 预算键是被显式写的，还是默认值撞上了 | 执行 |
 | 反复读同一个文件被判停 | 压缩导致重读，还是任务本来就只读 | 执行 |
 | 模型说"没有某工具" | `tools.builtin` 拼写（写错不报错，只是看不见） | 执行 |
 | 答复与 responsibility 不符 | prompt 里有没有写完成判据 | 表达 |

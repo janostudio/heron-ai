@@ -6,7 +6,6 @@
   },
   "runtime": {
     "max_agent_rounds": 10,
-    "max_parallel_calls": 10,
-    "max_parallel_teams": 1
+    "max_parallel": 1
   }
 }

@@ -251,13 +251,14 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 默认 | 含义 |
 |---|---|---|---|
-| 选 | `max_rounds` | 200 | 单次执行最大模型轮次；与 `budget.max_model_rounds`、`runtime.max_agent_rounds` 取 **min** |
+| 选 | `max_rounds` | 未写时用 `runtime.max_agent_rounds`（200） | 单次执行最大模型轮次，唯一轮次上限 |
 | 选 | `tool_execution` | `sequential` | `sequential` / `parallel_safe` |
-| 选 | `max_parallel_tools` | 引擎默认 | 并发只读工具数 |
 | 选 | `async_tools` | 空 | 允许创建持久异步任务的工具 |
-| 别 | `max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 内置 | 判停守卫 |
-| 选 | `max_repeated_reads` | 3 | 同一只读调用（同参数）重复几次判停；**写操作后的重复不计** |
-| 选 | `stuck_action` | `fail` | `fail` / `ask_user`（无人可答的子 agent 会挂起） |
+| 选 | `stuck.max_same_tool_calls` | 5 | 同参数工具调用连续重复几轮判停 |
+| 选 | `stuck.max_no_progress_rounds` | 10 | 连续几轮没有新证据判停（重复返回旧内容不计进展） |
+| 选 | `stuck.max_same_model_texts` | 3 | 相同模型回复连续出现几次判停 |
+| 选 | `stuck.max_repeated_reads` | 10 | 同一只读调用（同参数）重复几次判停；**写操作后的重复不计** |
+| 选 | `stuck.action` | `ask_user` | `ask_user` / `fail`（`ask_user` 在无人可答的子 agent 会挂起） |
 | 别 | `max_model_retries` | 引擎默认 | provider 瞬时失败重试 |
 | 禁 | `timeout` | — | 已移除，写了加载报错 |
 
@@ -288,8 +289,8 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 别 | `max_model_rounds` | 最大模型调用数（与 `loop.max_rounds` 取 min） |
-| 选 | `max_tool_calls` | 最大工具调用数 |
+| 禁 | `max_model_rounds` | 已废弃别名：加载时映射进 `loop.max_rounds`（仅当未写时） |
+| 禁 | `max_tool_calls` | 已移除：工具工作量由 `max_rounds` 与 `runtime.max_parallel` 约束 |
 | 选 | `max_input_tokens` / `max_output_tokens` | **累计** token 上限（不是窗口） |
 | 选 | `max_file_changes` | 最大写操作数 |
 | 选 | `max_tool_output` | 累计工具输出字符上限 |

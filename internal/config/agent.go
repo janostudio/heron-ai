@@ -6,6 +6,7 @@ import (
 
 	"github.com/adrg/frontmatter"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -21,12 +22,64 @@ func (l *ConfigLoader) loadAgent(path string) (*types.AgentConfig, error) {
 		return nil, err
 	}
 	agent.Body = string(body)
+	normalizeLegacyAgentConfig(&agent)
 
 	if err := validateAgentPolicy(agent); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
 	return &agent, nil
+}
+
+// normalizeLegacyAgentConfig folds deprecated keys into the single budget /
+// stuck fields. Old definitions keep their effective limits instead of being
+// silently ignored, and the log says which field moved where.
+func normalizeLegacyAgentConfig(agent *types.AgentConfig) {
+	loop := &agent.Loop
+	stuck := &loop.Stuck
+	mergeLegacyStuck(agent.Name, "loop.max_same_tool_calls", &stuck.MaxSameToolCalls, loop.LegacyMaxSameToolCalls)
+	mergeLegacyStuck(agent.Name, "loop.max_no_progress_rounds", &stuck.MaxNoProgressRounds, loop.LegacyMaxNoProgressRounds)
+	mergeLegacyStuck(agent.Name, "loop.max_same_model_texts", &stuck.MaxSameModelTexts, loop.LegacyMaxSameModelTexts)
+	mergeLegacyStuck(agent.Name, "loop.max_repeated_reads", &stuck.MaxRepeatedReads, loop.LegacyMaxRepeatedReads)
+	if stuck.Action == "" && strings.TrimSpace(loop.LegacyStuckAction) != "" {
+		stuck.Action = strings.TrimSpace(loop.LegacyStuckAction)
+		logging.Warn("deprecated agent config field; use loop.stuck.action", map[string]any{
+			"agent": agent.Name, "from": "loop.stuck_action", "to": "loop.stuck.action",
+		})
+	}
+	loop.LegacyMaxSameToolCalls = 0
+	loop.LegacyMaxNoProgressRounds = 0
+	loop.LegacyMaxSameModelTexts = 0
+	loop.LegacyMaxRepeatedReads = 0
+	loop.LegacyStuckAction = ""
+
+	if loop.MaxRounds <= 0 && agent.Budget.MaxModelRounds > 0 {
+		loop.MaxRounds = agent.Budget.MaxModelRounds
+	}
+	if agent.Budget.MaxModelRounds > 0 {
+		logging.Warn("deprecated agent config field; use loop.max_rounds", map[string]any{
+			"agent": agent.Name, "from": "budget.max_model_rounds", "to": "loop.max_rounds",
+		})
+		agent.Budget.MaxModelRounds = 0
+	}
+	if agent.Budget.MaxToolCalls > 0 {
+		logging.Warn("deprecated agent config field ignored; tool calls are bounded by loop.max_rounds and max_parallel", map[string]any{
+			"agent": agent.Name, "field": "budget.max_tool_calls", "value": agent.Budget.MaxToolCalls,
+		})
+		agent.Budget.MaxToolCalls = 0
+	}
+}
+
+func mergeLegacyStuck(agentName, field string, target *int, legacy int) {
+	if legacy <= 0 {
+		return
+	}
+	if *target <= 0 {
+		*target = legacy
+	}
+	logging.Warn("deprecated agent config field; use loop.stuck."+strings.TrimPrefix(field, "loop."), map[string]any{
+		"agent": agentName, "from": field, "to": "loop.stuck." + strings.TrimPrefix(field, "loop."),
+	})
 }
 
 // validateAgentPolicy rejects configuration that no longer has an effect.
@@ -46,7 +99,7 @@ func validateAgentPolicy(agent types.AgentConfig) error {
 	}
 	if wall := strings.TrimSpace(agent.Budget.MaxWallTime); wall != "" {
 		return fmt.Errorf(
-			"budget.max_wall_time=%q is no longer supported (agent %q): remove it and bound the work with budget.max_model_rounds / max_tool_calls / max_input_tokens if a ceiling is needed",
+			"budget.max_wall_time=%q is no longer supported (agent %q): remove it and bound the work with loop.max_rounds / budget.max_input_tokens if a ceiling is needed",
 			wall, agent.Name)
 	}
 	return nil
