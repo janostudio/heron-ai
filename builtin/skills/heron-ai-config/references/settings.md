@@ -84,9 +84,7 @@
 | `max_task_context_depth` | 3 | `isolated` 任务的嵌套深度 |
 
 `max_parallel` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
-旧配置里的 `max_parallel_teams` / `max_parallel_calls` / `max_parallel_tools`
-会被接受并合并为 `max_parallel`（取三者中最小的正值）；更老的
-`max_call_turns` / `max_tool_calls` 仍是迁移别名。什么时候才动这些值见 `tuning.md` §6。
+已删除的旧字段不再兼容，写进配置会报错。什么时候才动这些值见 `tuning.md` §6。
 
 ## permissions
 

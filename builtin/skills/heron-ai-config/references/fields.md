@@ -185,7 +185,6 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `knowledge` | 条目 ID 列表；**只做引用校验**，不决定注入了什么（见下） |
 | 选 | `loop` / `context` / `budget` / `completion` | 默认够用，见 `tuning.md` |
 | 选 | `structured_output` / `hitl` / `hooks` / `workspace` | 有明确目标才写 |
-| 禁 | `loop.timeout` / `budget.max_wall_time` | 已移除，写了加载报错 |
 | 禁 | 任何自造键（`handoffs` 等） | 静默丢弃 |
 
 ### model（未写的字段从 models.json 继承）
@@ -269,11 +268,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 别 | `max_input_tokens` | 模型容量 | 容量**覆盖**；写小 = 窗口变小、压缩提前 |
 | 别 | `target_ratio` | 0.45 | 压缩后目标比例 |
 | 别 | `compaction_threshold` | 0.90 | 触发压缩的比例；必须低于硬限 |
-| 别 | `output_reserve_ratio` | 0 | 为输出预留；**硬限 = 1 - 它** |
-| 别 | `tool_output_ratio` | 0.10 | 工具输出预算比例（与容量相乘得字符上限） |
 | 选 | `max_tool_output_chars` | 容量 × 0.10 × 4 | 单条工具结果字符上限 |
-| 别 | `microcompact_threshold_chars` / `microcompact_max_chars` | 8192 / 4096 | 单条工具结果超阈值时截断到多少 |
-| 别 | `recent_message_groups` | 2 | 压缩时保留最近几组原文 |
 | 别 | `compactor` | `llm` | `llm` / `mechanical` |
 
 ### completion（默认全关）
@@ -289,8 +284,6 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 禁 | `max_model_rounds` | 已废弃别名：加载时映射进 `loop.max_rounds`（仅当未写时） |
-| 禁 | `max_tool_calls` | 已移除：工具工作量由 `max_rounds` 与 `runtime.max_parallel` 约束 |
 | 选 | `max_input_tokens` / `max_output_tokens` | **累计** token 上限（不是窗口） |
 | 选 | `max_file_changes` | 最大写操作数 |
 | 选 | `max_tool_output` | 累计工具输出字符上限 |

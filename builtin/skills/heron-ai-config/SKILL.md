@@ -78,16 +78,15 @@ tools:
 | 键 | 默认 | 为什么 |
 |---|---|---|
 | `context.max_input_tokens` | 模型容量（如 960000） | 它是**容量覆盖**。写 40000 = 窗口砍到 1/24，压缩线落到 36K，长任务的历史被反复折掉——最常见的自伤 |
-| `context.target_ratio` / `compaction_threshold` / `output_reserve_ratio` / `tool_output_ratio` | 0.45 / 0.90 / 0 / 0.10 | 晚压压狠是算过成本的：每次压缩 = 一次摘要调用 + 一次缓存重置 |
-| `context.microcompact_*` / `compactor` / `recent_message_groups` | 8192 / 4096 / `llm` / 2 | 内部旋钮；调之前先有压缩相关的证据 |
+| `context.target_ratio` / `compaction_threshold` | 0.45 / 0.90 | 晚压压狠是算过成本的：每次压缩 = 一次摘要调用 + 一次缓存重置 |
+| `context.compactor` | `llm` | 内部旋钮；调之前先有压缩相关的证据 |
 | `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 5 / 10 / 3 | 判停守卫；放宽前先确认不是真的卡住 |
 
 ### 不能写
 
 | 键 | 现状 |
 |---|---|
-| `loop.timeout` / `budget.max_wall_time` | 已移除：turn 由轮次约束，不看墙钟。写了**加载报错** |
-| `context.hard_limit_ratio` | 已移除：硬限 = `1 - output_reserve_ratio`。写了**加载报错** |
+| 已删除的旧键 | 加载报错，错误信息会指出替代字段或"已移除" |
 | `handoffs` / `spawn_targets` 等自造键 | 引擎没有这些字段；YAML 非严格解码 → **静默丢弃**，不报错也不生效 |
 
 ## 3. 症状 → 改哪个键
@@ -133,8 +132,8 @@ heron --check-config      # 退出码 0 才算合法
 |---|---|
 | `entry` / `agent` / `skill` / `rule` / `record` 引用缺失 | 未知键（静默丢弃） |
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
-| `loop.timeout` / `max_wall_time` / `hard_limit_ratio` | 字段缺失带来的默认行为 |
-| 比率顺序（`target < threshold < 硬限`） | 旧键别名迁移（`budget.max_model_rounds` 进 `max_rounds`、`max_parallel_*` 进 `max_parallel`） |
+| 已删除的旧配置键（加载报错） | 字段缺失带来的默认行为 |
+| 比率顺序（`target < threshold`） | — |
 | `can_activate` / `routes` 指向 `user_only` 的 team | MCP 的连接参数（`transport` / `command` / `url` 在建连时才校验） |
 | `settings.json` 的 `agents` 覆盖了不存在的 agent | skill 脚本运行期失败（只校验声明与文件存在） |
 

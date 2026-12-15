@@ -204,17 +204,18 @@ type LoopConfig struct {
 	Stuck         StuckConfig `yaml:"stuck,omitempty" json:"stuck,omitempty"`
 	// MaxModelRetries bounds retries for transient provider failures. Context
 	// limit recovery is handled separately and is attempted once.
-	MaxModelRetries int    `yaml:"max_model_retries,omitempty" json:"max_model_retries,omitempty"`
-	Timeout         string `yaml:"timeout,omitempty" json:"timeout,omitempty"` // no longer honoured: kept so a stale config is rejected, not silently ignored
+	MaxModelRetries int `yaml:"max_model_retries,omitempty" json:"max_model_retries,omitempty"`
 
-	// Deprecated flat stuck keys. The config loader (and ResolvedStuck for
-	// definitions constructed in code) folds them into Stuck so old
-	// definitions keep their thresholds.
-	LegacyMaxSameToolCalls    int    `yaml:"max_same_tool_calls,omitempty" json:"-"`
-	LegacyMaxNoProgressRounds int    `yaml:"max_no_progress_rounds,omitempty" json:"-"`
-	LegacyMaxSameModelTexts   int    `yaml:"max_same_model_texts,omitempty" json:"-"`
-	LegacyMaxRepeatedReads    int    `yaml:"max_repeated_reads,omitempty" json:"-"`
-	LegacyStuckAction         string `yaml:"stuck_action,omitempty" json:"-"`
+	// Removed keys. They stay declared so a definition that still sets one is
+	// rejected by the loader instead of being silently dropped by the
+	// non-strict YAML decoder.
+	Timeout             string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	MaxParallelTools    int    `yaml:"max_parallel_tools,omitempty" json:"max_parallel_tools,omitempty"`
+	MaxSameToolCalls    int    `yaml:"max_same_tool_calls,omitempty" json:"max_same_tool_calls,omitempty"`
+	MaxNoProgressRounds int    `yaml:"max_no_progress_rounds,omitempty" json:"max_no_progress_rounds,omitempty"`
+	MaxSameModelTexts   int    `yaml:"max_same_model_texts,omitempty" json:"max_same_model_texts,omitempty"`
+	MaxRepeatedReads    int    `yaml:"max_repeated_reads,omitempty" json:"max_repeated_reads,omitempty"`
+	StuckAction         string `yaml:"stuck_action,omitempty" json:"stuck_action,omitempty"`
 }
 
 // StuckConfig is the single group of stall detectors for one AgentTurn. The
@@ -268,27 +269,6 @@ func (c StuckConfig) WithDefaults() StuckConfig {
 	return c
 }
 
-// ResolvedStuck merges the deprecated flat keys into Stuck and fills defaults.
-func (l LoopConfig) ResolvedStuck() StuckConfig {
-	c := l.Stuck
-	if c.MaxSameToolCalls <= 0 {
-		c.MaxSameToolCalls = l.LegacyMaxSameToolCalls
-	}
-	if c.MaxNoProgressRounds <= 0 {
-		c.MaxNoProgressRounds = l.LegacyMaxNoProgressRounds
-	}
-	if c.MaxSameModelTexts <= 0 {
-		c.MaxSameModelTexts = l.LegacyMaxSameModelTexts
-	}
-	if c.MaxRepeatedReads <= 0 {
-		c.MaxRepeatedReads = l.LegacyMaxRepeatedReads
-	}
-	if c.Action == "" {
-		c.Action = l.LegacyStuckAction
-	}
-	return c.WithDefaults()
-}
-
 // CompletionConfig describes task-level completion evidence. All fields are
 // opt-in so ordinary conversational Agents retain the current behavior.
 type CompletionConfig struct {
@@ -305,45 +285,37 @@ type CompletionConfig struct {
 // an optional explicit capacity override for runtimes that do not expose the
 // model profile to the Agent.
 //
-// Three numbers describe one axis — how much of the window may be sent, when to
-// compact, and where compaction lands — and they must stay ordered:
-//
-//	TargetRatio < CompactionThreshold < 1 - OutputReserveRatio
-//
-// The hard limit is not a separate knob: it is exactly 1 - OutputReserveRatio,
-// because that is the most that can be sent while still leaving room for the
-// response. Keeping a second configurable ceiling for the same boundary only
-// produced states where two limits silently collapsed onto one value.
+// Compaction has one ordering constraint: the target after compaction must land
+// below the threshold that triggers it.
 type ContextConfig struct {
 	MaxInputTokens      int     `yaml:"max_input_tokens,omitempty" json:"max_input_tokens,omitempty"`
 	TargetRatio         float64 `yaml:"target_ratio,omitempty" json:"target_ratio,omitempty"`
 	CompactionThreshold float64 `yaml:"compaction_threshold,omitempty" json:"compaction_threshold,omitempty"`
-	// HardLimitRatio is removed from the model. The field stays so an old
-	// config can be rejected with a migration hint instead of being silently
-	// ignored by the non-strict YAML decoder; the loader fails when it is set.
+	MaxToolOutputChars  int     `yaml:"max_tool_output_chars,omitempty" json:"max_tool_output_chars,omitempty"`
+	Compactor           string  `yaml:"compactor,omitempty" json:"compactor,omitempty"` // "llm"(默认) | "mechanical"
+
+	// Removed keys, kept so the loader can reject them instead of letting the
+	// non-strict YAML decoder drop them silently.
 	HardLimitRatio             float64 `yaml:"hard_limit_ratio,omitempty" json:"hard_limit_ratio,omitempty"`
 	OutputReserveRatio         float64 `yaml:"output_reserve_ratio,omitempty" json:"output_reserve_ratio,omitempty"`
 	ToolOutputRatio            float64 `yaml:"tool_output_ratio,omitempty" json:"tool_output_ratio,omitempty"`
-	MaxToolOutputChars         int     `yaml:"max_tool_output_chars,omitempty" json:"max_tool_output_chars,omitempty"`
 	MicrocompactThresholdChars int     `yaml:"microcompact_threshold_chars,omitempty" json:"microcompact_threshold_chars,omitempty"`
 	MicrocompactMaxChars       int     `yaml:"microcompact_max_chars,omitempty" json:"microcompact_max_chars,omitempty"`
 	RecentMessageGroups        int     `yaml:"recent_message_groups,omitempty" json:"recent_message_groups,omitempty"`
-	Compactor                  string  `yaml:"compactor,omitempty" json:"compactor,omitempty"` // "llm"(默认) | "mechanical"
 }
 
-// HardLimit returns the fraction of the window that may be sent, i.e. the hard
-// limit. It is derived rather than configured so the "how much can I send" and
-// "how much room is left for the answer" answers cannot disagree.
+// Context limits that are engine properties rather than configuration.
+const (
+	DefaultOutputReserveRatio         = 0.0
+	DefaultToolOutputRatio            = 0.10
+	DefaultMicrocompactThresholdChars = 8192
+	DefaultMicrocompactMaxChars       = 4096
+	DefaultRecentMessageGroups        = 2
+)
+
+// HardLimit returns the fraction of the window that may be sent.
 func (c ContextConfig) HardLimit() float64 {
-	resolved := c.WithDefaults()
-	reserve := resolved.OutputReserveRatio
-	if reserve < 0 {
-		return 0
-	}
-	if reserve >= 1 {
-		return 0
-	}
-	return 1 - reserve
+	return 1 - DefaultOutputReserveRatio
 }
 
 func (c ContextConfig) WithDefaults() ContextConfig {
@@ -359,26 +331,8 @@ func (c ContextConfig) WithDefaults() ContextConfig {
 	if c.CompactionThreshold <= 0 || c.CompactionThreshold >= 1 {
 		c.CompactionThreshold = 0.90
 	}
-	if c.OutputReserveRatio < 0 || c.OutputReserveRatio >= 1 {
-		c.OutputReserveRatio = 0.15
-	}
-	if c.ToolOutputRatio <= 0 || c.ToolOutputRatio >= 1 {
-		c.ToolOutputRatio = 0.10
-	}
 	if c.MaxToolOutputChars < 0 {
 		c.MaxToolOutputChars = 0
-	}
-	if c.MicrocompactThresholdChars <= 0 {
-		c.MicrocompactThresholdChars = 8192
-	}
-	if c.MicrocompactMaxChars <= 0 {
-		c.MicrocompactMaxChars = 4096
-	}
-	if c.MicrocompactMaxChars > c.MicrocompactThresholdChars {
-		c.MicrocompactMaxChars = c.MicrocompactThresholdChars
-	}
-	if c.RecentMessageGroups <= 0 {
-		c.RecentMessageGroups = 2
 	}
 	return c
 }

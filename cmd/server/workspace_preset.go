@@ -122,8 +122,6 @@ hitl:
   enabled: true
 loop:
   max_rounds: 40
-context:
-  recent_message_groups: 8
 ---
 
 你是这个工作区的个人助手。用户把日常的事交给你，你要做到两件：这一件办成，下一次少交代一句。

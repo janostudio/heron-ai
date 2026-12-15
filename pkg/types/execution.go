@@ -2,7 +2,6 @@ package types
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 )
 
@@ -515,47 +514,6 @@ func (l RuntimeLimits) WithDefaults() RuntimeLimits {
 		l.MaxTaskContextDepth = 3
 	}
 	return l
-}
-
-// UnmarshalJSON keeps old settings readable while the public vocabulary uses
-// Flow → Team → Agent/Command/Webhook. The old names are migration aliases,
-// not part of the current configuration contract.
-func (l *RuntimeLimits) UnmarshalJSON(data []byte) error {
-	type current RuntimeLimits
-	var raw struct {
-		current
-		LegacyCallTurns     int `json:"max_call_turns"`
-		LegacyToolCalls     int `json:"max_tool_calls"`
-		LegacyParallelTeams int `json:"max_parallel_teams"`
-		LegacyParallelCalls int `json:"max_parallel_calls"`
-		LegacyParallelTools int `json:"max_parallel_tools"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	*l = RuntimeLimits(raw.current)
-	if l.MaxCallsPerTeamTurn <= 0 {
-		l.MaxCallsPerTeamTurn = raw.LegacyCallTurns
-	}
-	if l.MaxAgentRounds <= 0 {
-		l.MaxAgentRounds = raw.LegacyToolCalls
-	}
-	if l.MaxParallel <= 0 {
-		l.MaxParallel = minPositive(raw.LegacyParallelTeams, raw.LegacyParallelCalls, raw.LegacyParallelTools)
-	}
-	return nil
-}
-
-// minPositive picks the smallest positive value; the three ceiling knobs this
-// replaces used to apply independently, so the strictest one is the equivalent.
-func minPositive(values ...int) int {
-	best := 0
-	for _, v := range values {
-		if v > 0 && (best == 0 || v < best) {
-			best = v
-		}
-	}
-	return best
 }
 
 // FlowRuntime owns FlowSession and FlowTurn lifecycle.

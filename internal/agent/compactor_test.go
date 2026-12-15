@@ -37,7 +37,7 @@ func (errorCompactor) Compact(context.Context, [][]types.Message) (string, error
 }
 
 func TestCompactFallsBackToMechanicalOnCompactorError(t *testing.T) {
-	config := types.ContextConfig{MaxInputTokens: 2000, RecentMessageGroups: 1}
+	config := types.ContextConfig{MaxInputTokens: 2000}
 	mgr := NewContextManagerWithCompactor(config, nil, errorCompactor{})
 
 	// Add enough messages to be dropped on forced compaction.
@@ -76,7 +76,7 @@ func (f fixedCompactor) Compact(context.Context, [][]types.Message) (string, err
 }
 
 func TestCompactUsesInjectedCompactor(t *testing.T) {
-	config := types.ContextConfig{MaxInputTokens: 2000, RecentMessageGroups: 1}
+	config := types.ContextConfig{MaxInputTokens: 2000}
 	mgr := NewContextManagerWithCompactor(config, nil, fixedCompactor{text: "LLM-produced summary of the dropped context"})
 
 	for i := 0; i < 20; i++ {
