@@ -336,13 +336,14 @@ func TestCommandEnvPassesNestedRecordAsJSON(t *testing.T) {
 
 // Dispatch parameters are what the caller handed over with the dispatch: a
 // command call reads them as ${dispatch.<key>} without waiting for the caller's
-// own output record to be published. A key the dispatch did not carry reads as
-// empty so a shell default still applies.
+// own output record to be published. A key the dispatch left out is an error —
+// only an explicit empty string means "no value" and lets a shell default run.
 func TestResolveTemplateDispatchParams(t *testing.T) {
 	req := templateRequest()
 	req.DispatchParams = map[string]string{
 		"worktree_action": "acquire_branch",
 		"branch":          "feat/123-slug",
+		"query":           "",
 	}
 
 	tests := []struct {
@@ -352,7 +353,7 @@ func TestResolveTemplateDispatchParams(t *testing.T) {
 	}{
 		{"value", "${dispatch.worktree_action}", "acquire_branch"},
 		{"branch", "${dispatch.branch}", "feat/123-slug"},
-		{"missing key is empty", "action=${dispatch.absent}", "action="},
+		{"present but empty", "q=${dispatch.query}", "q="},
 		{"shell default untouched", "bash \"${ACTION:-status}\"", "bash \"${ACTION:-status}\""},
 		{"mixed with identity", "${dispatch.branch}/${call_id}", "feat/123-slug/answer"},
 	}
@@ -364,8 +365,11 @@ func TestResolveTemplateDispatchParams(t *testing.T) {
 		})
 	}
 
-	empty := templateRequest()
-	got, err := resolveTemplate("${dispatch.worktree_action}", empty)
-	assert.NoError(t, err, "a dispatch without params must not fail the call")
+	got, err := resolveTemplate("action=${dispatch.absent}", req)
 	assert.Equal(t, "", got)
+	assert.Error(t, err, "a key the dispatch did not provide must fail the call")
+
+	empty := templateRequest()
+	_, err = resolveTemplate("${dispatch.worktree_action}", empty)
+	assert.Error(t, err, "a dispatch without params cannot satisfy a dispatch reference")
 }

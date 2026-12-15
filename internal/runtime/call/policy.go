@@ -60,11 +60,11 @@ func resolveCommandArgs(req types.CallRequest) ([]string, error) {
 // references of the form ${records.<Name>.Summary},
 // ${records.<Name>.Data.<field>}, or the shorthand ${records.<Name>} for the
 // record's Summary, plus ${dispatch.<key>} for the values the caller handed over
-// with the dispatch (${dispatch.<key>} is empty when the dispatch carried none,
-// so a shell default like ${ACTION:-status} still applies).
+// with the dispatch.
 //
-// A record reference that cannot be resolved is an error, never an empty
-// string: see commandEnv for why.
+// A record or dispatch reference that cannot be resolved is an error, never an
+// empty string: see commandEnv for why, and a dispatch that meant "no value"
+// hands over an empty string for the key rather than leaving it out.
 func resolveTemplate(value string, req types.CallRequest) (string, error) {
 	replacements := map[string]string{
 		"${flow_session_id}": req.FlowSession.ID,
@@ -80,9 +80,12 @@ func resolveTemplate(value string, req types.CallRequest) (string, error) {
 		value = strings.ReplaceAll(value, placeholder, replacement)
 	}
 
-	value = expandDispatchPlaceholders(value, req.DispatchParams)
+	value, err := expandDispatchPlaceholders(value, req.DispatchParams)
+	if err != nil {
+		return "", err
+	}
 
-	value, err := expandRecordTemplates(value, req.Records)
+	value, err = expandRecordTemplates(value, req.Records)
 	if err != nil {
 		return "", err
 	}
@@ -90,31 +93,38 @@ func resolveTemplate(value string, req types.CallRequest) (string, error) {
 }
 
 // expandDispatchPlaceholders resolves ${dispatch.<key>} against the values the
-// caller handed over at dispatch time. A key the dispatch did not carry reads as
-// empty rather than failing: the command decides what an absent value means
-// (${WORKTREE_ACTION:-status} keeps its shell default), and a dispatch from a
-// caller that passes no params at all must still run.
-func expandDispatchPlaceholders(value string, params map[string]string) string {
+// caller handed over at dispatch time.
+//
+// A key the dispatch did not carry is an error, the same way an unresolved
+// record is: a caller that meant "no value" hands over an empty string for the
+// key (the command's own default, ${ACTION:-status}, then applies), while a
+// params map missing the key altogether is a dispatch that forgot it — and a
+// command silently running without the value it asked for is how a whole step
+// degrades into a no-op nobody notices.
+func expandDispatchPlaceholders(value string, params map[string]string) (string, error) {
 	var out strings.Builder
 	rest := value
 	for {
 		start := strings.Index(rest, "${dispatch.")
 		if start < 0 {
 			out.WriteString(rest)
-			break
+			return out.String(), nil
 		}
 		end := strings.IndexByte(rest[start:], '}')
 		if end < 0 {
 			out.WriteString(rest)
-			break
+			return out.String(), nil
 		}
 		end += start
 		key := strings.TrimSpace(rest[start+len("${dispatch.") : end])
+		raw, ok := params[key]
+		if !ok {
+			return "", fmt.Errorf("dispatch param %q was not provided by the caller", key)
+		}
 		out.WriteString(rest[:start])
-		out.WriteString(params[key])
+		out.WriteString(raw)
 		rest = rest[end+1:]
 	}
-	return out.String()
 }
 
 // expandRecordTemplates resolves every ${records....} placeholder written in

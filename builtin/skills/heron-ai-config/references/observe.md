@@ -327,7 +327,7 @@ grep '"flow_session_id":"<fs_id>"' .agents/data/logs/*.log
 | 你要回答的问题 | 看哪类行 | 关键字段 |
 |---|---|---|
 | 这个请求进来了吗？耗时？回了什么码？ | `msg="http request"`（4xx 是 `http request refused`，5xx 是 `http request failed`） | `method` `path` `status` `duration_ms` `bytes` `flow_session_id`（能从路径解析时才有） |
-| 模型为什么失败/降级？ | `model request timeout` / `model response read timeout` / `model fallback triggered` / `all fallback models exhausted` | `model` `kind` `status_code` `from_model`→`to_model`，以及 `flow_session_id` / `agent_id` / `team_id` |
+| 模型为什么失败/降级？ | `model request timeout` / `model response read timeout` / `model call failed`（单模型、没配 fallback 时）/ `model fallback triggered` / `all fallback models exhausted` | `model` `kind` `status_code` `from_model`→`to_model`，以及 `flow_session_id` / `agent_id` / `team_id` |
 | 结果回来了为什么没动？ | `async dispatch deferred` / `drain team inbox: user message pending` / `wake skipped` / `wake deferred` | `flow_session_id` `message_id` `team_id` |
 | 这一行属于哪个执行单元？花了多久？ | `model request usage` / `model call failed, retrying` / `tool call failed` / `tool execution failed` | `span_id`（与 `GET /api/sessions/{id}/trace` 里的 `spans[].id` 是同一个值） |
 
