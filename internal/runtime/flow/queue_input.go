@@ -41,12 +41,6 @@ func contextBlocksOf(payload map[string]any) []types.ContextBlock {
 // fail outright while a first one was still running its follow-up turns.
 const mailboxKindUser = "user"
 
-// How long a drain waits for the turn that woke it to finish unwinding.
-const (
-	drainWaitInterval = 100 * time.Millisecond
-	drainWaitAttempts = 20
-)
-
 // userInputQueuedReply is what the caller shows the user when their message was
 // stored rather than executed.
 const userInputQueuedReply = "已收到，当前任务完成后继续处理。"
@@ -118,46 +112,27 @@ func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSessio
 	}, nil
 }
 
-// drainQueuedInput runs the next stored user message, if any.
+// drainQueuedInput runs stored user messages whose Team is free, each in its
+// own turn.
 //
-// It is called after a turn finishes, in its own goroutine: the finished turn
-// still holds the caller's lock, and starting the next one inline would either
-// recurse or deadlock. The lock is taken here so two drains cannot start two
-// turns at once.
+// It is called after a turn finishes and after a message is accepted, in its
+// own goroutine: the finished turn still holds the caller's lock, and starting
+// the next one inline would either recurse or deadlock. The lock is taken here
+// so two drains cannot claim the same message.
+//
+// A message is served as soon as its own Team is free, even while another
+// Team's turn is still running: the target Team decides the queue, not the
+// session — that is what lets a person activate any Team at any time.
 func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 	defer r.resumeLock(sessionID)()
 
 	for {
 		next, session, ok := r.pendingUserInput(ctx, sessionID)
 		if !ok {
-			// Two reasons to be here: nothing is queued, or the session's
-			// stored state has not reached a runnable one yet — the end event
-			// is written before the turn's status is folded back into the
-			// session, and this goroutine starts in that window. Only the
-			// second is worth waiting for: nobody else calls this function, so
-			// returning now strands the message.
-			if !r.hasPendingUserInput(ctx, sessionID) {
-				return
-			}
-			for attempt := 0; attempt < drainWaitAttempts; attempt++ {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(drainWaitInterval):
-				}
-				if next, session, ok = r.pendingUserInput(ctx, sessionID); ok {
-					break
-				}
-				if !r.hasPendingUserInput(ctx, sessionID) {
-					return
-				}
-			}
-			if !ok {
-				logging.Warn("queued user input still blocked after waiting", map[string]any{
-					"flow_session_id": sessionID,
-				})
-				return
-			}
+			// Nothing is queued, or every queued message belongs to a Team
+			// that is busy right now. Either way this drain is done: the turn
+			// holding that Team calls us again when it ends.
+			return
 		}
 		claimed, err := r.claimMessage(ctx, session, next)
 		if err != nil {
@@ -195,15 +170,21 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 			}
 			continue
 		}
-		if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
-			[]activation{{teamID: target, force: aimed}},
-			turnOriginUser, time.Now().UTC(), nil, nil); err != nil {
-			logging.Error("run queued user input", map[string]any{
-				"flow_session_id": sessionID,
-				"error":           err.Error(),
-			})
-			return
-		}
+		// Reserve the Team's slot before handing the turn to its goroutine:
+		// the next iteration must see the Team as busy, or a second message
+		// for it would start a second turn at the same time.
+		r.reserveTeamTurn(sessionID, target)
+		go func(defs *types.Definitions, session types.FlowSession, target string, aimed bool, input string, blocks []types.ContextBlock) {
+			defer r.releaseTeamTurn(sessionID, target)
+			if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
+				[]activation{{teamID: target, force: aimed}},
+				turnOriginUser, time.Now().UTC(), nil, nil); err != nil {
+				logging.Error("run queued user input", map[string]any{
+					"flow_session_id": session.ID,
+					"error":           err.Error(),
+				})
+			}
+		}(defs, session, target, aimed, input, blocks)
 	}
 }
 
@@ -223,37 +204,66 @@ func (r *Runtime) hasPendingUserInput(ctx context.Context, sessionID string) boo
 	return false
 }
 
-// pendingUserInput returns the oldest stored user message, if nothing is in
-// flight to hold it back.
+// pendingUserInput returns the oldest stored user message whose Team is free
+// to run it.
+//
+// The queue is ordered per Team: the oldest message for a busy Team stays at
+// its head while messages for other Teams behind it may already run. The Team
+// that is busy calls the drain again when its turn ends, so nothing is stranded.
 func (r *Runtime) pendingUserInput(ctx context.Context, sessionID string) (types.MailboxMessage, types.FlowSession, bool) {
 	session, err := r.loadSession(ctx, sessionID)
 	if err != nil {
 		return types.MailboxMessage{}, types.FlowSession{}, false
 	}
-	// A live turn of this process holds the queue regardless of what the stored
-	// status says: cancelling writes the status before the turn unwinds, so the
-	// two disagree for as long as the cancellation takes to reach the model call.
-	if r.isTurnRunning(sessionID) {
+	if session.Status == types.SessionWaitingApproval {
 		return types.MailboxMessage{}, types.FlowSession{}, false
 	}
-	// Only a session with something in flight refuses the queued turn. Every
-	// other status means nothing is running: idle and created have no turn yet,
-	// and cancelled / failed / completed / interrupted are terminal states a
-	// session never leaves on its own — a message queued behind one of those is
-	// served here or never.
-	switch session.Status {
-	case types.SessionRunning, types.SessionWaitingTool, types.SessionWaitingApproval:
-		// Still running, or parked on work this drain cannot collect: the
-		// current turn calls us again when it ends.
+	// A running status with nothing live in this process is a crash leftover:
+	// recovery owns it, and serving the queue here would mistake it for a turn.
+	if session.Status == types.SessionRunning && !r.anyTurnBusy(sessionID) {
 		return types.MailboxMessage{}, types.FlowSession{}, false
 	}
 	box, err := r.loadMailbox(ctx, sessionID)
 	if err != nil {
 		return types.MailboxMessage{}, types.FlowSession{}, false
 	}
-	msg, ok := oldestPendingUserInput(box)
-	if !ok {
-		return types.MailboxMessage{}, types.FlowSession{}, false
+	defs := r.definitions.Snapshot()
+	entry := ""
+	if defs != nil {
+		entry = defs.Flow.EntryTeamID
 	}
-	return msg, session, true
+	waiting := make(map[string]bool)
+	if session.Status == types.SessionWaitingTool {
+		if r.sessions != nil {
+			if replay, replayErr := r.sessions.Replay(ctx, sessionID); replayErr == nil {
+				for _, pending := range pendingTeamResumes(replay.Events) {
+					waiting[pending.TeamID] = true
+				}
+			}
+		}
+		// waiting_tool with no Team recorded cannot say which Team is parked,
+		// so nothing is run until the state resolves.
+		if len(waiting) == 0 {
+			return types.MailboxMessage{}, types.FlowSession{}, false
+		}
+	}
+	blocked := make(map[string]bool)
+	for _, msg := range sortedPendingUserInput(box) {
+		target, _ := msg.Payload["target_team"].(string)
+		target = strings.TrimSpace(target)
+		if target == "" {
+			target = entry
+		}
+		// A Team's own backlog stays in order: once one message for it has to
+		// wait, later ones for the same Team wait as well.
+		if blocked[target] {
+			continue
+		}
+		if waiting[target] || r.targetBusy(sessionID, target) {
+			blocked[target] = true
+			continue
+		}
+		return msg, session, true
+	}
+	return types.MailboxMessage{}, types.FlowSession{}, false
 }

@@ -45,33 +45,44 @@ func (i *steeringInbox) take() []steeringItem {
 }
 
 // registerSteeringInbox publishes the inbox for the turn that is starting and
-// returns the cleanup for when it ends.
-func (r *Runtime) registerSteeringInbox(sessionID string) func() {
+// returns the cleanup for when it ends. The inbox is keyed by the Team the turn
+// started at: a message aimed at another Team must never be consumed by this
+// turn's Agent loop.
+func (r *Runtime) registerSteeringInbox(sessionID, teamID string) func() {
 	if sessionID == "" {
 		return func() {}
 	}
+	key := steeringKey(sessionID, teamID)
 	inbox := &steeringInbox{}
 	r.steerMu.Lock()
 	if r.steering == nil {
 		r.steering = make(map[string]*steeringInbox)
 	}
-	r.steering[sessionID] = inbox
+	r.steering[key] = inbox
 	r.steerMu.Unlock()
 	return func() {
 		r.steerMu.Lock()
 		// Only remove our own inbox: a resumed or replacement turn may have
 		// published a newer one, and deleting that would strand its messages.
-		if r.steering[sessionID] == inbox {
-			delete(r.steering, sessionID)
+		if r.steering[key] == inbox {
+			delete(r.steering, key)
 		}
 		r.steerMu.Unlock()
 	}
 }
 
+func steeringKey(sessionID, teamID string) string {
+	return sessionID + "\x00" + teamID
+}
+
 func (r *Runtime) steeringInbox(sessionID string) *steeringInbox {
+	return r.steeringInboxFor(sessionID, "")
+}
+
+func (r *Runtime) steeringInboxFor(sessionID, teamID string) *steeringInbox {
 	r.steerMu.Lock()
 	defer r.steerMu.Unlock()
-	return r.steering[sessionID]
+	return r.steering[steeringKey(sessionID, teamID)]
 }
 
 // steerUserInput hands a just-stored message to the turn that is running.
@@ -81,7 +92,19 @@ func (r *Runtime) steeringInbox(sessionID string) *steeringInbox {
 // and the message stays queued, which is the previous behaviour and still
 // correct: the end-of-turn drain runs it as its own turn.
 func (r *Runtime) steerUserInput(sessionID string, message types.MailboxMessage, blocks []types.ContextBlock) bool {
-	inbox := r.steeringInbox(sessionID)
+	return r.steerUserInputFor(sessionID, "", message, blocks)
+}
+
+// steerUserInputFor hands a message to the running turn that started at
+// teamID. A message aimed at Team B has no inbox when the running turn belongs
+// to Team A, so it stays queued for its own turn.
+func (r *Runtime) steerUserInputFor(sessionID, teamID string, message types.MailboxMessage, blocks []types.ContextBlock) bool {
+	inbox := r.steeringInboxFor(sessionID, teamID)
+	if inbox == nil {
+		// A turn published without a starting Team (recovery paths and older
+		// callers) has only the Team-less inbox; it is the only loop running.
+		inbox = r.steeringInboxFor(sessionID, "")
+	}
 	if inbox == nil {
 		return false
 	}
@@ -97,7 +120,12 @@ func (r *Runtime) steerUserInput(sessionID string, message types.MailboxMessage,
 // running turn. Without the event the session would show a message that vanished
 // and an answer that silently accounted for it.
 func (r *Runtime) steeringSource(ctx context.Context, session types.FlowSession, flowTurnID string) types.SteeringSource {
-	inbox := r.steeringInbox(session.ID)
+	return r.steeringSourceFor(ctx, session, flowTurnID, "")
+}
+
+// steeringSourceFor is steeringSource for the Team the running turn belongs to.
+func (r *Runtime) steeringSourceFor(ctx context.Context, session types.FlowSession, flowTurnID, teamID string) types.SteeringSource {
+	inbox := r.steeringInboxFor(session.ID, teamID)
 	if inbox == nil {
 		return nil
 	}

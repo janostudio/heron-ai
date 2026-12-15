@@ -77,9 +77,10 @@ func TestCancelledSessionAcceptsNewTurn(t *testing.T) {
 	require.Equal(t, types.SessionIdle, second.Session.Status)
 }
 
-// A failed turn may leave an async Team running. Continuation must wait for it
-// instead of stacking a second turn on top of results still being produced.
-func TestRunningTeamBlocksNewTurnUntilItDrains(t *testing.T) {
+// A Team running in the background belongs to that Team's execution slot only:
+// a message aimed at another Team (here the entry Team) starts its own turn
+// instead of waiting for the running Team to finish.
+func TestRunningTeamDoesNotBlockAnotherTeamsTurn(t *testing.T) {
 	files := storage.NewFileStore(t.TempDir())
 	runtime := newTestRuntime(testDefinitions(), proceedRuntime{}, storage.NewJSONLSessionWriter(files), nil)
 
@@ -101,11 +102,11 @@ func TestRunningTeamBlocksNewTurnUntilItDrains(t *testing.T) {
 	runtime.busyTeams[teamKey{sessionID: first.Session.ID, teamID: "slow-team"}] = true
 	runtime.dispatchMu.Unlock()
 
-	_, err = runtime.HandleInputWithContext(ctx, first.Session.ID, "next", nil)
-	require.Error(t, err, "a running Team must block the next turn")
-	require.Contains(t, err.Error(), "still has running teams")
+	second, err := runtime.HandleInputWithContext(ctx, first.Session.ID, "next", nil)
+	require.NoError(t, err, "another Team's round must not block this message")
+	require.Equal(t, types.SessionIdle, second.Session.Status)
 
-	// Once it drains, the conversation continues normally.
+	// Once it drains, the conversation continues normally too.
 	runtime.dispatchMu.Lock()
 	delete(runtime.busyTeams, teamKey{sessionID: first.Session.ID, teamID: "slow-team"})
 	runtime.dispatchMu.Unlock()
@@ -119,9 +120,9 @@ func TestRunningTeamBlocksNewTurnUntilItDrains(t *testing.T) {
 		Payload: map[string]any{},
 	}))
 
-	second, err := runtime.HandleInputWithContext(ctx, first.Session.ID, "next", nil)
+	third, err := runtime.HandleInputWithContext(ctx, first.Session.ID, "next again", nil)
 	require.NoError(t, err)
-	require.Equal(t, types.SessionIdle, second.Session.Status)
+	require.Equal(t, types.SessionIdle, third.Session.Status)
 }
 
 // A session recorded as failed by an older build must still be usable after the

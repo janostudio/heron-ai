@@ -1841,6 +1841,15 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
    so "the second analyze" sits under the Team that dispatched it. */
 /* The call stream: one row per call, the last one open. */
 .cs-stream { margin: 0 0 var(--s3); }
+/* A message the user sent while this turn was running: an input line inside
+ * the block's own stream, not a chat bubble that would read as a new turn. */
+.cs-interject { margin: var(--s2) 0; padding: 2px 0 4px 10px;
+  border-left: 2px solid var(--border-strong); }
+.cs-interject-head { display: flex; align-items: baseline; gap: 6px;
+  font-size: var(--fs-xs); color: var(--text-3); margin-bottom: 2px; }
+.cs-interject-tag { color: var(--text-2); }
+.cs-interject-body { font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2);
+  overflow-wrap: anywhere; }
 .cs-node + .cs-node { border-top: 1px dashed var(--border); }
 .cs-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
   padding: 4px 0; font-size: var(--fs-xs); color: var(--text-2); cursor: pointer; }

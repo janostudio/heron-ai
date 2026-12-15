@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -191,12 +192,15 @@ func TestEnqueueUserInputKeepsTargetBesideRawText(t *testing.T) {
 	require.Equal(t, "verify", message.Payload["target_team"])
 }
 
-// Steering injects into the running Agent loop, so a message aimed elsewhere must
-// not take that path.
-func TestSteerableOnlyForEntryOrUntargeted(t *testing.T) {
-	require.True(t, steerable("", "desk"), "an untargeted message keeps the old behaviour")
-	require.True(t, steerable("desk", "desk"), "aiming at the entry is the entry")
-	require.False(t, steerable("assistant", "desk"), "aiming elsewhere must wait for its own turn")
+// Steering injects into the Agent loop that is running right now, so only a
+// message whose target Team is the one running can join it. A message for
+// another Team — including the default entry Team when a named Team is running
+// — waits for its own turn instead.
+func TestSteerableOnlyForRunningTarget(t *testing.T) {
+	running := map[string]bool{"desk": true}
+	require.False(t, steerable("assistant", running), "another Team is not running")
+	require.True(t, steerable("desk", running), "the running Team takes its own message")
+	require.False(t, steerable("desk", nil), "nothing is running, nothing to steer into")
 }
 
 // A message that waited in the mailbox must still start where it was aimed: the
@@ -226,6 +230,9 @@ func TestQueuedTargetRunsAtNamedTeam(t *testing.T) {
 
 	rt.drainQueuedInput(context.Background(), session.ID)
 
+	require.Eventually(t, func() bool {
+		return len(recorder.recorded()) == 1
+	}, time.Second, 10*time.Millisecond, "the queued message must run")
 	require.Equal(t, []string{"solo"}, recorder.recorded(),
 		"the queued message must run at the Team it named, not at the entry")
 }

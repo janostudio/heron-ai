@@ -129,6 +129,10 @@ func TestInjectedInputIsVisibleInTheTranscript(t *testing.T) {
 	script := pageScript(t)
 	require.Equal(t, 1, strings.Count(script, `"session.user_input.injected"`),
 		"the transcript renderer must show the injected message")
+	require.Contains(t, script, "injectedInputsOf",
+		"the call-stream block must collect the injected input of its turn")
+	require.Contains(t, script, "cs-interject",
+		"the injected message is drawn inside the block that absorbed it")
 }
 
 // TestModeSwitcherCarriesOnlyTabs pins that the view switcher is just the tabs.

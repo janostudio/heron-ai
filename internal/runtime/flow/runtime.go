@@ -64,11 +64,18 @@ type Runtime struct {
 	dispatchMu sync.Mutex
 	busyTeams  map[teamKey]bool
 	// turnMu guards runningTurns: the sessions this process is executing a turn
-	// for right now. It is what tells "the turn is still working" apart from
-	// "a crash left the session marked running" — the event stream cannot, and
-	// getting it wrong means either refusing a live turn or resuming a dead one.
+	// for right now, keyed by the Team the turn started at. It is what tells
+	// "the turn is still working" apart from "a crash left the session marked
+	// running" — the event stream cannot, and getting it wrong means either
+	// refusing a live turn or resuming a dead one. The empty key stands for a
+	// turn whose starting Team is unknown; it counts as busy for every Team.
 	turnMu       sync.Mutex
-	runningTurns map[string]bool
+	runningTurns map[string]map[string]int
+	// reservedTurns holds turns a drain has claimed and is about to start.
+	// Without it the gap between claiming a queued message and the turn
+	// marking itself live lets the next drain pick a second message for the
+	// same Team.
+	reservedTurns map[string]map[string]int
 	// seqMu serializes isolated instance ordinal allocation. The ordinal is read
 	// from the event stream and then incremented, so without it two dispatches
 	// from one model response can pick the same number and collide.
@@ -77,15 +84,16 @@ type Runtime struct {
 	// in this process, so an instance whose created-event has not been written
 	// yet still reserves its number.
 	allocatedSeq map[string]int
-	// turnCancels holds the cancel function of the turn running in each session,
-	// so Cancel can stop the work instead of only labelling the session. A
-	// status written while the turn keeps going is a lie the user sees as an
-	// answer arriving after they cancelled.
-	turnCancels map[string]context.CancelFunc
-	// steerMu guards steering: the inbox of user input that arrived while each
-	// session's turn was running. A message here has already been stored in the
-	// mailbox; the inbox only decides whether the running turn reads it now
-	// instead of after it ends.
+	// turnCancels holds the cancel functions of the turns running in each
+	// session, so Cancel can stop the work instead of only labelling the
+	// session. A status written while the turn keeps going is a lie the user
+	// sees as an answer arriving after they cancelled.
+	turnCancels map[string]map[int]context.CancelFunc
+	nextTurnID  int
+	// steerMu guards steering: the inbox of user input that arrived while a
+	// session's turn was running, keyed by session and starting Team. A message
+	// here has already been stored in the mailbox; the inbox only decides
+	// whether the running turn reads it now instead of after it ends.
 	steerMu  sync.Mutex
 	steering map[string]*steeringInbox
 	// closedInterrupts records the sessions whose dangling executions have
@@ -409,7 +417,12 @@ func (r *Runtime) SubmitInput(ctx context.Context, sessionID, input string, bloc
 // strand it. Callers must have handled "a turn of this process is running"
 // first: that case is resumable and must not be read as an unfinished
 // execution, and only the caller knows whether the message should be queued.
-func (r *Runtime) checkNewTurnAllowed(ctx context.Context, session types.FlowSession) error {
+//
+// target is the Team the new message is aimed at. A Team still running in the
+// background (or parked on a Tool) only holds back a message for that same
+// Team: every other Team stays reachable, which is what lets a person activate
+// one Team while another is working.
+func (r *Runtime) checkNewTurnAllowed(ctx context.Context, session types.FlowSession, target string) error {
 	// Completed is deliberately absent from the rejection list: it only
 	// exists in sessions recorded before the lifecycle refactor, and those
 	// legacy sessions stay continuable with the same session_id.
@@ -432,29 +445,37 @@ func (r *Runtime) checkNewTurnAllowed(ctx context.Context, session types.FlowSes
 		return fmt.Errorf("flow session %q cannot start a new turn: %w; use recovery status or undo the turn first",
 			session.ID, types.ErrUnfinishedExecution)
 	}
-	// waiting_tool is rejected for the same reason waiting_approval is: this
-	// entry point starts a brand-new FlowTurn from the Flow entry team and
-	// never consults pendingTeamResume, so a turn started here has no way to
-	// collect the async Tool results the session is parked on. The pending
-	// tasks keep running, their completions wake a session that is no longer
-	// in waiting_tool (the wake-up is then dropped), and every attempt stacks
-	// another open turn on top. Resume is the path that resumes pending Tool
-	// tasks; use it instead.
-	if session.Status == types.SessionWaitingTool {
+	// A Team parked on a Tool task is resumed through pendingTeamResume, not
+	// through a fresh turn — so a new turn aimed at that Team would stack work
+	// the resume path can never collect. A different Team has no such conflict:
+	// its turn runs in parallel and the parked Team still resumes when its Tool
+	// completes.
+	if session.Status == types.SessionWaitingTool && r.teamAwaitingTool(ctx, session.ID, target) {
 		return fmt.Errorf(
 			"flow session %q is waiting for a Tool: resume the pending Tool task instead of starting a new turn",
 			session.ID,
 		)
 	}
-	if running, err := r.runningTeams(ctx, session.ID); err != nil {
-		return err
-	} else if len(running) > 0 {
-		return fmt.Errorf(
-			"flow session %q still has running teams %v: wait for them to finish or cancel the session before starting a new turn",
-			session.ID, running,
-		)
-	}
 	return nil
+}
+
+// teamAwaitingTool reports whether target is one of the Teams parked on a Tool
+// task in this session. A session status of waiting_tool is session-wide while
+// the pause itself belongs to one Team.
+func (r *Runtime) teamAwaitingTool(ctx context.Context, sessionID, target string) bool {
+	if r.sessions == nil {
+		return true
+	}
+	replay, err := r.sessions.Replay(ctx, sessionID)
+	if err != nil {
+		return true
+	}
+	for _, pending := range pendingTeamResumes(replay.Events) {
+		if target == "" || pending.TeamID == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runtime) Resume(ctx context.Context, sessionID string, input string) (types.FlowTurnResult, error) {
@@ -1045,7 +1066,11 @@ func (r *Runtime) runTurnWithOrigin(
 ) (types.FlowTurnResult, error) {
 	// Publish that this process owns a live turn for the session, so a message
 	// arriving mid-turn is queued rather than mistaken for a crash leftover.
-	ctx, clearRunning := r.markTurnRunning(ctx, session.ID)
+	startingTeam := ""
+	if len(initial) > 0 {
+		startingTeam = initial[0].teamID
+	}
+	ctx, clearRunning := r.markTurnRunningFor(ctx, session.ID, startingTeam)
 	defer clearRunning()
 	r.closeInterruptedTurns(ctx, session.ID)
 	if err := r.validateDependencies(session.FlowID); err != nil {
@@ -1288,6 +1313,19 @@ func (r *Runtime) runTurnWithOrigin(
 			wg.Add(1)
 			go func(index int, current activation) {
 				defer wg.Done()
+				// One Team runs one round at a time across every turn of the
+				// session: two parallel turns routed into the same Team must
+				// queue for its execution slot instead of interleaving.
+				acquireErr := r.acquireTeamSlot(ctx, session.ID, current.teamID, current.sessionSeq)
+				if acquireErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = acquireErr
+					}
+					errMu.Unlock()
+					return
+				}
+				defer r.clearTeamBusySeq(session.ID, current.teamID, current.sessionSeq)
 				execution, executionErr := r.executeTeamTurn(
 					ctx,
 					defs,
@@ -1843,7 +1881,7 @@ func (r *Runtime) executeTeamTurn(
 		ResumeApproval:     current.resumeApproval,
 		ResumeResults:      current.resumeResults,
 		ResumeCalls:        current.resumeCalls,
-		Steering:           r.steeringSource(ctx, session, flowTurn.ID),
+		Steering:           r.steeringSourceFor(ctx, session, flowTurn.ID, current.teamID),
 	})
 	if runErr != nil {
 		logging.ErrorUnlessCancelled(runErr, "team run failed", map[string]any{
@@ -2210,7 +2248,26 @@ func (r *Runtime) finishTurn(
 		runErr = errors.New("turn cancelled")
 	}
 	now := time.Now().UTC()
+	currentStatus := r.sessionStatusOf(ctx, result.Session.ID)
 	result.Session.Status = sessionStatusAfterTurn(status)
+	// Another turn of this session may still be running: the session stays
+	// running until the last one ends, or a client would read it as idle while
+	// work is in flight. A waiting status is kept as-is: it names an action the
+	// session still owes (an approval) and running would hide it.
+	if result.Session.Status == types.SessionIdle && r.liveTurnCount(result.Session.ID) > 1 {
+		result.Session.Status = types.SessionRunning
+	}
+	// Another turn may have parked on an approval while this one was finishing;
+	// its state is not ours to clear.
+	if result.Session.Status == types.SessionIdle && currentStatus == types.SessionWaitingApproval {
+		result.Session.Status = types.SessionWaitingApproval
+	}
+	// A Team parked on a Tool task keeps the session in waiting_tool: the
+	// completion callback only resumes a session in that state, so a parallel
+	// turn ending must not clear it while the task is still out.
+	if result.Session.Status == types.SessionIdle && r.hasPendingToolTask(ctx, result.Session.ID) {
+		result.Session.Status = types.SessionWaitingTool
+	}
 	result.Session.UpdatedAt = now
 	/* The Team says who the turn is actually waiting for — AskUserQuestion sets
 	 * user, a running Tool sets tool. turnEndpoint can only derive it from the
@@ -2251,7 +2308,7 @@ func (r *Runtime) finishTurn(
 	// conclusion appears. Saying so keeps a client from presenting "已转给执行侧…"
 	// as if it were the outcome — the shape that made multi-hop work look like
 	// three repeated non-answers.
-	if status == types.SessionIdle && r.hasPendingTeamCall(ctx, result.Session.ID) {
+	if status == types.SessionIdle && r.hasPendingTeamCallFor(ctx, result.Session.ID, result.TeamResults) {
 		result.Turn.Intermediate = true
 	}
 	// An intermediate turn has no answer, so it must not carry one in *any* shape.
@@ -2466,6 +2523,16 @@ func (r *Runtime) runningTeams(ctx context.Context, sessionID string) ([]string,
 	}
 	sort.Strings(running)
 	return running, nil
+}
+
+// sessionStatusOf returns the session's latest stored status, or empty when it
+// cannot be read.
+func (r *Runtime) sessionStatusOf(ctx context.Context, sessionID string) types.SessionStatus {
+	session, err := r.loadSession(ctx, sessionID)
+	if err != nil {
+		return ""
+	}
+	return session.Status
 }
 
 func (r *Runtime) loadSession(ctx context.Context, sessionID string) (types.FlowSession, error) {
@@ -2686,6 +2753,63 @@ func (r *Runtime) hasPendingTeamCall(ctx context.Context, sessionID string) bool
 	return false
 }
 
+// hasPendingToolTask reports whether any durable Tool task of this session is
+// still out. A session with one is waiting_tool even when a parallel turn ends
+// normally.
+func (r *Runtime) hasPendingToolTask(ctx context.Context, sessionID string) bool {
+	if r.tasks == nil || sessionID == "" {
+		return false
+	}
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		if task.FlowSessionID != sessionID {
+			continue
+		}
+		if task.Status == types.ToolTaskQueued || task.Status == types.ToolTaskRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPendingTeamCallFor is hasPendingTeamCall scoped to the Teams that ran in
+// this turn. With several turns live in one session, another turn's Team call
+// is not this turn's pending work, and reading it as such erased an answer
+// that was already complete.
+func (r *Runtime) hasPendingTeamCallFor(ctx context.Context, sessionID string, results []types.TeamTurnResult) bool {
+	if r.tasks == nil || sessionID == "" {
+		return false
+	}
+	teams := make(map[string]bool, len(results))
+	for _, result := range results {
+		if result.Turn.TeamID != "" {
+			teams[result.Turn.TeamID] = true
+		}
+	}
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		if task.FlowSessionID != sessionID || task.ToolName != types.ToolNameTeamRun {
+			continue
+		}
+		if task.Status != types.ToolTaskQueued && task.Status != types.ToolTaskRunning {
+			continue
+		}
+		if len(teams) > 0 {
+			if caller, _ := task.Arguments["caller_team"].(string); caller != "" && !teams[caller] {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // markTurnRunning records that this process is executing a turn for a session.
 // closeInterruptedTurns gives every execution left running a terminal event
 // before this process starts a new turn on the session.
@@ -2759,31 +2883,63 @@ func (r *Runtime) closeInterruptedTurns(ctx context.Context, sessionID string) {
 
 // markTurnRunning publishes the turn as live and returns a context Cancel can
 // cancel, plus the cleanup that unpublishes it.
+//
+// The empty Team is the "a turn is running but its starting Team is unknown"
+// form: it keeps every Team busy, which is what callers that only know a turn
+// is in flight need.
 func (r *Runtime) markTurnRunning(ctx context.Context, sessionID string) (context.Context, func()) {
+	return r.markTurnRunningFor(ctx, sessionID, "")
+}
+
+// markTurnRunningFor publishes a turn as live under the Team it started at.
+// Two turns with different starting Teams may be live in one session at the
+// same time; the same Team still runs one turn at a time.
+func (r *Runtime) markTurnRunningFor(ctx context.Context, sessionID, teamID string) (context.Context, func()) {
 	if sessionID == "" {
 		return ctx, func() {}
 	}
 	turnCtx, cancel := context.WithCancel(ctx)
 	r.turnMu.Lock()
 	if r.runningTurns == nil {
-		r.runningTurns = make(map[string]bool)
+		r.runningTurns = make(map[string]map[string]int)
+	}
+	if r.runningTurns[sessionID] == nil {
+		r.runningTurns[sessionID] = make(map[string]int)
 	}
 	if r.turnCancels == nil {
-		r.turnCancels = make(map[string]context.CancelFunc)
+		r.turnCancels = make(map[string]map[int]context.CancelFunc)
 	}
-	r.runningTurns[sessionID] = true
-	r.turnCancels[sessionID] = cancel
+	if r.turnCancels[sessionID] == nil {
+		r.turnCancels[sessionID] = make(map[int]context.CancelFunc)
+	}
+	r.runningTurns[sessionID][teamID]++
+	r.nextTurnID++
+	turnID := r.nextTurnID
+	r.turnCancels[sessionID][turnID] = cancel
 	r.turnMu.Unlock()
 	// The inbox is published for exactly as long as this turn runs: a message
 	// arriving inside that window is taken by the turn, and one arriving after
 	// it falls back to the queue-and-drain path.
-	clearInbox := r.registerSteeringInbox(sessionID)
+	clearInbox := r.registerSteeringInbox(sessionID, teamID)
 	return turnCtx, func() {
 		cancel()
 		clearInbox()
 		r.turnMu.Lock()
-		delete(r.runningTurns, sessionID)
-		delete(r.turnCancels, sessionID)
+		if teams := r.runningTurns[sessionID]; teams != nil {
+			teams[teamID]--
+			if teams[teamID] <= 0 {
+				delete(teams, teamID)
+			}
+			if len(teams) == 0 {
+				delete(r.runningTurns, sessionID)
+			}
+		}
+		if cancels := r.turnCancels[sessionID]; cancels != nil {
+			delete(cancels, turnID)
+			if len(cancels) == 0 {
+				delete(r.turnCancels, sessionID)
+			}
+		}
 		r.turnMu.Unlock()
 	}
 }
@@ -2794,20 +2950,25 @@ func (r *Runtime) markTurnRunning(ctx context.Context, sessionID string) (contex
 func (r *Runtime) sessionTurnRunning(sessionID string) bool {
 	r.turnMu.Lock()
 	defer r.turnMu.Unlock()
-	return r.runningTurns[sessionID]
+	return len(r.runningTurns[sessionID]) > 0
 }
 
-// cancelRunningTurn stops the turn this process is running for the session, if
-// any. Reporting "cancelled" without this leaves the in-flight model call and
-// its answer to arrive afterwards.
+// cancelRunningTurn stops every turn this process is running for the session.
+// Reporting "cancelled" without this leaves the in-flight model call and its
+// answer to arrive afterwards.
 func (r *Runtime) cancelRunningTurn(sessionID string) bool {
 	r.turnMu.Lock()
-	cancel := r.turnCancels[sessionID]
+	cancels := make([]context.CancelFunc, 0, len(r.turnCancels[sessionID]))
+	for _, cancel := range r.turnCancels[sessionID] {
+		cancels = append(cancels, cancel)
+	}
 	r.turnMu.Unlock()
-	if cancel == nil {
+	if len(cancels) == 0 {
 		return false
 	}
-	cancel()
+	for _, cancel := range cancels {
+		cancel()
+	}
 	return true
 }
 
@@ -2815,7 +2976,93 @@ func (r *Runtime) cancelRunningTurn(sessionID string) bool {
 func (r *Runtime) isTurnRunning(sessionID string) bool {
 	r.turnMu.Lock()
 	defer r.turnMu.Unlock()
-	return r.runningTurns[sessionID]
+	return len(r.runningTurns[sessionID]) > 0
+}
+
+// anyTurnBusy reports whether this process has a live or claimed turn for the
+// session, whatever Team it belongs to.
+func (r *Runtime) anyTurnBusy(sessionID string) bool {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	return len(r.runningTurns[sessionID]) > 0 || len(r.reservedTurns[sessionID]) > 0
+}
+
+// teamTurnRunning reports whether this process has a live turn for the session
+// that owns teamID. A turn with an unknown starting Team counts for every Team.
+func (r *Runtime) teamTurnRunning(sessionID, teamID string) bool {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	teams := r.runningTurns[sessionID]
+	if len(teams) == 0 {
+		return false
+	}
+	if teams[""] > 0 {
+		return true
+	}
+	return teams[teamID] > 0
+}
+
+// teamTurnBusy reports whether teamID in this session has a turn running or
+// claimed and about to run. A queued message for the Team has to wait for it.
+func (r *Runtime) teamTurnBusy(sessionID, teamID string) bool {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	if reserved := r.reservedTurns[sessionID]; len(reserved) > 0 {
+		if reserved[""] > 0 || reserved[teamID] > 0 {
+			return true
+		}
+	}
+	teams := r.runningTurns[sessionID]
+	if len(teams) == 0 {
+		return false
+	}
+	if teams[""] > 0 {
+		return true
+	}
+	return teams[teamID] > 0
+}
+
+// reserveTeamTurn claims a Team's slot for a queued turn the drain is about to
+// start, closing the window before the turn registers itself as live.
+func (r *Runtime) reserveTeamTurn(sessionID, teamID string) {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	if r.reservedTurns == nil {
+		r.reservedTurns = make(map[string]map[string]int)
+	}
+	if r.reservedTurns[sessionID] == nil {
+		r.reservedTurns[sessionID] = make(map[string]int)
+	}
+	r.reservedTurns[sessionID][teamID]++
+}
+
+// releaseTeamTurn releases the reservation taken by reserveTeamTurn.
+func (r *Runtime) releaseTeamTurn(sessionID, teamID string) {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	slots := r.reservedTurns[sessionID]
+	if slots == nil {
+		return
+	}
+	slots[teamID]--
+	if slots[teamID] <= 0 {
+		delete(slots, teamID)
+	}
+	if len(slots) == 0 {
+		delete(r.reservedTurns, sessionID)
+	}
+}
+
+// liveTurnCount counts the live turns of one session, including the caller's
+// own turn when finishTurn asks whether somebody else is still running.
+func (r *Runtime) liveTurnCount(sessionID string) int {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	total := 0
+	for _, count := range r.runningTurns[sessionID] {
+		total += count
+	}
+	return total
 }
 
 // registerSessionWork returns a cancellable context for work that must outlive
