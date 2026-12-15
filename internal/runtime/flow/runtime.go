@@ -2287,8 +2287,13 @@ func (r *Runtime) finishTurn(
 	}
 	// A Team parked on a Tool task keeps the session in waiting_tool: the
 	// completion callback only resumes a session in that state, so a parallel
-	// turn ending must not clear it while the task is still out.
-	if result.Session.Status == types.SessionIdle && r.hasPendingToolTask(ctx, result.Session.ID) {
+	// turn ending must not clear it while the task is still out. Only an
+	// existing waiting_tool is preserved: an ordinary turn that dispatched an
+	// async Team (Team tool) must still end idle, or its result wake-up would
+	// wait for an idle state the session never reaches.
+	if result.Session.Status == types.SessionIdle &&
+		currentStatus == types.SessionWaitingTool &&
+		r.hasPendingToolTask(ctx, result.Session.ID) {
 		result.Session.Status = types.SessionWaitingTool
 	}
 	result.Session.UpdatedAt = now
