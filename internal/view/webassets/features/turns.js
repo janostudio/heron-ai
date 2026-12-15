@@ -5,11 +5,11 @@ import { cacheRate, clock, elapsed, stamp, tokenCount } from "../core/format.js"
 import { copyText, messageCopyButton, paintCode, renderCode, renderMarkdown } from "../core/render.js";
 import { languageForPath, parseJsonText } from "../core/code.js";
 import { shell } from "../core/refs.js";
-import { activeSessionID, askSlot, currentRecord, liveTurnViews, recallEpoch, setAskSlot, setLiveTurnViews } from "../core/state.js";
+import { activeSessionID, askSlot, currentRecord, recallEpoch, setAskSlot } from "../core/state.js";
 import { recordPane } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize, writeDraft } from "./composer.js";
-import { HISTORY_PAGE_TURNS, createLiveTurn, dropEmptyHint, oldestSeqOf, openTurnIds } from "./live.js";
+import { HISTORY_PAGE_TURNS, dropEmptyHint, oldestSeqOf } from "./live.js";
 import { openPreview, previewBaseName } from "./preview.js";
 import { fetchRecordPage, loadTurnEvents, mergeRecordEvents, recordSessionID, reloadRecord, rememberHistory, syncRefreshNotice } from "./record.js";
 import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, sessionOfEvent, teamTurnIndex, verdictOf } from "./session-tree.js";
@@ -351,8 +351,6 @@ export function renderChat(record) {
   fillTurnUsage(turns, record.turn_usage);
   // A turn the record still has open is drawn as a live one and handed to the
   // stream, so the events that follow it are appended instead of dropped.
-  var open = openTurnIds(record.events || []);
-  setLiveTurnViews({});
   if (turns.length === 0) {
     wrap.appendChild(el("div", { class: "empty" }, "\u65b0\u4f1a\u8bdd\uff0c\u8f93\u5165\u7b2c\u4e00\u53e5\u5f00\u59cb\u3002"));
     // The slot exists before the first turn does: a question can be the very
@@ -450,13 +448,6 @@ export function renderChat(record) {
   var groups = questionGroups(turns, record.nodes || []);
   var rendered = {};
   groups.forEach(function (group) {
-    var hasOpen = group.turns.some(function (turn) { return open[turn.id]; });
-    if (hasOpen) {
-      group.turns.forEach(function (turn) { rendered[turn.id] = true; });
-      wrap.appendChild(renderOpenGroup(group, turnPages, record));
-      dropEmptyHint();
-      return;
-    }
     group.turns.forEach(function (turn) { rendered[turn.id] = true; });
     wrap.appendChild(renderQuestion(group, turnPages));
     dropEmptyHint();
@@ -466,16 +457,6 @@ export function renderChat(record) {
    * turn from the page. */
   turns.forEach(function (turn) {
     if (rendered[turn.id]) { return; }
-    if (open[turn.id]) {
-      var live = createLiveTurn(turn.id);
-      live.replaying = true;
-      turn.events.forEach(function (past) { live.push(past); });
-      live.replaying = false;
-      liveTurnViews[turn.id] = live;
-      wrap.appendChild(live.box);
-      dropEmptyHint();
-      return;
-    }
     wrap.appendChild(renderTurn(turn, turnPages[turn.id]));
     dropEmptyHint();
   });
@@ -1338,38 +1319,106 @@ function deriveCalls(group) {
   return order;
 }
 
-/* callsOfGroup prefers the page's own list: a folded question sends its calls
- * with the page but not the events they came from. */
-function callsOfGroup(group, pageTurn) {
+/* Calls a group shows: the page's own summary merged with what the events say
+ * now.
+ *
+ * A folded question ships only the summary; a live page keeps receiving
+ * events. Both are the same rows: identity (team, call, instance, entry) from
+ * the summary, and whatever the events know better — status, tools, result —
+ * taken from the events as they arrive. A record with neither falls back to the
+ * events alone. */
+function callsOfGroup(group, pageTurn, events) {
+  var derived = deriveCalls(group);
+  var derivedByID = {};
+  derived.forEach(function (call) { derivedByID[call.id] = call; });
   var listed = (pageTurn && pageTurn.calls) || [];
-  if (listed.length) {
-    return listed.map(function (call) {
-      return {
-        id: call.id,
-        callId: call.call_id || "",
-        callType: call.call_type || "",
-        team: call.team || "",
-        teamSessionID: call.team_session_id || "",
-        instance: call.instance || 0,
-        entry: call.entry === true,
-        seq: call.seq || 0,
-        startedAt: call.started_at || "",
-        durationMS: call.duration_ms || 0,
-        status: call.status || "",
-        rounds: call.rounds || 0,
-        tools: call.tools || 0,
-        failures: call.tool_failures || 0,
-        result: call.result || "",
-        products: call.products || [],
-        verdict: call.verdict || "",
-        error: call.error || "",
-        promptTokens: call.prompt_tokens || 0,
-        outputTokens: call.output_tokens || 0,
-        models: call.models || []
-      };
-    });
+  var rows = [];
+  var seen = {};
+
+  listed.forEach(function (row) {
+    var base = summaryCall(row);
+    var live = derivedByID[base.id] || (events && base.id ? deriveCallFromEvents(events, base.id) : null);
+    if (live) { mergeCall(base, live); }
+    rows.push(base);
+    seen[base.id] = true;
+  });
+  derived.forEach(function (call) {
+    if (seen[call.id]) { return; }
+    rows.push(call);
+    seen[call.id] = true;
+  });
+  if (rows.length && !rows.some(function (call) { return call.entry; })) {
+    rows[0].entry = true;
   }
-  return deriveCalls(group);
+  return rows;
+}
+
+function summaryCall(row) {
+  return {
+    id: row.id || "",
+    callId: row.call_id || "",
+    callType: row.call_type || "",
+    team: row.team || "",
+    teamSessionID: row.team_session_id || "",
+    instance: row.instance || 0,
+    entry: row.entry === true,
+    seq: row.seq || 0,
+    startedAt: row.started_at || "",
+    durationMS: row.duration_ms || 0,
+    status: row.status || "",
+    rounds: row.rounds || 0,
+    tools: row.tools || 0,
+    failures: row.tool_failures || 0,
+    result: row.result || "",
+    products: (row.products || []).slice(),
+    verdict: row.verdict || "",
+    error: row.error || "",
+    promptTokens: row.prompt_tokens || 0,
+    outputTokens: row.output_tokens || 0,
+    models: (row.models || []).slice()
+  };
+}
+
+/* One call read out of the whole event list, even when the turn that ran it is
+ * not part of this question's group (an internal execution turn whose cause the
+ * page never knew). */
+function deriveCallFromEvents(events, callID) {
+  var prefix = callID.slice(0, Math.max(0, callID.lastIndexOf(":")));
+  var subset = [];
+  events.forEach(function (event) {
+    if (!event) { return; }
+    if (event.call_turn_id === callID) { subset.push(event); return; }
+    if (!event.call_turn_id && prefix && event.team_turn_id === prefix) { subset.push(event); return; }
+    if (event.type === "session.record.published") {
+      var producer = ((event.payload || {}).record || {}).producer || {};
+      if (producer.call_turn_id === callID) { subset.push(event); }
+    }
+  });
+  if (!subset.length) { return null; }
+  var calls = deriveCalls({ turns: [{ events: subset }] });
+  return calls.length ? calls[0] : null;
+}
+
+function mergeCall(base, live) {
+  if (live.status) { base.status = live.status; }
+  if (live.startedAt && (!base.startedAt || live.startedAt < base.startedAt)) { base.startedAt = live.startedAt; }
+  if (live.durationMS) { base.durationMS = live.durationMS; }
+  if (live.tools > base.tools) { base.tools = live.tools; }
+  if (live.failures > base.failures) { base.failures = live.failures; }
+  if (live.rounds > base.rounds) { base.rounds = live.rounds; }
+  if (live.result) { base.result = live.result; }
+  if (live.error && !base.error) { base.error = live.error; }
+  if (live.verdict && !base.verdict) { base.verdict = live.verdict; }
+  (live.products || []).forEach(function (name) {
+    if (base.products.indexOf(name) < 0) { base.products.push(name); }
+  });
+  if (live.promptTokens) { base.promptTokens = live.promptTokens; }
+  if (live.outputTokens) { base.outputTokens = live.outputTokens; }
+  if (live.models && live.models.length) { base.models = live.models; }
+  if (live.seq && (!base.seq || live.seq < base.seq)) { base.seq = live.seq; }
+  if (!base.teamSessionID && live.teamSessionID) { base.teamSessionID = live.teamSessionID; }
+  if (!base.team && live.team) { base.team = live.team; }
+  return base;
 }
 
 function callState(call) {
@@ -1385,25 +1434,27 @@ function callState(call) {
   return { text: "\u2713 \u5b8c\u6210", cls: "ok" };
 }
 
-function callEventsOf(group, callID) {
+function callEventsOf(events, callID) {
   var teamTurn = callID.slice(0, Math.max(0, callID.lastIndexOf(":")));
-  var events = [];
-  group.turns.forEach(function (turn) {
-    turn.events.forEach(function (event) {
-      if (event.call_turn_id === callID) { events.push(event); return; }
-      /* Team-level rows (a dispatch, an approval it raised) carry the Team
-       * turn and no call: they belong to the call the turn is running. */
-      if (!event.call_turn_id && teamTurn && event.team_turn_id === teamTurn) { events.push(event); }
-    });
+  var own = [];
+  (events || []).forEach(function (event) {
+    if (!event) { return; }
+    if (event.call_turn_id === callID) { own.push(event); return; }
+    /* Team-level rows (a dispatch, an approval it raised) carry the Team
+     * turn and no call: they belong to the call the turn is running. */
+    if (!event.call_turn_id && teamTurn && event.team_turn_id === teamTurn) { own.push(event); }
+    if (event.type === "session.record.published") {
+      var producer = ((event.payload || {}).record || {}).producer || {};
+      if (producer.call_turn_id === callID) { own.push(event); }
+    }
   });
-  return events;
+  return own;
 }
 
 /* What one call ran: its own events, drawn by the same turn renderer the
  * transcript used before — thinking, tool folds, messages, approvals — with
  * the result it came back with underneath. */
-function callTurnOf(group, call) {
-  var events = callEventsOf(group, call.id);
+function callTurnOf(events, call) {
   var started = "";
   var ended = "";
   if (events.length) {
@@ -1417,6 +1468,7 @@ function callTurnOf(group, call) {
     startedAt: started,
     endedAt: ended,
     origin: "call",
+    running: call.status === "running",
     reply: "",
     intermediate: false,
     stopReason: call.status === "failed" ? "failed" : "",
@@ -1437,13 +1489,14 @@ function hasReplyMessage(events) {
   });
 }
 
-function paintCallBody(body, group, call, turnPages, answerText) {
-  var events = callEventsOf(group, call.id);
-  if (!events.length) {
+function paintCallBody(body, events, call, answerText) {
+  var own = callEventsOf(events, call.id);
+  if (!own.length) {
     body.appendChild(el("div", { class: "cs-empty" }, "\u8fd9\u4e00\u6b65\u6ca1\u6709\u8bb0\u5f55"));
     return;
   }
-  body.appendChild(renderTurn(callTurnOf(group, call), null, {
+  body.appendChild(renderTurn(callTurnOf(own, call), null, {
+    flat: true,
     hideInput: true,
     hideReply: true,
     hideDeliveries: true,
@@ -1453,7 +1506,7 @@ function paintCallBody(body, group, call, turnPages, answerText) {
   }));
 
   var result = String(call.result || "").trim();
-  if (result && !hasReplyMessage(events)) {
+  if (result && !hasReplyMessage(own)) {
     var same = answerText && firstLine(answerText) === firstLine(result);
     if (same) {
       body.appendChild(el("div", { class: "cs-result-ref" }, "\u7ed3\u679c \u2192 \u89c1\u5757\u5e95\u7b54\u590d"));
@@ -1474,8 +1527,7 @@ function paintCallBody(body, group, call, turnPages, answerText) {
 var fetchedTurnEvents = {};
 var pendingTurnEvents = {};
 
-/* One request per question, shared by every reader of it: the folded turn's
- * own process control and each call row open ask for the same events. */
+/* One request per question, shared by every reader of it. */
 function loadTurnTurns(sessionID, rootID) {
   if (fetchedTurnEvents[rootID]) { return Promise.resolve(fetchedTurnEvents[rootID]); }
   if (pendingTurnEvents[rootID]) { return pendingTurnEvents[rootID]; }
@@ -1491,20 +1543,24 @@ function loadTurnTurns(sessionID, rootID) {
   return pendingTurnEvents[rootID];
 }
 
-function fillCallBody(body, group, call, turnPages, answerText) {
-  if (callEventsOf(group, call.id).length) {
-    paintCallBody(body, group, call, turnPages, answerText);
+function fillCallBody(body, group, call, turnPages, answerText, events) {
+  if (callEventsOf(events, call.id).length) {
+    paintCallBody(body, events, call, answerText);
     return;
   }
   var sessionID = (currentRecord && recordSessionID(currentRecord)) || "";
   if (!sessionID) {
-    paintCallBody(body, group, call, turnPages, answerText);
+    paintCallBody(body, events, call, answerText);
     return;
   }
   body.appendChild(el("div", { class: "cs-empty" }, "\u52a0\u8f7d\u4e2d\u2026"));
   loadTurnTurns(sessionID, group.root).then(function (turns) {
+    var fetched = [];
+    turns.forEach(function (turn) {
+      (turn.events || []).forEach(function (event) { fetched.push(event); });
+    });
     clear(body);
-    paintCallBody(body, { root: group.root, turns: turns }, call, turnPages, answerText);
+    paintCallBody(body, fetched, call, answerText);
   }).catch(function (error) {
     clear(body);
     body.appendChild(el("div", { class: "cs-empty" },
@@ -1512,15 +1568,17 @@ function fillCallBody(body, group, call, turnPages, answerText) {
   });
 }
 
-/* The stream shows every call in the order they started and opens the last one.
- * Earlier calls — finished or still running — stay as one line each: the reader
- * who wants a step that already scrolled by opens it themselves. */
-function callStream(group, turnPages, calls, answerText, options) {
+/* The stream shows every call in the order they started. Which row opens:
+ * - a call that is running, because its process is arriving and belongs to it;
+ * - the last call while the block has no answer yet;
+ * - whatever the reader opened by hand, which stays open across repaints. */
+function callStream(group, turnPages, calls, answerText, events, options) {
   var settings = options || {};
   var openIDs = settings.open || {};
   var wrap = el("div", { class: "cs-stream" });
   var counters = {};
   var lastPosition = calls.length - 1;
+  var anyRunning = calls.some(function (call) { return call.status === "running"; });
   calls.forEach(function (call, position) {
     var label = callLabel(call);
     counters[label] = (counters[label] || 0) + 1;
@@ -1536,55 +1594,18 @@ function callStream(group, turnPages, calls, answerText, options) {
         call.status === "failed" ? (call.error || "\u5931\u8d25") : (call.result || "")));
     var body = el("div", { class: "cs-body" });
     var node = el("details", { class: "cs-node", "data-call": call.id }, row, body);
-    /* Which call opens on its own:
-     * - a running call in the live view, because its output is streaming into
-     *   this row and has to sit inside the row it belongs to;
-     * - the last call, only while the block has no settled answer yet: once the
-     *   answer is on the page the rows are something to open, not to scroll. */
-    var liveHere = Boolean(settings.liveCalls && settings.liveCalls[call.id]);
-    node.open = liveHere || Boolean(openIDs[call.id]) ||
-      (settings.autoOpen !== false && !settings.live && position === lastPosition);
-    var built = false;
-    function build() {
-      /* A row hosting a streamed live turn is filled by the stream itself. */
-      if (built || liveHere || node.getAttribute("data-live") === "1") { return; }
-      built = true;
-      fillCallBody(body, group, call, turnPages, answerText);
-    }
+    node.open = call.status === "running" || Boolean(openIDs[call.id]) ||
+      (settings.autoOpen !== false && !anyRunning && position === lastPosition);
     node.addEventListener("toggle", function () {
-      if (node.open) { build(); }
+      if (node.open && !body.childNodes.length) {
+        fillCallBody(body, group, call, turnPages, answerText, events);
+      }
       if (settings.onToggle) { settings.onToggle(call.id, node.open); }
     });
-    if (node.open) { build(); }
+    if (node.open) { fillCallBody(body, group, call, turnPages, answerText, events); }
     wrap.appendChild(node);
   });
   return wrap;
-}
-
-/* A live turn that shows up after the page was drawn — a call still running in
- * a block that was rendered from the record's summary — belongs to the row
- * that runs it. Mounting it there keeps streamed thinking under its own
- * team-agent; when no row matches (the call never reached a summary) the caller
- * keeps its own fallback. */
-export function mountLiveTurn(turnID, box) {
-  var events = (currentRecord && currentRecord.events) || [];
-  var ids = [];
-  events.forEach(function (event) {
-    if (!event || event.flow_turn_id !== turnID) { return; }
-    var id = event.call_turn_id || "";
-    if (id && ids.indexOf(id) < 0) { ids.push(id); }
-  });
-  for (var index = 0; index < ids.length; index += 1) {
-    var node = document.querySelector('.cs-node[data-call="' + ids[index] + '"]');
-    if (!node) { continue; }
-    var body = node.querySelector(".cs-body");
-    if (!body) { continue; }
-    node.setAttribute("data-live", "1");
-    node.open = true;
-    body.appendChild(box);
-    return true;
-  }
-  return false;
 }
 
 function sessionCountOf(calls) {
@@ -1597,189 +1618,218 @@ function sessionCountOf(calls) {
   return count;
 }
 
-export function renderQuestion(group, turnPages) {
-  var turns = group.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
-  var root = turns[0];
-  var redelivered = markRedelivered(turns);
-  var split = progressAndAnswer(turns, redelivered);
-  var stats = groupStats(turns);
-  var pageTurn = (turnPages || {})[group.root] || {};
-  var calls = callsOfGroup(group, pageTurn);
-  var answerText = (split.answer && split.answer.reply) || "";
+/* ---------- one question, one block ---------- */
 
-  var section = el("section", { class: "user-turn", "data-question": group.root });
-  if (root.input) { section.appendChild(questionBlock(root)); }
-  var meta = metaText(stats, sessionCountOf(calls));
-  if (meta) { section.appendChild(el("div", { class: "ut-meta" }, meta)); }
-  if (split.progress.length || (split.dropped && split.dropped.length)) {
-    section.appendChild(progressNode(split));
+/* Every block is painted the same way, whether the turn is over or still
+ * producing events: same rows, same body, same answer at the bottom. What
+ * differs while something runs is only that the events keep arriving, so the
+ * block is painted again — nothing else about it is special. */
+var blocks = {};
+var refreshTimer = 0;
+
+export function renderQuestion(group, turnPages) {
+  return renderBlock(group, turnPages);
+}
+
+function renderBlock(group, turnPages) {
+  var root = group.root;
+  var section = el("section", { class: "user-turn", "data-question": root });
+  var questionSlot = el("div");
+  var metaSlot = el("div", { class: "ut-meta" });
+  var progressSlot = el("div", { class: "ut-progress-slot" });
+  var streamSlot = el("div", { class: "ut-stream-slot" });
+  var answerSlot = el("div", { class: "ut-answer-slot" });
+  var stoppedSlot = el("div", { class: "ut-stopped-slot" });
+  [questionSlot, metaSlot, progressSlot, streamSlot, answerSlot, stoppedSlot].forEach(function (node) {
+    section.appendChild(node);
+  });
+
+  var opened = {};
+  var painted = null;
+  var entry = { section: section, callIDs: {}, paint: paint };
+  blocks[root] = entry;
+
+  function paint(current, events) {
+    var turns = current.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
+    var split = progressAndAnswer(turns, markRedelivered(turns));
+    var pageTurn = (turnPages || {})[root] || {};
+    var calls = callsOfGroup(current, pageTurn, events);
+    var answerText = (split.answer && split.answer.reply) || "";
+
+    var ownIDs = {};
+    calls.forEach(function (call) { ownIDs[call.id] = true; });
+    entry.callIDs = ownIDs;
+
+    var lastSeq = 0;
+    var eventCount = 0;
+    turns.forEach(function (turn) {
+      (turn.events || []).forEach(function (event) {
+        eventCount += 1;
+        if (event && event.seq > lastSeq) { lastSeq = event.seq; }
+      });
+    });
+    var signature = calls.map(function (call) {
+      return [call.id, call.status, call.tools || 0, call.failures || 0, call.rounds || 0,
+        call.result ? "1" : "0", call.durationMS || 0, (call.products || []).join(",")].join(":");
+    }).join("|") + "#" + (split.answer ? split.answer.id : "-") + "#" +
+      split.progress.length + "/" + (split.dropped || []).length + "#" +
+      eventCount + "@" + lastSeq + "#" + turns.length;
+    if (signature === painted) { return; }
+    painted = signature;
+
+    clear(questionSlot);
+    if (turns[0].input) { questionSlot.appendChild(questionBlock(turns[0])); }
+
+    var meta = metaText(groupStats(turns), sessionCountOf(calls));
+    metaSlot.textContent = meta;
+    metaSlot.hidden = !meta;
+
+    clear(progressSlot);
+    if (split.progress.length || (split.dropped && split.dropped.length)) {
+      progressSlot.appendChild(progressNode(split));
+    }
+
+    clear(streamSlot);
+    if (calls.length) {
+      streamSlot.appendChild(callStream(current, turnPages, calls, answerText, events, {
+        open: opened,
+        autoOpen: !split.answer,
+        onToggle: function (callID, isOpen) {
+          if (isOpen) { opened[callID] = true; } else { delete opened[callID]; }
+        }
+      }));
+    } else {
+      /* A record with no call to read (written before call_turn_id existed) is
+       * still a transcript: draw its turns the old way rather than nothing. */
+      turns.forEach(function (turn) {
+        streamSlot.appendChild(renderTurn(turn, (turnPages || {})[turn.id], { hideInput: true }));
+      });
+    }
+
+    clear(answerSlot);
+    if (split.answer) {
+      answerSlot.appendChild(answerNode(split.answer));
+      /* A delivery is a message a Team sent the user: it belongs with the answer. */
+      renderDeliveries(answerSlot, split.answer.deliveries);
+    }
+
+    clear(stoppedSlot);
+    appendStopped(stoppedSlot, turns);
+    tickRunning();
   }
-  if (calls.length) {
-    /* With an answer on the page the rows stay folded: the reader came for the
-     * conclusion, and the last row would only repeat it. */
-    section.appendChild(callStream(group, turnPages, calls, answerText, { autoOpen: !split.answer }));
-  } else {
-    /* A record with no call to read (written before call_turn_id existed) is
-     * still a transcript: draw its turns the old way rather than nothing. */
-    turns.forEach(function (turn) { section.appendChild(renderTurn(turn, (turnPages || {})[turn.id])); });
-  }
-  if (split.answer) {
-    section.appendChild(answerNode(split.answer));
-    /* A delivery is a message a Team sent the user: it belongs with the answer. */
-    renderDeliveries(section, split.answer.deliveries);
-  }
-  appendStopped(section, turns);
+
+  paint(group, (currentRecord && currentRecord.events) || []);
   return section;
 }
 
 /* A turn that stopped before finishing says so once, under the answer: a
  * cancelled turn is not a failure, and the reason belongs in words. */
-function appendStopped(section, turns) {
+function appendStopped(slot, turns) {
   var stopped = null;
   turns.forEach(function (turn) {
     if (turn.stopReason && turn.stopReason !== "end_turn") { stopped = turn; }
   });
   if (!stopped) { return; }
   if (stopped.stopReason === "cancelled") {
-    section.appendChild(el("div", { class: "ut-stopped" }, tag("\u5df2\u4e2d\u65ad", "warn")));
+    slot.appendChild(el("div", { class: "ut-stopped" }, tag("\u5df2\u4e2d\u65ad", "warn")));
   }
-  renderTurnOutcome(section, stopped.stopReason, stopped.awaiting);
+  renderTurnOutcome(slot, stopped.stopReason, stopped.awaiting);
 }
 
-/* A question whose turn is still running.
- *
- * The live renderer owns the open turn and appends its events. This section
- * owns what the question looks like from the outside: the calls so far, which
- * one is running, and what has been said. It is repainted on streamed events
- * and, once nothing in it runs any more, swapped for the finished rendering —
- * a page left open ends up the same shape as a reload. */
-var liveGroups = {};
-var liveRefreshTimer = 0;
-
+/* Repaint every block from the record: the same paint the first render used,
+ * so a page left open ends up the same shape as a reload. */
 export function refreshLiveGroups() {
   if (!currentRecord) { return; }
-  if (liveRefreshTimer) { return; }
-  liveRefreshTimer = setTimeout(function () {
-    liveRefreshTimer = 0;
-    Object.keys(liveGroups).forEach(function (root) {
-      var entry = liveGroups[root];
-      if (!entry || !entry.section || !entry.section.isConnected) {
-        delete liveGroups[root];
-        return;
-      }
-      entry.refresh();
-    });
+  if (refreshTimer) { return; }
+  refreshTimer = setTimeout(function () {
+    refreshTimer = 0;
+    refreshBlocks();
   }, 150);
 }
 
-function groupForRoot(events, nodes, root) {
-  var found = null;
-  questionGroups(groupByTurn(events), nodes || []).forEach(function (group) {
-    if (group.root === root) { found = group; }
-  });
-  return found;
-}
+function refreshBlocks() {
+  var events = (currentRecord && currentRecord.events) || [];
+  var nodes = (currentRecord && currentRecord.nodes) || [];
+  var groups = questionGroups(groupByTurn(events), nodes);
+  var byRoot = {};
+  groups.forEach(function (group) { byRoot[group.root] = group; });
 
-function renderOpenGroup(group, turnPages, record) {
-  var rootID = group.root;
-  var turns = group.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
-  var openNow = openTurnIds(record.events || {});
-  var section = el("section", { class: "user-turn", "data-question": rootID });
-  /* The live renderer replays the open turn's own events, starting with the
-   * question: drawing it here as well is how the same sentence appeared twice. */
-  if (turns[0].input && !openNow[turns[0].id]) { section.appendChild(questionBlock(turns[0])); }
-
-  var metaSlot = el("div", { class: "ut-meta" });
-  var progressSlot = el("div", { class: "ut-progress-slot" });
-  var streamSlot = el("div", { class: "ut-stream-slot" });
-  section.appendChild(metaSlot);
-  section.appendChild(progressSlot);
-  section.appendChild(streamSlot);
-
-  /* One live box per running turn, kept aside: it goes inside the call row
-   * that is running it, so streamed thinking and tool calls belong to the
-   * Team-agent that is producing them instead of floating under the block. */
-  var lives = [];
-  turns.forEach(function (turn, position) {
-    if (openNow[turn.id]) {
-      var live = createLiveTurn(turn.id);
-      live.replaying = true;
-      turn.events.forEach(function (past) { live.push(past); });
-      live.replaying = false;
-      liveTurnViews[turn.id] = live;
-      lives.push({ turn: turn, box: live.box });
+  Object.keys(blocks).forEach(function (root) {
+    var entry = blocks[root];
+    if (!entry || !entry.section || !entry.section.isConnected) {
+      delete blocks[root];
       return;
     }
-    section.appendChild(renderTurn(turn, turnPages && turnPages[turn.id], {
-      hideInput: position === 0, hideReply: true, hideDeliveries: true
-    }));
+    var group = byRoot[root];
+    if (!group) { return; }
+    entry.paint(group, events);
   });
 
-  /* Calls the reader opened by hand stay open across repaints; the last call
-   * opens on its own and the one it replaces closes. */
-  var opened = {};
-
-  function paint() {
-    var events = (currentRecord && currentRecord.events) || [];
-    var current = groupForRoot(events, currentRecord && currentRecord.nodes, rootID);
-    if (!current) { return; }
-    var open = openTurnIds(events);
-    var running = current.turns.some(function (turn) { return open[turn.id]; });
-    var ordered = current.turns.slice().sort(function (a, b) { return a.firstSeq - b.firstSeq; });
-    var split = progressAndAnswer(ordered, markRedelivered(ordered));
-    var calls = deriveCalls(current);
-    var answerText = (split.answer && split.answer.reply) || "";
-
-    metaSlot.textContent = metaText(groupStats(current.turns), sessionCountOf(calls));
-    clear(progressSlot);
-    if (split.progress.length || (split.dropped && split.dropped.length)) {
-      progressSlot.appendChild(progressNode(split));
+  /* A turn that arrived on the stream and belongs to no block yet: draw it as
+   * a block of its own unless its calls are already on screen somewhere. */
+  var claimed = {};
+  Object.keys(blocks).forEach(function (root) {
+    var ids = blocks[root].callIDs || {};
+    Object.keys(ids).forEach(function (id) { claimed[id] = true; });
+  });
+  groups.forEach(function (group) {
+    if (blocks[group.root]) { return; }
+    var calls = deriveCalls(group);
+    if (calls.length && calls.every(function (call) { return claimed[call.id]; })) { return; }
+    var first = group.turns[0] || {};
+    if (!calls.length && !first.input) { return; }
+    var section = renderBlock(group, {});
+    var host = document.querySelector(".chat");
+    if (host) {
+      host.appendChild(section);
+      dropEmptyHint();
     }
-    var runningByTurn = {};
-    var runningIDs = [];
-    calls.forEach(function (call) {
-      if (call.status !== "running") { return; }
-      runningIDs.push(call.id);
-      if (call.flowTurnID) { runningByTurn[call.flowTurnID] = call.id; }
-    });
-    var liveCalls = {};
-    lives.forEach(function (entry) {
-      var callID = runningByTurn[entry.turn.id] ||
-        (runningIDs.length === 1 && lives.length === 1 ? runningIDs[0] : "");
-      if (callID) { liveCalls[callID] = true; }
-      entry.callID = callID;
-    });
+  });
 
-    clear(streamSlot);
-    if (calls.length) {
-      streamSlot.appendChild(callStream(current, turnPages, calls, answerText, {
-        live: true,
-        open: opened,
-        liveCalls: liveCalls,
-        onToggle: function (callID, isOpen) {
-          if (isOpen) { opened[callID] = true; } else { delete opened[callID]; }
-        }
-      }));
-    }
-    lives.forEach(function (entry) {
-      var host = entry.callID
-        ? streamSlot.querySelector('.cs-node[data-call="' + entry.callID + '"] .cs-body')
-        : null;
-      if (host) { host.appendChild(entry.box); }
-      else { streamSlot.appendChild(entry.box); }
-    });
-    if (!running) {
-      var replacement = renderQuestion(current, turnPages);
-      section.replaceWith(replacement);
-      delete liveGroups[rootID];
-    }
+  /* The recallable turn is decided by the server after a turn ends; a block
+   * painted before that answer landed still gets the control once it is known. */
+  if (currentRecord && currentRecord.recallable_turn_id) {
+    markRecallable(currentRecord.recallable_turn_id, recordSessionID(currentRecord) || "");
   }
-
-  liveGroups[rootID] = { section: section, refresh: paint };
-  paint();
-  return section;
 }
 
+/* A running row's clock ticks without waiting for the next event: a call that
+ * has been quiet for a minute still has to look alive. One interval for the
+ * page, started only while something is running. */
+var tickTimer = 0;
+
+function tickingText(since) {
+  var started = Date.parse(since || "");
+  if (isNaN(started)) { return ""; }
+  var diff = Date.now() - started;
+  if (diff < 1000) { return ""; }
+  var seconds = Math.round(diff / 1000);
+  if (seconds < 60) { return "\u5df2 " + seconds + "s"; }
+  var minutes = Math.floor(seconds / 60);
+  var rest = seconds % 60;
+  if (minutes < 60) { return "\u5df2 " + minutes + "m" + (rest ? rest + "s" : ""); }
+  return "\u5df2 " + Math.floor(minutes / 60) + "h" + (minutes % 60 ? (minutes % 60) + "m" : "");
+}
+
+function tickRunning() {
+  var rows = document.querySelectorAll(".cs-running");
+  Array.prototype.forEach.call(rows, function (node) {
+    var text = tickingText(node.getAttribute("data-started"));
+    if (text) { node.textContent = text; }
+  });
+  var tools = document.querySelectorAll("[data-tool-running]");
+  Array.prototype.forEach.call(tools, function (node) {
+    var text = tickingText(node.getAttribute("data-tool-running"));
+    if (text) { node.textContent = "\u8fdb\u884c\u4e2d \u00b7 " + text; }
+  });
+  if ((rows.length || tools.length) && !tickTimer) {
+    tickTimer = setInterval(tickRunning, 1000);
+  }
+  if (!rows.length && !tools.length && tickTimer) {
+    clearInterval(tickTimer);
+    tickTimer = 0;
+  }
+}
 export function renderTurn(turn, pageTurn, options) {
   var settings = options || {};
   // A dispatch or resume turn has no words of the user in it: labelling it
@@ -1790,7 +1840,7 @@ export function renderTurn(turn, pageTurn, options) {
   // apart without trusting one field alone.
   var userTurn = Boolean(turn.startedAt) && (turn.origin === "user" || turn.origin === "");
   var cls = "turn";
-  if (!userTurn) { cls += " exec"; }
+  if (!userTurn && !settings.flat) { cls += " exec"; }
   if (turn.origin === "wakeup") { cls += " wakeup"; }
   if (settings.depth) { cls += " ts-depth-" + Math.min(settings.depth, 4); }
   /* A cancelled turn carries an error string ("turn cancelled") but is not a
@@ -1820,6 +1870,14 @@ export function renderTurn(turn, pageTurn, options) {
     if (event.type === "session.agent.model_response") {
       lastSeqOfCall[call] = event.seq;
     }
+  });
+
+  /* Which message is the call's last word: anything said before it, or
+   * anything said while the call is still running, is process (过程). */
+  var lastReplySeq = 0;
+  turn.events.forEach(function (event) {
+    if (event.type !== "session.agent.model_response") { return; }
+    if (modelReply(event.payload || {}).body) { lastReplySeq = event.seq; }
   });
 
   /* The "回合" label named nothing — every block in the transcript is a turn —
@@ -1906,11 +1964,13 @@ export function renderTurn(turn, pageTurn, options) {
         var body = el("div", { class: "body markdown" }, renderMarkdown(view.body));
         if (view.raw) { body.appendChild(rawReplyDetails(view.raw)); }
         var speaker = speakerLabel(event);
+        var interim = Boolean(turn.running) || (lastReplySeq > 0 && event.seq < lastReplySeq);
         var who = el("div", { class: "who" },
           multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
           speaker.agent || "\u52a9\u624b",
+          interim ? el("span", { class: "interim-tag" }, "\u8fc7\u7a0b") : null,
           stamp(event.created_at));
-        var message = el("div", { class: "msg from-agent" }, who, body,
+        var message = el("div", { class: "msg from-agent" + (interim ? " interim" : "") }, who, body,
           messageCopyButton(view.body));
         box.appendChild(message);
       }
@@ -1918,8 +1978,16 @@ export function renderTurn(turn, pageTurn, options) {
     }
     if (event.type === "session.tool_call.started") {
       var key = payload.tool_call_id || ("seq-" + event.seq);
-      tools[key] = run.add(buildTool(payload), payload, event);
+      var card = buildTool(payload);
+      tools[key] = run.add(card, payload, event);
       toolStarts[key] = event.created_at || "";
+      /* A call still running shows it on its own row: the same row a reload
+       * draws, only not finished yet. */
+      var runningState = tools[key].querySelector(".state");
+      if (runningState) {
+        runningState.textContent = "\u8fdb\u884c\u4e2d";
+        runningState.setAttribute("data-tool-running", event.created_at || "");
+      }
       return;
     }
     if (event.type === "session.tool_call.completed" || event.type === "session.tool_call.failed") {
@@ -1985,6 +2053,8 @@ export function renderTurn(turn, pageTurn, options) {
       return;
     }
   });
+
+  if (run.labelTeams) { run.labelTeams(); }
 
   if (turn.limit) {
     box.appendChild(el("div", { class: "error-box" },
@@ -2102,6 +2172,7 @@ function paintToolResult(card, payload, event, startedAt) {
   var state = card.querySelector(".state");
   var took = elapsed(startedAt || "", event.created_at || "");
   if (state) {
+    state.removeAttribute("data-tool-running");
     state.textContent = (event.type === "session.tool_call.failed" ? "\u5931\u8d25" : "\u6210\u529f") +
       (took ? " \u00b7 " + took : "");
   }
@@ -2363,7 +2434,7 @@ export function toolRunLabel(cards) {
 }
 
 export function toolRun(parent, options) {
-  var run = { group: null, body: null, cards: [], failures: 0, count: null, fails: null, team: "" };
+  var run = { group: null, body: null, cards: [], failures: 0, count: null, fails: null, team: "", groups: [] };
   /* A live fold is shown while its calls run: the reader watching a turn needs
      to see the command and what it returned, not a summary line that hides
      both. A finished turn keeps the folds closed — the process is history
@@ -2422,11 +2493,7 @@ export function toolRun(parent, options) {
 
   function paint() {
     if (!run.group) { return; }
-    /* Which team the calls belong to, while a turn runs: two Teams dispatch in
-     * parallel, and an unlabelled fold of two calls cannot say which call went
-     * with which. A finished turn is folded away anyway, so it keeps the short
-     * label. */
-    var label = (live && run.team ? run.team + " \u00b7 " : "") + toolRunLabel(run.cards);
+    var label = toolRunLabel(run.cards);
     // A fold that holds one call would otherwise hide the only thing it has:
     // name what that call did on the header line. The tool name is already
     // there, so only the argument is added.
@@ -2435,9 +2502,32 @@ export function toolRun(parent, options) {
       var detail = (arg && arg.textContent) || "";
       if (detail) { label += " \u00b7 " + detail; }
     }
-    run.count.textContent = label;
+    run.group.setAttribute("data-run-base", label);
+    run.group.setAttribute("data-run-team", run.team || "");
+    run.count.textContent = teamLabel(run.group);
     run.fails.textContent = run.failures ? " \u00b7 " + run.failures + " \u5931\u8d25" : "";
   }
+
+  /* Which team the calls belong to, when this box holds more than one: two
+   * Teams dispatch in parallel, and an unlabelled fold of two calls cannot say
+   * which call went with which. One team needs no label. */
+  function teamLabel(group) {
+    var teams = {};
+    run.groups.forEach(function (node) {
+      var name = node.getAttribute("data-run-team") || "";
+      if (name) { teams[name] = true; }
+    });
+    var base = group.getAttribute("data-run-base") || "";
+    var team = group.getAttribute("data-run-team") || "";
+    return Object.keys(teams).length > 1 && team ? team + " \u00b7 " + base : base;
+  }
+
+  run.labelTeams = function () {
+    run.groups.forEach(function (node) {
+      var count = node.querySelector("summary > .count");
+      if (count) { count.textContent = teamLabel(node); }
+    });
+  };
 
   /* Every call goes into a fold, even a lone one: a message followed by one
    * raw tool row and a message followed by a folded group read as two
@@ -2467,6 +2557,7 @@ export function toolRun(parent, options) {
         el("summary", null, run.count, run.fails));
       run.body = el("div", { class: "tool-group-body" });
       run.group.appendChild(run.body);
+      run.groups.push(run.group);
       parent.appendChild(run.group);
     }
     run.body.appendChild(node);

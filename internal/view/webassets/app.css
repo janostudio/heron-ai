@@ -1040,17 +1040,6 @@ tr.hidden { display: none; }
 .think-text::before { content: "思考"; }
 .interim-tag { margin: 0 0 0 6px; }
 .msg.from-agent.interim .body { color: var(--text-2); }
-/* The call running right now, named in the turn header: a long turn otherwise
-   says only that it is executing, and the reader has to open folds to find out
-   what it is waiting on. */
-/* The live turn's closing line: clock, current call, and the tags that say how
-   the turn ended. Same place as .turn-foot, which is what a reload shows. */
-.turn-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s3);
-  margin-top: var(--s2); font-size: var(--fs-xs); color: var(--text-3); }
-.turn-status .turn-span { font-variant-numeric: tabular-nums; }
-.turn-now { margin-left: 8px; font-size: var(--fs-xs); color: var(--text-3);
-  max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-variant-numeric: tabular-nums; }
 .turn-process { margin: var(--s2) 0; }
 .turn-process > summary { display: flex; align-items: center; gap: 6px; cursor: pointer;
   padding: 2px 8px; border-radius: var(--r-ctl); font-size: var(--fs-xs); color: var(--text-3);
@@ -1445,10 +1434,6 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .badge-new { align-self: center; padding: 1px 8px; font-size: var(--fs-xs); color: var(--accent);
   background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--r-pill); }
 .hidden { display: none !important; }
-
-/* Live turn: the one the event stream is still writing into. */
-.turn.live .turn-head .t { color: var(--accent); }
-.turn.live > .turn-foot .turn-span { color: var(--accent); }
 /* Team dispatch. It arrives as a tool call in the data, but it starts a whole
    subtree, so it gets its own row instead of hiding among the Bash calls. */
 .step { display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 4px 10px;
