@@ -1,6 +1,6 @@
 ---
 name: heron-prompt
-description: "写 agent / rule / skill 三类产物的正文：AGENT.md 的 body、rule 的规则正文、SKILL.md 与 references。当要新写或改写这些文字、或不确定一段话该放常驻还是按需读时使用"
+description: "写 agent / rule / skill 三类产物的正文，以及引擎级提示词（工具描述、派发提示、系统模板）。当要新写或改写这些文字、或不确定一段话该放常驻还是按需读时使用"
 tools:
   - Read
   - Grep
@@ -40,6 +40,7 @@ tools:
 | 从职责写出一段 `AGENT.md` body | `references/agent.md` | 职责句 + 完成判据 + 与工具清单的一致性 |
 | 写一条 rule 的正文 | `references/rule.md` | 常驻还是条件触发的决定 + 判据式正文 |
 | 写 `SKILL.md`、或把一份长正文拆成 references | `references/skill.md` | description + 入口正文 + 分层后的参考表 |
+| 写工具描述、派发提示或引擎级提示词模板 | `references/best-practices.md` | 判据式文本 + 装配条件 |
 | 不确定某句话该放哪一层 | `references/layers.md` | 层归属 + 它凭什么在这一层 |
 
 判断不了就问一句，不要三条路一起走。
