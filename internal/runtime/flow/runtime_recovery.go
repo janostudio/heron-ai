@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -57,6 +59,12 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	resolvedCalls := make(map[string]bool)
 	resolvedTeams := make(map[string]bool)
 	resolvedFlows := make(map[string]bool)
+	// The latest start per Team session instance. A later turn in the same
+	// instance supersedes an earlier one that never got its terminal: that
+	// instance only has one unfinished execution at a time, and reporting the
+	// superseded attempt too leaves the reader with two choices for one task.
+	latestCallStart := make(map[string]int64)
+	latestTeamStart := make(map[string]int64)
 
 	for _, event := range events {
 		switch event.Type {
@@ -74,6 +82,9 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			}
 		case types.EventTeamTurnStarted:
 			startedTeams[event.TeamTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
+			if event.TeamSessionID != "" && event.Seq > latestTeamStart[event.TeamSessionID] {
+				latestTeamStart[event.TeamSessionID] = event.Seq
+			}
 		case types.EventTeamTurnEnded:
 			if payloadString(event.Payload, "awaiting") != "" {
 				waitingTeams[event.TeamTurnID] = true
@@ -83,6 +94,9 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			}
 		case types.EventAgentTurnStarted, types.EventCommandTurnStarted, types.EventWebhookTurnStarted:
 			startedCalls[event.CallTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
+			if event.TeamSessionID != "" && event.Seq > latestCallStart[event.TeamSessionID] {
+				latestCallStart[event.TeamSessionID] = event.Seq
+			}
 		case types.EventAgentTurnCompleted, types.EventCommandTurnCompleted, types.EventWebhookTurnCompleted:
 			completedCalls[event.CallTurnID] = true
 		case types.EventAgentTurnWaitingInput, types.EventAgentTurnWaitingTool, types.EventAgentTurnWaitingApproval:
@@ -105,13 +119,20 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	var interrupted []types.InterruptedExecution
 	interruptedTeamIDs := make(map[string]bool)
 	interruptedFlowIDs := make(map[string]bool)
+	superseded := func(event storage.SessionEvent, latest map[string]int64) bool {
+		if event.TeamSessionID == "" {
+			return false
+		}
+		return event.Seq < latest[event.TeamSessionID]
+	}
 	for turnID, item := range startedCalls {
 		if completedCalls[turnID] ||
 			waitingCalls[turnID] ||
 			resolvedCalls[turnID] ||
 			resolvedTeams[item.event.TeamTurnID] ||
 			resolvedFlows[item.event.FlowTurnID] ||
-			live.running(item.event) {
+			live.running(item.event) ||
+			superseded(item.event, latestCallStart) {
 			continue
 		}
 		execution := interruptedFromEvent("call_turn", item.event, item.input)
@@ -121,7 +142,7 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	}
 	for turnID, item := range startedTeams {
 		if completedTeams[turnID] || waitingTeams[turnID] || resolvedTeams[turnID] ||
-			interruptedTeamIDs[turnID] || live.running(item.event) {
+			interruptedTeamIDs[turnID] || live.running(item.event) || superseded(item.event, latestTeamStart) {
 			continue
 		}
 		execution := interruptedFromEvent("team_turn", item.event, item.input)
@@ -642,6 +663,227 @@ func recoverySummary(items []types.InterruptedExecution) string {
 		return ""
 	}
 	return fmt.Sprintf("%d interrupted execution(s) require explicit recovery action", len(items))
+}
+
+func recoveryDeliveryID(target types.InterruptedExecution) string {
+	if target.CallTurnID != "" {
+		return "recovery:" + target.CallTurnID
+	}
+	return "recovery:" + target.TeamTurnID
+}
+
+func latestTeamSessionRecord(events []storage.SessionEvent, id string) (types.TeamSession, bool) {
+	var found types.TeamSession
+	ok := false
+	for _, event := range events {
+		switch event.Type {
+		case types.EventTeamSessionCreated, types.EventTeamSessionUpdated:
+			session, decoded := decodeTeamSession(event.Payload)
+			if decoded && session.ID == id {
+				// Copy by value so a later event cannot mutate the returned record.
+				found, ok = session, true
+			}
+		}
+	}
+	return found, ok
+}
+
+func argString(args map[string]any, key string) string {
+	value, _ := args[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func argTime(args map[string]any, key string) time.Time {
+	switch value := args[key].(type) {
+	case time.Time:
+		return value
+	case string:
+		parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value))
+		if err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
+func argDispatchedBy(args map[string]any) *types.TeamSessionRef {
+	raw, ok := args["dispatched_by"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	ref := &types.TeamSessionRef{
+		TeamSessionID: argString(raw, "team_session_id"),
+		CallID:        argString(raw, "call_id"),
+		AgentTurnID:   argString(raw, "agent_turn_id"),
+		ToolCallID:    argString(raw, "tool_call_id"),
+	}
+	if ref.TeamSessionID == "" && ref.CallID == "" && ref.AgentTurnID == "" {
+		return nil
+	}
+	return ref
+}
+
+// resumableTeamSpec rebuilds the call spec of a dispatched Team whose run was
+// interrupted, from the durable TeamRun task and the instance it created. The
+// spec keeps the same task_key and dispatcher so RunTeam finds the same
+// instance and continues its conversation instead of starting a new task.
+func (r *Runtime) resumableTeamSpec(
+	ctx context.Context,
+	sessionID string,
+	events []storage.SessionEvent,
+	target types.InterruptedExecution,
+) (types.TeamCallSpec, bool) {
+	if r == nil || r.tasks == nil || target.TeamID == "" || target.TeamSessionID == "" {
+		return types.TeamCallSpec{}, false
+	}
+	binding, ok := r.definitions.Snapshot().Flow.Teams[target.TeamID]
+	if !ok || !binding.EffectiveLifecycle().IsIsolated() {
+		return types.TeamCallSpec{}, false
+	}
+	teamSession, ok := latestTeamSessionRecord(events, target.TeamSessionID)
+	if !ok || strings.TrimSpace(teamSession.TaskKey) == "" {
+		return types.TeamCallSpec{}, false
+	}
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return types.TeamCallSpec{}, false
+	}
+	var latest *types.ToolTask
+	for index := range tasks {
+		task := tasks[index]
+		if task.ToolName != types.ToolNameTeamRun || task.FlowSessionID != sessionID {
+			continue
+		}
+		if task.Status != types.ToolTaskFailed {
+			continue
+		}
+		if argString(task.Arguments, "team_id") != teamSession.TeamID ||
+			argString(task.Arguments, "task_key") != teamSession.TaskKey {
+			continue
+		}
+		if latest == nil || task.CreatedAt.After(latest.CreatedAt) {
+			copied := task
+			latest = &copied
+		}
+	}
+	if latest == nil {
+		return types.TeamCallSpec{}, false
+	}
+	spec := types.TeamCallSpec{
+		FlowSessionID: sessionID,
+		CallerTeam:    argString(latest.Arguments, "caller_team"),
+		TeamID:        argString(latest.Arguments, "team_id"),
+		CallID:        argString(latest.Arguments, "call_id"),
+		AgentTurnID:   argString(latest.Arguments, "agent_turn_id"),
+		TaskKey:       argString(latest.Arguments, "task_key"),
+		Item:          latest.Arguments["item"],
+		Authorization: teamSession.Authorization,
+		Subscriptions: teamSession.Subscriptions,
+		DispatchedBy:  teamSession.DispatchedBy,
+		DispatchedAt:  argTime(latest.Arguments, "dispatched_at"),
+	}
+	if spec.DispatchedBy == nil {
+		spec.DispatchedBy = argDispatchedBy(latest.Arguments)
+	}
+	if spec.CallerTeam == "" && spec.DispatchedBy != nil {
+		spec.CallerTeam = teamOfTeamSessionID(spec.DispatchedBy.TeamSessionID)
+	}
+	if spec.TeamID == "" {
+		spec.TeamID = teamSession.TeamID
+	}
+	if spec.CallID == "" && spec.DispatchedBy != nil {
+		spec.CallID = spec.DispatchedBy.CallID
+	}
+	return spec, true
+}
+
+func teamOfTeamSessionID(teamSessionID string) string {
+	parts := strings.Split(teamSessionID, ":")
+	switch len(parts) {
+	case 0, 1:
+		return ""
+	case 2:
+		return parts[1]
+	default:
+		return parts[len(parts)-2]
+	}
+}
+
+// markResumableIsolatedTasks marks an interrupted dispatched Team call as
+// retryable when the durable task record can rebuild it: clicking continue
+// resumes that Team in the same instance from its recorded progress instead of
+// asking the entry team to guess what happened.
+func (r *Runtime) markResumableIsolatedTasks(
+	ctx context.Context,
+	sessionID string,
+	events []storage.SessionEvent,
+	items []types.InterruptedExecution,
+) {
+	for index := range items {
+		if items[index].SafeToRetry {
+			continue
+		}
+		if _, ok := r.resumableTeamSpec(ctx, sessionID, events, items[index]); ok {
+			items[index].SafeToRetry = true
+			items[index].RetryReason = ""
+		}
+	}
+}
+
+// resumeDispatchedTeam runs the rebuilt Team call and delivers its outcome to
+// the caller as a tool result, then records the recovery as complete. Delivery
+// goes through the same wake-up path a normally finished Team uses, so the
+// caller summarizes the late answer for the user.
+func (r *Runtime) resumeDispatchedTeam(
+	ctx context.Context,
+	sessionID string,
+	spec types.TeamCallSpec,
+	target types.InterruptedExecution,
+	request types.RecoveryRequest,
+) {
+	outcome, err := r.RunTeam(ctx, spec)
+	if err != nil || outcome.Error != "" {
+		reason := ""
+		if err != nil {
+			reason = err.Error()
+		} else {
+			reason = outcome.Error
+		}
+		logging.Warn("durable recovery retry failed", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         spec.TeamID,
+			"task_key":        spec.TaskKey,
+			"error":           reason,
+		})
+		return
+	}
+	signal := TeamResultSignal{
+		TaskID:     recoveryDeliveryID(target),
+		TeamID:     spec.TeamID,
+		CallerTeam: spec.CallerTeam,
+		CallID:     spec.CallID,
+		Status:     outcome.Status,
+		Reply:      outcome.Reply,
+		Records:    outcome.Records,
+		Error:      outcome.Error,
+		Failed:     outcome.Error != "",
+	}
+	if err := r.ResumeForToolResult(ctx, sessionID, signal); err != nil {
+		logging.Warn("durable recovery delivery failed", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         spec.TeamID,
+			"task_key":        spec.TaskKey,
+			"error":           err.Error(),
+		})
+		return
+	}
+	if err := r.appendRecoveryCompleted(ctx, sessionID, target, request); err != nil {
+		logging.Warn("durable recovery completion could not be recorded", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         spec.TeamID,
+			"error":           err.Error(),
+		})
+	}
 }
 
 func (r *Runtime) appendRecoveryCompleted(

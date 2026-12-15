@@ -1,0 +1,259 @@
+package flow
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/heron-ai/heron-engine/internal/agent"
+	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+func TestInterruptedExecutionsKeepsOnlyLatestTurnPerTeamSession(t *testing.T) {
+	events := []storage.SessionEvent{
+		{
+			EventHeader: types.EventHeader{
+				Seq:           9,
+				Type:          types.EventTeamTurnStarted,
+				FlowTurnID:    "ft-1",
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-1",
+				TeamID:        "work",
+			},
+			Payload: map[string]any{"input": "first attempt"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           10,
+				Type:          types.EventAgentTurnStarted,
+				FlowTurnID:    "ft-1",
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-1",
+				TeamID:        "work",
+				CallID:        "work",
+				CallTurnID:    "tt-1:work",
+				CallType:      types.CallAgent,
+			},
+			Payload: map[string]any{"input": "first attempt"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           19,
+				Type:          types.EventTeamTurnStarted,
+				FlowTurnID:    "ft-2",
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-2",
+				TeamID:        "work",
+			},
+			Payload: map[string]any{"input": "retry attempt"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           20,
+				Type:          types.EventAgentTurnStarted,
+				FlowTurnID:    "ft-2",
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-2",
+				TeamID:        "work",
+				CallID:        "work",
+				CallTurnID:    "tt-2:work",
+				CallType:      types.CallAgent,
+			},
+			Payload: map[string]any{"input": "retry attempt"},
+		},
+	}
+
+	got := interruptedExecutions(events, liveIndex{})
+	require.Len(t, got, 1, "only the latest unfinished turn of an instance is actionable")
+	require.Equal(t, "tt-2:work", got[0].CallTurnID)
+}
+
+type recoveryFakeTeamRuntime struct {
+	mu          sync.Mutex
+	analyzeRuns []string
+	callerTurns int
+}
+
+func (f *recoveryFakeTeamRuntime) Run(_ context.Context, req types.TeamTurnRequest) (types.TeamTurnResult, error) {
+	req.TeamTurn.StopReason = types.StopEndTurn
+	switch req.TeamTurn.TeamID {
+	case "analyze":
+		f.mu.Lock()
+		f.analyzeRuns = append(f.analyzeRuns, req.TeamSession.ID)
+		f.mu.Unlock()
+		return types.TeamTurnResult{
+			Turn:  req.TeamTurn,
+			Reply: "analysis done",
+			CallResults: map[string]types.CallResult{
+				"analyze": {Status: types.TurnCompleted, ToolCalls: 1, AgentID: "analyst", Reply: "analysis done"},
+			},
+			Next: &types.Route{Action: types.NextProceed},
+		}, nil
+	case "dev-lead":
+		f.mu.Lock()
+		f.callerTurns++
+		f.mu.Unlock()
+		return types.TeamTurnResult{
+			Turn:  req.TeamTurn,
+			Reply: "final answer",
+			Next:  &types.Route{Action: types.NextProceed},
+		}, nil
+	default:
+		return types.TeamTurnResult{
+			Turn: req.TeamTurn,
+			Next: &types.Route{Action: types.NextFail, Reason: "unexpected team"},
+		}, nil
+	}
+}
+
+func recoveryTestDefinitions() *types.Definitions {
+	return &types.Definitions{
+		Flow: types.Flow{
+			ID:          "code-fix",
+			EntryTeamID: "dev-lead",
+			Teams: map[string]types.FlowTeamBinding{
+				"dev-lead": {ID: "dev-lead", TeamID: "dev-lead"},
+				"analyze": {
+					ID:        "analyze",
+					TeamID:    "analyze",
+					Lifecycle: types.TeamLifecycleIsolated,
+					Inputs:    types.InputSpec{UserMessage: true},
+				},
+			},
+		},
+		Teams: map[string]types.Team{
+			"dev-lead": {ID: "dev-lead"},
+			"analyze":  {ID: "analyze"},
+		},
+	}
+}
+
+func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	sessions := storage.NewJSONLSessionWriter(files)
+	tasks := agent.NewFileToolTaskStore(files)
+	transcripts := agent.NewFileTranscriptStore(files)
+	teamRuntime := &recoveryFakeTeamRuntime{}
+	rt := newTestRuntime(recoveryTestDefinitions(), teamRuntime, sessions, nil)
+	rt.SetTaskStore(tasks)
+	rt.SetTranscriptStore(transcripts)
+
+	sessionID := "fs-recover"
+	seedMailboxSession(t, rt, sessionID, types.SessionIdle)
+	teamSessionID := sessionID + ":analyze:1"
+	dispatchedBy := &types.TeamSessionRef{
+		TeamSessionID: sessionID + ":dev-lead",
+		CallID:        "dev-lead",
+		AgentTurnID:   "tt-parent:dev-lead",
+	}
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamSessionCreated,
+			FlowSessionID: sessionID,
+			TeamSessionID: teamSessionID,
+		},
+		Payload: map[string]any{"team_session": types.TeamSession{
+			ID:            teamSessionID,
+			FlowSessionID: sessionID,
+			TeamID:        "analyze",
+			SessionSeq:    1,
+			Lifecycle:     types.TeamLifecycleIsolated,
+			TaskKey:       "task-1",
+			DispatchedBy:  dispatchedBy,
+			Status:        types.SessionRunning,
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnStarted,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft-analyze",
+			TeamSessionID: teamSessionID,
+			TeamTurnID:    "tt-analyze",
+			TeamID:        "analyze",
+		},
+		Payload: map[string]any{"input": "do analysis"},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventAgentTurnStarted,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft-analyze",
+			TeamSessionID: teamSessionID,
+			TeamTurnID:    "tt-analyze",
+			TeamID:        "analyze",
+			CallID:        "analyze",
+			CallTurnID:    "tt-analyze:analyze",
+			CallType:      types.CallAgent,
+		},
+		Payload: map[string]any{"input": "do analysis"},
+	}))
+	require.NoError(t, tasks.Save(ctx, types.ToolTask{
+		ID:            "task-run-1",
+		FlowSessionID: sessionID,
+		TeamID:        "dev-lead",
+		CallID:        "dev-lead",
+		ToolName:      types.ToolNameTeamRun,
+		Status:        types.ToolTaskFailed,
+		Error:         "task was interrupted by process restart; explicit retry is required",
+		Arguments: map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         "analyze",
+			"caller_team":     "dev-lead",
+			"call_id":         "dev-lead",
+			"agent_turn_id":   "tt-parent:dev-lead",
+			"task_key":        "task-1",
+			"item":            "do analysis",
+			"dispatched_at":   time.Now().UTC().Format(time.RFC3339Nano),
+			"dispatched_by": map[string]any{
+				"team_session_id": sessionID + ":dev-lead",
+				"call_id":         "dev-lead",
+				"agent_turn_id":   "tt-parent:dev-lead",
+			},
+		},
+		CreatedAt: time.Now().UTC(),
+	}))
+	require.NoError(t, transcripts.Save(ctx, types.AgentTranscript{
+		ID:            callerTranscriptID(sessionID, "dev-lead", "dev-lead"),
+		FlowSessionID: sessionID,
+		TeamID:        "dev-lead",
+		CallID:        "dev-lead",
+		Messages: []types.Message{
+			{Role: "system", Content: "you are dev-lead"},
+			{Role: "user", Content: "please analyze"},
+		},
+	}))
+
+	status, err := rt.RecoveryStatus(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, status.Interrupted, 1)
+	require.True(t, status.Interrupted[0].SafeToRetry, "the durable TeamRun task makes this retryable")
+
+	_, err = rt.Recover(ctx, sessionID, types.RecoveryRequest{
+		Action:                types.RecoveryRetry,
+		TargetTurnID:          status.Interrupted[0].TeamTurnID,
+		AllowSideEffectReplay: true,
+	})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		teamRuntime.mu.Lock()
+		defer teamRuntime.mu.Unlock()
+		return len(teamRuntime.analyzeRuns) == 1 && teamRuntime.callerTurns >= 1
+	}, 5*time.Second, 20*time.Millisecond)
+
+	teamRuntime.mu.Lock()
+	require.Equal(t, []string{teamSessionID}, teamRuntime.analyzeRuns,
+		"resuming must reuse the dispatched instance instead of creating a new task")
+	teamRuntime.mu.Unlock()
+
+	require.Eventually(t, func() bool {
+		current, statusErr := rt.RecoveryStatus(ctx, sessionID)
+		return statusErr == nil && len(current.Interrupted) == 0
+	}, 5*time.Second, 20*time.Millisecond)
+}
