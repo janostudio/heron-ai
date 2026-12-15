@@ -385,20 +385,20 @@ func teamResponsibility(team types.Team) string {
 	return ""
 }
 
-// teamSettleLimit bounds how long a call waits for its callee to conclude after
-// the callee has itself handed work further down.
-const teamSettleLimit = 5 * time.Minute
-
-// teamSlotWaitLimit bounds how long a dispatch waits for the instance it
-// targets. A shared Team runs one round at a time, so a second dispatch is
-// queued work rather than a conflict — but a wedged round must not park the
-// caller forever, so the wait is bounded.
-const teamSlotWaitLimit = 30 * time.Minute
-
 // teamSlotPollInterval is how often a waiting dispatch re-checks the slot. The
 // holder clears it in a defer, so the wait ends within one interval of the
 // previous round finishing.
 const teamSlotPollInterval = 200 * time.Millisecond
+
+// teamSettlePollInterval and teamSettlePollMaxInterval pace the settle wait.
+// The wait itself has no deadline: a callee that handed work further down is
+// allowed to take as long as the work takes. Each poll re-reads the task store
+// and the event log, so the interval backs off instead of running at a fixed
+// rate for hours.
+const (
+	teamSettlePollInterval    = 500 * time.Millisecond
+	teamSettlePollMaxInterval = 10 * time.Second
+)
 
 // acquireTeamSlot takes the Team instance's execution slot, waiting for it when
 // it is held.
@@ -409,23 +409,19 @@ const teamSlotPollInterval = 200 * time.Millisecond
 // as failed, while the previous round went on to finish and the retry succeeded
 // — one turn marked failed for work that was done. Waiting is what a queue looks
 // like from the caller's side, and the caller is already asynchronous (a durable
-// task or a mailbox wake-up), so nothing is held up by it.
+// task or a mailbox wake-up), so nothing is held up by it. There is no deadline
+// on the wait: a round that runs for an hour is normal for long-horizon work,
+// and only cancellation ends the wait early.
 func (r *Runtime) acquireTeamSlot(ctx context.Context, sessionID, teamID string, seq int) error {
 	if r.tryMarkTeamBusySeq(sessionID, teamID, seq) {
 		return nil
 	}
-	waiting := time.NewTimer(teamSlotWaitLimit)
-	defer waiting.Stop()
 	poll := time.NewTicker(teamSlotPollInterval)
 	defer poll.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-waiting.C:
-			return fmt.Errorf(
-				"team %q has been running for over %s; cancel it or wait for it to finish before dispatching",
-				teamID, teamSlotWaitLimit)
 		case <-poll.C:
 			if r.tryMarkTeamBusySeq(sessionID, teamID, seq) {
 				return nil
@@ -440,17 +436,22 @@ func (r *Runtime) acquireTeamSlot(ctx context.Context, sessionID, teamID string,
 // The callee's follow-up turns are started by the result callback, not by this
 // goroutine, so there is nothing to join on: poll the callee's own pending calls
 // and read its last conclusion from the event stream when they clear.
+//
+// There is no wall-clock bound on this wait. A deadline here is a guess about
+// how long the downstream work takes, and a wrong guess does not fail loudly —
+// it hands the caller the callee's "still working" receipt as if it were the
+// answer. The wait ends when the conclusion lands or when ctx is cancelled.
 func (r *Runtime) awaitTeamSettlement(ctx context.Context, sessionID, teamID string) *types.TeamCallOutcome {
-	deadline := time.Now().Add(teamSettleLimit)
 	// What the callee had said before we started waiting. Clearing its pending
 	// call is not enough: that happens the instant the downstream task finishes,
 	// and the callee still has to run the turn that concludes. Comparing against
 	// this baseline is how we tell "it answered" from "it is about to answer".
-	baseline, _ := r.lastTeamReply(ctx, sessionID, teamID)
+	baseline, baselineSeq, _ := r.lastTeamReplyEvent(ctx, sessionID, teamID)
+	interval := teamSettlePollInterval
 	for {
 		if !r.hasPendingTeamCallFrom(ctx, sessionID, teamID) {
-			reply, ok := r.lastTeamReply(ctx, sessionID, teamID)
-			if ok && reply != baseline {
+			reply, seq, ok := r.lastTeamReplyEvent(ctx, sessionID, teamID)
+			if ok && (reply != baseline || seq > baselineSeq) {
 				return &types.TeamCallOutcome{Status: "done", Reply: reply}
 			}
 			if !ok && baseline == "" {
@@ -458,19 +459,24 @@ func (r *Runtime) awaitTeamSettlement(ctx context.Context, sessionID, teamID str
 			}
 			// Pending cleared but the conclusion has not landed yet: the callee
 			// is running its follow-up turn. Keep waiting instead of handing back
-			// the dispatch receipt.
+			// the dispatch receipt. The conclusion is imminent now, so check at
+			// the initial rate rather than the backed-off one.
+			interval = teamSettlePollInterval
 		}
-		if time.Now().After(deadline) {
-			logging.Info("team call settled by timeout", map[string]any{
+		select {
+		case <-ctx.Done():
+			logging.Info("team call wait cancelled", map[string]any{
 				"flow_session_id": sessionID,
 				"team_id":         teamID,
 			})
 			return nil
+		case <-time.After(interval):
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(500 * time.Millisecond):
+		if interval < teamSettlePollMaxInterval {
+			interval *= 2
+			if interval > teamSettlePollMaxInterval {
+				interval = teamSettlePollMaxInterval
+			}
 		}
 	}
 }
@@ -524,25 +530,37 @@ func (r *Runtime) hasPendingTeamCallFrom(ctx context.Context, sessionID, callerT
 	return len(r.pendingCallIDs(ctx, sessionID, callerTeam)) > 0
 }
 
-// lastTeamReply reads the Team's most recent conclusion from the event stream.
-func (r *Runtime) lastTeamReply(ctx context.Context, sessionID, teamID string) (string, bool) {
+// lastTeamReplyEvent reads the Team's most recent conclusion from the event
+// stream together with the sequence of the event that carried it. The sequence
+// is what tells "a new conclusion landed" even when the text repeats the
+// previous one: a callee that answers in the same words twice would otherwise
+// look like it never answered at all.
+func (r *Runtime) lastTeamReplyEvent(ctx context.Context, sessionID, teamID string) (string, int64, bool) {
 	events, err := r.replayFlowEvents(ctx, sessionID)
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 	reply := ""
+	seq := int64(0)
 	for _, event := range events {
-		switch event.Type {
-		case types.EventFlowTurnEnded:
-			if event.TeamID != "" && event.TeamID != teamID {
-				continue
-			}
-			if text := payloadString(event.Payload, "reply"); strings.TrimSpace(text) != "" {
-				reply = text
-			}
+		if event.Type != types.EventFlowTurnEnded {
+			continue
+		}
+		if event.TeamID != "" && event.TeamID != teamID {
+			continue
+		}
+		if text := payloadString(event.Payload, "reply"); strings.TrimSpace(text) != "" {
+			reply = text
+			seq = event.Seq
 		}
 	}
-	return reply, reply != ""
+	return reply, seq, reply != ""
+}
+
+// lastTeamReply reads the Team's most recent conclusion from the event stream.
+func (r *Runtime) lastTeamReply(ctx context.Context, sessionID, teamID string) (string, bool) {
+	reply, _, ok := r.lastTeamReplyEvent(ctx, sessionID, teamID)
+	return reply, ok
 }
 
 // logTeamCallFrame records one step of a call's lifecycle.

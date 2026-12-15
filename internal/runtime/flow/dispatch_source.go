@@ -10,17 +10,10 @@ import (
 )
 
 const (
-	// callerTurnWaitLimit bounds how long a dispatch waits for the caller's turn
-	// to end. A caller that never ends it — one blocked on a Collect for this
-	// very callee — must not park the task forever, so the wait gives up and the
-	// dispatch runs against whatever records exist. The bound matches the settle
-	// limit: a coordinator that dispatches first and keeps working is the normal
-	// shape, and its turn is the thing being waited for.
-	callerTurnWaitLimit = 5 * time.Minute
 	// callerTurnPollInterval is how often the wait first re-reads the caller's
 	// records and events. Each read replays the session's event log, so the
 	// wait backs off up to callerTurnPollMaxInterval instead of polling at a
-	// fixed rate for the whole window.
+	// fixed rate for the whole wait.
 	callerTurnPollInterval = time.Second
 	// callerTurnPollMaxInterval caps the backoff of the dispatch wait poll.
 	callerTurnPollMaxInterval = 10 * time.Second
@@ -75,14 +68,12 @@ func (r *Runtime) waitForCallerTurn(
 		return
 	}
 	logging.Info("dispatch held for caller output record", map[string]any{
-		"flow_session_id":      sessionID,
-		"caller_team":          spec.CallerTeam,
-		"team_id":              spec.TeamID,
-		"caller_team_session":  spec.DispatchedBy.TeamSessionID,
-		"record":               output,
-		"caller_turn_wait_max": callerTurnWaitLimit.String(),
+		"flow_session_id":     sessionID,
+		"caller_team":         spec.CallerTeam,
+		"team_id":             spec.TeamID,
+		"caller_team_session": spec.DispatchedBy.TeamSessionID,
+		"record":              output,
 	})
-	deadline := time.Now().Add(callerTurnWaitLimit)
 	pollInterval := callerTurnPollInterval
 	for {
 		select {
@@ -103,17 +94,6 @@ func (r *Runtime) waitForCallerTurn(
 				"team_id":         spec.TeamID,
 				"record":          output,
 				"caller_turn_id":  callerTurnID,
-			})
-			return
-		}
-		if time.Now().After(deadline) {
-			logging.Info("dispatch resumed without caller output record", map[string]any{
-				"flow_session_id":     sessionID,
-				"caller_team":         spec.CallerTeam,
-				"team_id":             spec.TeamID,
-				"caller_team_session": spec.DispatchedBy.TeamSessionID,
-				"record":              output,
-				"waited":              callerTurnWaitLimit.String(),
 			})
 			return
 		}
@@ -182,8 +162,8 @@ func promoteDispatchRecords(records []types.SharedRecord, name string, since tim
 
 // callerTurnEnded reports whether the turn that dispatched this task has ended.
 // A turn that ended without publishing its output record never will, so a callee
-// waiting on that record has nothing left to wait for — waiting the full window
-// only delays the failure and keeps the task exposed to the next restart.
+// waiting on that record has nothing left to wait for — waiting on only delays
+// the failure and keeps the task exposed to the next restart.
 func (r *Runtime) callerTurnEnded(ctx context.Context, sessionID, teamTurnID string) bool {
 	if teamTurnID == "" {
 		return false
