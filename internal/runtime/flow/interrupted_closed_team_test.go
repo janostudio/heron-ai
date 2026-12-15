@@ -72,10 +72,90 @@ func TestInterruptedExecutionsKeepsOnlyLatestTurnPerTeamSession(t *testing.T) {
 	require.Equal(t, "tt-2:work", got[0].CallTurnID)
 }
 
+func TestInterruptedExecutionsKeepsEarlierTurnWhenLaterAttemptFailed(t *testing.T) {
+	events := []storage.SessionEvent{
+		{
+			EventHeader: types.EventHeader{
+				Seq:           9,
+				Type:          types.EventTeamTurnStarted,
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-1",
+				TeamID:        "work",
+			},
+			Payload: map[string]any{"input": "first"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           10,
+				Type:          types.EventAgentTurnStarted,
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-1",
+				TeamID:        "work",
+				CallID:        "work",
+				CallTurnID:    "tt-1:work",
+				CallType:      types.CallAgent,
+			},
+			Payload: map[string]any{"input": "first"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           19,
+				Type:          types.EventTeamTurnStarted,
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-2",
+				TeamID:        "work",
+			},
+			Payload: map[string]any{"input": "retry"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           20,
+				Type:          types.EventAgentTurnStarted,
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-2",
+				TeamID:        "work",
+				CallID:        "work",
+				CallTurnID:    "tt-2:work",
+				CallType:      types.CallAgent,
+			},
+			Payload: map[string]any{"input": "retry"},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           21,
+				Type:          types.EventAgentTurnCompleted,
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-2",
+				TeamID:        "work",
+				CallID:        "work",
+				CallTurnID:    "tt-2:work",
+				CallType:      types.CallAgent,
+			},
+			Payload: map[string]any{"call_result": map[string]any{"status": string(types.TurnFailed)}},
+		},
+		{
+			EventHeader: types.EventHeader{
+				Seq:           22,
+				Type:          types.EventTeamTurnEnded,
+				TeamSessionID: "fs-1:work:1",
+				TeamTurnID:    "tt-2",
+				TeamID:        "work",
+			},
+			Payload: map[string]any{"stop_reason": string(types.StopFailed), "awaiting": ""},
+		},
+	}
+
+	got := interruptedExecutions(events, liveIndex{})
+	require.Len(t, got, 1, "a failed retry must leave the earlier target retryable")
+	require.Equal(t, "tt-1:work", got[0].CallTurnID)
+}
+
 type recoveryFakeTeamRuntime struct {
-	mu          sync.Mutex
-	analyzeRuns []string
-	callerTurns int
+	mu           sync.Mutex
+	analyzeRuns  []string
+	callerTurns  int
+	resumeCallID string
+	resumeCkptID string
 }
 
 func (f *recoveryFakeTeamRuntime) Run(_ context.Context, req types.TeamTurnRequest) (types.TeamTurnResult, error) {
@@ -84,6 +164,8 @@ func (f *recoveryFakeTeamRuntime) Run(_ context.Context, req types.TeamTurnReque
 	case "analyze":
 		f.mu.Lock()
 		f.analyzeRuns = append(f.analyzeRuns, req.TeamSession.ID)
+		f.resumeCallID = req.ResumeCallID
+		f.resumeCkptID = req.ResumeCheckpointID
 		f.mu.Unlock()
 		return types.TeamTurnResult{
 			Turn:  req.TeamTurn,
@@ -193,6 +275,20 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 		},
 		Payload: map[string]any{"input": "do analysis"},
 	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventAgentTurnProgress,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft-analyze",
+			TeamSessionID: teamSessionID,
+			TeamTurnID:    "tt-analyze",
+			TeamID:        "analyze",
+			CallID:        "analyze",
+			CallTurnID:    "tt-analyze:analyze",
+			CallType:      types.CallAgent,
+		},
+		Payload: map[string]any{"checkpoint_id": "ckpt-1", "round": 2},
+	}))
 	require.NoError(t, tasks.Save(ctx, types.ToolTask{
 		ID:            "task-run-1",
 		FlowSessionID: sessionID,
@@ -250,6 +346,8 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 	teamRuntime.mu.Lock()
 	require.Equal(t, []string{teamSessionID}, teamRuntime.analyzeRuns,
 		"resuming must reuse the dispatched instance instead of creating a new task")
+	require.Equal(t, "analyze", teamRuntime.resumeCallID)
+	require.Equal(t, "ckpt-1", teamRuntime.resumeCkptID)
 	teamRuntime.mu.Unlock()
 
 	require.Eventually(t, func() bool {

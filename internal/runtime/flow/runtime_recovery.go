@@ -59,12 +59,18 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	resolvedCalls := make(map[string]bool)
 	resolvedTeams := make(map[string]bool)
 	resolvedFlows := make(map[string]bool)
-	// The latest start per Team session instance. A later turn in the same
-	// instance supersedes an earlier one that never got its terminal: that
-	// instance only has one unfinished execution at a time, and reporting the
-	// superseded attempt too leaves the reader with two choices for one task.
-	latestCallStart := make(map[string]int64)
-	latestTeamStart := make(map[string]int64)
+	failedCalls := make(map[string]bool)
+	failedTeams := make(map[string]bool)
+	type startedSeq struct {
+		seq    int64
+		turnID string
+	}
+	// Starts per Team session instance, for the latest-attempt rule below. A
+	// later non-failed attempt in the same instance supersedes an earlier
+	// dangling one; a failed attempt does not, so the earlier target stays
+	// retryable instead of disappearing after one bad retry.
+	callStartsBySession := make(map[string][]startedSeq)
+	teamStartsBySession := make(map[string][]startedSeq)
 
 	for _, event := range events {
 		switch event.Type {
@@ -82,8 +88,8 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			}
 		case types.EventTeamTurnStarted:
 			startedTeams[event.TeamTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
-			if event.TeamSessionID != "" && event.Seq > latestTeamStart[event.TeamSessionID] {
-				latestTeamStart[event.TeamSessionID] = event.Seq
+			if event.TeamSessionID != "" {
+				teamStartsBySession[event.TeamSessionID] = append(teamStartsBySession[event.TeamSessionID], startedSeq{seq: event.Seq, turnID: event.TeamTurnID})
 			}
 		case types.EventTeamTurnEnded:
 			if payloadString(event.Payload, "awaiting") != "" {
@@ -91,14 +97,24 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 				waitingFlows[event.FlowTurnID] = true
 			} else {
 				completedTeams[event.TeamTurnID] = true
+				if reason := payloadString(event.Payload, "stop_reason"); reason == string(types.StopFailed) || reason == string(types.StopCancelled) {
+					failedTeams[event.TeamTurnID] = true
+				}
 			}
 		case types.EventAgentTurnStarted, types.EventCommandTurnStarted, types.EventWebhookTurnStarted:
 			startedCalls[event.CallTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
-			if event.TeamSessionID != "" && event.Seq > latestCallStart[event.TeamSessionID] {
-				latestCallStart[event.TeamSessionID] = event.Seq
+			if event.TeamSessionID != "" {
+				callStartsBySession[event.TeamSessionID] = append(callStartsBySession[event.TeamSessionID], startedSeq{seq: event.Seq, turnID: event.CallTurnID})
 			}
 		case types.EventAgentTurnCompleted, types.EventCommandTurnCompleted, types.EventWebhookTurnCompleted:
 			completedCalls[event.CallTurnID] = true
+			if raw, ok := event.Payload["call_result"]; ok {
+				var result types.CallResult
+				if err := decodeValue(raw, &result); err == nil &&
+					(result.Status == types.TurnFailed || result.Status == types.TurnCancelled) {
+					failedCalls[event.CallTurnID] = true
+				}
+			}
 		case types.EventAgentTurnWaitingInput, types.EventAgentTurnWaitingTool, types.EventAgentTurnWaitingApproval:
 			waitingCalls[event.CallTurnID] = true
 			waitingTeams[event.TeamTurnID] = true
@@ -119,11 +135,16 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	var interrupted []types.InterruptedExecution
 	interruptedTeamIDs := make(map[string]bool)
 	interruptedFlowIDs := make(map[string]bool)
-	superseded := func(event storage.SessionEvent, latest map[string]int64) bool {
+	superseded := func(event storage.SessionEvent, starts map[string][]startedSeq, failed map[string]bool) bool {
 		if event.TeamSessionID == "" {
 			return false
 		}
-		return event.Seq < latest[event.TeamSessionID]
+		for _, other := range starts[event.TeamSessionID] {
+			if other.seq > event.Seq && !failed[other.turnID] {
+				return true
+			}
+		}
+		return false
 	}
 	for turnID, item := range startedCalls {
 		if completedCalls[turnID] ||
@@ -132,7 +153,7 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			resolvedTeams[item.event.TeamTurnID] ||
 			resolvedFlows[item.event.FlowTurnID] ||
 			live.running(item.event) ||
-			superseded(item.event, latestCallStart) {
+			superseded(item.event, callStartsBySession, failedCalls) {
 			continue
 		}
 		execution := interruptedFromEvent("call_turn", item.event, item.input)
@@ -142,7 +163,7 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	}
 	for turnID, item := range startedTeams {
 		if completedTeams[turnID] || waitingTeams[turnID] || resolvedTeams[turnID] ||
-			interruptedTeamIDs[turnID] || live.running(item.event) || superseded(item.event, latestTeamStart) {
+			interruptedTeamIDs[turnID] || live.running(item.event) || superseded(item.event, teamStartsBySession, failedTeams) {
 			continue
 		}
 		execution := interruptedFromEvent("team_turn", item.event, item.input)
@@ -744,6 +765,15 @@ func (r *Runtime) resumableTeamSpec(
 	if !ok || strings.TrimSpace(teamSession.TaskKey) == "" {
 		return types.TeamCallSpec{}, false
 	}
+	checkpointID, ok := latestProgressCheckpoint(events, target)
+	if !ok {
+		return types.TeamCallSpec{}, false
+	}
+	if r.checkpoints != nil {
+		if _, err := r.checkpoints.Load(ctx, checkpointID); err != nil {
+			return types.TeamCallSpec{}, false
+		}
+	}
 	tasks, err := r.tasks.List(ctx)
 	if err != nil {
 		return types.TeamCallSpec{}, false
@@ -770,17 +800,19 @@ func (r *Runtime) resumableTeamSpec(
 		return types.TeamCallSpec{}, false
 	}
 	spec := types.TeamCallSpec{
-		FlowSessionID: sessionID,
-		CallerTeam:    argString(latest.Arguments, "caller_team"),
-		TeamID:        argString(latest.Arguments, "team_id"),
-		CallID:        argString(latest.Arguments, "call_id"),
-		AgentTurnID:   argString(latest.Arguments, "agent_turn_id"),
-		TaskKey:       argString(latest.Arguments, "task_key"),
-		Item:          latest.Arguments["item"],
-		Authorization: teamSession.Authorization,
-		Subscriptions: teamSession.Subscriptions,
-		DispatchedBy:  teamSession.DispatchedBy,
-		DispatchedAt:  argTime(latest.Arguments, "dispatched_at"),
+		FlowSessionID:      sessionID,
+		CallerTeam:         argString(latest.Arguments, "caller_team"),
+		TeamID:             argString(latest.Arguments, "team_id"),
+		CallID:             argString(latest.Arguments, "call_id"),
+		AgentTurnID:        argString(latest.Arguments, "agent_turn_id"),
+		TaskKey:            argString(latest.Arguments, "task_key"),
+		Item:               latest.Arguments["item"],
+		Authorization:      teamSession.Authorization,
+		Subscriptions:      teamSession.Subscriptions,
+		DispatchedBy:       teamSession.DispatchedBy,
+		DispatchedAt:       argTime(latest.Arguments, "dispatched_at"),
+		ResumeCallID:       target.CallID,
+		ResumeCheckpointID: checkpointID,
 	}
 	if spec.DispatchedBy == nil {
 		spec.DispatchedBy = argDispatchedBy(latest.Arguments)
@@ -795,6 +827,30 @@ func (r *Runtime) resumableTeamSpec(
 		spec.CallID = spec.DispatchedBy.CallID
 	}
 	return spec, true
+}
+
+// latestProgressCheckpoint returns the newest progress checkpoint recorded
+// for the interrupted call turn. Resuming from it continues the conversation
+// exactly where the tool batch left it, avoiding a replay of event records that
+// may end in the middle of a tool batch.
+func latestProgressCheckpoint(events []storage.SessionEvent, target types.InterruptedExecution) (string, bool) {
+	checkpoint := ""
+	for _, event := range events {
+		if event.Type != types.EventAgentTurnProgress {
+			continue
+		}
+		if target.CallTurnID != "" {
+			if event.CallTurnID != target.CallTurnID {
+				continue
+			}
+		} else if event.TeamTurnID != target.TeamTurnID {
+			continue
+		}
+		if id := payloadString(event.Payload, "checkpoint_id"); id != "" {
+			checkpoint = id
+		}
+	}
+	return checkpoint, checkpoint != ""
 }
 
 func teamOfTeamSessionID(teamSessionID string) string {
