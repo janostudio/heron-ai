@@ -45,7 +45,7 @@ func TestTask1StatusIsQueryable(t *testing.T) {
 	result := dispatchToSlowWorker(t, e, 2*time.Second)
 	taskID := runningTaskID(t, e.Root, 5*time.Second, "running")
 
-	body, status, err := e.do(http.MethodGet, "/api/tasks?task_id="+taskID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/tool-tasks/"+taskID, nil)
 	if err != nil {
 		t.Fatalf("GET /api/tasks: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestTask2CancelStopsTheExecution(t *testing.T) {
 	result := dispatchToSlowWorker(t, e, 3*time.Second)
 	taskID := runningTaskID(t, e.Root, 5*time.Second, "running")
 
-	body, status, err := e.do(http.MethodPost, "/api/tasks/cancel?task_id="+taskID, nil)
+	body, status, err := e.do(http.MethodPost, "/api/tool-tasks/"+taskID+"/cancel", nil)
 	if err != nil {
 		t.Fatalf("POST /api/tasks/cancel: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestTask3StreamEndsAtTerminalState(t *testing.T) {
 	result := dispatchToSlowWorker(t, e, time.Second)
 	taskID := runningTaskID(t, e.Root, 5*time.Second, "running")
 
-	subscription := startStreamPath(t, e, "/api/tasks/stream?task_id="+taskID)
+	subscription := startStreamPath(t, e, "/api/tool-tasks/"+taskID+"/stream")
 	frames := subscription.waitUntil(15*time.Second, func(frame sseFrame) bool {
 		var task map[string]any
 		if json.Unmarshal([]byte(frame.Data), &task) != nil {
@@ -156,11 +156,11 @@ func TestTask4CancelIsIdempotent(t *testing.T) {
 	dispatchToSlowWorker(t, e, 3*time.Second)
 	taskID := runningTaskID(t, e.Root, 5*time.Second, "running")
 
-	firstBody, firstStatus, err := e.do(http.MethodPost, "/api/tasks/cancel?task_id="+taskID, nil)
+	firstBody, firstStatus, err := e.do(http.MethodPost, "/api/tool-tasks/"+taskID+"/cancel", nil)
 	if err != nil {
 		t.Fatalf("first cancel: %v", err)
 	}
-	secondBody, secondStatus, err := e.do(http.MethodPost, "/api/tasks/cancel?task_id="+taskID, nil)
+	secondBody, secondStatus, err := e.do(http.MethodPost, "/api/tool-tasks/"+taskID+"/cancel", nil)
 	if err != nil {
 		t.Fatalf("second cancel: %v", err)
 	}

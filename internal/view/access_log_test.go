@@ -92,7 +92,7 @@ func TestAccessLogLevelFollowsOutcome(t *testing.T) {
 				w.WriteHeader(test.status)
 			}))
 
-			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/run", nil))
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/sessions", nil))
 
 			line := logger.only(t)
 			require.Equal(t, test.level, line.Level)
@@ -136,9 +136,9 @@ func TestAccessLogDropsQueryString(t *testing.T) {
 func TestAccessLogRecordsSessionFromPath(t *testing.T) {
 	cases := map[string]string{
 		"/s/fs_test_session":                   "fs_test_session",
-		"/api/sessions/fs_test_session/events": "fs_test_session",
-		"/api/sessions/turn":                   "",
-		"/api/run":                             "",
+		"/api/sessions/fs_test_session/turns":  "fs_test_session",
+		"/api/sessions/fs_test_session/status": "fs_test_session",
+		"/api/sessions":                        "",
 	}
 	for path, want := range cases {
 		t.Run(path, func(t *testing.T) {
@@ -168,7 +168,7 @@ func TestAccessLogRecoversPanic(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	require.NotPanics(t, func() {
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/run", nil))
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/sessions", nil))
 	})
 
 	require.Equal(t, http.StatusInternalServerError, recorder.Code)
@@ -196,7 +196,7 @@ func TestAccessLogKeepsFlusher(t *testing.T) {
 		flushed = true
 	}))
 
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/stream", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/sessions/fs_test_session/stream", nil))
 
 	require.True(t, flushed)
 }

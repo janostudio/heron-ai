@@ -67,7 +67,7 @@ func TestDispatch8SameTeamThreeTasksQueue(t *testing.T) {
 		t.Fatalf("queued log lines = %d, want >= 2: the third task's wait is not observable", queued)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"worker_calls": len(worker), "queued_logs": queued})
 }
 
@@ -124,7 +124,7 @@ func TestQueue2AttachmentsSurviveQueueing(t *testing.T) {
 		t.Fatal("the queued turn reached the model without the image: queueing kept the text but lost the attachment")
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		sessionID, map[string]any{"attachment_carried": carried})
 }
 
@@ -201,7 +201,7 @@ func TestQueue4QueuedInputsRunInOrder(t *testing.T) {
 		}
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		sessionID, map[string]any{"turns_started": 4, "order": order})
 }
 

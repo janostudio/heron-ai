@@ -35,9 +35,8 @@ func TestQueue5InputDuringApprovalIsRefusedNotQueued(t *testing.T) {
 	}
 	approval := result.PendingApprovals[0]
 
-	body, status, err := e.do(http.MethodPost, "/api/run", map[string]any{
-		"flow_session_id": result.Session.ID,
-		"input":           "顺便问一句",
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/turns?wait=1", map[string]any{
+		"input": "顺便问一句",
 	})
 	if err != nil {
 		t.Fatalf("POST /api/run during approval: %v", err)
@@ -61,7 +60,7 @@ func TestQueue5InputDuringApprovalIsRefusedNotQueued(t *testing.T) {
 	}
 
 	// The session is still usable: approving finishes the turn.
-	approveBody, approveStatus, err := e.do(http.MethodPost, "/api/approvals?session_id="+result.Session.ID, map[string]any{
+	approveBody, approveStatus, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/approvals", map[string]any{
 		"request_id": approval.RequestID,
 		"approved":   true,
 		"reason":     "e2e approve",
@@ -73,7 +72,7 @@ func TestQueue5InputDuringApprovalIsRefusedNotQueued(t *testing.T) {
 		return hasEvent(events, "session.approval.resolved") && turnTerminated(events)
 	})
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: status},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: status},
 		result.Session.ID, map[string]any{"refused_during_approval": true})
 }
 

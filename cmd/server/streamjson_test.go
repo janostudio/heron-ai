@@ -61,7 +61,7 @@ func TestStreamJSONClientDo(t *testing.T) {
 		defer server.Close()
 
 		client := &streamJSONClient{baseURL: server.URL}
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/result?session_id=x", nil)
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/sessions/x/state", nil)
 		require.NoError(t, err)
 
 		raw, err := client.do(req)
@@ -77,7 +77,7 @@ func TestStreamJSONClientDo(t *testing.T) {
 		defer server.Close()
 
 		client := &streamJSONClient{baseURL: server.URL}
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/result", nil)
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/sessions/x/state", nil)
 		require.NoError(t, err)
 
 		raw, err := client.do(req)
@@ -89,7 +89,7 @@ func TestStreamJSONClientDo(t *testing.T) {
 
 	t.Run("connection error", func(t *testing.T) {
 		client := &streamJSONClient{baseURL: "http://127.0.0.1:1"}
-		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:1/api/result", nil)
+		req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:1/api/sessions/x/state", nil)
 		require.NoError(t, err)
 
 		raw, err := client.do(req)
@@ -105,7 +105,7 @@ func TestStreamJSONClientDo(t *testing.T) {
 		defer server.Close()
 
 		client := &streamJSONClient{baseURL: server.URL}
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/result", nil)
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/api/sessions/x/state", nil)
 		require.NoError(t, err)
 
 		raw, err := client.do(req)
@@ -126,10 +126,10 @@ func TestStreamJSONClientPost(t *testing.T) {
 	defer server.Close()
 
 	client := &streamJSONClient{baseURL: server.URL}
-	raw, err := client.post("/api/approvals?session_id=fs%2F1", map[string]any{"approved": true})
+	raw, err := client.post("/api/sessions/fs%2F1/approvals", map[string]any{"approved": true})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"ok":true}`, string(raw))
-	require.Equal(t, "/api/approvals?session_id=fs%2F1", gotPath)
+	require.Equal(t, "/api/sessions/fs%2F1/approvals", gotPath)
 	require.JSONEq(t, `{"approved":true}`, string(gotBody))
 }
 
@@ -142,10 +142,10 @@ func TestStreamJSONClientGet(t *testing.T) {
 	defer server.Close()
 
 	client := &streamJSONClient{baseURL: server.URL}
-	raw, err := client.get("/api/result?session_id=fs%2F1")
+	raw, err := client.get("/api/sessions/fs%2F1/state")
 	require.NoError(t, err)
 	require.JSONEq(t, `{"ok":true}`, string(raw))
-	require.Equal(t, "/api/result?session_id=fs%2F1", gotPath)
+	require.Equal(t, "/api/sessions/fs%2F1/state", gotPath)
 }
 
 func TestStreamJSONClientServeApprovalUsesEscapedSessionID(t *testing.T) {
@@ -164,5 +164,5 @@ func TestStreamJSONClientServeApprovalUsesEscapedSessionID(t *testing.T) {
 	input := `{"type":"approval","session_id":"fs/1+半","approval_id":"a1","approved":true}` + "\n"
 	err := client.Serve(strings.NewReader(input))
 	require.NoError(t, err)
-	require.Contains(t, gotPath, url.QueryEscape("fs/1+半"))
+	require.Contains(t, gotPath, url.PathEscape("fs/1+半"))
 }

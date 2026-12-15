@@ -639,7 +639,7 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.addMessage(DisplayMessage{
 					Role: RoleSystem,
 					Content: fmt.Sprintf(
-						"Waiting for approval: %s — %s\n  approval id: %s\n  answer: POST /api/approvals?session_id=%s {\"approval_id\":%q,\"approved\":true}",
+						"Waiting for approval: %s — %s\n  approval id: %s\n  answer: POST /api/sessions/%s/approvals {\"approval_id\":%q,\"approved\":true}",
 						pending.ToolName, pending.Reason, pending.RequestID, msg.result.SessionID, pending.RequestID),
 					RoundNum:  m.roundNum,
 					Timestamp: time.Now(),

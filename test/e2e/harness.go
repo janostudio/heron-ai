@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -448,18 +449,36 @@ func (e *env) doRaw(method, path, contentType string, body []byte) ([]byte, int,
 // runTurn starts or continues a turn and returns the decoded result.
 func (e *env) runTurn(payload map[string]any) turnResult {
 	e.t.Helper()
-	body, status, err := e.do(http.MethodPost, "/api/run", payload)
+	path, body := turnRequest(payload)
+	raw, status, err := e.do(http.MethodPost, path, body)
 	if err != nil {
-		e.t.Fatalf("POST /api/run: %v", err)
+		e.t.Fatalf("POST %s: %v", path, err)
 	}
 	if status != http.StatusOK {
-		e.t.Fatalf("POST /api/run: status=%d body=%s", status, strings.TrimSpace(string(body)))
+		e.t.Fatalf("POST %s: status=%d body=%s", path, status, strings.TrimSpace(string(raw)))
 	}
 	var result turnResult
-	if err := json.Unmarshal(body, &result); err != nil {
-		e.t.Fatalf("decode run result: %v (body=%s)", err, strings.TrimSpace(string(body)))
+	if err := json.Unmarshal(raw, &result); err != nil {
+		e.t.Fatalf("decode run result: %v (body=%s)", err, strings.TrimSpace(string(raw)))
 	}
 	return result
+}
+
+// turnRequest maps one turn payload to the endpoint that serves it: a payload
+// naming a session continues it, otherwise a new session is started.
+func turnRequest(payload map[string]any) (string, map[string]any) {
+	sessionID, _ := payload["flow_session_id"].(string)
+	if strings.TrimSpace(sessionID) == "" {
+		return "/api/sessions", payload
+	}
+	body := make(map[string]any, len(payload))
+	for key, value := range payload {
+		if key == "flow_session_id" {
+			continue
+		}
+		body[key] = value
+	}
+	return "/api/sessions/" + url.PathEscape(sessionID) + "/turns?wait=1", body
 }
 
 // turnOutcome is the result of a turn started off the test goroutine.
@@ -475,11 +494,12 @@ type turnOutcome struct {
 // failure must surface on the test goroutine.
 func (e *env) runTurnAsync(payload map[string]any) <-chan turnOutcome {
 	out := make(chan turnOutcome, 1)
+	path, body := turnRequest(payload)
 	go func() {
-		body, status, err := e.do(http.MethodPost, "/api/run", payload)
-		outcome := turnOutcome{Status: status, Body: body, Err: err}
+		raw, status, err := e.do(http.MethodPost, path, body)
+		outcome := turnOutcome{Status: status, Body: raw, Err: err}
 		if err == nil && status == http.StatusOK {
-			_ = json.Unmarshal(body, &outcome.Result)
+			_ = json.Unmarshal(raw, &outcome.Result)
 		}
 		out <- outcome
 	}()

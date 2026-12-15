@@ -51,19 +51,19 @@ func TestTool6AsyncToolSuspendsTeamTurnAndResumes(t *testing.T) {
 
 	// The session stayed usable throughout: the dispatch was accepted, so the
 	// user-facing state is waiting_input, not waiting_tool.
-	body, status, err := e.do(http.MethodGet, "/api/status?session_id="+result.Session.ID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/"+result.Session.ID+"/status", nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status: status=%d err=%v", status, err)
 	}
-	newBody, newStatus, err := e.do(http.MethodPost, "/api/run", map[string]any{
-		"flow_session_id": result.Session.ID, "input": "顺便问一句",
+	newBody, newStatus, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/turns?wait=1", map[string]any{
+		"input": "顺便问一句",
 	})
 	if err != nil || newStatus != http.StatusOK {
 		t.Fatalf("POST /api/run while a team is parked on an async tool: status=%d err=%v body=%s",
 			newStatus, err, truncate(string(newBody), 200))
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{
 			"team_waiting_tool": hasEvent(events, "session.team_turn.ended"),
 			"session_status":    truncate(string(body), 80),

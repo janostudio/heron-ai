@@ -331,8 +331,8 @@ SharedRecord 用"发布一个 invalidated 版本"而不是删除或读取侧逐�
 
 | 消费方 | 处理 |
 |---|---|
-| SSE `/api/stream` | 撤回事件照常广播，客户端据此重绘 |
-| `/api/trace`、eval 报告 | 保持全量（它们是"发生了什么"的诊断视图，不是对话视图） |
+| SSE `/api/sessions/{id}/stream` | 撤回事件照常广播，客户端据此重绘 |
+| `/api/sessions/{id}/trace`、eval 报告 | 保持全量（它们是"发生了什么"的诊断视图，不是对话视图） |
 | `Record` 工具 / 外部 JSON-RPC 客户端 | 保持全量，但事件里能读到撤回标记，由调用方决定 |
 | heron-connect 的进度卡 | 不感知撤回（它消费的是推送帧，不是历史） |
 
@@ -467,7 +467,7 @@ Content-Type: application/json
 
 | 阶段 | 内容 | 估算 |
 |---|---|---|
-| **P0（已实现）** | 事件 + `RecallTurn` 事务（级联 / mailbox / wakeup / durable 任务 / transcript + checkpoint / 记录 invalidated）+ 压缩覆盖判定（§2.5 约束二，命中即拒绝）+ 四处读取过滤（record、replay、sessionlist、记录）+ `/api/sessions/recall` + 气泡按钮 + 二次确认 + 回填草稿 + 广播重绘 + 单测/e2e | 实际：Go 约 1000 行（含测试），前端约 75 行，e2e 1 个用例 |
+| **P0（已实现）** | 事件 + `RecallTurn` 事务（级联 / mailbox / wakeup / durable 任务 / transcript + checkpoint / 记录 invalidated）+ 压缩覆盖判定（§2.5 约束二，命中即拒绝）+ 四处读取过滤（record、replay、sessionlist、记录）+ `/api/sessions/{id}/recall` + 气泡按钮 + 二次确认 + 回填草稿 + 广播重绘 + 单测/e2e | 实际：Go 约 1000 行（含测试），前端约 75 行，e2e 1 个用例 |
 | P1 | 撤回后重算摘要（替代拒绝，让长会话仍可撤）、附件回填、TUI 入口与已渲染块的撤回提示 | Go 200–300 行（重算摘要要调一次模型） |
 | P2 | 中间轮"回退到此处"（等价分支回退）、编辑重发 | 独立立项 |
 | P2′ | 文件回退：写前快照 + 按轮关联（参照同类工具 file-history 形态） | 独立立项，成本远大于前三期 |

@@ -13,6 +13,20 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
+// sessionRequest builds a request the way the mux would: the id is a path
+// segment and its value is already resolved.
+func sessionRequest(method, id, action, body string) *http.Request {
+	var reader *strings.Reader
+	if body == "" {
+		reader = strings.NewReader("")
+	} else {
+		reader = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, "/api/sessions/"+id+"/"+action, reader)
+	req.SetPathValue("id", id)
+	return req
+}
+
 // ===== requestContextBlocks =====
 
 func TestRequestContextBlocks(t *testing.T) {
@@ -267,7 +281,7 @@ func TestHandleResult(t *testing.T) {
 	t.Run("missing session_id", func(t *testing.T) {
 		h := NewRuntimeHandler(&mockRuntime{})
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/result", nil)
+		req := sessionRequest(http.MethodGet, "", "state", "")
 		h.HandleResult(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -281,7 +295,7 @@ func TestHandleResult(t *testing.T) {
 		rt := &mockRuntime{statusErr: context.DeadlineExceeded}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/result?session_id=s1", nil)
+		req := sessionRequest(http.MethodGet, "s1", "state", "")
 		h.HandleResult(rr, req)
 		if rr.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusInternalServerError)
@@ -295,7 +309,7 @@ func TestHandleResult(t *testing.T) {
 		rt := &mockRuntime{statusResult: types.FlowSession{ID: "s1", FlowID: "f1", Status: types.SessionIdle}}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/result?session_id=s1", nil)
+		req := sessionRequest(http.MethodGet, "s1", "state", "")
 		h.HandleResult(rr, req)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
@@ -312,7 +326,7 @@ func TestHandleResult(t *testing.T) {
 	t.Run("nil runtime returns 503", func(t *testing.T) {
 		h := &Handler{} // runtime explicitly nil
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/result?session_id=s1", nil)
+		req := sessionRequest(http.MethodGet, "s1", "state", "")
 		h.HandleResult(rr, req)
 		if rr.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusServiceUnavailable)
@@ -322,7 +336,7 @@ func TestHandleResult(t *testing.T) {
 	t.Run("unconfigured runtime maps to 500", func(t *testing.T) {
 		h := NewHandler() // unconfiguredRuntime returns error from Status
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/result?session_id=s1", nil)
+		req := sessionRequest(http.MethodGet, "s1", "state", "")
 		h.HandleResult(rr, req)
 		if rr.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusInternalServerError)
@@ -333,7 +347,7 @@ func TestHandleResult(t *testing.T) {
 		rt := &mockRuntime{statusErr: fmt.Errorf("read state: %w", storage.ErrNotFound)}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/result?session_id=s1", nil)
+		req := sessionRequest(http.MethodGet, "s1", "state", "")
 		h.HandleResult(rr, req)
 		if rr.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusNotFound)
@@ -350,7 +364,7 @@ func TestHandleResume(t *testing.T) {
 	t.Run("nil runtime returns 503", func(t *testing.T) {
 		h := &Handler{} // runtime explicitly nil
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/resume?session_id=s1", strings.NewReader(`{"input":"hi"}`))
+		req := sessionRequest(http.MethodPost, "s1", "resume", `{"input":"hi"}`)
 		h.HandleResume(rr, req)
 		if rr.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusServiceUnavailable)
@@ -360,7 +374,7 @@ func TestHandleResume(t *testing.T) {
 	t.Run("unconfigured runtime resume error returns 400", func(t *testing.T) {
 		h := NewHandler() // unconfiguredRuntime returns error from Resume
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/resume?session_id=s1", strings.NewReader(`{"input":"hi"}`))
+		req := sessionRequest(http.MethodPost, "s1", "resume", `{"input":"hi"}`)
 		h.HandleResume(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -370,7 +384,7 @@ func TestHandleResume(t *testing.T) {
 	t.Run("missing session_id", func(t *testing.T) {
 		h := NewRuntimeHandler(&mockRuntime{})
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/resume", strings.NewReader(`{"input":"hi"}`))
+		req := sessionRequest(http.MethodPost, "", "resume", `{"input":"hi"}`)
 		h.HandleResume(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -381,7 +395,7 @@ func TestHandleResume(t *testing.T) {
 		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/resume?session_id=s1", strings.NewReader(`{"input":"hi"}`))
+		req := sessionRequest(http.MethodPost, "s1", "resume", `{"input":"hi"}`)
 		h.HandleResume(rr, req)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
@@ -398,7 +412,7 @@ func TestHandleResume(t *testing.T) {
 		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}, rich: true}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/resume?session_id=s1", strings.NewReader(`{"content":"resume text"}`))
+		req := sessionRequest(http.MethodPost, "s1", "resume", `{"content":"resume text"}`)
 		h.HandleResume(rr, req)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
@@ -415,7 +429,7 @@ func TestHandleResume(t *testing.T) {
 		rt := &mockRuntime{err: context.DeadlineExceeded}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/resume?session_id=s1", strings.NewReader(`{"input":"hi"}`))
+		req := sessionRequest(http.MethodPost, "s1", "resume", `{"input":"hi"}`)
 		h.HandleResume(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -429,7 +443,7 @@ func TestHandleCancel(t *testing.T) {
 	t.Run("nil runtime returns 503", func(t *testing.T) {
 		h := &Handler{} // runtime explicitly nil
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/cancel?session_id=s1", nil)
+		req := sessionRequest(http.MethodPost, "s1", "cancel", "")
 		h.HandleCancel(rr, req)
 		if rr.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusServiceUnavailable)
@@ -439,7 +453,7 @@ func TestHandleCancel(t *testing.T) {
 	t.Run("missing session_id", func(t *testing.T) {
 		h := NewRuntimeHandler(&mockRuntime{})
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/cancel", nil)
+		req := sessionRequest(http.MethodPost, "", "cancel", "")
 		h.HandleCancel(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -450,7 +464,7 @@ func TestHandleCancel(t *testing.T) {
 		rt := &mockRuntime{}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/cancel?session_id=s1", nil)
+		req := sessionRequest(http.MethodPost, "s1", "cancel", "")
 		h.HandleCancel(rr, req)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
@@ -471,7 +485,7 @@ func TestHandleCancel(t *testing.T) {
 		rt := &mockRuntime{err: context.DeadlineExceeded}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/cancel?session_id=s1", nil)
+		req := sessionRequest(http.MethodPost, "s1", "cancel", "")
 		h.HandleCancel(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -485,7 +499,7 @@ func TestHandleRun(t *testing.T) {
 	t.Run("nil runtime returns 503", func(t *testing.T) {
 		h := &Handler{} // runtime explicitly nil
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(`{"input":"hi"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{"input":"hi"}`))
 		h.HandleRun(rr, req)
 		if rr.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusServiceUnavailable)
@@ -495,7 +509,7 @@ func TestHandleRun(t *testing.T) {
 	t.Run("bad json returns 400", func(t *testing.T) {
 		h := NewRuntimeHandler(&mockRuntime{})
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(`{invalid`))
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{invalid`))
 		h.HandleRun(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -505,7 +519,7 @@ func TestHandleRun(t *testing.T) {
 	t.Run("empty body returns 400", func(t *testing.T) {
 		h := NewRuntimeHandler(&mockRuntime{})
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(`{}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{}`))
 		h.HandleRun(rr, req)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
@@ -516,7 +530,7 @@ func TestHandleRun(t *testing.T) {
 		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(`{"message":"from message"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{"message":"from message"}`))
 		h.HandleRun(rr, req)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
@@ -529,76 +543,78 @@ func TestHandleRun(t *testing.T) {
 		}
 	})
 
-	// The three subtests below close the gap E-01 left open: this handler is the
-	// other public turn entry, and it answered 400 "file not found" for a session
-	// that no longer exists. A client reading that fixes its request instead of
-	// starting a new session.
-	t.Run("unknown session in body maps to 404 and names it", func(t *testing.T) {
+	t.Run("naming a session in the body is refused, not silently a new session", func(t *testing.T) {
+		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
+		h := NewRuntimeHandler(rt)
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions",
+			strings.NewReader(`{"flow_session_id":"fs_gone","input":"hi"}`))
+		h.HandleRun(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusBadRequest, rr.Body.String())
+		}
+		if body := rr.Body.String(); !strings.Contains(body, "/api/sessions/{id}/turns") {
+			t.Fatalf("body = %q, want it to name the turns endpoint", body)
+		}
+		if rt.startCalls != 0 || rt.handleCalls != 0 {
+			t.Fatalf("startCalls=%d handleCalls=%d, want 0/0", rt.startCalls, rt.handleCalls)
+		}
+	})
+
+	t.Run("naming a session in the query is refused", func(t *testing.T) {
+		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
+		h := NewRuntimeHandler(rt)
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions?session_id=fs_gone",
+			strings.NewReader(`{"input":"hi"}`))
+		h.HandleRun(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusBadRequest, rr.Body.String())
+		}
+		if rt.startCalls != 0 {
+			t.Fatalf("startCalls = %d, want 0: a named session must not silently start a new one", rt.startCalls)
+		}
+	})
+}
+
+// ===== HandleTurns (sync path) =====
+
+func TestHandleTurnsWait(t *testing.T) {
+	t.Run("wait=1 runs the turn in the request", func(t *testing.T) {
+		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
+		h := NewRuntimeHandler(rt)
+		rr := httptest.NewRecorder()
+		req := sessionRequest(http.MethodPost, "fs_x", "turns?wait=1", `{"input":"next"}`)
+		h.HandleTurns(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusOK, rr.Body.String())
+		}
+		if rt.handleCalls != 1 || rt.lastSessionID != "fs_x" || rt.lastInput != "next" {
+			t.Fatalf("handleCalls=%d session=%q input=%q, want 1/fs_x/next", rt.handleCalls, rt.lastSessionID, rt.lastInput)
+		}
+	})
+
+	t.Run("wait=1 unknown session maps to 404 and names it", func(t *testing.T) {
 		rt := &mockRuntime{err: fmt.Errorf("read state: %w", storage.ErrNotFound)}
 		h := NewRuntimeHandler(rt)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run",
-			strings.NewReader(`{"flow_session_id":"fs_gone","input":"hi"}`))
-		h.HandleRun(rr, req)
+		req := sessionRequest(http.MethodPost, "fs_gone", "turns?wait=1", `{"input":"hi"}`)
+		h.HandleTurns(rr, req)
 		if rr.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusNotFound, rr.Body.String())
 		}
 		if body := rr.Body.String(); !strings.Contains(body, `"fs_gone"`) {
 			t.Fatalf("body = %q, want a 404 that quotes the session id", body)
 		}
-		if rt.startCalls != 0 {
-			t.Fatalf("startCalls = %d, want 0: an unknown id must not start a session", rt.startCalls)
-		}
 	})
 
-	t.Run("query flow_session_id continues that session", func(t *testing.T) {
-		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
-		h := NewRuntimeHandler(rt)
+	t.Run("missing session id is 400", func(t *testing.T) {
+		h := NewRuntimeHandler(&mockRuntime{})
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run?flow_session_id=fs_x",
-			strings.NewReader(`{"input":"hi"}`))
-		h.HandleRun(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusOK, rr.Body.String())
-		}
-		if rt.startCalls != 0 || rt.handleCalls != 1 {
-			t.Fatalf("startCalls=%d handleCalls=%d, want 0/1", rt.startCalls, rt.handleCalls)
-		}
-		if rt.lastSessionID != "fs_x" {
-			t.Fatalf("lastSessionID = %q, want fs_x", rt.lastSessionID)
-		}
-	})
-
-	t.Run("unknown session in query is 404, not a new session", func(t *testing.T) {
-		rt := &mockRuntime{err: fmt.Errorf("read state: %w", storage.ErrNotFound)}
-		h := NewRuntimeHandler(rt)
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run?session_id=fs_gone",
-			strings.NewReader(`{"input":"hi"}`))
-		h.HandleRun(rr, req)
-		if rr.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusNotFound, rr.Body.String())
-		}
-		if rt.startCalls != 0 {
-			t.Fatalf("startCalls = %d, want 0: a query id that is gone must not silently start", rt.startCalls)
-		}
-	})
-
-	t.Run("body wins over query when both name a session", func(t *testing.T) {
-		// Both locations are accepted, so the precedence has to be pinned: a
-		// client that sends only one never notices, and a client that sends both
-		// must not have the engine pick the one it did not mean.
-		rt := &mockRuntime{result: types.FlowTurnResult{Reply: "ok"}}
-		h := NewRuntimeHandler(rt)
-		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run?flow_session_id=fs_query",
-			strings.NewReader(`{"flow_session_id":"fs_body","input":"hi"}`))
-		h.HandleRun(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusOK, rr.Body.String())
-		}
-		if rt.lastSessionID != "fs_body" {
-			t.Fatalf("lastSessionID = %q, want fs_body (the body names the session)", rt.lastSessionID)
+		req := sessionRequest(http.MethodPost, "", "turns?wait=1", `{"input":"hi"}`)
+		h.HandleTurns(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadRequest)
 		}
 	})
 }

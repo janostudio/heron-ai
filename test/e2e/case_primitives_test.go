@@ -41,7 +41,7 @@ func TestSpawn1InlineChildCompletes(t *testing.T) {
 		t.Fatalf("model called %d times; want parent, child, parent", len(requests))
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"model_calls": len(requests), "spawn_events": len(spawnEvents)})
 }
 
@@ -83,7 +83,7 @@ func TestSpawn2AsyncReturnsAHandle(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"handle_seen": handleSeen, "tasks": len(tasks)})
 
 	if !handleSeen {
@@ -125,7 +125,7 @@ func TestDefine1WritesAnAgentDefinition(t *testing.T) {
 
 	definition := filepath.Join(e.Root, ".agents", "agents", "e2e-helper", "AGENT.md")
 	data, err := os.ReadFile(definition)
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"definition_written": err == nil})
 	if err != nil {
 		t.Fatalf("Define reported success but wrote no definition at %s: %v", definition, err)
@@ -162,7 +162,7 @@ func TestTodo1WriteThenRead(t *testing.T) {
 		t.Fatalf("model called %d times; want write, read, answer", len(requests))
 	}
 	last := requestText(requests[len(requests)-1])
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"read_back": strings.Contains(last, "第一步")})
 	if !strings.Contains(last, "第一步") {
 		t.Fatalf("TodoRead did not return what TodoWrite recorded; messages=%s", e.Mock.summary())

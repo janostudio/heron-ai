@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// routeMethods declares what each API path answers.
+// routeMethods declares what each API path with a fixed URL answers.
 //
 // Why a table instead of the mux's own method patterns: the static handler is
 // registered on "/" and therefore matches every path, so an unmatched method
@@ -14,46 +14,55 @@ import (
 // saying the method is wrong. Guarding before the mux keeps 405 honest and
 // keeps `Allow` accurate.
 //
-// A path absent from the table is passed through untouched: static assets, the
-// viewer shell, and /api/sessions/{id}/record (which the mux registers with its
-// own GET pattern).
+// A path absent from the tables is passed through untouched: static assets,
+// the viewer shell, and the handlers the mux registers with its own method
+// patterns.
 var routeMethods = map[string][]string{
-	// One path, two meanings: GET reads the session index, POST starts a turn.
-	"/api/run":      {http.MethodGet, http.MethodPost},
+	// GET reads the session index, POST starts a new session.
 	"/api/sessions": {http.MethodGet, http.MethodPost},
 
-	// Turn entry points and state changes. These have side effects — a turn runs
-	// the Agent, cancel stops work, approvals resume it — so they answer POST
-	// only. A GET that reaches them would be a read request with a write effect.
-	"/api/sessions/turn": {http.MethodPost},
-	"/api/resume":        {http.MethodPost},
-	"/api/approvals":     {http.MethodPost},
-	"/api/cancel":        {http.MethodPost},
-	"/api/recovery":      {http.MethodPost},
-	"/api/tasks/cancel":  {http.MethodPost},
+	// Switching the workspace default model writes models.json, so it is a
+	// state change and answers PUT only.
+	"/api/models/default": {http.MethodPut},
 
-	// Switching one Agent's model writes a definition file, so it is a state
-	// change and answers POST only.
-	"/api/agents/model":   {http.MethodPost},
-	"/api/models/default": {http.MethodPost},
-	// Renaming a conversation appends an event, so it is a state change too.
-	"/api/sessions/title": {http.MethodPost},
-	// Taking back a turn rewrites what the conversation means, which no GET may
-	// trigger.
-	"/api/sessions/recall": {http.MethodPost},
 	// A report publishes something outside this process, so it is a state
 	// change and answers POST only.
 	"/api/feedback": {http.MethodPost},
 
 	// Read-only views.
-	"/api/status":          {http.MethodGet},
-	"/api/result":          {http.MethodGet},
-	"/api/stream":          {http.MethodGet},
-	"/api/tasks":           {http.MethodGet},
-	"/api/tasks/stream":    {http.MethodGet},
-	"/api/recovery/status": {http.MethodGet},
-	"/api/health":          {http.MethodGet},
-	"/api/media":           {http.MethodGet},
+	"/api/health": {http.MethodGet},
+	"/api/media":  {http.MethodGet},
+}
+
+// routePattern is one URL shape that carries an id in the path.
+type routePattern struct {
+	pattern string
+	methods []string
+}
+
+// routePatterns declares the methods of every path with a variable segment.
+// State changes (turns, cancel, approvals, resume, recovery, recall, model
+// switches, archive/title edits) are POST, PUT or PATCH only: a GET that
+// reached them would be a read request with a write effect.
+var routePatterns = []routePattern{
+	{"/api/sessions/{id}", []string{http.MethodPatch}},
+	{"/api/sessions/{id}/turns", []string{http.MethodPost}},
+	{"/api/sessions/{id}/record", []string{http.MethodGet}},
+	{"/api/sessions/{id}/turns/{turn_id}/events", []string{http.MethodGet}},
+	{"/api/sessions/{id}/trace", []string{http.MethodGet}},
+	{"/api/sessions/{id}/status", []string{http.MethodGet}},
+	{"/api/sessions/{id}/state", []string{http.MethodGet}},
+	{"/api/sessions/{id}/stream", []string{http.MethodGet}},
+	{"/api/sessions/{id}/topology", []string{http.MethodGet}},
+	{"/api/sessions/{id}/resume", []string{http.MethodPost}},
+	{"/api/sessions/{id}/approvals", []string{http.MethodPost}},
+	{"/api/sessions/{id}/cancel", []string{http.MethodPost}},
+	{"/api/sessions/{id}/recall", []string{http.MethodPost}},
+	{"/api/sessions/{id}/recovery", []string{http.MethodGet, http.MethodPost}},
+	{"/api/tool-tasks/{task_id}", []string{http.MethodGet}},
+	{"/api/tool-tasks/{task_id}/cancel", []string{http.MethodPost}},
+	{"/api/tool-tasks/{task_id}/stream", []string{http.MethodGet}},
+	{"/api/agents/{id}/model", []string{http.MethodPut}},
 }
 
 // allowedMethods reports the methods a path declares, and whether the path is
@@ -62,25 +71,43 @@ func allowedMethods(path string) ([]string, bool) {
 	if methods, ok := routeMethods[path]; ok {
 		return methods, true
 	}
-	// The session record is the one path with a variable segment; it serves
-	// history and must not be usable to trigger anything.
-	if strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/record") {
-		return []string{http.MethodGet}, true
-	}
-	// One turn's events, read out of the same history.
-	if strings.HasPrefix(path, "/api/sessions/") && strings.Contains(path, "/turns/") &&
-		strings.HasSuffix(path, "/events") {
-		return []string{http.MethodGet}, true
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	for _, route := range routePatterns {
+		if patternMatches(route.pattern, segments) {
+			return route.methods, true
+		}
 	}
 	return nil, false
+}
+
+// patternMatches reports whether the request segments fit one declared shape.
+// A segment written as {name} stands for exactly one non-empty segment.
+func patternMatches(pattern string, segments []string) bool {
+	parts := strings.Split(strings.Trim(pattern, "/"), "/")
+	if len(parts) != len(segments) {
+		return false
+	}
+	for i, part := range parts {
+		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+			if segments[i] == "" {
+				return false
+			}
+			continue
+		}
+		if part != segments[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // withMethodGuard rejects a request whose method the path does not declare.
 //
 // Answering such a request by running the handler is how a "read" turns into a
-// write: GET /api/cancel with a session id is a perfectly valid request to the
-// mux, and it cancels. The guard is the only place that knows the difference
-// between "this path exists" and "this path does this for this method".
+// write: GET /api/sessions/fs_x/cancel is a perfectly valid path for the mux,
+// and reaching the handler cancels. The guard is the only place that knows the
+// difference between "this path exists" and "this path does this for this
+// method".
 func withMethodGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		allowed, ok := allowedMethods(r.URL.Path)

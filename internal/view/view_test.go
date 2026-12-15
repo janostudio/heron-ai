@@ -88,29 +88,30 @@ func (r *handlerFlowRuntime) Status(context.Context, string) (types.FlowSession,
 	return types.FlowSession{}, nil
 }
 
-func TestHandler_HandleRunWithFlowSessionIDUsesHandleInput(t *testing.T) {
+func TestHandler_HandleRunRefusesContinuation(t *testing.T) {
 	runtime := &handlerFlowRuntime{}
 	handler := NewRuntimeHandler(runtime)
-	req := httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(`{"flow_session_id":"fs-1","message":"continue"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{"flow_session_id":"fs-1","message":"continue"}`))
 	rec := httptest.NewRecorder()
 
 	handler.HandleRun(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if !runtime.handled || runtime.started {
-		t.Fatalf("expected HandleInput only, started=%v handled=%v", runtime.started, runtime.handled)
+	if runtime.handled || runtime.started {
+		t.Fatalf("a refused request must not reach the runtime, started=%v handled=%v", runtime.started, runtime.handled)
 	}
 }
 
 func TestHandler_HandleTurn(t *testing.T) {
 	runtime := &handlerFlowRuntime{}
 	handler := NewRuntimeHandler(runtime)
-	req := httptest.NewRequest(http.MethodPost, "/turn?session_id=fs-1", strings.NewReader(`{"input":"next"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/turns?wait=1", strings.NewReader(`{"input":"next"}`))
+	req.SetPathValue("id", "fs-1")
 	rec := httptest.NewRecorder()
 
-	handler.HandleTurn(rec, req)
+	handler.HandleTurns(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -146,10 +147,11 @@ func TestHandler_HandleTurnPassesMultimediaContent(t *testing.T) {
 	runtime := &richHandlerFlowRuntime{}
 	handler := NewRuntimeHandler(runtime)
 	body := `{"content":[{"type":"text","text":"分析图片"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}}]}`
-	req := httptest.NewRequest(http.MethodPost, "/turn?session_id=fs-rich", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-rich/turns?wait=1", strings.NewReader(body))
+	req.SetPathValue("id", "fs-rich")
 	rec := httptest.NewRecorder()
 
-	handler.HandleTurn(rec, req)
+	handler.HandleTurns(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, runtime.blocks, 1)
@@ -167,7 +169,8 @@ func TestHandler_HandleStreamReplaysFromLastEventID(t *testing.T) {
 		}
 	}
 	handler := NewRuntimeHandlerWithSessions(&handlerFlowRuntime{}, writer)
-	req := httptest.NewRequest(http.MethodGet, "/stream?session_id=fs-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/sessions/fs-1/stream", nil)
+	req.SetPathValue("id", "fs-1")
 	req.Header.Set("Last-Event-ID", "1")
 	rec := httptest.NewRecorder()
 
@@ -188,7 +191,8 @@ func TestHandler_HandleStreamReplaysFromLastEventID(t *testing.T) {
 func TestHandler_HandleRecoveryStatus(t *testing.T) {
 	runtime := &recoveryHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
-	req := httptest.NewRequest(http.MethodGet, "/recovery/status?session_id=fs-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/sessions/fs-1/recovery", nil)
+	req.SetPathValue("id", "fs-1")
 	rec := httptest.NewRecorder()
 
 	handler.HandleRecoveryStatus(rec, req)
@@ -216,13 +220,15 @@ func TestHandler_HandleTaskStatusAndCancel(t *testing.T) {
 		tasks,
 	)
 
-	statusReq := httptest.NewRequest(http.MethodGet, "/tasks?task_id=task-1", nil)
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/tool-tasks/task-1", nil)
+	statusReq.SetPathValue("task_id", "task-1")
 	statusRec := httptest.NewRecorder()
 	handler.HandleTaskStatus(statusRec, statusReq)
 	require.Equal(t, http.StatusOK, statusRec.Code)
 	require.Contains(t, statusRec.Body.String(), `"task-1"`)
 
-	cancelReq := httptest.NewRequest(http.MethodPost, "/tasks/cancel", strings.NewReader(`{"task_id":"task-1"}`))
+	cancelReq := httptest.NewRequest(http.MethodPost, "/api/tool-tasks/task-1/cancel", nil)
+	cancelReq.SetPathValue("task_id", "task-1")
 	cancelRec := httptest.NewRecorder()
 	handler.HandleTaskCancel(cancelRec, cancelReq)
 	require.Equal(t, http.StatusOK, cancelRec.Code)
@@ -272,10 +278,11 @@ func (r *approvalHandlerRuntime) ResumeApproval(
 func TestHandler_HandleApprovalResumesFlow(t *testing.T) {
 	runtime := &approvalHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
-	req := httptest.NewRequest(
+	req := sessionRequest(
 		http.MethodPost,
-		"/approvals?session_id=fs-approval",
-		strings.NewReader(`{"approval_id":"approval-1","approved":true,"reason":"approved"}`),
+		"fs-approval",
+		"approvals",
+		`{"approval_id":"approval-1","approved":true,"reason":"approved"}`,
 	)
 	rec := httptest.NewRecorder()
 
@@ -293,10 +300,11 @@ func TestHandler_HandleApprovalResumesFlow(t *testing.T) {
 func TestHandler_HandleApprovalAcknowledgesImmediatelyForWeb(t *testing.T) {
 	runtime := &approvalHandlerRuntime{delay: 300 * time.Millisecond, done: make(chan struct{})}
 	handler := NewRuntimeHandler(runtime)
-	req := httptest.NewRequest(
+	req := sessionRequest(
 		http.MethodPost,
-		"/approvals?session_id=fs-web",
-		strings.NewReader(`{"request_id":"approval-1","session_id":"fs-web","approved":true,"channel":"web"}`),
+		"fs-web",
+		"approvals",
+		`{"request_id":"approval-1","approved":true,"channel":"web"}`,
 	)
 	rec := httptest.NewRecorder()
 
@@ -313,38 +321,39 @@ func TestHandler_HandleApprovalAcknowledgesImmediatelyForWeb(t *testing.T) {
 	require.True(t, runtime.approved, "the turn still runs in the background")
 }
 
-// The session can travel in the body: a client that knows which approval it is
-// deciding also knows the session, and making it repeat that in the query string
-// is how a 400 loses an approval.
-func TestHandler_HandleApprovalAcceptsSessionInBody(t *testing.T) {
+// The session comes from the path: a body that names a different one does not
+// move the decision to that session.
+func TestHandler_HandleApprovalUsesSessionFromPath(t *testing.T) {
 	runtime := &approvalHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
-	req := httptest.NewRequest(
+	req := sessionRequest(
 		http.MethodPost,
-		"/approvals",
-		strings.NewReader(`{"request_id":"approval-1","session_id":"fs-body","approved":false}`),
+		"fs-path",
+		"approvals",
+		`{"request_id":"approval-1","session_id":"fs-body","approved":false}`,
 	)
 	rec := httptest.NewRecorder()
 
 	handler.HandleApproval(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), `"fs-body"`)
+	require.Contains(t, rec.Body.String(), `"fs-path"`)
 }
 
 func TestHandler_HandleApprovalRequiresASession(t *testing.T) {
 	handler := NewRuntimeHandler(&approvalHandlerRuntime{})
-	req := httptest.NewRequest(
+	req := sessionRequest(
 		http.MethodPost,
-		"/approvals",
-		strings.NewReader(`{"request_id":"approval-1","approved":true}`),
+		"",
+		"approvals",
+		`{"request_id":"approval-1","approved":true}`,
 	)
 	rec := httptest.NewRecorder()
 
 	handler.HandleApproval(rec, req)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Contains(t, rec.Body.String(), "session_id is required")
+	require.Contains(t, rec.Body.String(), "session id is required")
 }
 
 func TestHandler_HandleTaskStreamSendsInitialAndFinalState(t *testing.T) {
@@ -352,7 +361,8 @@ func TestHandler_HandleTaskStreamSendsInitialAndFinalState(t *testing.T) {
 		task: types.ToolTask{ID: "task-stream", Status: types.ToolTaskCompleted, Progress: 1},
 	}
 	handler := NewRuntimeHandlerWithSessionsAndTasks(nil, nil, tasks, tasks)
-	req := httptest.NewRequest(http.MethodGet, "/tasks/stream?task_id=task-stream", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/tool-tasks/task-stream/stream", nil)
+	req.SetPathValue("task_id", "task-stream")
 	rec := httptest.NewRecorder()
 
 	handler.HandleTaskStream(rec, req)
@@ -374,7 +384,8 @@ func TestHandler_HandleTaskStreamEmitsHeartbeatWhileIdle(t *testing.T) {
 	handler.streamHeartbeat = 20 * time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/tasks/stream?task_id=task-idle", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/api/tool-tasks/task-idle/stream", nil).WithContext(ctx)
+	req.SetPathValue("task_id", "task-idle")
 	recorder := newSyncRecorder()
 
 	done := make(chan struct{})
@@ -500,10 +511,10 @@ func TestHandler_HandleSubmitInputAcceptsWith202(t *testing.T) {
 	runtime := &asyncHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/sessions/{id}/events", handler.HandleSubmitInput)
+	mux.HandleFunc("POST /api/sessions/{id}/turns", handler.HandleTurns)
 
 	request := httptest.NewRequest(
-		http.MethodPost, "/api/sessions/fs-1/events", strings.NewReader(`{"input":"hi"}`),
+		http.MethodPost, "/api/sessions/fs-1/turns", strings.NewReader(`{"input":"hi"}`),
 	)
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, request)
@@ -522,9 +533,9 @@ func TestHandler_HandleSubmitInputRejectsEmptyInput(t *testing.T) {
 	runtime := &asyncHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/sessions/{id}/events", handler.HandleSubmitInput)
+	mux.HandleFunc("POST /api/sessions/{id}/turns", handler.HandleTurns)
 
-	request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/events", strings.NewReader(`{}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/turns", strings.NewReader(`{}`))
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, request)
 
@@ -537,10 +548,10 @@ func TestHandler_HandleSubmitInputRejectsEmptyInput(t *testing.T) {
 func TestHandler_HandleSubmitInputNotImplementedWithoutCapability(t *testing.T) {
 	handler := NewRuntimeHandler(&handlerFlowRuntime{})
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/sessions/{id}/events", handler.HandleSubmitInput)
+	mux.HandleFunc("POST /api/sessions/{id}/turns", handler.HandleTurns)
 
 	request := httptest.NewRequest(
-		http.MethodPost, "/api/sessions/fs-1/events", strings.NewReader(`{"input":"hi"}`),
+		http.MethodPost, "/api/sessions/fs-1/turns", strings.NewReader(`{"input":"hi"}`),
 	)
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, request)

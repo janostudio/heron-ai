@@ -92,7 +92,7 @@ func TestTool1DirectCallRoundTrip(t *testing.T) {
 		t.Fatalf("final reply=%q; want the post-tool answer", reply)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{
 			"model_calls": len(requests),
 			"tool_events": len(readEvents),
@@ -134,7 +134,7 @@ func TestTool2ScriptInnerDispatch(t *testing.T) {
 		t.Fatalf("approval has no request id; the turn cannot be resumed")
 	}
 
-	body, status, err := e.do(http.MethodPost, "/api/approvals?session_id="+result.Session.ID, map[string]any{
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/approvals", map[string]any{
 		"request_id": approval.RequestID,
 		"approved":   true,
 		"reason":     "e2e approve",
@@ -192,7 +192,7 @@ func TestTool2ScriptInnerDispatch(t *testing.T) {
 			typesOf(events))
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{
 			"model_calls":  len(requests),
 			"inner_calls":  inner,
@@ -243,7 +243,7 @@ func TestTool3FailureIsVisibleToModel(t *testing.T) {
 	detail := map[string]any{"model_calls": len(requests), "failed_events": failures, "completed_events": completed}
 	data, _ := json.Marshal(detail)
 	t.Logf("failure detail: %s", data)
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, detail)
 }
 
@@ -278,7 +278,7 @@ func TestTool4DeniedApprovalDoesNotExecute(t *testing.T) {
 	}
 	approval := result.PendingApprovals[0]
 
-	body, status, err := e.do(http.MethodPost, "/api/approvals?session_id="+result.Session.ID, map[string]any{
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/approvals", map[string]any{
 		"request_id": approval.RequestID,
 		"approved":   false,
 		"reason":     "e2e deny",
@@ -355,7 +355,7 @@ func TestTool5ApprovalGateStopsTheWholeBatch(t *testing.T) {
 	}
 
 	approval := result.PendingApprovals[0]
-	body, status, err := e.do(http.MethodPost, "/api/approvals?session_id="+result.Session.ID, map[string]any{
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/approvals", map[string]any{
 		"request_id": approval.RequestID,
 		"approved":   true,
 	})

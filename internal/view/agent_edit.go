@@ -16,7 +16,6 @@ import (
 const maxAgentModelPayload = 4 << 10
 
 type agentModelUpdate struct {
-	Agent string `json:"agent"`
 	Model string `json:"model"`
 	// Reasoning is the effort level to record under model.reasoning.effort.
 	// Empty leaves the file as it is; "off" removes the block.
@@ -47,7 +46,7 @@ func (h *Handler) HandleAgentModelUpdate(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "invalid model update: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	agent := strings.TrimSpace(update.Agent)
+	agent := strings.TrimSpace(r.PathValue("id"))
 	model := strings.TrimSpace(update.Model)
 	if agent == "" || model == "" {
 		http.Error(w, "agent and model are required", http.StatusBadRequest)

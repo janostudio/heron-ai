@@ -203,7 +203,7 @@ Approval needed: Bash — permissions: bash=ask in this runtime
   Script: script-... (step 3); approving resumes the program from that step
   approval id: fs_test_session:approval:tc-1-0
   this turn is parked, not failed: answer it with `--approve <id> --session <session>`,
-  or POST /api/approvals on a --serve instance
+  or POST /api/sessions/<session>/approvals on a --serve instance
 ```
 
 The terminal has no dialog, which is why the id is printed: without it the only
@@ -269,33 +269,43 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/` | Web UI (static assets, served from the same process) |
 | GET | `/api/health` | Readiness plus `pending_wakeups` and `sessions_loaded` |
 | GET | `/metrics` | Process counters in Prometheus text (turns, wake-ups); needs the same bearer token as the rest of the API |
-| POST | `/api/run` | Start a run, or continue one when the body carries `flow_session_id` |
-| POST | `/api/sessions` | Alias of `/api/run` |
-| POST | `/api/sessions/turn` | Send another input to an existing session (`?session_id=`) — **synchronous**, answers when the turn finishes |
-| POST | `/api/sessions/{id}/events` | Accept a message and answer **202**; the turn runs in the background and reports on the event stream — the Web UI uses this |
+| GET | `/api/sessions` | Session index |
+| POST | `/api/sessions` | Start a new session: runs a first turn, or opens an empty conversation when the body carries no input |
+| PATCH | `/api/sessions/{id}` | Edit one session attribute: `{"title": "..."}` renames it, `{"archived": true\|false}` archives or restores it |
+| POST | `/api/sessions/{id}/turns` | Send a turn: answers **202** and the turn reports on the event stream; `?wait=1` waits for the turn and answers with its result |
 | GET | `/api/sessions/{id}/record` | Paged session records (`?after_seq=`, `?limit=`) — the Web UI reads this |
-| GET | `/api/status` | Session status (`?session_id=`) |
-| GET | `/api/stream` | SSE stream of session events (`?session_id=`, `?follow=1` keeps it open across turns, `Last-Event-ID` resumes after a sequence) |
-| GET | `/api/recovery/status` | Recovery status (`?session_id=`) |
-| POST | `/api/recovery` | Trigger recovery (`?session_id=`, body = `RecoveryRequest`) |
-| POST | `/api/resume` | Resume a waiting session (`?session_id=`) |
-| POST | `/api/approvals` | Answer a pending approval (`?session_id=`, body needs `approval_id`) |
-| GET | `/api/result` | Durable current session state (`?session_id=`) |
-| GET | `/api/media` | Serve an attachment/image referenced by a message (`?path=`); the Web UI needs it to render images |
-| POST | `/api/cancel` | Cancel a session (`?session_id=`). Also stops the Teams this process dispatched for it and the durable Tool tasks it still owns, and keeps the cancelled status from being overwritten by the turn that was in flight |
-| GET | `/api/tasks` | Async Tool task state (`?task_id=`) |
-| POST | `/api/tasks/cancel` | Cancel an async Tool task (`?task_id=`) |
-| GET | `/api/tasks/stream` | SSE stream for one Tool task (`?task_id=`) |
+| GET | `/api/sessions/{id}/turns/{turn_id}/events` | All events of one turn |
+| GET | `/api/sessions/{id}/trace` | One session's span tree |
+| GET | `/api/sessions/{id}/topology` | The Flow's Teams and their execution state in this session |
+| GET | `/api/sessions/{id}/status` | Session status |
+| GET | `/api/sessions/{id}/state` | Durable current session state |
+| GET | `/api/sessions/{id}/stream` | SSE stream of session events (`?follow=1` keeps it open across turns, `Last-Event-ID` resumes after a sequence) |
+| POST | `/api/sessions/{id}/resume` | Resume a waiting session |
+| POST | `/api/sessions/{id}/approvals` | Answer a pending approval (body needs `approval_id`) |
+| POST | `/api/sessions/{id}/cancel` | Cancel a session. Also stops the Teams this process dispatched for it and the durable Tool tasks it still owns, and keeps the cancelled status from being overwritten by the turn that was in flight |
+| GET | `/api/sessions/{id}/recovery` | Recovery status |
+| POST | `/api/sessions/{id}/recovery` | Trigger recovery (body = `RecoveryRequest`) |
+| POST | `/api/sessions/{id}/recall` | Take back the latest user turn |
+| GET | `/api/tool-tasks/{task_id}` | Async Tool task state |
+| POST | `/api/tool-tasks/{task_id}/cancel` | Cancel an async Tool task |
+| GET | `/api/tool-tasks/{task_id}/stream` | SSE stream for one Tool task |
+| GET | `/api/config` | Settings snapshot the page shows behind its config entry |
+| PATCH | `/api/config` | Edit the fields the page can change |
+| PUT | `/api/agents/{id}/model` | Switch one Agent's model in its definition file (body `{"model", "reasoning"?}`) |
+| PUT | `/api/models/default` | Switch the workspace default model |
+| POST | `/api/feedback` | Publish a feedback report |
+| GET | `/api/media` | Serve an attachment/image referenced by a message (`?path=`) |
+| GET | `/api/preview`, `/api/preview/roots`, `/api/preview/list`, `/api/preview/raw` | Read-only file preview panel |
 
-The API is query-parameter based: `session_id` and `task_id` are query values
-(`/api/status?session_id=fs_001`), never `/api/run/{id}`. The single exception is
-`/api/sessions/{id}/record`, which takes the session id in the path because it
-exists for the bundled Web UI's paging; a client written against path-style URLs
-gets 404 on every other route.
+Session-scoped routes put the session id in the path (`/api/sessions/{id}/...`);
+no route takes a `session_id` query parameter. `POST /api/sessions` only starts a
+new session: a body or query that names an existing one (`flow_session_id` or
+`session_id`) is refused with 400, because continuing it is
+`POST /api/sessions/{id}/turns`.
 
-`/api/run` and `/api/sessions/turn` take `input` (or `message`, or `content`/
-`attachments`) in the JSON body; `/api/run` additionally accepts `flow_id` and
-`flow_session_id` in the body.
+`POST /api/sessions` and `POST /api/sessions/{id}/turns` take `input` (or
+`message`, or `content`/`attachments`) in the JSON body; `POST /api/sessions`
+additionally accepts `flow_id` in the body.
 
 ## JSON-RPC CLI Mode
 
@@ -347,9 +357,9 @@ Input lines are objects discriminated by `type`:
 
 | `type` | Payload | Effect |
 |--------|---------|--------|
-| `user` | `message`, `content` or `input` | Starts or continues a turn via `POST /api/run`. Text and content blocks (text/image/file) are both accepted. |
-| `approval` / `permission_response` | `approval_id` + `approved` (`true`/`false`), optional `reason`, `approver`, `channel` | Answers a pending approval via `POST /api/approvals`. |
-| `resume` / `poll` | `session_id` (carried from earlier turns by default) | Re-reads durable state via `GET /api/result`. |
+| `user` | `message`, `content` or `input` | Starts a new session via `POST /api/sessions`, or continues one via `POST /api/sessions/{id}/turns?wait=1`. Text and content blocks (text/image/file) are both accepted. |
+| `approval` / `permission_response` | `approval_id` + `approved` (`true`/`false`), optional `reason`, `approver`, `channel` | Answers a pending approval via `POST /api/sessions/{id}/approvals`. |
+| `resume` / `poll` | `session_id` (carried from earlier turns by default) | Re-reads durable state via `GET /api/sessions/{id}/state`. |
 
 Output lines are one of:
 

@@ -329,7 +329,7 @@ export function renderComposer(sessionID) {
      * will read it before its next decision, `queued` alone means the next
      * turn will. Showing the difference is the point — otherwise the message
      * leaves the composer and nothing visible happens for minutes. */
-    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/events", {
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/turns", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
@@ -407,7 +407,7 @@ export function renderComposer(sessionID) {
     stopping = true;
     runToken += 1;
     setBusy(false, "\u6b63\u5728\u8bf7\u6c42\u505c\u6b62\u2026");
-    apiFetch("/api/cancel?session_id=" + encodeURIComponent(sessionID), { method: "POST" })
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/cancel", { method: "POST" })
       .then(function (response) {
         if (response.ok) { return response.json(); }
         return response.text().then(function (text) {

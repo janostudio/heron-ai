@@ -223,14 +223,11 @@ func sessionSource(value string) string {
 type approvalRequest struct {
 	types.HITLResponse
 	ApprovalID string `json:"approval_id,omitempty"`
-	// SessionID is accepted alongside the query parameter: a client that knows the
-	// approval knows the session it belongs to.
-	SessionID string `json:"session_id,omitempty"`
 }
 
 // HandleRun serves the /api/sessions path. The method decides what it means:
-// GET reads the index, POST creates a session. One path, because a page and a
-// machine client should not need different bases for the same resource.
+// GET reads the index, POST starts a new session. One path, because a page and
+// a machine client should not need different bases for the same resource.
 func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		h.HandleSessionList(w, r)
@@ -254,15 +251,14 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	if req.Input == "" {
 		req.Input = req.Message
 	}
-	// The session to continue may be named in the body or in the query. Every
-	// other turn endpoint takes it from the query, so a client that follows that
-	// habit must not silently get a new session: "continue this" and "start a new
-	// one" are different intentions, and only one of them is recoverable.
-	if strings.TrimSpace(req.FlowSessionID) == "" {
-		req.FlowSessionID = strings.TrimSpace(r.URL.Query().Get("flow_session_id"))
-	}
-	if strings.TrimSpace(req.FlowSessionID) == "" {
-		req.FlowSessionID = strings.TrimSpace(r.URL.Query().Get("session_id"))
+	// Another turn on an existing session belongs to POST /api/sessions/{id}/turns.
+	// A caller that still names a session here is told so rather than silently
+	// handed a new one.
+	if strings.TrimSpace(req.FlowSessionID) != "" ||
+		strings.TrimSpace(r.URL.Query().Get("flow_session_id")) != "" ||
+		strings.TrimSpace(r.URL.Query().Get("session_id")) != "" {
+		http.Error(w, "to continue an existing session, POST /api/sessions/{id}/turns", http.StatusBadRequest)
+		return
 	}
 	blocks, err := requestContextBlocks(req)
 	if err != nil {
@@ -275,8 +271,7 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	// Input is compared without trimming on purpose: `{}` means "just open a
 	// session", while `{"input":"   "}` is a caller that sent whitespace by
 	// mistake and deserves the 400 below.
-	if strings.TrimSpace(req.FlowSessionID) == "" &&
-		req.Input == "" && len(blocks) == 0 {
+	if req.Input == "" && len(blocks) == 0 {
 		if creator, ok := h.runtime.(types.SessionCreator); ok {
 			var session types.FlowSession
 			var createErr error
@@ -307,8 +302,6 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	var result types.FlowTurnResult
 	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team}
 	switch {
-	case strings.TrimSpace(req.FlowSessionID) != "":
-		result, err = h.runInput(r.Context(), req.FlowSessionID, in)
 	case h.aimsAtTeam(in):
 		// A targeted message needs a session to be aimed inside. Creating one
 		// and then running the turn keeps the target meaningful; Start has no
@@ -328,14 +321,6 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		// Continuing a named session is the same class of request as
-		// /api/sessions/turn: a session that is gone has to answer 404, or the
-		// client keeps retrying a request it can never satisfy. Only the branch
-		// that creates a session has no id to name, and there 400 stays right.
-		if strings.TrimSpace(req.FlowSessionID) != "" {
-			writeRuntimeError(w, about("session", req.FlowSessionID, err))
-			return
-		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -344,53 +329,16 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-func (h *Handler) HandleTurn(w http.ResponseWriter, r *http.Request) {
-	if h.runtime == nil {
-		http.Error(w, "FlowRuntime is not configured", http.StatusServiceUnavailable)
-		return
-	}
-	sessionID := r.URL.Query().Get("session_id")
-	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
-		return
-	}
-	var req flowInputRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	if req.Input == "" {
-		req.Input = req.Message
-	}
-	blocks, err := requestContextBlocks(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(req.Input) == "" && len(blocks) == 0 {
-		http.Error(w, "input, message, content, or attachments is required", http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(req.Input) == "" {
-		req.Input = contentBlockText(blocks)
-	}
-	result, err := h.runInput(r.Context(), sessionID, types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team})
-	if err != nil {
-		writeRuntimeError(w, about("session", sessionID, err))
-		return
-	}
-	writeJSON(w, result)
-}
-
-// HandleSubmitInput serves POST /api/sessions/{id}/events: it accepts the
-// message and answers 202 without waiting for the turn.
+// HandleTurns serves POST /api/sessions/{id}/turns: one turn of one session.
 //
-// The turn's events arrive on the session stream like any other turn, which is
-// what lets the caller stop holding a connection open for the whole run. The
-// synchronous entry points stay for callers with no stream to read.
-func (h *Handler) HandleSubmitInput(w http.ResponseWriter, r *http.Request) {
-	sessionID := r.PathValue("id")
-	if strings.TrimSpace(sessionID) == "" {
+// By default it accepts the message and answers 202 without waiting for the
+// turn; the turn's events arrive on the session stream. ?wait=1 runs the turn
+// inside the request and answers with its result, for callers with no stream
+// to read. The wait parameter only changes when the answer is sent, never
+// whether the turn is accepted.
+func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
+	sessionID := strings.TrimSpace(r.PathValue("id"))
+	if sessionID == "" {
 		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
@@ -398,10 +346,15 @@ func (h *Handler) HandleSubmitInput(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "FlowRuntime is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	submitter, ok := h.runtime.(types.AsyncFlowRuntime)
-	if !ok {
-		http.Error(w, "runtime does not support asynchronous input", http.StatusNotImplemented)
-		return
+	wait := r.URL.Query().Get("wait") == "1"
+	var submitter types.AsyncFlowRuntime
+	if !wait {
+		var ok bool
+		submitter, ok = h.runtime.(types.AsyncFlowRuntime)
+		if !ok {
+			http.Error(w, "runtime does not support asynchronous input", http.StatusNotImplemented)
+			return
+		}
 	}
 	var req flowInputRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -424,6 +377,15 @@ func (h *Handler) HandleSubmitInput(w http.ResponseWriter, r *http.Request) {
 		req.Input = contentBlockText(blocks)
 	}
 	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team}
+	if wait {
+		result, err := h.runInput(r.Context(), sessionID, in)
+		if err != nil {
+			writeRuntimeError(w, about("session", sessionID, err))
+			return
+		}
+		writeJSON(w, result)
+		return
+	}
 	targeted, targetedOK := h.runtime.(types.TargetedFlowRuntime)
 	var result types.FlowTurnResult
 	if targetedOK {
@@ -455,9 +417,9 @@ func (h *Handler) HandleSubmitInput(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	if h.runtime != nil {
-		sessionID := r.URL.Query().Get("session_id")
+		sessionID := strings.TrimSpace(r.PathValue("id"))
 		if sessionID == "" {
-			http.Error(w, "session_id is required", http.StatusBadRequest)
+			http.Error(w, "session id is required", http.StatusBadRequest)
 			return
 		}
 		session, err := h.runtime.Status(r.Context(), sessionID)
@@ -473,8 +435,8 @@ func (h *Handler) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "FlowRuntime is not configured", http.StatusServiceUnavailable)
 }
 
-// HandleTopology returns the Flow's configured Teams and, when session_id is
-// given, their execution state in that session.
+// HandleTopology returns the Flow's configured Teams and their execution state
+// in the session named by the path.
 //
 // It answers a different question from the event stream: the stream only knows
 // what ran, so a status board built from it cannot show Teams that have not
@@ -486,9 +448,14 @@ func (h *Handler) HandleTopology(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "topology is not supported by this runtime", http.StatusNotImplemented)
 		return
 	}
-	topology, err := runtime.Topology(r.Context(), r.URL.Query().Get("session_id"))
+	sessionID := strings.TrimSpace(r.PathValue("id"))
+	if sessionID == "" {
+		http.Error(w, "session id is required", http.StatusBadRequest)
+		return
+	}
+	topology, err := runtime.Topology(r.Context(), sessionID)
 	if err != nil {
-		writeReadError(w, about("topology", r.URL.Query().Get("session_id"), err), "flow topology")
+		writeReadError(w, about("topology", sessionID, err), "flow topology")
 		return
 	}
 	writeJSON(w, topology)
@@ -496,15 +463,16 @@ func (h *Handler) HandleTopology(w http.ResponseWriter, r *http.Request) {
 
 // HandleResult returns the durable current FlowSession state. It is a small
 // polling endpoint used by machine transports after a waiting Tool/approval
-// wake-up; the full turn result is returned by /api/run or /api/approvals.
+// wake-up; the full turn result is returned by POST /api/sessions/{id}/turns or
+// POST /api/sessions/{id}/approvals.
 func (h *Handler) HandleResult(w http.ResponseWriter, r *http.Request) {
 	if h.runtime == nil {
 		http.Error(w, "FlowRuntime is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	sessionID := r.URL.Query().Get("session_id")
-	if strings.TrimSpace(sessionID) == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
+	sessionID := strings.TrimSpace(r.PathValue("id"))
+	if sessionID == "" {
+		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
 	session, err := h.runtime.Status(r.Context(), sessionID)
@@ -520,9 +488,9 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SessionWriter is not configured", http.StatusServiceUnavailable)
 		return
 	}
-	sessionID := r.URL.Query().Get("session_id")
+	sessionID := strings.TrimSpace(r.PathValue("id"))
 	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
+		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
 	streamCtx, cancel := context.WithCancel(r.Context())
@@ -694,9 +662,9 @@ func (h *Handler) HandleRecoveryStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "RecoveryRuntime is not configured", http.StatusNotImplemented)
 		return
 	}
-	sessionID := r.URL.Query().Get("session_id")
+	sessionID := strings.TrimSpace(r.PathValue("id"))
 	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
+		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
 	status, err := recovery.RecoveryStatus(r.Context(), sessionID)
@@ -713,9 +681,9 @@ func (h *Handler) HandleRecover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "RecoveryRuntime is not configured", http.StatusNotImplemented)
 		return
 	}
-	sessionID := r.URL.Query().Get("session_id")
+	sessionID := strings.TrimSpace(r.PathValue("id"))
 	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
+		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
 	var req types.RecoveryRequest
@@ -733,9 +701,9 @@ func (h *Handler) HandleRecover(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) HandleResume(w http.ResponseWriter, r *http.Request) {
 	if h.runtime != nil {
-		sessionID := r.URL.Query().Get("session_id")
+		sessionID := strings.TrimSpace(r.PathValue("id"))
 		if sessionID == "" {
-			http.Error(w, "session_id is required", http.StatusBadRequest)
+			http.Error(w, "session id is required", http.StatusBadRequest)
 			return
 		}
 		var req flowInputRequest
@@ -785,15 +753,12 @@ func (h *Handler) HandleApproval(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	// The session can arrive in the query string or the body: the decision is
-	// about one session, and requiring the caller to know which of the two the
-	// handler reads is a way to lose approvals to a 400.
-	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	// The session comes from the path: the decision belongs to exactly one
+	// session, and naming it here is what keeps an approval from landing on
+	// whichever session the caller happened to hold.
+	sessionID := strings.TrimSpace(r.PathValue("id"))
 	if sessionID == "" {
-		sessionID = strings.TrimSpace(req.SessionID)
-	}
-	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
+		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
 	requestID := req.RequestID
@@ -1037,9 +1002,9 @@ func contentBlockText(blocks []types.ContextBlock) string {
 
 func (h *Handler) HandleCancel(w http.ResponseWriter, r *http.Request) {
 	if h.runtime != nil {
-		sessionID := r.URL.Query().Get("session_id")
+		sessionID := strings.TrimSpace(r.PathValue("id"))
 		if sessionID == "" {
-			http.Error(w, "session_id is required", http.StatusBadRequest)
+			http.Error(w, "session id is required", http.StatusBadRequest)
 			return
 		}
 		if err := h.runtime.Cancel(r.Context(), sessionID); err != nil {
@@ -1061,17 +1026,7 @@ func taskIDFromRequest(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	if taskID := strings.TrimSpace(r.URL.Query().Get("task_id")); taskID != "" {
-		return taskID
-	}
-	var body struct {
-		TaskID string `json:"task_id"`
-	}
-	if r.Body == nil {
-		return ""
-	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	return strings.TrimSpace(body.TaskID)
+	return strings.TrimSpace(r.PathValue("task_id"))
 }
 
 // HandleTaskStatus returns the durable state of one asynchronous Tool task.

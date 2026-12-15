@@ -337,10 +337,10 @@ export function archiveRowControl(session) {
 }
 
 export function setArchived(session, archived) {
-  apiFetch("/api/sessions/archive", {
-    method: "POST",
+  apiFetch("/api/sessions/" + encodeURIComponent(session.id), {
+    method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session_id: session.id, archived: archived })
+    body: JSON.stringify({ archived: archived })
   })
     .then(function (response) {
       if (response.ok) { return response.json(); }

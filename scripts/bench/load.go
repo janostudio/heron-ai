@@ -1,14 +1,14 @@
 // Command load is a dependency-free HTTP load generator for the Heron engine
 // HTTP server (`bin/heron --serve`). It measures throughput and latency of the
-// /api/run and /api/sessions/turn endpoints only; memory observation is out of
+// POST /api/sessions and POST /api/sessions/{id}/turns endpoints only; memory observation is out of
 // scope (watch RSS with a separate terminal, see README.md).
 //
 // Usage:
 //
 //	go run ./scripts/bench -concurrency 8 -rounds 10 -base http://127.0.0.1:8080
 //
-// Each worker goroutine starts a fresh session with /api/run, then drives the
-// remaining rounds through /api/sessions/turn?session_id=... to exercise the
+// Each worker goroutine starts a fresh session with POST /api/sessions, then drives the
+// remaining rounds through POST /api/sessions/{id}/turns?wait=1 to exercise the
 // session-continuation path.
 package main
 
@@ -26,7 +26,7 @@ import (
 
 func main() {
 	concurrency := flag.Int("concurrency", 8, "number of concurrent worker goroutines")
-	rounds := flag.Int("rounds", 10, "requests per worker (first is /api/run, rest are /api/sessions/turn)")
+	rounds := flag.Int("rounds", 10, "requests per worker (first is POST /api/sessions, rest are POST /api/sessions/{id}/turns)")
 	base := flag.String("base", "http://127.0.0.1:8080", "HTTP server base URL")
 	flag.Parse()
 
@@ -89,13 +89,13 @@ func main() {
 	fmt.Printf("latency p99:     %s\n", percentile(latencies, 0.99).Round(time.Microsecond))
 }
 
-// startRun POSTs /api/run and returns the new flow session id.
+// startRun POSTs /api/sessions and returns the new flow session id.
 func startRun(client *http.Client, base string, worker int) (string, error) {
 	body := map[string]any{
 		"flow_id": "default",
 		"input":   fmt.Sprintf("load-test worker %d round 0", worker),
 	}
-	resp, err := postJSON(client, base+"/api/run", body)
+	resp, err := postJSON(client, base+"/api/sessions", body)
 	if err != nil {
 		return "", err
 	}
@@ -105,20 +105,20 @@ func startRun(client *http.Client, base string, worker int) (string, error) {
 		} `json:"session"`
 	}
 	if err := json.Unmarshal(resp, &result); err != nil {
-		return "", fmt.Errorf("decode /api/run response: %w", err)
+		return "", fmt.Errorf("decode POST /api/sessions response: %w", err)
 	}
 	if result.Session.ID == "" {
-		return "", fmt.Errorf("/api/run returned no session id")
+		return "", fmt.Errorf("POST /api/sessions returned no session id")
 	}
 	return result.Session.ID, nil
 }
 
-// continueTurn POSTs /api/sessions/turn?session_id=... to continue a session.
+// continueTurn POSTs /api/sessions/{id}/turns?wait=1 to continue a session.
 func continueTurn(client *http.Client, base, sessionID string, worker, round int) error {
 	body := map[string]any{
 		"input": fmt.Sprintf("load-test worker %d round %d", worker, round),
 	}
-	_, err := postJSON(client, base+"/api/sessions/turn?session_id="+sessionID, body)
+	_, err := postJSON(client, base+"/api/sessions/"+sessionID+"/turns?wait=1", body)
 	return err
 }
 

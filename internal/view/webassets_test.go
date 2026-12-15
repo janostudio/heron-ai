@@ -89,7 +89,7 @@ func TestStopButtonIsWired(t *testing.T) {
 // API that actually stops the turn, not just repaint the page.
 func TestStopCallsCancelEndpoint(t *testing.T) {
 	script := pageScript(t)
-	require.Contains(t, script, `"/api/cancel?session_id="`,
+	require.Contains(t, script, `"/cancel"`,
 		"stopping has to ask the runtime to cancel, not only drop the client stream")
 	require.Contains(t, script, `method: "POST"`,
 		"the cancel route only accepts POST")

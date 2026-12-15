@@ -469,7 +469,7 @@ export function renderRecord(sessionID) {
     .then(function (record) {
       /* The topology request is optional: an older server answers 404/501 and
        * the board falls back to the event-derived view it used before. */
-      return apiFetch("/api/topology?session_id=" + encodeURIComponent(sessionID))
+      return apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/topology")
         .then(function (response) {
           return response.ok ? response.json() : null;
         })
@@ -531,10 +531,10 @@ export function startTitleEdit(host, sessionID, current, onSaved) {
       return;
     }
     host.textContent = value || current;
-    apiFetch("/api/sessions/title", {
-      method: "POST",
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID), {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: sessionID, title: value })
+      body: JSON.stringify({ title: value })
     }).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
@@ -581,7 +581,7 @@ export function checkInterrupted(sessionID) {
     applyInterruptedState();
     return;
   }
-  apiFetch("/api/recovery/status?session_id=" + encodeURIComponent(sessionID))
+  apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery")
     .then(function (response) { return response.ok ? response.json() : null; })
     .then(function (status) {
       var interrupted = (status && status.interrupted) || [];
@@ -676,7 +676,7 @@ export function requestResume(sessionID, interrupted, onError) {
       "\u3002" + resumeAdvice());
     return;
   }
-  apiFetch("/api/recovery?session_id=" + encodeURIComponent(sessionID), {
+  apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

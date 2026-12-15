@@ -34,11 +34,7 @@ func newTitleHandler(t *testing.T) (*Handler, storage.SessionWriter) {
 // the list see it without a second store to keep in step.
 func TestHandleSessionTitleAppendsTheName(t *testing.T) {
 	handler, writer := newTitleHandler(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/sessions/title",
-		strings.NewReader(`{"session_id":"fs-title","title":"  发布前检查  "}`))
-	rec := httptest.NewRecorder()
-
-	handler.HandleSessionTitle(rec, req)
+	rec := patchSessionRequest(t, handler, "fs-title", `{"title":"  发布前检查  "}`)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), `"title":"发布前检查"`, "the response echoes what was stored")
@@ -55,10 +51,9 @@ func TestHandleSessionTitleAppendsTheName(t *testing.T) {
 
 func TestHandleSessionTitleRejectsLongNames(t *testing.T) {
 	handler, _ := newTitleHandler(t)
-	long, _ := json.Marshal(map[string]any{"session_id": "fs-title", "title": strings.Repeat("长", 200)})
-	rec := httptest.NewRecorder()
+	long, _ := json.Marshal(map[string]any{"title": strings.Repeat("长", 200)})
 
-	handler.HandleSessionTitle(rec, httptest.NewRequest(http.MethodPost, "/api/sessions/title", strings.NewReader(string(long))))
+	rec := patchSessionRequest(t, handler, "fs-title", string(long))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "120")
@@ -67,20 +62,19 @@ func TestHandleSessionTitleRejectsLongNames(t *testing.T) {
 func TestHandleSessionTitleNeedsASession(t *testing.T) {
 	handler, _ := newTitleHandler(t)
 	rec := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPatch, "/api/sessions/", strings.NewReader(`{"title":"x"}`))
+	request.SetPathValue("id", "")
 
-	handler.HandleSessionTitle(rec, httptest.NewRequest(http.MethodPost, "/api/sessions/title",
-		strings.NewReader(`{"title":"x"}`)))
+	handler.HandlePatchSession(rec, request)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Contains(t, rec.Body.String(), "session_id is required")
+	require.Contains(t, rec.Body.String(), "invalid session id")
 }
 
 func TestHandleSessionTitleUnknownSessionIs404(t *testing.T) {
 	handler, _ := newTitleHandler(t)
-	rec := httptest.NewRecorder()
 
-	handler.HandleSessionTitle(rec, httptest.NewRequest(http.MethodPost, "/api/sessions/title",
-		strings.NewReader(`{"session_id":"fs-missing","title":"x"}`)))
+	rec := patchSessionRequest(t, handler, "fs-missing", `{"title":"x"}`)
 
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }

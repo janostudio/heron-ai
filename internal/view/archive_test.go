@@ -23,18 +23,19 @@ func newArchiveFixture(t *testing.T) (*Handler, storage.FileStore, string) {
 	return handler, files, sessionDir
 }
 
-func archiveRequest(t *testing.T, handler *Handler, body string) *httptest.ResponseRecorder {
+func patchSessionRequest(t *testing.T, handler *Handler, id, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/api/sessions/archive", strings.NewReader(body))
-	handler.HandleArchive(recorder, request)
+	request := httptest.NewRequest(http.MethodPatch, "/api/sessions/placeholder", strings.NewReader(body))
+	request.SetPathValue("id", id)
+	handler.HandlePatchSession(recorder, request)
 	return recorder
 }
 
 func TestHandleArchiveWritesAndRemovesMarker(t *testing.T) {
 	handler, files, dir := newArchiveFixture(t)
 
-	recorder := archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":true}`)
+	recorder := patchSessionRequest(t, handler, "fs_test_session", `{"archived":true}`)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.True(t, files.Exists(dir+"/"+sessionlist.ArchiveMarker))
 	// Archiving is the moment the log stops growing, so it is also the moment it
@@ -42,7 +43,7 @@ func TestHandleArchiveWritesAndRemovesMarker(t *testing.T) {
 	require.False(t, files.Exists(dir+"/flow.jsonl"), "the plain log is packed")
 	require.True(t, files.Exists(dir+"/flow.jsonl"+storage.PackedSuffix))
 
-	recorder = archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":false}`)
+	recorder = patchSessionRequest(t, handler, "fs_test_session", `{"archived":false}`)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.False(t, files.Exists(dir+"/"+sessionlist.ArchiveMarker))
 	require.True(t, files.Exists(dir+"/flow.jsonl"), "un-archiving restores the log")
@@ -55,7 +56,7 @@ func TestHandleArchiveRejectsUnsafeID(t *testing.T) {
 	handler, files, _ := newArchiveFixture(t)
 
 	for _, id := range []string{"../escape", "fs_test/../other", "", "fs test"} {
-		recorder := archiveRequest(t, handler, `{"session_id":"`+id+`","archived":true}`)
+		recorder := patchSessionRequest(t, handler, id, `{"archived":true}`)
 		require.Equal(t, http.StatusBadRequest, recorder.Code, "id %q must be rejected", id)
 	}
 	require.False(t, files.Exists("../escape"))
@@ -64,21 +65,23 @@ func TestHandleArchiveRejectsUnsafeID(t *testing.T) {
 func TestHandleArchiveRequiresExistingSession(t *testing.T) {
 	handler, _, _ := newArchiveFixture(t)
 
-	recorder := archiveRequest(t, handler, `{"session_id":"fs_missing","archived":true}`)
+	recorder := patchSessionRequest(t, handler, "fs_missing", `{"archived":true}`)
 	require.Equal(t, http.StatusNotFound, recorder.Code)
 }
 
-func TestHandleArchiveRejectsGet(t *testing.T) {
+func TestHandlePatchSessionRequiresAField(t *testing.T) {
 	handler, _, _ := newArchiveFixture(t)
 
-	recorder := httptest.NewRecorder()
-	handler.HandleArchive(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/archive", nil))
-	require.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+	recorder := patchSessionRequest(t, handler, "fs_test_session", `{}`)
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+
+	recorder = patchSessionRequest(t, handler, "fs_test_session", `{"title":"x","archived":true}`)
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 func TestHandleArchiveWithoutStore(t *testing.T) {
 	handler := &Handler{}
 
-	recorder := archiveRequest(t, handler, `{"session_id":"fs_test_session","archived":true}`)
+	recorder := patchSessionRequest(t, handler, "fs_test_session", `{"archived":true}`)
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 }

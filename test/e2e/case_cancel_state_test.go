@@ -44,14 +44,14 @@ func TestCancel3CancelLeavesNoUnfinishedExecution(t *testing.T) {
 		t.Fatalf("second message was not queued: reply=%q", queued.Reply)
 	}
 
-	if _, status, err := e.do(http.MethodPost, "/api/cancel?session_id="+sessionID, nil); err != nil || status != http.StatusOK {
+	if _, status, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/cancel", nil); err != nil || status != http.StatusOK {
 		t.Fatalf("cancel: status=%d err=%v", status, err)
 	}
 	<-first
 	time.Sleep(500 * time.Millisecond)
 
 	// Nothing may be left looking unfinished.
-	body, status, err := e.do(http.MethodGet, "/api/recovery/status?session_id="+sessionID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/"+sessionID+"/recovery", nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("recovery status: status=%d err=%v", status, err)
 	}
@@ -66,8 +66,8 @@ func TestCancel3CancelLeavesNoUnfinishedExecution(t *testing.T) {
 	}
 
 	// And the conversation continues without a recovery detour.
-	newBody, newStatus, err := e.do(http.MethodPost, "/api/run", map[string]any{
-		"flow_session_id": sessionID, "input": "取消后再问",
+	newBody, newStatus, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/turns?wait=1", map[string]any{
+		"input": "取消后再问",
 	})
 	if err != nil {
 		t.Fatalf("POST /api/run after cancel: %v", err)
@@ -80,7 +80,7 @@ func TestCancel3CancelLeavesNoUnfinishedExecution(t *testing.T) {
 	// session is serving again.
 	waitForModelRequest(t, e, "排队问题", 40*time.Second)
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/cancel", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions/{id}/cancel", Status: http.StatusOK},
 		sessionID, map[string]any{"unfinished_after_cancel": len(recovery.Interrupted)})
 }
 
@@ -107,7 +107,7 @@ func TestCancel4CancelIsNotAnIncident(t *testing.T) {
 	if sessionID == "" {
 		t.Fatal("no session was created for the first input")
 	}
-	if _, status, err := e.do(http.MethodPost, "/api/cancel?session_id="+sessionID, nil); err != nil || status != http.StatusOK {
+	if _, status, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/cancel", nil); err != nil || status != http.StatusOK {
 		t.Fatalf("cancel: status=%d err=%v", status, err)
 	}
 	<-first
@@ -135,6 +135,6 @@ func TestCancel4CancelIsNotAnIncident(t *testing.T) {
 		t.Fatal("nothing recorded the cancellation at info level: the turn's outcome is invisible in the log")
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/cancel", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions/{id}/cancel", Status: http.StatusOK},
 		sessionID, map[string]any{"error_lines": len(incidents), "cancelled_info_lines": cancelledInfo})
 }

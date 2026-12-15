@@ -151,7 +151,7 @@ export function pendingCard(record) {
     }
     submit.disabled = true;
     status.textContent = "\u63d0\u4ea4\u4e2d\u2026";
-    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/events", {
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/turns", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ input: lines.join("\n") })
@@ -249,7 +249,7 @@ export function approvalCard(record) {
     status.textContent = "\u63d0\u4ea4\u4e2d\u2026";
     // The decision belongs to a session: the endpoint takes it from the query
     // string, and sending it in the body too keeps the two ends agreeing.
-    apiFetch("/api/approvals?session_id=" + encodeURIComponent(sessionID), {
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/approvals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -963,10 +963,10 @@ export function recallControl(turnID, sessionID) {
     busy = true;
     button.disabled = true;
     button.textContent = "\u64a4\u56de\u4e2d\u2026";
-    apiFetch("/api/sessions/recall", {
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recall", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: sessionID, flow_turn_id: turnID })
+      body: JSON.stringify({ flow_turn_id: turnID })
     })
       .then(function (response) {
         if (response.ok) { return response.json(); }
