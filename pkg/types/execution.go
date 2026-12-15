@@ -163,6 +163,7 @@ type CallRequest struct {
 	Input              string
 	ContextBlocks      []ContextBlock
 	Records            []SharedRecord
+	DispatchParams     map[string]string
 	Variables          map[string]string
 	CallTurnID         string
 	AgentTurnID        string
@@ -273,6 +274,7 @@ type TeamTurnRequest struct {
 	Input                string
 	ContextBlocks        []ContextBlock
 	Records              []SharedRecord
+	DispatchParams       map[string]string
 	Limits               RuntimeLimits
 	ResumeCallID         string
 	ResumeCheckpointID   string

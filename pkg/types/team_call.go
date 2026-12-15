@@ -52,6 +52,12 @@ type TeamCallSpec struct {
 	Item any
 	// Summary is a short description of the task, for display while it runs.
 	Summary string
+	// DispatchParams are structured values the caller hands over at dispatch
+	// time: callee command calls read them as ${dispatch.<key>} and the callee's
+	// agent prompt lists them. They belong to this dispatch alone — unlike a
+	// record, which is some earlier Team's output — so a dispatch no longer has
+	// to wait for the caller's own turn to end before its callee can start.
+	DispatchParams map[string]string
 	// ResumeCallID and ResumeCheckpointID continue an interrupted call from
 	// its progress checkpoint instead of replaying the event log. Recovery
 	// sets them; a normal dispatch leaves both empty.

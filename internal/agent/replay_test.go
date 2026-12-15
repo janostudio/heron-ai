@@ -378,14 +378,20 @@ func TestReplayAgentContextRestoresCompletedToolCallID(t *testing.T) {
 	loop := newReplayTurnLoop(w)
 
 	_, _ = w.Append(context.Background(), "fs-1", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventAgentModelResponse, CallID: "call-1"},
+		Payload: map[string]any{"text": "", "tool_calls": []map[string]any{
+			{"id": "tc-9", "name": "Bash", "arguments": map[string]any{"command": "ls"}},
+		}},
+	})
+	_, _ = w.Append(context.Background(), "fs-1", storage.LayerAgent, storage.SessionEvent{
 		EventHeader: types.EventHeader{Type: types.EventToolCallCompleted, CallID: "call-1"},
 		Payload:     map[string]any{"tool_call_id": "tc-9", "content": "ok"},
 	})
 
 	got := loop.replayAgentContext(context.Background(), reqFor("call-1"), nil)
-	require.Len(t, got, 1)
-	assert.Equal(t, "ok", got[0].Content)
-	assert.Equal(t, "tc-9", got[0].ToolCallID)
+	require.Len(t, got, 2)
+	assert.Equal(t, "ok", got[1].Content)
+	assert.Equal(t, "tc-9", got[1].ToolCallID)
 }
 
 // A tool result whose event predates the tool_call_id field must still be
@@ -550,4 +556,74 @@ func TestReplayDropsPreviousTaskChain(t *testing.T) {
 	for _, msg := range got {
 		assert.NotContains(t, msg.Content, "repo-a", "旧任务的结论不能进入本轮")
 	}
+}
+
+// A restart in the middle of a tool call leaves a model response with
+// tool_calls and no tool result event. Replaying that history verbatim sent the
+// provider a message list ending in an unanswered tool call, and the request was
+// rejected with 400 "tool calls and tool results do not match". The replayed
+// conversation has to close the dangling call instead.
+func TestReplayAgentContextClosesDanglingToolCall(t *testing.T) {
+	w := &fakeSessionWriter{}
+	loop := newReplayTurnLoop(w)
+
+	_, _ = w.Append(context.Background(), "fs-1", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventAgentModelResponse, CallID: "call-1"},
+		Payload: map[string]any{"text": "", "tool_calls": []map[string]any{
+			{"id": "tc-1", "name": "Bash", "arguments": map[string]any{"command": "sleep 30"}},
+		}},
+	})
+
+	initial := []types.Message{{Role: "user", Content: "hi"}}
+	got := loop.replayAgentContext(context.Background(), reqFor("call-1"), initial)
+
+	require.Len(t, got, 3)
+	assert.Equal(t, "assistant", got[1].Role)
+	assert.Equal(t, "tool", got[2].Role)
+	assert.Equal(t, "tc-1", got[2].ToolCallID, "the dangling call must be answered by id")
+	assert.Equal(t, interruptedToolResult, got[2].Content)
+}
+
+// Two calls in one response, one of them cut off: the answered one keeps its
+// own result, the other gets the synthetic one.
+func TestReplayAgentContextClosesOnlyTheMissingResult(t *testing.T) {
+	w := &fakeSessionWriter{}
+	loop := newReplayTurnLoop(w)
+
+	_, _ = w.Append(context.Background(), "fs-1", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventAgentModelResponse, CallID: "call-1"},
+		Payload: map[string]any{"text": "", "tool_calls": []map[string]any{
+			{"id": "tc-1", "name": "Read", "arguments": map[string]any{"file_path": "a.go"}},
+			{"id": "tc-2", "name": "Bash", "arguments": map[string]any{"command": "sleep 30"}},
+		}},
+	})
+	_, _ = w.Append(context.Background(), "fs-1", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventToolCallCompleted, CallID: "call-1"},
+		Payload:     map[string]any{"tool_name": "Read", "tool_call_id": "tc-1", "content": "package a"},
+	})
+
+	got := loop.replayAgentContext(context.Background(), reqFor("call-1"), []types.Message{{Role: "user", Content: "hi"}})
+
+	require.Len(t, got, 4)
+	assert.Equal(t, "tc-1", got[2].ToolCallID)
+	assert.Equal(t, "package a", got[2].Content)
+	assert.Equal(t, "tc-2", got[3].ToolCallID)
+	assert.Equal(t, interruptedToolResult, got[3].Content)
+}
+
+// A tool result whose call is not in the rebuilt history (the log was trimmed or
+// the response never made it in) is dropped rather than sent on its own.
+func TestReplayAgentContextDropsOrphanToolResult(t *testing.T) {
+	w := &fakeSessionWriter{}
+	loop := newReplayTurnLoop(w)
+
+	_, _ = w.Append(context.Background(), "fs-1", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventToolCallCompleted, CallID: "call-1"},
+		Payload:     map[string]any{"tool_name": "Bash", "tool_call_id": "tc-orphan", "content": "output"},
+	})
+
+	got := loop.replayAgentContext(context.Background(), reqFor("call-1"), []types.Message{{Role: "user", Content: "hi"}})
+
+	require.Len(t, got, 1, "an orphan tool message cannot be sent and must be dropped")
+	assert.Equal(t, "user", got[0].Role)
 }

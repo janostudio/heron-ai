@@ -313,3 +313,36 @@ func (w *warnMsgRecorder) Warn(msg string, _ map[string]any) {
 	w.warns = append(w.warns, msg)
 }
 func (w *warnMsgRecorder) Error(string, map[string]any) {}
+
+// A single model with no fallback configured cannot "exhaust its fallbacks":
+// the error has to be the model call itself, not a description of a chain that
+// does not exist.
+func TestSingleModelFailureIsNotReportedAsExhaustedFallback(t *testing.T) {
+	router := newTestRouter("primary",
+		[]types.ModelProfile{{ID: "primary", Name: "primary"}},
+		map[string]types.ModelProvider{
+			"primary": &fakeProvider{chatFn: func() (*types.ChatResponse, error) { return errProvider(types.KindRateLimit) }},
+		},
+		nil,
+	)
+
+	_, err := router.Chat(context.Background(), nil, nil, types.ModelConfig{Model: "primary"})
+	if err == nil {
+		t.Fatal("Chat error = nil, want provider error")
+	}
+	if strings.Contains(err.Error(), "fallback") {
+		t.Fatalf("err = %q, must not talk about fallback when none is configured", err.Error())
+	}
+	var pe *types.ProviderError
+	if !errors.As(err, &pe) {
+		t.Fatalf("err = %v, want the provider error itself", err)
+	}
+
+	_, streamErr := router.ChatStream(context.Background(), nil, nil, types.ModelConfig{Model: "primary"})
+	if streamErr == nil {
+		t.Fatal("ChatStream error = nil, want provider error")
+	}
+	if strings.Contains(streamErr.Error(), "fallback") {
+		t.Fatalf("stream err = %q, must not talk about fallback when none is configured", streamErr.Error())
+	}
+}

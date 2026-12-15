@@ -91,6 +91,11 @@ func (t *TeamTool) Parameters() map[string]any {
 			"type":        "boolean",
 			"description": "Run the Team without blocking this turn (default true)",
 		},
+		"params": map[string]any{
+			"type": "object",
+			"description": "Structured values this dispatch hands to the Team's command calls and prompt (e.g. worktree_action, repo, task, branch). " +
+				"A command call reads them as ${dispatch.<key>}; they belong to this dispatch, not to a record, so the Team can start without waiting for your turn to end.",
+		},
 	}
 }
 
@@ -130,6 +135,7 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	spec := teamCallSpecFromContext(ctx, teamID, item)
 	spec.Summary = summary
 	spec.TaskKey = strings.TrimSpace(stringParam(params, "task_key"))
+	spec.DispatchParams = stringMapParam(params, "params")
 	spec.DispatchedAt = time.Now().UTC()
 
 	if t.tasks == nil {
@@ -194,15 +200,16 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 	}
 	rawDispatchedBy, _ := args["dispatched_by"].(map[string]any)
 	spec := types.TeamCallSpec{
-		FlowSessionID: stringParam(args, "flow_session_id"),
-		CallerTeam:    stringParam(args, "caller_team"),
-		TeamID:        stringParam(args, "team_id"),
-		CallID:        stringParam(args, "call_id"),
-		AgentTurnID:   stringParam(args, "agent_turn_id"),
-		TaskKey:       stringParam(args, "task_key"),
-		DispatchedAt:  timeFromArgs(args, "dispatched_at"),
-		DispatchedBy:  dispatchedByFromArguments(rawDispatchedBy),
-		Item:          args["item"],
+		FlowSessionID:  stringParam(args, "flow_session_id"),
+		CallerTeam:     stringParam(args, "caller_team"),
+		TeamID:         stringParam(args, "team_id"),
+		CallID:         stringParam(args, "call_id"),
+		AgentTurnID:    stringParam(args, "agent_turn_id"),
+		TaskKey:        stringParam(args, "task_key"),
+		DispatchedAt:   timeFromArgs(args, "dispatched_at"),
+		DispatchedBy:   dispatchedByFromArguments(rawDispatchedBy),
+		Item:           args["item"],
+		DispatchParams: stringMapParam(args, "params"),
 	}
 	if spec.TeamID == "" {
 		return teamError("Team call is missing team_id"), nil
@@ -326,6 +333,9 @@ func teamRunArguments(spec types.TeamCallSpec) map[string]any {
 		"agent_turn_id":   spec.AgentTurnID,
 		"task_key":        spec.TaskKey,
 		"item":            spec.Item,
+	}
+	if len(spec.DispatchParams) > 0 {
+		arguments["params"] = spec.DispatchParams
 	}
 	if spec.DispatchedBy != nil {
 		arguments["dispatched_by"] = map[string]any{
@@ -636,4 +646,36 @@ func (t *ListTeamsTool) Execute(ctx context.Context, _ map[string]any) (*types.T
 		Content:  string(content),
 		Metadata: map[string]any{"teams": len(entries)},
 	}, nil
+}
+
+// stringMapParam reads a string map parameter. Scalars are taken as their text
+// and containers are skipped: every consumer (${dispatch.<key>}, the prompt
+// list) is a string template, so only text values mean anything there.
+func stringMapParam(params map[string]any, key string) map[string]string {
+	raw, _ := params[key].(map[string]any)
+	if len(raw) == 0 {
+		// Arguments built in-process carry the typed map; the durable store
+		// replays them as decoded JSON. Both shapes arrive here.
+		if typed, ok := params[key].(map[string]string); ok && len(typed) > 0 {
+			out := make(map[string]string, len(typed))
+			for name, value := range typed {
+				out[name] = value
+			}
+			return out
+		}
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	for name, value := range raw {
+		switch typed := value.(type) {
+		case string:
+			out[name] = typed
+		case float64, bool, int, int64:
+			out[name] = fmt.Sprintf("%v", typed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

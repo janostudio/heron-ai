@@ -382,6 +382,7 @@ func (r *Runtime) runBatch(
 				Input:              buildCallInput(req.Input, req.Records, previous, configured),
 				ContextBlocks:      append([]types.ContextBlock(nil), req.ContextBlocks...),
 				Records:            selectCallRecords(req.Records, previous, configured, state),
+				DispatchParams:     req.DispatchParams,
 				CallTurnID:         fmt.Sprintf("%s:%s", req.TeamTurn.ID, configured.ID),
 				AgentTurnID:        fmt.Sprintf("%s:%s", req.TeamTurn.ID, configured.ID),
 				Attempt:            req.TeamTurn.Attempt,

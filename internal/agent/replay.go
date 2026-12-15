@@ -91,7 +91,81 @@ func (t *TurnLoop) replayAgentContext(ctx context.Context, req types.AgentReques
 			current = foldCompacted(current, initialLen, payloadString(event.Payload, "summary"), payloadInt(event.Payload, "dropped_count"))
 		}
 	}
-	return current
+	return repairToolCallPairing(current)
+}
+
+// interruptedToolResult answers a tool call whose turn was cut off before the
+// tool returned: the process was restarted while the call was running, so the
+// event log holds the model response and the tool_call.started but never a
+// completed/failed pair.
+const interruptedToolResult = "the tool call was interrupted before it returned a result (process restarted while it ran)"
+
+// repairToolCallPairing makes the replayed conversation one a strict provider
+// accepts: every assistant tool_call has a tool message answering it, and no
+// tool message answers a call that is not there.
+//
+// The event log can end anywhere — a restart mid-tool leaves the call without a
+// result, a trimmed log can leave a result without its call. Sending either
+// shape is rejected with "tool calls and tool results do not match" (400), which
+// is a dead end: retrying the same history can never succeed.
+func repairToolCallPairing(messages []types.Message) []types.Message {
+	out := make([]types.Message, 0, len(messages))
+	var pending []string
+
+	flush := func() {
+		for _, id := range pending {
+			if strings.TrimSpace(id) == "" {
+				continue
+			}
+			out = append(out, types.Message{
+				Role:       "tool",
+				ToolCallID: id,
+				Content:    interruptedToolResult,
+			})
+		}
+		pending = nil
+	}
+
+	for _, msg := range messages {
+		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+			flush()
+			out = append(out, msg)
+			for _, call := range msg.ToolCalls {
+				pending = append(pending, call.ID)
+			}
+			continue
+		}
+		if msg.Role == "tool" {
+			id := msg.ToolCallID
+			if id == "" && len(pending) > 0 {
+				id = pending[0]
+				msg.ToolCallID = id
+			}
+			if index := indexOfID(pending, id); index >= 0 {
+				pending = append(pending[:index:index], pending[index+1:]...)
+				out = append(out, msg)
+			}
+			// A tool message with no call to answer is dropped: the provider
+			// rejects it the same way it rejects a call with no result.
+			continue
+		}
+		flush()
+		out = append(out, msg)
+	}
+	flush()
+	return out
+}
+
+func indexOfID(ids []string, id string) int {
+	if id == "" {
+		return -1
+	}
+	for index, candidate := range ids {
+		if candidate == id {
+			return index
+		}
+	}
+	return -1
 }
 
 // currentTaskChain collects the flow turns that belong to the task being worked
