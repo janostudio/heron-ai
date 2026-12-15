@@ -144,10 +144,10 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 		return saveErr
 	}
 
-	// Wait for the session to become idle, up to the limit. A Team's answer
-	// often lands while the caller's own wake-up turn is still running; giving
-	// up there is what made the result disappear intermittently.
-	if waitErr := r.waitForIdle(ctx, sessionID, toolResultWaitLimit); waitErr != nil {
+	// Wait for the session to become idle. A Team's answer often lands while the
+	// caller's own wake-up turn is still running; giving up there is what made
+	// the result disappear intermittently.
+	if waitErr := r.waitForIdle(ctx, sessionID); waitErr != nil {
 		logging.Info("resume for tool result deferred", map[string]any{
 			"flow_session_id": sessionID,
 			"error":           waitErr.Error(),
@@ -307,20 +307,19 @@ func (r *Runtime) settleCallerProgress(ctx context.Context, sessionID, callerTea
 	return nil
 }
 
-// toolResultWaitLimit bounds how long a finished Team call waits for the
-// session to become idle. A caller's own wake-up turn is usually short; waiting
-// past this means something else is running, and the answer stays in the
-// transcript for the next turn to pick up.
-const toolResultWaitLimit = 45 * time.Second
-
 // waitForIdle polls until the session can accept a turn again.
 //
 // waiting_tool is "no turn running, waiting for Tool tasks to report": the
 // result arriving is what it was waiting for, so the caller turn can start.
 // Treating it as busy left every Team result deferred until the timeout and
 // then dropped, because a completion callback fires only once.
-func (r *Runtime) waitForIdle(ctx context.Context, sessionID string, limit time.Duration) error {
-	deadline := time.Now().Add(limit)
+//
+// There is no deadline: a session that is still running another turn is busy,
+// not stuck, and a turn can legitimately run for minutes. Giving up early is
+// what loses the wake-up — the callback fires once and nothing resumes the
+// result later. A terminal session fails at once (it will never go idle), and
+// ctx cancellation is the only other way out.
+func (r *Runtime) waitForIdle(ctx context.Context, sessionID string) error {
 	for {
 		session, err := r.loadSession(ctx, sessionID)
 		if err != nil {
@@ -329,9 +328,11 @@ func (r *Runtime) waitForIdle(ctx context.Context, sessionID string, limit time.
 		switch session.Status {
 		case types.SessionIdle, types.SessionCreated, types.SessionWaitingTool:
 			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("session still %s after %s", session.Status, limit)
+		case types.SessionCompleted, types.SessionFailed, types.SessionCancelled,
+			types.SessionInterrupted, types.SessionClosed:
+			// A terminal session will never become idle again: waiting would
+			// park this callback until ctx is cancelled.
+			return fmt.Errorf("session is %s; a tool result cannot resume it", session.Status)
 		}
 		select {
 		case <-ctx.Done():
