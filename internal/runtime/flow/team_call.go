@@ -179,8 +179,9 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			reopened:           plan.reopened,
 			resumeCallID:       spec.ResumeCallID,
 			resumeCheckpointID: spec.ResumeCheckpointID,
+			dispatchParams:     spec.DispatchParams,
 		},
-		input, records, dispatchSince, nil)
+		teamCallInput(input, spec.DispatchParams), records, dispatchSince, nil)
 	if runErr != nil {
 		return types.TeamCallOutcome{Status: "failed", Error: runErr.Error()}, nil
 	}
@@ -276,6 +277,30 @@ func teamCallStatus(execution teamExecution) string {
 }
 
 // teamCallInputText renders the tool call's item as the Team's task text.
+// teamCallInput puts the dispatch parameters into the callee's input so the
+// agent prompt carries them without a record: a parameter exists before any
+// turn ends, which is the point of handing it over at dispatch time.
+func teamCallInput(base string, params map[string]string) string {
+	if len(params) == 0 {
+		return base
+	}
+	names := make([]string, 0, len(params))
+	for name := range params {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var bob strings.Builder
+	if strings.TrimSpace(base) != "" {
+		bob.WriteString(base)
+		bob.WriteString("\n\n")
+	}
+	bob.WriteString("## Dispatch parameters\n")
+	for _, name := range names {
+		bob.WriteString("- " + name + ": " + params[name] + "\n")
+	}
+	return bob.String()
+}
+
 func teamCallInputText(item any) string {
 	switch value := item.(type) {
 	case nil:

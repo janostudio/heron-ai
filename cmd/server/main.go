@@ -175,10 +175,11 @@ func main() {
 		host := firstNonEmpty(*serveHost, settingsSrv.Host)
 		port := firstNonEmpty(*port, portString(settingsSrv.Port))
 		token := firstNonEmpty(*authToken, settingsSrv.Token)
-		// A token the caller can already read somewhere else — a flag, a settings
-		// file — is safe to echo; one that only lives in the environment is shown
-		// only to a person looking at a terminal.
-		showToken := token != "" || isTerminal(os.Stdout)
+		// The credential is for the person who started the server, so it is only
+		// printed to a terminal. A start under a service unit redirects stdout to
+		// a log file, and a settings-file token echoed there turns the file into
+		// a second copy of the secret — one that never expires and reads easily.
+		showToken := token != "" && isTerminal(os.Stdout)
 		startServer(flowPath, serveBindAddress(host), port, serveAuthToken(token), showToken, *exitWithParent, *imPlatform, overrides)
 		return
 	}

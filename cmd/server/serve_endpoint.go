@@ -18,13 +18,11 @@ import (
 // a lookup so the printed shape can be asserted without depending on the network
 // of whoever runs the test.
 //
-// showToken decides whether the credential itself is printed. It is true when
-// the value already exists outside the environment — a flag or settings.json —
-// because printing it then adds no new reader, and when stdout is a terminal the
-// person in front of it is the intended reader. A token that only exists in
-// HERON_SERVE_TOKEN is hidden on a redirected stdout: that variable exists so a
-// service unit can keep the value out of process arguments, and a log file does
-// not expire the way a terminal does.
+// showToken decides whether the credential itself is printed. It is left true
+// only for a terminal: the person in front of it is the credential's reader. A
+// redirected stdout is a log file, and a token echoed there — wherever it came
+// from, flag, settings.json or HERON_SERVE_TOKEN — is a second copy of the
+// secret that never expires.
 func printServeEndpoint(out io.Writer, host, port, token string, showToken bool, local []net.IP) {
 	_, _ = fmt.Fprintf(out, "Heron AI FlowRuntime server listening on %s:%s\n", host, port)
 	for _, url := range serveURLs(host, port, local) {

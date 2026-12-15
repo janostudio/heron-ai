@@ -1638,7 +1638,10 @@ type activation struct {
 	reopened      bool
 	// dispatchedBy is the instance that handed this task over. Ownership is
 	// fixed to it: continue/close/reopen are refused for everybody else.
-	dispatchedBy       *types.TeamSessionRef
+	dispatchedBy *types.TeamSessionRef
+	// dispatchParams are the values the caller handed over with this dispatch:
+	// command calls template them as ${dispatch.<key>} and the prompt lists them.
+	dispatchParams     map[string]string
 	resumeCallID       string
 	resumeCheckpointID string
 	resumeInput        string
@@ -1890,6 +1893,7 @@ func (r *Runtime) executeTeamTurn(
 		Input:              teamInput(input, binding.Inputs),
 		ContextBlocks:      teamBlocks,
 		Records:            teamRecords,
+		DispatchParams:     current.dispatchParams,
 		Limits:             r.limits,
 		ResumeCallID:       current.resumeCallID,
 		ResumeCheckpointID: current.resumeCheckpointID,

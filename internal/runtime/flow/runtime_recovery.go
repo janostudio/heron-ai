@@ -807,6 +807,7 @@ func (r *Runtime) resumableTeamSpec(
 		AgentTurnID:        argString(latest.Arguments, "agent_turn_id"),
 		TaskKey:            argString(latest.Arguments, "task_key"),
 		Item:               latest.Arguments["item"],
+		DispatchParams:     dispatchParamsArg(latest.Arguments, "params"),
 		Authorization:      teamSession.Authorization,
 		Subscriptions:      teamSession.Subscriptions,
 		DispatchedBy:       teamSession.DispatchedBy,
@@ -968,3 +969,28 @@ func (r *Runtime) appendRecoveryCompleted(
 // validateDependencies checks the store's currently published tree. This is a
 // startup/validation path rather than a turn path, so it takes its own
 // snapshot instead of threading a turn's defs in: a caller asking "is the flow
+
+// dispatchParamsArg reads the dispatch parameters a durable task recorded, for
+// resuming the same dispatch after a restart.
+func dispatchParamsArg(args map[string]any, key string) map[string]string {
+	if typed, ok := args[key].(map[string]string); ok && len(typed) > 0 {
+		out := make(map[string]string, len(typed))
+		for name, value := range typed {
+			out[name] = value
+		}
+		return out
+	}
+	raw, _ := args[key].(map[string]any)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	for name, value := range raw {
+		if text, ok := value.(string); ok {
+			out[name] = text
+			continue
+		}
+		out[name] = fmt.Sprintf("%v", value)
+	}
+	return out
+}

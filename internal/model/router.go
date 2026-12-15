@@ -128,11 +128,24 @@ func (r *ProviderRouter) ChatStream(ctx context.Context, messages []types.Messag
 	if lastErr == nil {
 		return nil, fmt.Errorf("no model available")
 	}
-	logging.Error("all fallback models exhausted", withTrace(ctx, map[string]any{
-		"model": strings.TrimSpace(config.Model),
+	return nil, chainFailure(ctx, chain, config.Model, lastErr)
+}
+
+// chainFailure reports a model call that failed for every model in the chain.
+// With no fallback configured — a one-model chain — the report is the model
+// call itself: "all fallback models exhausted" described a chain that does not
+// exist and sent whoever read it looking for fallbacks that were never set.
+func chainFailure(ctx context.Context, chain []string, model string, lastErr error) error {
+	fields := withTrace(ctx, map[string]any{
+		"model": strings.TrimSpace(model),
 		"error": lastErr.Error(),
-	}))
-	return nil, fmt.Errorf("all fallback models exhausted: %w", lastErr)
+	})
+	if len(chain) <= 1 {
+		logging.Error("model call failed", fields)
+		return lastErr
+	}
+	logging.Error("all fallback models exhausted", fields)
+	return fmt.Errorf("all fallback models exhausted: %w", lastErr)
 }
 
 // chatWithFallback drives the fallback traversal for Chat. ChatStream keeps
@@ -177,11 +190,7 @@ func (r *ProviderRouter) chatWithFallback(ctx context.Context, messages []types.
 	if lastErr == nil {
 		return nil, fmt.Errorf("no model available")
 	}
-	logging.Error("all fallback models exhausted", withTrace(ctx, map[string]any{
-		"model": strings.TrimSpace(config.Model),
-		"error": lastErr.Error(),
-	}))
-	return nil, fmt.Errorf("all fallback models exhausted: %w", lastErr)
+	return nil, chainFailure(ctx, chain, config.Model, lastErr)
 }
 
 // resolveChain returns the ordered [primary, fallback...] model list. The

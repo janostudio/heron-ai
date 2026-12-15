@@ -59,7 +59,9 @@ func resolveCommandArgs(req types.CallRequest) ([]string, error) {
 // session-identity placeholders (${flow_session_id} and friends) and record
 // references of the form ${records.<Name>.Summary},
 // ${records.<Name>.Data.<field>}, or the shorthand ${records.<Name>} for the
-// record's Summary.
+// record's Summary, plus ${dispatch.<key>} for the values the caller handed over
+// with the dispatch (${dispatch.<key>} is empty when the dispatch carried none,
+// so a shell default like ${ACTION:-status} still applies).
 //
 // A record reference that cannot be resolved is an error, never an empty
 // string: see commandEnv for why.
@@ -78,11 +80,41 @@ func resolveTemplate(value string, req types.CallRequest) (string, error) {
 		value = strings.ReplaceAll(value, placeholder, replacement)
 	}
 
+	value = expandDispatchPlaceholders(value, req.DispatchParams)
+
 	value, err := expandRecordTemplates(value, req.Records)
 	if err != nil {
 		return "", err
 	}
 	return value, nil
+}
+
+// expandDispatchPlaceholders resolves ${dispatch.<key>} against the values the
+// caller handed over at dispatch time. A key the dispatch did not carry reads as
+// empty rather than failing: the command decides what an absent value means
+// (${WORKTREE_ACTION:-status} keeps its shell default), and a dispatch from a
+// caller that passes no params at all must still run.
+func expandDispatchPlaceholders(value string, params map[string]string) string {
+	var out strings.Builder
+	rest := value
+	for {
+		start := strings.Index(rest, "${dispatch.")
+		if start < 0 {
+			out.WriteString(rest)
+			break
+		}
+		end := strings.IndexByte(rest[start:], '}')
+		if end < 0 {
+			out.WriteString(rest)
+			break
+		}
+		end += start
+		key := strings.TrimSpace(rest[start+len("${dispatch.") : end])
+		out.WriteString(rest[:start])
+		out.WriteString(params[key])
+		rest = rest[end+1:]
+	}
+	return out.String()
 }
 
 // expandRecordTemplates resolves every ${records....} placeholder written in
