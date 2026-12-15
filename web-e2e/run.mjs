@@ -3162,6 +3162,7 @@ await run("live: an open turn keeps growing", async () => {
   // page already drew, and the page used to drop them on the floor — the
   // transcript only caught up after a reload.
   const { context, page, errors } = await newPage(browser, { stream: true });
+  await page.setViewportSize({ width: 1280, height: 360 });
   await page.goto(`${base}/s/fs_open_turn`);
   await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   // By name, not by count: the stream then delivers two more tools for the same
@@ -3192,6 +3193,14 @@ await run("live: an open turn keeps growing", async () => {
   const text = await page.locator(".chat").innerText();
   check("流推送的消息出现在页面上", text.includes("第二个工具也回来了"), text.slice(0, 120));
   checkEqual("没有重复画回合", await page.locator(".chat .cs-node").count(), 1);
+  const followed = await page.evaluate(() => {
+    const pane = document.getElementById("record-body");
+    return {
+      distance: Math.round(pane.scrollHeight - pane.scrollTop - pane.clientHeight),
+      scrollable: pane.scrollHeight > pane.clientHeight,
+    };
+  });
+  check("读到新输出时仍贴着底部", followed.scrollable && followed.distance <= 2, JSON.stringify(followed));
 
   // The terminal event arrives a frame later; the stop button follows it.
   await page.waitForFunction(() => !document.body.classList.contains("turn-active"),

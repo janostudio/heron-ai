@@ -6,7 +6,7 @@ import { copyText, messageCopyButton, paintCode, renderCode, renderMarkdown } fr
 import { languageForPath, parseJsonText } from "../core/code.js";
 import { shell } from "../core/refs.js";
 import { activeSessionID, askSlot, currentRecord, recallEpoch, setAskSlot } from "../core/state.js";
-import { recordPane } from "../core/shell.js";
+import { followChat, recordPane } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize, writeDraft } from "./composer.js";
 import { HISTORY_PAGE_TURNS, dropEmptyHint, oldestSeqOf } from "./live.js";
@@ -1724,9 +1724,8 @@ function renderBlock(group, turnPages) {
       split.progress.length + "/" + (split.dropped || []).length + "#" +
       eventCount + "@" + lastSeq + "#" + turns.length + "#" +
       interjections.map(function (item) { return item.seq; }).join(",");
-    if (signature === painted) { return; }
+    if (signature === painted) { return false; }
     painted = signature;
-
     clear(questionSlot);
     if (turns[0].input) { questionSlot.appendChild(questionBlock(turns[0])); }
 
@@ -1767,6 +1766,7 @@ function renderBlock(group, turnPages) {
     clear(stoppedSlot);
     appendStopped(stoppedSlot, turns);
     tickRunning();
+    return true;
   }
 
   paint(group, (currentRecord && currentRecord.events) || []);
@@ -1804,6 +1804,7 @@ function refreshBlocks() {
   var groups = questionGroups(groupByTurn(events), nodes);
   var byRoot = {};
   groups.forEach(function (group) { byRoot[group.root] = group; });
+  var changed = false;
 
   Object.keys(blocks).forEach(function (root) {
     var entry = blocks[root];
@@ -1813,7 +1814,7 @@ function refreshBlocks() {
     }
     var group = byRoot[root];
     if (!group) { return; }
-    entry.paint(group, events);
+    if (entry.paint(group, events)) { changed = true; }
   });
 
   /* A turn that arrived on the stream and belongs to no block yet: draw it as
@@ -1834,6 +1835,7 @@ function refreshBlocks() {
     if (host) {
       host.appendChild(section);
       dropEmptyHint();
+      changed = true;
     }
   });
 
@@ -1842,6 +1844,11 @@ function refreshBlocks() {
   if (currentRecord && currentRecord.recallable_turn_id) {
     markRecallable(currentRecord.recallable_turn_id, recordSessionID(currentRecord) || "");
   }
+
+  /* Repaints happen 150ms after the event that caused them, so following at
+   * event time scrolls against the old height and the new output lands below
+   * the fold. Follow once the new height is in the DOM instead. */
+  if (changed) { followChat(); }
 }
 
 /* A running row's clock ticks without waiting for the next event: a call that
