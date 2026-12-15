@@ -1492,7 +1492,7 @@ await run("sidebar: layout, collapse, config", async () => {
 await run("record: single agent", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_single_agent`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await openTimeline(page);
 
   // The heading is the question that opened the conversation, one line, with
@@ -1586,14 +1586,12 @@ await run("record: one question is one block of calls", async () => {
   checkEqual("同一个 team-agent 的多次出现带序号", names.join("|"),
     "lead-lead #1|worker-writer #1|lead-lead #2|lead-lead #3|verify-checker #1|coder-checker #1");
 
-  // Only the last call is open; every earlier one is a single line, including
-  // the ones that already finished.
-  checkEqual("默认只开最后一个调用", await page.locator(".chat .cs-node[open]").count(), 1);
-  const openedName = await page.locator(".chat .cs-node[open] .cs-name").innerText();
-  checkEqual("开的是最后一行", openedName, "coder-checker #1");
+  // With the answer on the page every call is folded: the rows are something to
+  // open, not something to scroll past on the way to the conclusion.
+  checkEqual("有答复时调用行全部收起", await page.locator(".chat .cs-node[open]").count(), 0);
 
-  // A tool that failed carries its own reason inside the call's body. This is
-  // the call that is open by default.
+  // A tool that failed carries its own reason inside the call's body.
+  await page.locator('.cs-node[data-call="tt_c1:checker"] > summary').click();
   const coder = page.locator('.cs-node[data-call="tt_c1:checker"]');
   await coder.locator(".cs-body .tool").first().waitFor({ state: "attached", timeout: 5000 });
   check("失败的工具在组头计数",
@@ -1649,18 +1647,22 @@ await run("record: a folded question draws its calls and loads a body on demand"
     (await page.locator(".cs-row").nth(1).innerText()).includes("查到三条提交"),
     await page.locator(".cs-row").nth(1).innerText());
 
-  // The open last call fetches the turn's events once.
+  // Nothing is fetched until a call is opened, and then only once for the whole
+  // question: every row shares the same events.
   await page.waitForTimeout(400);
-  checkEqual("打开调用体才取事件，且只取一次", state.turnEventRequests.length, 1);
-  const before = state.turnEventRequests.length;
+  checkEqual("没有点开时不取事件", state.turnEventRequests.length, 0);
 
   await page.locator('.cs-node[data-call$="writer"] > summary').click();
   const worker = page.locator('.cs-node[data-call$="writer"]');
   await worker.locator(".cs-body .tool-group").first().waitFor({ state: "attached", timeout: 5000 });
+  checkEqual("点开调用体才取一次事件", state.turnEventRequests.length, 1);
   check("按需取回后画出这一次的工具",
     (await worker.locator(".cs-body .tool-group > summary").first().textContent()).includes("Bash ×2"),
     await worker.locator(".cs-body .tool-group > summary").first().textContent());
-  checkEqual("同提问的第二个调用不再请求", state.turnEventRequests.length, before);
+
+  await page.locator('.cs-node[data-call="tt_v1:checker"] > summary').click();
+  await page.waitForTimeout(300);
+  checkEqual("同提问的第二个调用不再请求", state.turnEventRequests.length, 1);
 
   // The timeline reads calls when the events were folded away: without them it
   // drew only the "never reached" list and made a whole session look idle.
@@ -1686,7 +1688,8 @@ await run("record: a folded question draws its calls and loads a body on demand"
 await run("record: one request holds the newest page", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_paged`);
-  await page.waitForSelector(".msg.from-agent", { timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { timeout: 5000 });
+  await openTimeline(page);
 
   checkEqual("只发一次记录请求", state.recordRequests.length, 1);
   check("请求按回合取页", state.recordRequests[0].includes("limit_turns="),
@@ -1709,22 +1712,22 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   await page.waitForSelector("#app.record-loading", { timeout: 2000 });
   checkEqual("打开会话时给出加载线", await page.locator("#app.record-loading").count(), 1);
   checkEqual("不再用骨架顶替整页", await page.locator(".rec-loading").count(), 0);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   checkEqual("内容到达后撤掉加载线", await page.locator("#app.record-loading").count(), 0);
-  checkEqual("第一页只渲染 10 个回合", await page.locator(".chat .turn").count(), 10);
+  checkEqual("第一页只渲染 10 个回合", await page.locator(".chat .cs-node").count(), 10);
   const bar = await page.locator(".load-older").innerText();
   check("加载条说明还能更早", bar.includes("加载更早"), bar);
 
   const pane = page.locator("#record-body");
   for (let step = 0; step < 6; step += 1) {
     if ((await page.locator(".load-older").count()) === 0) { break; }
-    const before = await page.locator(".chat .turn").count();
+    const before = await page.locator(".chat .cs-node").count();
     await pane.evaluate((node) => { node.scrollTop = 0; });
     await page.waitForFunction(
-      (expected) => document.querySelectorAll(".chat .turn").length > expected,
+      (expected) => document.querySelectorAll(".chat .cs-node").length > expected,
       before, { timeout: 8000 });
   }
-  const loadedTurns = await page.locator(".chat .turn").count();
+  const loadedTurns = await page.locator(".chat .cs-node").count();
   check("滚到顶部后补上剩余回合", loadedTurns === 60,
     `loaded=${loadedTurns} requests=${state.recordRequests.join(" | ")}`);
   checkEqual("补完后不再有加载条", await page.locator(".load-older").count(), 0);
@@ -1738,21 +1741,21 @@ await run("record: older turns load by scrolling, not all at once", async () => 
 await run("record: a tab switch keeps the turns loaded above it", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
 
   const pane = page.locator("#record-body");
   await pane.evaluate((node) => { node.scrollTop = 0; });
-  await page.waitForFunction(() => document.querySelectorAll(".chat .turn").length > 10, null,
+  await page.waitForFunction(() => document.querySelectorAll(".chat .cs-node").length > 10, null,
     { timeout: 8000 });
-  const walkedBack = await page.locator(".chat .turn").count();
+  const walkedBack = await page.locator(".chat .cs-node").count();
 
   // Switching views re-reads the session, which answers with the newest page
   // only. The turns loaded above it must survive that replacement.
   await page.click('.seg button[data-mode="raw"]');
   await page.click('.seg button[data-mode="chat"]');
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(1400);
-  const afterRefresh = await page.locator(".chat .turn").count();
+  const afterRefresh = await page.locator(".chat .cs-node").count();
   check("刷新后仍保留已上拉的回合", afterRefresh >= walkedBack,
     `walkedBack=${walkedBack} after=${afterRefresh}`);
   check("无 console error", errors.length === 0, errors.join(" | "));
@@ -1763,15 +1766,15 @@ await run("record: a tab switch keeps the turns loaded above it", async () => {
 await run("record: switching back restores the reader's place", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
 
   const pane = page.locator("#record-body");
   // Scrolling to the top is what asks for an older page; the assertion below
   // needs more than one page on screen, or "restored" and "reloaded" look alike.
   await pane.evaluate((node) => { node.scrollTop = 0; });
-  await page.waitForFunction(() => document.querySelectorAll(".chat .turn").length > 10, null,
+  await page.waitForFunction(() => document.querySelectorAll(".chat .cs-node").length > 10, null,
     { timeout: 8000 });
-  const walkedBack = await page.locator(".chat .turn").count();
+  const walkedBack = await page.locator(".chat .cs-node").count();
 
   // A place in the middle: sitting at the bottom means "follow the conversation",
   // which is a different branch and would make this check pass for the wrong reason.
@@ -1782,8 +1785,8 @@ await run("record: switching back restores the reader's place", async () => {
   // Counting alone would not prove it — a rebuild could reach the same total
   // by other means.
   const oldestBefore = await page.evaluate(() => {
-    const node = document.querySelector(".chat .turn[data-turn]");
-    return node ? node.getAttribute("data-turn") : "";
+    const node = document.querySelector(".chat .cs-node");
+    return node ? node.getAttribute("data-call") : "";
   });
 
   // Site navigation, not page.goto: a full load starts from memory again and is
@@ -1791,14 +1794,14 @@ await run("record: switching back restores the reader's place", async () => {
   // this long conversation has no row in the fixture's session list — only a
   // record — so it cannot be clicked from the sidebar.
   await page.click('a.row[href="/s/fs_single_agent"]');
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.goBack();
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
 
-  const afterTurns = await page.locator(".chat .turn").count();
+  const afterTurns = await page.locator(".chat .cs-node").count();
   const afterIDs = await page.evaluate(() =>
-    Array.from(document.querySelectorAll(".chat .turn[data-turn]")).map((n) => n.getAttribute("data-turn")));
+    Array.from(document.querySelectorAll(".chat .cs-node")).map((n) => n.getAttribute("data-call")));
   check("切回后仍保留上拉的回合", afterTurns >= walkedBack,
     `walkedBack=${walkedBack} after=${afterTurns}`);
   check("切回后最旧的那一轮还在", Boolean(oldestBefore) && afterIDs.includes(oldestBefore),
@@ -1814,9 +1817,9 @@ await run("record: switching back restores the reader's place", async () => {
 
   // A reload is the reader asking for the current state, not for their place in it.
   await page.reload();
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
-  const afterReload = await page.locator(".chat .turn").count();
+  const afterReload = await page.locator(".chat .cs-node").count();
   check("刷新后回到最新一页", afterReload < walkedBack,
     `walkedBack=${walkedBack} afterReload=${afterReload}`);
 
@@ -1828,7 +1831,7 @@ await run("record: switching back restores the reader's place", async () => {
 await run("record: switching tabs returns to the transcript's place", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
 
   const pane = page.locator("#record-body");
@@ -1841,7 +1844,7 @@ await run("record: switching tabs returns to the transcript's place", async () =
   await page.click('.seg button[data-mode="raw"]');
   await page.waitForSelector(".raw-view tbody tr", { timeout: 8000 });
   await page.click('.seg button[data-mode="chat"]');
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   // The tab switch also re-reads the session; wait for the redraw it triggers.
   await page.waitForTimeout(1400);
   const after = await pane.evaluate((node) => node.scrollTop);
@@ -1855,7 +1858,7 @@ await run("record: switching tabs returns to the transcript's place", async () =
   await page.click('.seg button[data-mode="overview"]');
   await page.waitForSelector('.seg button[data-mode="overview"][aria-selected="true"]', { timeout: 5000 });
   await page.click('.seg button[data-mode="chat"]');
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 8000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(1400);
   const bottom = await page.evaluate(() => {
     const node = document.getElementById("record-body");
@@ -1869,13 +1872,13 @@ await run("record: switching tabs returns to the transcript's place", async () =
 
 /* ---------- 5b4. record: a turn the server folded ---------- */
 await run("record: a folded turn brings its own process", async () => {
+  // A record written before the call summary existed: its folded turn has no
+  // calls to draw, so the block falls back to the turn renderer, which fetches
+  // the process on its own.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_folded`);
   await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
 
-  // The record folds a long turn to keep the response small. That is a size
-  // decision, not a question for the reader: the page fetches the process by
-  // itself, and the entry is only what stays behind when the fetch fails.
   await page.waitForSelector(".chat .turn .tool-group", { state: "attached", timeout: 8000 });
   check("折叠的回合自动带出过程",
     await page.locator(".chat .turn .tool").count() >= 1,
@@ -1889,9 +1892,9 @@ await run("record: a folded turn brings its own process", async () => {
 await run("record: a failed older page keeps the rest", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_paged_broken`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
 
-  checkEqual("已取到的回合仍然渲染", await page.locator(".chat .turn").count(), 1);
+  checkEqual("已取到的回合仍然渲染", await page.locator(".chat .cs-node").count(), 1);
 
   const pane = page.locator("#record-body");
   await pane.evaluate((node) => { node.scrollTop = 0; });
@@ -1900,7 +1903,7 @@ await run("record: a failed older page keeps the rest", async () => {
   check("提示写明取更早的回合失败", notice.includes("读取更早的回合失败"), notice);
   check("失败后留下可重试的加载条", await page.locator(".load-older").count() === 1,
     String(await page.locator(".load-older").count()));
-  checkEqual("已有回合仍在", await page.locator(".chat .turn").count(), 1);
+  checkEqual("已有回合仍在", await page.locator(".chat .cs-node").count(), 1);
   // A page-level 500 is the expected failure here; the browser logs it too.
   const realErrors = errors.filter((text) => !text.includes("500"));
   check("无 console error（500 除外）", realErrors.length === 0, realErrors.join(" | "));
@@ -1911,7 +1914,7 @@ await run("record: a failed older page keeps the rest", async () => {
 await run("record: switching views re-reads the open session", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_refresh`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   const readsOnOpen = state.recordRequests.length;
   const listsOnOpen = state.listRequests;
 
@@ -1941,7 +1944,7 @@ await run("record: switching views re-reads the open session", async () => {
 await run("record: multiple agents", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_multi_agent`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await openTimeline(page);
 
   const who = (await page.locator(".msg:not(.delivery) .who").allTextContents()).map(speakerOf);
@@ -2165,8 +2168,10 @@ await run("live stream", async () => {
   // stream added, and a second send must not replay it.
   await page.click('.seg button[data-mode="tree"]');
   await page.click('.seg button[data-mode="chat"]');
-  check("切走再切回，实时回合仍在", await page.locator(".turn").count() >= 2,
-    await page.locator(".turn").count());
+  check("切走再切回，实时回合仍在",
+    (await page.locator(".chat").innerText()).includes("实时渲染的这条消息应该边跑边出现") &&
+    (await page.locator(".chat .cs-node").count()) >= 2,
+    String(await page.locator(".chat .cs-node").count()));
   const secondSend = page.locator(".composer-input");
   await secondSend.fill("第二次发送");
   await secondSend.press("Enter");
@@ -2298,7 +2303,7 @@ await run("layout: switching views lands at the view start", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.setViewportSize({ width: 1280, height: 360 });
   await page.goto(`${base}/s/fs_multi_agent`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
 
   await page.evaluate(() => {
     const pane = document.getElementById("record-body");
@@ -2430,13 +2435,19 @@ await run("live: a running turn is as wide as the conversation", async () => {
   await page.waitForSelector(".chat .turn.live", { timeout: 5000 });
 
   const measured = await page.evaluate(() => {
-    const chat = document.querySelector(".chat").getBoundingClientRect();
+    const hostNode = document.querySelector(".chat .cs-node[open] .cs-body .turn.live").parentElement;
+    const host = hostNode.getBoundingClientRect();
+    const style = getComputedStyle(hostNode);
+    const content = {
+      x: host.x + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
+      width: host.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth),
+    };
     const turn = document.querySelector(".chat .turn.live");
     const rect = turn.getBoundingClientRect();
-    return { chatWidth: Math.round(chat.width), turnWidth: Math.round(rect.width),
-      display: getComputedStyle(turn).display, left: Math.round(rect.x - chat.x) };
+    return { hostWidth: Math.round(content.width), turnWidth: Math.round(rect.width),
+      display: getComputedStyle(turn).display, left: Math.round(rect.x - content.x) };
   });
-  checkEqual("运行中的回合仍占满整列", measured.turnWidth, measured.chatWidth);
+  checkEqual("运行中的回合仍占满所在调用体", measured.turnWidth, measured.hostWidth);
   checkEqual("运行中的回合是块级，不是行内 flex", measured.display, "block");
   checkEqual("运行中的回合不偏移", measured.left, 0);
   check("运行中回合无 console error", errors.length === 0, errors.join(" | "));
@@ -2451,8 +2462,9 @@ await run("turn: a call body shows its thinking and its tools in order", async (
   await page.goto(`${base}/s/fs_reasoning`);
   await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
 
+  await page.locator(".chat .cs-node > summary").first().click();
+  await page.waitForSelector(".chat .cs-node[open] .cs-body .think-text", { state: "attached", timeout: 5000 });
   const body = page.locator(".chat .cs-node[open] .cs-body").first();
-  await body.waitFor({ state: "attached", timeout: 5000 });
   const inner = await body.evaluate((node) => ({
     texts: Array.from(node.querySelectorAll(".think-text")).map((t) => t.textContent.trim().slice(0, 20)),
     toolGroups: node.querySelectorAll(".tool-group").length,
@@ -2914,8 +2926,9 @@ await run("empty: the hint leaves when the first turn starts", async () => {
   await live.page.goto(`${base}/s/fs_created_from_ui`);
   await live.page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
   checkEqual("首条消息到达后提示消失", await live.page.locator(".chat .empty").count(), 0);
-  check("首条消息渲染成回合", await live.page.locator(".chat .turn").count() >= 1,
-    String(await live.page.locator(".chat .turn").count()));
+  check("首条消息渲染成回合",
+    await live.page.locator(".chat .turn, .chat .cs-node, .chat .user-turn").count() >= 1,
+    String(await live.page.locator(".chat .turn, .chat .cs-node, .chat .user-turn").count()));
   check("空态切换无 console error", live.errors.length === 0, live.errors.join(" | "));
   await live.context.close();
 });
@@ -2929,7 +2942,7 @@ await run("live: an open turn keeps growing", async () => {
   // transcript only caught up after a reload.
   const { context, page, errors } = await newPage(browser, { stream: true });
   await page.goto(`${base}/s/fs_open_turn`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   // By name, not by count: the stream then delivers two more tools for the same
   // turn, and a count would race that.
   check("记录里的工具先画出来",
@@ -2957,7 +2970,7 @@ await run("live: an open turn keeps growing", async () => {
   checkEqual("流推送的工具追加到当前回合", await page.locator(".chat .tool").count(), 2);
   const text = await page.locator(".chat").innerText();
   check("流推送的消息出现在页面上", text.includes("第二个工具也回来了"), text.slice(0, 120));
-  checkEqual("没有重复画回合", await page.locator(".chat .turn").count(), 1);
+  checkEqual("没有重复画回合", await page.locator(".chat .cs-node").count(), 1);
 
   // The terminal event arrives a frame later; the stop button follows it.
   await page.waitForFunction(() => !document.body.classList.contains("turn-active"),
@@ -3037,8 +3050,9 @@ await run("process: the running work stays visible", async () => {
 await run("record: an answered approval stops reading as pending", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_approval_pending`);
-  await page.waitForSelector(".chat .approval-step", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await openTimeline(page);
+  await page.waitForSelector(".chat .approval-step", { state: "attached", timeout: 5000 });
 
   const first = (await page.locator(".approval-step .step-state").innerText()).trim();
   check("确认前显示等待审批", first.includes("等待审批"), first);
@@ -3072,7 +3086,7 @@ await run("chat: opens at the bottom, jump button returns", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(`${base}/s/fs_multi_agent`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await page.waitForTimeout(200);
 
   const opened = await page.evaluate(() => {
@@ -3085,7 +3099,7 @@ await run("chat: opens at the bottom, jump button returns", async () => {
   // A finished turn folds its process, so the page is short until it is opened:
   // unfold first, then check that there is something to scroll back from.
   await page.evaluate(() => {
-    document.querySelectorAll(".ut-timeline, .turn-process, .tool-group, .tool")
+    document.querySelectorAll(".cs-node, .tool-group, .tool")
       .forEach((node) => { node.open = true; });
   });
   await page.waitForTimeout(200);
@@ -3134,7 +3148,7 @@ await run("record: dispatch and approval rows", async () => {
   // to drop the dispatch row and never show the approval at all.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_approval`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await openTimeline(page);
 
   checkEqual("静态渲染有 team 派发行", await page.locator(".chat .team-step").count(), 1);
@@ -3157,7 +3171,8 @@ await run("chat: tool folds follow the message that led to them", async () => {
   // never made, so the reader could not tell why it was said.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_interleave`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
 
   checkEqual("按消息边界分成两个工具折组", await page.locator(".chat .tool-group").count(), 2);
   const counts = await page.evaluate(() => [...document.querySelectorAll(".chat .tool-group > summary")]
@@ -3196,6 +3211,8 @@ await run("chat: calls a program made render inside the call that ran it", async
   // call's `script_call_id` and the outer call's `script_id` — is what fixes it.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_repl_calls`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
   await page.waitForSelector(".chat .cs-node[open] .cs-body .tool-group", { state: "attached", timeout: 5000 });
 
   const groups = page.locator(".chat .tool-group");

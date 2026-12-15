@@ -1532,12 +1532,17 @@ function callStream(group, turnPages, calls, answerText, options) {
         call.status === "failed" ? (call.error || "\u5931\u8d25") : (call.result || "")));
     var body = el("div", { class: "cs-body" });
     var node = el("details", { class: "cs-node", "data-call": call.id }, row, body);
-    /* While a turn runs the live box below already shows its output; opening
-     * the call as well would draw every tool twice. */
-    node.open = (!settings.live && position === lastPosition) || Boolean(openIDs[call.id]);
+    /* Which call opens on its own:
+     * - a running call in the live view, because its output is streaming into
+     *   this row and has to sit inside the row it belongs to;
+     * - the last call, only while the block has no settled answer yet: once the
+     *   answer is on the page the rows are something to open, not to scroll. */
+    var liveHere = Boolean(settings.liveCalls && settings.liveCalls[call.id]);
+    node.open = liveHere || Boolean(openIDs[call.id]) ||
+      (settings.autoOpen !== false && !settings.live && position === lastPosition);
     var built = false;
     function build() {
-      if (built) { return; }
+      if (built || liveHere) { return; }
       built = true;
       fillCallBody(body, group, call, turnPages, answerText);
     }
@@ -1579,7 +1584,9 @@ export function renderQuestion(group, turnPages) {
     section.appendChild(progressNode(split));
   }
   if (calls.length) {
-    section.appendChild(callStream(group, turnPages, calls, answerText));
+    /* With an answer on the page the rows stay folded: the reader came for the
+     * conclusion, and the last row would only repeat it. */
+    section.appendChild(callStream(group, turnPages, calls, answerText, { autoOpen: !split.answer }));
   } else {
     /* A record with no call to read (written before call_turn_id existed) is
      * still a transcript: draw its turns the old way rather than nothing. */
@@ -1658,6 +1665,10 @@ function renderOpenGroup(group, turnPages, record) {
   section.appendChild(progressSlot);
   section.appendChild(streamSlot);
 
+  /* One live box per running turn, kept aside: it goes inside the call row
+   * that is running it, so streamed thinking and tool calls belong to the
+   * Team-agent that is producing them instead of floating under the block. */
+  var lives = [];
   turns.forEach(function (turn, position) {
     if (openNow[turn.id]) {
       var live = createLiveTurn(turn.id);
@@ -1665,7 +1676,7 @@ function renderOpenGroup(group, turnPages, record) {
       turn.events.forEach(function (past) { live.push(past); });
       live.replaying = false;
       liveTurnViews[turn.id] = live;
-      section.appendChild(live.box);
+      lives.push({ turn: turn, box: live.box });
       return;
     }
     section.appendChild(renderTurn(turn, turnPages && turnPages[turn.id], {
@@ -1693,16 +1704,39 @@ function renderOpenGroup(group, turnPages, record) {
     if (split.progress.length || (split.dropped && split.dropped.length)) {
       progressSlot.appendChild(progressNode(split));
     }
+    var runningByTurn = {};
+    var runningIDs = [];
+    calls.forEach(function (call) {
+      if (call.status !== "running") { return; }
+      runningIDs.push(call.id);
+      if (call.flowTurnID) { runningByTurn[call.flowTurnID] = call.id; }
+    });
+    var liveCalls = {};
+    lives.forEach(function (entry) {
+      var callID = runningByTurn[entry.turn.id] ||
+        (runningIDs.length === 1 && lives.length === 1 ? runningIDs[0] : "");
+      if (callID) { liveCalls[callID] = true; }
+      entry.callID = callID;
+    });
+
     clear(streamSlot);
     if (calls.length) {
       streamSlot.appendChild(callStream(current, turnPages, calls, answerText, {
         live: true,
         open: opened,
+        liveCalls: liveCalls,
         onToggle: function (callID, isOpen) {
           if (isOpen) { opened[callID] = true; } else { delete opened[callID]; }
         }
       }));
     }
+    lives.forEach(function (entry) {
+      var host = entry.callID
+        ? streamSlot.querySelector('.cs-node[data-call="' + entry.callID + '"] .cs-body')
+        : null;
+      if (host) { host.appendChild(entry.box); }
+      else { streamSlot.appendChild(entry.box); }
+    });
     if (!running) {
       var replacement = renderQuestion(current, turnPages);
       section.replaceWith(replacement);
