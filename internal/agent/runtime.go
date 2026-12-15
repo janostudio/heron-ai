@@ -767,7 +767,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		// Round budget is nearly spent: ask the model to wrap up once, and on
 		// the last round remove tools so the reply has to be text.
 		remainingRounds := maxRounds - round
-		if remainingRounds <= finalAnswerWindow && !finalNudgeSent {
+		if remainingRounds <= finalAnswerWindow && !finalNudgeSent && round > startRound {
 			finalNudgeSent = true
 			nudge := fmt.Sprintf("已接近轮次上限（还剩 %d 轮）：停止继续检索，直接用已有证据给出最终答复，不要再调用工具。", remainingRounds)
 			if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: nudge}); addErr != nil {
