@@ -1141,8 +1141,9 @@ await run("header: counters follow the stream, not just the record", async () =>
   checkEqual("空会话从 0 开始", await cardValue("工具"), "0");
   await page.locator(".stats-toggle").click();
 
-  await page.waitForSelector(".turn.live", { timeout: 8000 });
-  await page.waitForFunction(() => document.querySelectorAll(".turn.live").length === 0, null, { timeout: 8000 });
+  await page.waitForSelector(".chat .cs-row", { timeout: 8000 });
+  await page.waitForFunction(() =>
+    document.querySelectorAll(".cs-state.run, .cs-running").length === 0, null, { timeout: 8000 });
 
   await openCard();
   check("回合计数跟着流增加", Number(await cardValue("回合")) > 0, await cardValue("回合"));
@@ -2137,16 +2138,16 @@ await run("live stream", async () => {
   await page.goto(`${base}/s/fs_single_agent`);
   await page.waitForSelector(".composer-input", { timeout: 5000 });
 
-  await page.waitForSelector(".turn.live", { timeout: 8000 });
+  await page.waitForSelector(".chat .cs-row", { timeout: 8000 });
   check("订阅了会话事件流", streamServed);
-  check("流到达时出现 live 回合", await page.locator(".turn.live").count() === 1);
+  check("流到达时出现调用行", await page.locator(".chat .cs-node").count() >= 1);
   // session.created and mailbox notices carry no flow_turn_id. Falling back to a
   // placeholder id opened a second card for them: an empty "flow 运行中…" block
   // above the turn that had just started.
   // The visible "回合" label is gone; the block still carries its turn id for the
   // page, and that id must not leak into what the reader sees.
   checkEqual("不属于任何回合的事件不另起卡片",
-    await page.locator('.turn[data-turn="flow"]').count(), 0);
+    await page.locator('.user-turn[data-question="flow"]').count(), 0);
   const headLabel = await page.locator(".turn .turn-head").first().innerText().catch(() => "");
   check("卡片头不显示内部 turn id", !/ft_/.test(headLabel), headLabel);
   // The stop button lives on the running state; this case's frames are already
@@ -2176,17 +2177,15 @@ await run("live stream", async () => {
   }, null, { timeout: 5000 });
   check("实时工具输出已填入", (await page.locator(".turn .tool pre.out").last().textContent()).includes("drwxr-xr-x"));
 
-  // The dispatch row is inside the process fold once the turn ends, so it has no
-  // rendered text — the label is still what a reader finds when opening it.
+  await page.waitForFunction(() =>
+    document.querySelectorAll(".cs-state.run, .cs-running").length === 0, null, { timeout: 8000 });
+  checkEqual("回合结束后不再有运行中的行", await page.locator(".chat .cs-state.run").count(), 0);
+
+  // The answer is on the page, so the row is folded: open it to read what the
+  // run did — the same body a reload draws.
+  await openTimeline(page);
   const steps = await page.locator(".turn .step").allTextContents();
   check("team 派发行带 team 名", steps.some((text) => text.includes("live-probe")), steps.join(" | "));
-
-  await page.waitForFunction(() => document.querySelectorAll(".turn.live").length === 0, null, { timeout: 8000 });
-  checkEqual("回合结束后不再高亮", await page.locator(".turn.live").count(), 0);
-
-
-  // The dispatch row is folded into the process at the end of the turn, so it is
-  // not rendered — its label still has to be right when the fold is opened.
   const finalStep = await page.locator(".turn .step").last().textContent();
   check("team 派发行补上完成与耗时", finalStep.includes("完成") && finalStep.includes("21"), finalStep);
   const agentText = await page.locator(".turn .msg.from-agent .body").last().innerText();
@@ -2195,9 +2194,10 @@ await run("live stream", async () => {
   // stream added, and a second send must not replay it.
   await page.click('.seg button[data-mode="tree"]');
   await page.click('.seg button[data-mode="chat"]');
+  await openTimeline(page);
   check("切走再切回，实时回合仍在",
     (await page.locator(".chat").innerText()).includes("实时渲染的这条消息应该边跑边出现") &&
-    (await page.locator(".chat .cs-node").count()) >= 2,
+    (await page.locator(".chat .cs-node").count()) >= 1,
     String(await page.locator(".chat .cs-node").count()));
   const secondSend = page.locator(".composer-input");
   await secondSend.fill("第二次发送");
@@ -2478,23 +2478,21 @@ await run("live: a streamed call's process lands in that call's row", async () =
 
 /* ---------- a running turn keeps the column ---------- */
 await run("live: a running turn is as wide as the conversation", async () => {
-  // The turn element carries `turn live`. A bare `.live` rule (the status pill in
-  // the header) matched it too and set display:inline-flex, which turned the
-  // whole turn into a row a third of the column wide — header chips and message
-  // bubble side by side, everything left of the column.
+  // A running call's body is drawn by the same renderer as a finished one; a
+  // stray class must not turn it into an inline row narrower than its column.
   const { context, page, errors } = await newPage(browser, { stream: true });
   await page.goto(`${base}/s/fs_open_turn`);
-  await page.waitForSelector(".chat .turn.live", { timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node[open] .cs-body .turn", { timeout: 5000 });
 
   const measured = await page.evaluate(() => {
-    const hostNode = document.querySelector(".chat .cs-node[open] .cs-body .turn.live").parentElement;
+    const hostNode = document.querySelector(".chat .cs-node[open] .cs-body");
     const host = hostNode.getBoundingClientRect();
     const style = getComputedStyle(hostNode);
     const content = {
       x: host.x + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
       width: host.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth),
     };
-    const turn = document.querySelector(".chat .turn.live");
+    const turn = hostNode.querySelector(".turn");
     const rect = turn.getBoundingClientRect();
     return { hostWidth: Math.round(content.width), turnWidth: Math.round(rect.width),
       display: getComputedStyle(turn).display, left: Math.round(rect.x - content.x) };
@@ -2503,6 +2501,31 @@ await run("live: a running turn is as wide as the conversation", async () => {
   checkEqual("运行中的回合是块级，不是行内 flex", measured.display, "block");
   checkEqual("运行中的回合不偏移", measured.left, 0);
   check("运行中回合无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a streamed call lands in its own row ---------- */
+await run("live: a streamed call's process lands in that call's row", async () => {
+  // The record arrived folded and its summary already says one call is running
+  // (the page drew the row from that summary, with no open turn of its own).
+  // The process then arrives on the stream: it has to open that row and land
+  // inside it, not float below the block with no team-agent to belong to.
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  await page.goto(`${base}/s/fs_live_call`);
+  await page.waitForSelector(".chat .cs-node", { timeout: 5000 });
+
+  await page.waitForSelector(".chat .cs-node[open] .cs-body .think-text", { timeout: 5000 });
+  const placed = await page.evaluate(() => {
+    const node = document.querySelector('.chat .cs-node[data-call="tt_live_b:analyze"]');
+    const body = node ? node.querySelector(".cs-body").innerText : "";
+    const outside = [...document.querySelectorAll(".chat .think-text")]
+      .filter((text) => !text.closest(".cs-node")).length;
+    return { open: node ? node.open : false, body: body.slice(0, 80), outside };
+  });
+  check("运行中的那一行被展开并带着流里的思考",
+    placed.open && placed.body.includes("先确认白名单报错的量级"), JSON.stringify(placed));
+  checkEqual("没有浮在调用行外的实时块", placed.outside, 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
@@ -3150,8 +3173,8 @@ await run("live: an open turn keeps growing", async () => {
 
   // A running turn has to say how long it has been running: "执行中" alone
   // cannot tell a slow turn from a stuck one.
-  const runningSpan = await page.locator(".chat .turn.live .turn-span").first().innerText();
-  check("执行中的回合带上已运行时长", runningSpan.includes("执行中 · 已"), runningSpan);
+  const runningSince = await page.locator(".chat .cs-running").first().getAttribute("data-started");
+  check("执行中的调用带开始时间，页面自己走表", Boolean(runningSince), String(runningSince));
 
   // The question's header follows the run: the session is listed as running
   // and carries the moment it started, so the page can tick on its own.
@@ -3214,12 +3237,14 @@ await run("cancelled: the turn says how it ended", async () => {
 await run("process: the running work stays visible", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_process`);
-  await page.waitForSelector(".chat .turn.live", { timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node[open] .cs-body .tool-group", { timeout: 5000 });
 
   const groups = await page.locator(".chat .tool-group > summary .count").allTextContents();
   checkEqual("两个 Team 的工具各成一组", groups.length, 2);
-  check("组头写出归属的 Team",
-    groups[0].includes("default") && groups[1].includes("probe"), groups.join(" | "));
+  const rowNames = await page.locator(".chat .cs-name").allTextContents();
+  check("调用行写出归属的 Team",
+    rowNames.some((name) => name.startsWith("default-")) &&
+    rowNames.some((name) => name.startsWith("probe-")), rowNames.join(" | "));
   check("在跑的调用写在组头上", groups[1].includes("Bash"), groups[1]);
   /* A turn that rewrote its own layout on every call chunk spent the whole run
      jumping; the header line is what says something is happening, so the folds
@@ -3232,8 +3257,8 @@ await run("process: the running work stays visible", async () => {
   const thinkTag = await page.locator(".chat .think-text").first()
     .evaluate((node) => getComputedStyle(node, "::before").content);
   check("思考带标识", thinkTag.includes("思考"), thinkTag);
-  const nowLabel = await page.locator(".chat .turn.live .turn-now").innerText();
-  check("回合头写出在跑的动作", nowLabel.includes("Bash") && nowLabel.includes("个在跑"), nowLabel);
+  const runningState = await page.locator(".chat [data-tool-running]").first().textContent();
+  check("在跑的工具行写着进行中", runningState.includes("\u8fdb\u884c\u4e2d"), runningState);
   // textContent, not innerText: the row is inside a closed fold, so nothing in
   // it is rendered — the label still has to be there when the reader opens it.
   const firstState = (await page.locator(".chat .tool .state").first().textContent()).trim();
@@ -3496,13 +3521,13 @@ await run("recall: a turn that ends on screen brings the control with it", async
 
   await page.waitForFunction(() => {
     const control = document.querySelector(".recall-msg");
-    const host = control && control.closest(".turn");
-    return Boolean(host) && host.getAttribute("data-turn") === "ft_live";
+    const host = control && control.closest(".user-turn");
+    return Boolean(host) && host.getAttribute("data-question") === "ft_live";
   }, null, { timeout: 8000 });
 
   checkEqual("回合结束后按钮自己出现，且只有一个", await page.locator(".recall-msg").count(), 1);
   checkEqual("按钮落在刚结束那一轮的用户消息里",
-    await page.locator('.turn[data-turn="ft_live"] .msg.from-user .recall-msg').count(), 1);
+    await page.locator('.user-turn[data-question="ft_live"] .msg.from-user .recall-msg').count(), 1);
   // Asked for what the page is missing, not for the conversation again: a full
   // reload here would drop the reader's scroll position and open folds.
   check("只为可撤回判定取增量",

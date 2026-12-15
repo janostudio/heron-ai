@@ -124,11 +124,11 @@ func TestSubmitReportsWhereTheMessageWent(t *testing.T) {
 
 // TestInjectedInputIsVisibleInTheTranscript: the correction is part of the turn's
 // story. Rendering only the answer makes the turn look like it changed direction on
-// its own.
+// its own. There is one renderer for the transcript now, so one place draws it.
 func TestInjectedInputIsVisibleInTheTranscript(t *testing.T) {
 	script := pageScript(t)
-	require.Equal(t, 2, strings.Count(script, `"session.user_input.injected"`),
-		"both renderers (live turn and folded history) must show the injected message")
+	require.Equal(t, 1, strings.Count(script, `"session.user_input.injected"`),
+		"the transcript renderer must show the injected message")
 }
 
 // TestModeSwitcherCarriesOnlyTabs pins that the view switcher is just the tabs.
