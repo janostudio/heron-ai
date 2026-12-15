@@ -1829,8 +1829,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
    answered it, the answer, and the process one fold in. The block is what
    makes a multi-session answer readable — several Teams answer one question,
    and a flat list of their turns reads as several answers. */
-.user-turn { margin-bottom: var(--s6); }
-.user-turn + .user-turn { padding-top: var(--s5); }
+.user-turn { margin-bottom: var(--s5); }
 .ut-question { margin-bottom: var(--s2); }
 .ut-meta { margin: 2px 0 var(--s3); font-size: var(--fs-xs); color: var(--text-3);
   font-variant-numeric: tabular-nums; }
@@ -1885,7 +1884,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .ut-progress-text { display: inline; }
 .ut-dropped { list-style: none; color: var(--text-3); font-style: italic; }
 
-.ut-answer { margin-top: var(--s3); }
+.ut-answer { margin-top: var(--s3); margin-bottom: 0; }
 .ut-answer .who::before { content: "\2713"; color: var(--ok, var(--accent)); margin-right: 4px; }
 
 
