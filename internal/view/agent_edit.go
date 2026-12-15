@@ -62,10 +62,11 @@ func (h *Handler) HandleAgentModelUpdate(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	effort := h.alignedEffort(model, update.Reasoning, h.storedAgentEffort(agent))
 	result, err := h.writer.SetAgentModel(r.Context(), definitions.SetAgentModelRequest{
 		Agent:  agent,
 		Model:  model,
-		Effort: strings.TrimSpace(update.Reasoning),
+		Effort: effort,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -76,7 +77,7 @@ func (h *Handler) HandleAgentModelUpdate(w http.ResponseWriter, r *http.Request)
 		"updated":   true,
 		"agent":     agent,
 		"model":     model,
-		"reasoning": strings.TrimSpace(update.Reasoning),
+		"reasoning": effort,
 		"files":     result.Files,
 	})
 }
@@ -107,8 +108,8 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "model is required", http.StatusBadRequest)
 		return
 	}
-	effort := strings.TrimSpace(update.Reasoning)
-	if err := h.checkEffort(model, effort); err != nil {
+	requested := strings.TrimSpace(update.Reasoning)
+	if err := h.checkEffort(model, requested); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -127,9 +128,13 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "models.json is not valid JSON: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	effort := h.alignedEffort(model, requested, documentReasoningEffort(document))
 	if effort != "" {
 		if offEffortValue(effort) {
 			delete(document, "reasoning")
+		} else if reasoning, ok := document["reasoning"].(map[string]any); ok {
+			delete(reasoning, "type")
+			reasoning["effort"] = effort
 		} else {
 			document["reasoning"] = map[string]any{"effort": effort}
 		}
@@ -166,6 +171,58 @@ func (h *Handler) HandleDefaultModelUpdate(w http.ResponseWriter, r *http.Reques
 // offEffortValue reports the spelling that means "no reasoning" on the default
 // model: the page sends it for the option that turns the feature off.
 func offEffortValue(effort string) bool { return modelpkg.ReasoningEffortOff(effort) }
+
+// storedAgentEffort reports the effort the Agent's current definition names.
+func (h *Handler) storedAgentEffort(agent string) string {
+	definitions := h.definitionSnapshot()
+	if definitions == nil {
+		return ""
+	}
+	definition, ok := definitions.Agents[agent]
+	if !ok || definition.Model.Reasoning == nil {
+		return ""
+	}
+	return strings.TrimSpace(definition.Model.Reasoning.Effort)
+}
+
+// alignedEffort keeps the stored effort in step with the selected model using
+// the model's static declaration: a level the model declares is kept, and one
+// it does not declare is replaced by the model's declared default (or cleared
+// with "off" when the model names no usable default). A requested effort is
+// returned untouched so checkEffort refuses it with the model's own words.
+func (h *Handler) alignedEffort(model, requested, current string) string {
+	requested = strings.TrimSpace(requested)
+	if requested != "" {
+		return requested
+	}
+	current = strings.TrimSpace(current)
+	if current == "" {
+		return ""
+	}
+	profile, ok := h.modelProfiles[model]
+	if !ok {
+		return ""
+	}
+	fitted, _ := modelpkg.FitReasoningEffort(profile, current)
+	if fitted == current {
+		return ""
+	}
+	if fitted == "" {
+		return "off"
+	}
+	return fitted
+}
+
+// documentReasoningEffort reads the default model's stored effort out of
+// models.json.
+func documentReasoningEffort(document map[string]any) string {
+	reasoning, ok := document["reasoning"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	effort, _ := reasoning["effort"].(string)
+	return strings.TrimSpace(effort)
+}
 
 // checkEffort refuses an effort the chosen model cannot honour.
 //

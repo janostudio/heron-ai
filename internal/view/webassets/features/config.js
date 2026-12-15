@@ -1111,7 +1111,7 @@ export function defaultModelSelect(config) {
     { "data-default-model": "1", "data-before": current }, current, available, null,
     function (name) {
       // The next model may not accept what the previous one did: keep the level
-      // when it still applies, otherwise fall back to "follow the file".
+      // when it still applies, otherwise fall back to the model's declared default.
       var next = effortField(
         { "data-default-effort": "1", "data-before": effort }, effort, "effort:default",
         reasoningProfileOf(config, name));
@@ -1683,10 +1683,11 @@ export function modelOriginsOf(config) {
 
 /* Thinking effort is a property of the model call, not of the text it returns:
  * the same model answers differently at low and high, and until now the page
- * only let a reader pick the model. "跟随默认" leaves whatever the file says;
- * the other options write model.reasoning.effort. */
+ * only let a reader pick the model. The empty value names no explicit effort:
+ * the model's own default applies; the other options write
+ * model.reasoning.effort. */
 export var EFFORT_LABELS = {
-  "": "\u8ddf\u968f\u6587\u4ef6",
+  "": "\u6a21\u578b\u9ed8\u8ba4",
   minimal: "\u6781\u5c0f",
   low: "\u4f4e",
   medium: "\u4e2d",
@@ -1738,10 +1739,20 @@ export function effortOf(holder) {
   return "";
 }
 
+/* effortDefaultFor is the model's declared default effort when the model
+ * accepts it; a level the model does not declare must not be shown as selected
+ * just because some older file still names it. */
+export function effortDefaultFor(profile) {
+  var fallback = ((profile || {}).reasoning || {}).effort;
+  if (!fallback) { return ""; }
+  fallback = String(fallback);
+  return effortAllowed(profile, fallback) ? fallback : "";
+}
+
 export function effortField(attrs, current, draftKey, profile) {
   var draft = draftKey ? draftValue(draftKey) : undefined;
   var selected = draft === undefined ? current : draft;
-  if (!effortAllowed(profile, selected)) { selected = ""; }
+  if (!effortAllowed(profile, selected)) { selected = effortDefaultFor(profile); }
   var spec = effortOptionsFor(profile);
   var field = el("span", { class: "effort-field",
     title: spec.disabled

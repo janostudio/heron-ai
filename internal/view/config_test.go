@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -375,6 +376,28 @@ func TestCheckEffortFollowsTheModel(t *testing.T) {
 		"a model without reasoning refuses any effort")
 	require.NoError(t, handler.checkEffort("unknown-model", "high"),
 		"an unregistered model is not this check's business")
+}
+
+func TestAlignedEffortFollowsTheModel(t *testing.T) {
+	handler := NewHandler()
+	handler.WithModelPool("m-deepseek", []string{"m-deepseek", "m-two", "m-plain"}, map[string]types.ModelProfile{
+		"m-deepseek": {Name: "m-deepseek", SupportsReasoning: boolPtr(true),
+			Reasoning:        &types.ReasoningConfig{Effort: "high"},
+			ReasoningEfforts: []string{"low", "high", "max"}},
+		"m-two": {Name: "m-two", SupportsReasoning: boolPtr(true),
+			ReasoningEfforts: []string{"low", "high"}},
+		"m-plain": {Name: "m-plain", SupportsReasoning: boolPtr(false)},
+	})
+
+	assert.Equal(t, "high", handler.alignedEffort("m-deepseek", "", "medium"),
+		"an undeclared effort follows the model's declared default")
+	assert.Equal(t, "", handler.alignedEffort("m-deepseek", "", "high"), "a declared effort stays untouched")
+	assert.Equal(t, "off", handler.alignedEffort("m-two", "", "minimal"),
+		"without a usable default the stored effort is cleared")
+	assert.Equal(t, "off", handler.alignedEffort("m-plain", "", "high"))
+	assert.Equal(t, "medium", handler.alignedEffort("m-deepseek", "medium", "medium"),
+		"an explicit request is left for checkEffort to refuse")
+	assert.Equal(t, "", handler.alignedEffort("unknown-model", "", "medium"))
 }
 
 func boolPtr(value bool) *bool { return &value }
