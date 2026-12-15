@@ -34,6 +34,7 @@
 | [context-caching-design.md](./context-caching-design.md)（中） | 对标 Claude Code 的上下文优化全景（缓存、裁剪、注入策略） |
 | [skill-progressive-disclosure.md](./skill-progressive-disclosure.md)（EN） | Skill / Knowledge 的渐进式披露：先给目录，再按需读正文 |
 | [PROMPT-SCHEME.zh-CN.md](./PROMPT-SCHEME.zh-CN.md)（中） | 提示词分几层、每层现有哪些内容、知识如何进入上下文 |
+| [PROMPT-BEST-PRACTICES.zh-CN.md](./PROMPT-BEST-PRACTICES.zh-CN.md)（中） | 写工具描述 / 派发提示 / 引擎提示词的判据，含待讨论项 |
 | [generic-engine/26-state-redesign.md](./generic-engine/26-state-redesign.md)（中） | State 的当前实现：会话内工作状态如何落盘与注入 |
 | [generic-engine/30-team-sharing.md](./generic-engine/30-team-sharing.md)（中） | Team 分享包：manifest、依赖闭包、安装与导出 |
 | [turn-recall-design.md](./turn-recall-design.md)（中） | 会话轮次撤回：为什么不是删一行、墓碑事件与四处读取过滤、Team 级联与副作用边界 |

@@ -797,6 +797,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if noteMessage, hasNotes := ruleNotes.noteMessage(); hasNotes {
 				requestMessages = append(append([]types.Message(nil), requestMessages...), noteMessage)
 			}
+			// The context-status hint rides at the tail for the same reason: it
+			// describes this request, not the conversation, so it is appended to
+			// the request only and never enters the context manager.
+			if statusMessage := contextStatusMessage(contextManager.UsageRatio()); statusMessage != nil {
+				requestMessages = append(append([]types.Message(nil), requestMessages...), *statusMessage)
+			}
 			contextStats := contextManager.Stats()
 			requestStatIndex := len(requestStats)
 			requestStats = append(requestStats, buildModelRequestStats(
@@ -3043,6 +3049,10 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 	builtinSchemas := map[string]types.JSONSchema{
 		"Read": {
 			Name: "Read", Type: "object",
+			Description: "Read a file's contents. A path starting with heron:// names a definition built into the engine and is read from the binary, not from the workspace.\n\n" +
+				"Use Read rather than a shell command (cat, head, tail) to inspect files: the shell's output is not a workspace read. " +
+				"Defaults to the whole file; pass line_start/line_end or max_bytes when only a region is needed. " +
+				"A missing file returns an error naming the path.",
 			Properties: map[string]types.JSONProperty{
 				"file":       {Type: "string", Description: "Path to the file to read"},
 				"line_start": {Type: "integer", Description: "1-based first line to read"},
@@ -3074,6 +3084,12 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Bash": {
 			Name: "Bash", Type: "object",
+			Description: "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
+				"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
+				"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
+				"- A non-zero exit code is a failed call even when stdout has text: read the exit code and stderr before retrying, and do not repeat an identical failing command.\n" +
+				"- A refusal from permissions or a guard is final: do not retry the same effect through another command or tool.\n" +
+				"- Never run commands that wait for input or open an editor.",
 			Properties: map[string]types.JSONProperty{
 				"command":          {Type: "string", Description: "Shell command to execute"},
 				"stdin":            {Type: "string", Description: "Optional standard input"},
@@ -3124,6 +3140,10 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Grep": {
 			Name: "Grep", Type: "object",
+			Description: "Search file contents for a pattern (plain text unless regex=true) and return file:line matches. path limits the search to a file or directory; include filters by filename (e.g. *.go); ignore_case, regex, max_results and max_chars shape the result.\n" +
+				"- Use Grep rather than a shell grep/rg: it applies the caller's path restrictions and returns matches in one place.\n" +
+				"- Start narrow (a directory or an include pattern); widen only when the first search misses.\n" +
+				"- An empty result means the pattern is not in the searched scope, not that the file is missing.",
 			Properties: map[string]types.JSONProperty{
 				"pattern":     {Type: "string", Description: "Text or regular expression to search for"},
 				"path":        {Type: "string", Description: "File or directory to search in"},
@@ -3137,6 +3157,9 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Glob": {
 			Name: "Glob", Type: "object",
+			Description: "List paths matching a glob pattern (e.g. **/*.go), matched from the workspace root. include_dirs includes directories; max_results bounds the list.\n" +
+				"- Use Glob to discover paths, then Read the one you need instead of guessing a path you have not seen.\n" +
+				"- A narrow pattern is cheaper than a broad one that returns hundreds of paths.",
 			Properties: map[string]types.JSONProperty{
 				"pattern":      {Type: "string", Description: "Glob pattern (e.g., **/*.go)"},
 				"max_results":  {Type: "integer", Description: "Maximum number of paths"},

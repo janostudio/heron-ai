@@ -545,13 +545,13 @@ body { overflow: hidden; }
 .app.record-view > .modes,
 .app.record-view > .error-box { flex: 0 0 auto; }
 #record-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; }
-/* Prose column: 46rem keeps a reply inside the 45-75 character range. The
+/* Prose column: 42rem keeps a Chinese reply around 42 characters per line. The
    header, the view switch, the transcript and the composer share that axis, so
    every edge on the page lines up; the wide views (waterfall, tree, raw) keep
    the full width because they are data panels, not prose. */
-.chat { max-width: 46rem; margin: 0 auto; }
+.chat { max-width: 42rem; margin: 0 auto; }
 .app > .top,
-.app > .modes { width: 100%; max-width: 46rem; margin-left: auto; margin-right: auto; }
+.app > .modes { width: 100%; max-width: 42rem; margin-left: auto; margin-right: auto; }
 /* Floating "jump to newest": only while there is something below the fold, so
    it does not sit on top of the last message when the reader is already there. */
 /* Floating over content, so it has to be visible against whatever is under it:
@@ -1326,7 +1326,7 @@ tr.hidden { display: none; }
 /* Composer. A flex item at the end of the column, never scrolled: the transcript
  * above it is the only scrolling region on this page. It is the one floating
  * surface on the page, so it is the one thing allowed a shadow. */
-.composer { position: relative; flex: 0 0 auto; width: 100%; max-width: 46rem;
+.composer { position: relative; flex: 0 0 auto; width: 100%; max-width: 42rem;
   margin: var(--s3) auto 0; padding: 10px 12px 10px 14px;
   background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--r-surface);
   box-shadow: var(--shadow-pop); }
@@ -1462,15 +1462,13 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   color: var(--danger); background: var(--danger-bg); border-radius: var(--r-ctl); }
 .md > *:first-child { margin-top: 0; }
 .md > *:last-child { margin-bottom: 0; }
-/* Paragraphs of one message run on: the model writes one thought per paragraph,
-   and the line height already separates them. A gap on top of that reads as a
-   break the message never made. */
-.md p { margin: 0; white-space: pre-wrap; }
+/* A blank line in the model's reply is a real structural break: paragraphs
+   need air between them, or a multi-section answer reads as one dense block. */
+.md p { margin: 0 0 var(--s2); white-space: pre-wrap; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: var(--s4) 0 var(--s2);
   font-weight: 600; line-height: 1.35; letter-spacing: -.01em; }
-.md h1 { font-size: var(--fs-lg); }
-.md h2 { font-size: var(--fs-lg); }
-.md h3 { font-size: var(--fs-sm); }
+.md h1, .md h2 { font-size: var(--fs-lg); margin-top: var(--s5); }
+.md h3 { font-size: var(--fs-base); margin-top: var(--s5); }
 .md h4, .md h5, .md h6 { font-size: var(--fs-sm); }
 .md ul, .md ol { margin: 0 0 var(--s2); padding-left: 22px; }
 .md li { margin: 2px 0; }
@@ -1655,7 +1653,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
    border, a rail and an uppercase label on the same card. */
 /* The card sits in the composer's column: same width, same max — a panel wider
    than the input below it reads as an overlay rather than part of the page. */
-.ask-slot { width: 100%; max-width: 46rem; margin: var(--s3) auto 0; }
+.ask-slot { width: 100%; max-width: 42rem; margin: var(--s3) auto 0; }
 .ask-slot:empty { display: none; }
 .ask-card { margin-top: var(--s3); padding: var(--s4); border: 0; border-left: 2px solid var(--warn);
   border-radius: var(--r-surface); background: var(--warn-bg); }

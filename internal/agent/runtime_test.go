@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/heron-ai/heron-engine/internal/tool"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -46,5 +47,27 @@ func TestBuildToolSchemasCoversOptInTools(t *testing.T) {
 			require.True(t, present, "%s is missing property %q", want.name, property)
 		}
 		require.NotEmpty(t, schema.Description, "%s needs a description the model can act on", want.name)
+	}
+}
+
+// builtinSchemas restates what each tool implementation declares, and the two
+// are edited by hand. A description changed on one side only is a contract the
+// model and the in-script tool catalog read differently.
+func TestBuiltinSchemasMirrorToolDescriptions(t *testing.T) {
+	descriptions := map[string]string{
+		"Read": tool.NewReadTool(nil).Description(),
+		"Bash": tool.NewBashTool(nil).Description(),
+		"Grep": tool.NewGrepTool(nil).Description(),
+		"Glob": tool.NewGlobTool(nil).Description(),
+	}
+	schemas := (&TurnLoop{}).buildToolSchemas(types.AgentConfig{
+		Tools: types.ToolConfig{Builtin: []string{"Read", "Bash", "Grep", "Glob"}},
+	})
+	require.Len(t, schemas, len(descriptions))
+
+	for _, schema := range schemas {
+		require.Equal(t, descriptions[schema.Name], schema.Description,
+			"%s description must match the tool implementation", schema.Name)
+		require.NotEmpty(t, schema.Description)
 	}
 }

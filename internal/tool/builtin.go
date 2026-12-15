@@ -22,7 +22,10 @@ func NewReadTool(ws workspace.Workspace) *ReadTool {
 }
 func (t *ReadTool) Name() string { return "Read" }
 func (t *ReadTool) Description() string {
-	return "Read file contents. A path starting with heron:// names a definition built into the engine and is read from the binary, not from the workspace."
+	return "Read a file's contents. A path starting with heron:// names a definition built into the engine and is read from the binary, not from the workspace.\n\n" +
+		"Use Read rather than a shell command (cat, head, tail) to inspect files: the shell's output is not a workspace read. " +
+		"Defaults to the whole file; pass line_start/line_end or max_bytes when only a region is needed. " +
+		"A missing file returns an error naming the path."
 }
 func (t *ReadTool) NeedsApproval() bool { return false }
 func (t *ReadTool) Execution() types.ToolExecutionSpec {
@@ -201,8 +204,15 @@ func NewBashTool(ws workspace.Workspace) *BashTool {
 	return &BashTool{workspace: ws}
 }
 
-func (t *BashTool) Name() string        { return "Bash" }
-func (t *BashTool) Description() string { return "Execute a shell command in the workspace" }
+func (t *BashTool) Name() string { return "Bash" }
+func (t *BashTool) Description() string {
+	return "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
+		"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
+		"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
+		"- A non-zero exit code is a failed call even when stdout has text: read the exit code and stderr before retrying, and do not repeat an identical failing command.\n" +
+		"- A refusal from permissions or a guard is final: do not retry the same effect through another command or tool.\n" +
+		"- Never run commands that wait for input or open an editor."
+}
 func (t *BashTool) NeedsApproval() bool { return false }
 func (t *BashTool) Execution() types.ToolExecutionSpec {
 	return types.ToolExecutionSpec{Class: types.ToolSerial, Async: true}
@@ -358,8 +368,13 @@ type GrepTool struct {
 func NewGrepTool(ws workspace.Workspace) *GrepTool {
 	return &GrepTool{workspace: ws}
 }
-func (t *GrepTool) Name() string        { return "Grep" }
-func (t *GrepTool) Description() string { return "Search for a pattern in files" }
+func (t *GrepTool) Name() string { return "Grep" }
+func (t *GrepTool) Description() string {
+	return "Search file contents for a pattern (plain text unless regex=true) and return file:line matches. path limits the search to a file or directory; include filters by filename (e.g. *.go); ignore_case, regex, max_results and max_chars shape the result.\n" +
+		"- Use Grep rather than a shell grep/rg: it applies the caller's path restrictions and returns matches in one place.\n" +
+		"- Start narrow (a directory or an include pattern); widen only when the first search misses.\n" +
+		"- An empty result means the pattern is not in the searched scope, not that the file is missing."
+}
 func (t *GrepTool) NeedsApproval() bool { return false }
 func (t *GrepTool) Execution() types.ToolExecutionSpec {
 	return types.ToolExecutionSpec{Class: types.ToolReadOnly}
@@ -423,8 +438,12 @@ type GlobTool struct {
 func NewGlobTool(ws workspace.Workspace) *GlobTool {
 	return &GlobTool{workspace: ws}
 }
-func (t *GlobTool) Name() string        { return "Glob" }
-func (t *GlobTool) Description() string { return "Find files matching a pattern" }
+func (t *GlobTool) Name() string { return "Glob" }
+func (t *GlobTool) Description() string {
+	return "List paths matching a glob pattern (e.g. **/*.go), matched from the workspace root. include_dirs includes directories; max_results bounds the list.\n" +
+		"- Use Glob to discover paths, then Read the one you need instead of guessing a path you have not seen.\n" +
+		"- A narrow pattern is cheaper than a broad one that returns hundreds of paths."
+}
 func (t *GlobTool) NeedsApproval() bool { return false }
 func (t *GlobTool) Execution() types.ToolExecutionSpec {
 	return types.ToolExecutionSpec{Class: types.ToolReadOnly}

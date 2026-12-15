@@ -80,7 +80,8 @@ builtin/skills/
 │       ├── layers.md         # 一段话该放哪一层：五个位置的加载时机与上下浮判据
 │       ├── agent.md          # AGENT.md 的 body：职责句、完成判据、边界
 │       ├── rule.md           # rule 的正文：常驻还是 paths 触发、条件规则能承诺什么
-│       └── skill.md          # SKILL.md 与 references：description、分流表、切分方式
+│       ├── skill.md          # SKILL.md 与 references：description、分流表、切分方式
+│       └── best-practices.md # 引擎级提示词与工具描述：写什么、何时条件装配
 ├── find-skills/              # 上游 vercel-labs/skills：在开放生态里找并安装 Skill
 │   └── SKILL.md
 └── skill-creator/            # 上游 anthropics/skills：写、改、评测、优化 Skill
@@ -93,7 +94,8 @@ builtin/skills/
 
 前三个 skill 的分工：`heron-ai-config` 是**知识与模板**（字段、默认值、症状对照），
 `heron-meta` 是**工作流与输出契约**（怎么搭、怎么定位、怎么持续优化），
-`heron-prompt` 是**这几类产物的正文怎么写**（分层、职责句、完成判据、references 切分）。
+`heron-prompt` 是**这几类产物的正文怎么写**（分层、职责句、完成判据、references 切分，
+以及引擎级提示词与工具描述）。
 不要在两处重复同一份内容——新增知识进 `heron-ai-config`，新增流程进 `heron-meta`，
 新增写法判据进 `heron-prompt`。
 
