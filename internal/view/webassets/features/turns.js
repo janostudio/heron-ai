@@ -1596,10 +1596,12 @@ function interjectionRow(item) {
     el("div", { class: "cs-interject-body" }, renderMarkdown(item.text)));
 }
 
-/* The stream shows every call in the order they started. Which row opens:
- * - a call that is running, because its process is arriving and belongs to it;
- * - the last call while the block has no answer yet;
- * - whatever the reader opened by hand, which stays open across repaints. */
+/* The stream shows every call in the order they started. While the block has
+ * no answer yet, a row opens when its call is running (its process is
+ * arriving) or when it is the last call. Once the answer is on screen the
+ * reader is looking at the answer, not the process: a running call keeps its
+ * running state on the row but no longer holds its body open, and only a row
+ * the reader opened by hand stays open across repaints. */
 function callStream(group, turnPages, calls, answerText, events, options) {
   var settings = options || {};
   var openIDs = settings.open || {};
@@ -1638,8 +1640,9 @@ function callStream(group, turnPages, calls, answerText, events, options) {
         call.status === "failed" ? (call.error || "\u5931\u8d25") : (call.result || "")));
     var body = el("div", { class: "cs-body" });
     var node = el("details", { class: "cs-node", "data-call": call.id }, row, body);
-    node.open = call.status === "running" || Boolean(openIDs[call.id]) ||
-      (settings.autoOpen !== false && !anyRunning && position === lastPosition);
+    node.open = Boolean(openIDs[call.id]) ||
+      (settings.autoOpen !== false &&
+        (call.status === "running" || (!anyRunning && position === lastPosition)));
     var manual = false;
     /* A programmatic `open = true` still fires an asynchronous toggle event;
      * only a click or key on the summary is the reader asking to keep this row
