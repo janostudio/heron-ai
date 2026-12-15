@@ -690,7 +690,15 @@ export function requestResume(sessionID, interrupted, onError) {
         throw new Error((body || "").trim() || ("HTTP " + response.status));
       });
     }
-    location.reload();
+    /* The runtime accepted the resume and is streaming its events into the open
+     * session stream. Reloading the page for that flashed the whole document and
+     * dropped the transcript's scroll position; refresh the record in place and
+     * keep the reader where they were. */
+    interruptedCache[sessionID] = null;
+    document.body.classList.remove("turn-interrupted");
+    var pill = document.querySelector(".live-pill");
+    if (pill) { pill.textContent = "\u6267\u884c\u4e2d"; }
+    refreshRecord(sessionID);
   }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
 }
 
