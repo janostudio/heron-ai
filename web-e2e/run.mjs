@@ -2463,23 +2463,32 @@ await run("composer: stop button only while a turn runs", async () => {
 
 /* ---------- a streamed call lands in its own row ---------- */
 await run("live: a streamed call's process lands in that call's row", async () => {
-  // The record arrived folded and its summary already says one call is running
-  // (the page drew the row from that summary, with no open turn of its own).
-  // The process then arrives on the stream: it has to open that row and land
-  // inside it, not float below the block with no team-agent to belong to.
+  // The record arrived folded with the answer on screen and its summary
+  // already says one call is running (the page drew the row from that summary,
+  // with no open turn of its own). The process then arrives on the stream: it
+  // has to land inside that call's row instead of floating below the block
+  // with no team-agent to belong to. With an answer on screen the running row
+  // stays folded — still labelled 进行中 — until the reader opens it.
   const { context, page, errors } = await newPage(browser, { stream: true });
   await page.goto(`${base}/s/fs_live_call`);
   await page.waitForSelector(".chat .cs-node", { timeout: 5000 });
 
-  await page.waitForSelector(".chat .cs-node[open] .cs-body .think-text", { timeout: 5000 });
-  const placed = await page.evaluate(() => {
-    const node = document.querySelector('.chat .cs-node[data-call="tt_live_b:analyze"]');
+  const row = '.chat .cs-node[data-call="tt_live_b:analyze"]';
+  await page.waitForSelector(row + " .cs-state.run", { timeout: 5000 });
+  const folded = await page.locator(row).evaluate((node) => node.open);
+  check("有答复时运行中的行默认收起", folded === false);
+  check("收起的行仍标进行中",
+    (await page.locator(row + " .cs-state").innerText()).includes("进行中"));
+  await page.locator(row + " > summary").click();
+  await page.waitForSelector(row + "[open] .cs-body .think-text", { timeout: 5000 });
+  const placed = await page.evaluate((sel) => {
+    const node = document.querySelector(sel);
     const body = node ? node.querySelector(".cs-body").innerText : "";
     const outside = [...document.querySelectorAll(".chat .think-text")]
       .filter((text) => !text.closest(".cs-node")).length;
     return { open: node ? node.open : false, body: body.slice(0, 80), outside };
-  });
-  check("运行中的那一行被展开并带着流里的思考",
+  }, row);
+  check("打开后流里的思考落在这一行里",
     placed.open && placed.body.includes("先确认白名单报错的量级"), JSON.stringify(placed));
   checkEqual("没有浮在调用行外的实时块", placed.outside, 0);
   check("无 console error", errors.length === 0, errors.join(" | "));
@@ -2516,23 +2525,32 @@ await run("live: a running turn is as wide as the conversation", async () => {
 
 /* ---------- a streamed call lands in its own row ---------- */
 await run("live: a streamed call's process lands in that call's row", async () => {
-  // The record arrived folded and its summary already says one call is running
-  // (the page drew the row from that summary, with no open turn of its own).
-  // The process then arrives on the stream: it has to open that row and land
-  // inside it, not float below the block with no team-agent to belong to.
+  // The record arrived folded with the answer on screen and its summary
+  // already says one call is running (the page drew the row from that summary,
+  // with no open turn of its own). The process then arrives on the stream: it
+  // has to land inside that call's row instead of floating below the block
+  // with no team-agent to belong to. With an answer on screen the running row
+  // stays folded — still labelled 进行中 — until the reader opens it.
   const { context, page, errors } = await newPage(browser, { stream: true });
   await page.goto(`${base}/s/fs_live_call`);
   await page.waitForSelector(".chat .cs-node", { timeout: 5000 });
 
-  await page.waitForSelector(".chat .cs-node[open] .cs-body .think-text", { timeout: 5000 });
-  const placed = await page.evaluate(() => {
-    const node = document.querySelector('.chat .cs-node[data-call="tt_live_b:analyze"]');
+  const row = '.chat .cs-node[data-call="tt_live_b:analyze"]';
+  await page.waitForSelector(row + " .cs-state.run", { timeout: 5000 });
+  const folded = await page.locator(row).evaluate((node) => node.open);
+  check("有答复时运行中的行默认收起", folded === false);
+  check("收起的行仍标进行中",
+    (await page.locator(row + " .cs-state").innerText()).includes("进行中"));
+  await page.locator(row + " > summary").click();
+  await page.waitForSelector(row + "[open] .cs-body .think-text", { timeout: 5000 });
+  const placed = await page.evaluate((sel) => {
+    const node = document.querySelector(sel);
     const body = node ? node.querySelector(".cs-body").innerText : "";
     const outside = [...document.querySelectorAll(".chat .think-text")]
       .filter((text) => !text.closest(".cs-node")).length;
     return { open: node ? node.open : false, body: body.slice(0, 80), outside };
-  });
-  check("运行中的那一行被展开并带着流里的思考",
+  }, row);
+  check("打开后流里的思考落在这一行里",
     placed.open && placed.body.includes("先确认白名单报错的量级"), JSON.stringify(placed));
   checkEqual("没有浮在调用行外的实时块", placed.outside, 0);
   check("无 console error", errors.length === 0, errors.join(" | "));
