@@ -551,7 +551,7 @@ Each FlowSession produces data in `.agents/data/sessions/<flow_session_id>/`:
 .agents/data/sessions/<flow_session_id>/
 ├── flow.jsonl                    # session.* / session.turn.* / session.team_turn.* / session.record.* / mailbox.* / recovery.*
 ├── team.jsonl                    # session.agent_turn.* / command_turn / webhook_turn / approval.*（call 层与 token 消耗的事实源）
-├── agent.jsonl                   # session.agent.model_response / session.tool_call.* / session.agent.feedback / session.context.compacted
+├── agent.jsonl                   # session.agent.model_response / session.agent.model_retry / session.tool_call.* / session.agent.feedback / session.context.compacted
 ├── teams/<team_id>/state.md      # Team 状态快照
 ├── agents/<team_id>/<call_id>/state.md   # Agent 状态快照
 └── evidence.jsonl                # Flow-scope SharedRecord（有 Flow 级记录时才出现）

@@ -74,6 +74,10 @@ type Execution struct {
 	TimedOut bool
 	// Truncated reports that Value or Console hit MaxOutputBytes.
 	Truncated bool
+	// ErrorClass carries the class of the inner failure that stopped the
+	// program, so the outer REPL result reports the same class as the tool
+	// call it wraps instead of a generic script failure.
+	ErrorClass types.ToolErrorClass
 	// Paused is set when the program stopped at a step that needs a human. The
 	// caller turns it into an approval request; the program itself is resumed later
 	// by replaying it with ApprovedStep set.

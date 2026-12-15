@@ -86,6 +86,12 @@ func (s *scriptRun) invoke(name string, call goja.FunctionCall, argOffset int) g
 		if result.Refused {
 			return s.rt.ToValue(toJSResult(result))
 		}
+		if s.exec.ErrorClass == "" {
+			s.exec.ErrorClass = result.ErrorClass
+			if s.exec.ErrorClass == "" {
+				s.exec.ErrorClass = types.ClassifyToolError(toolFailureMessage(result))
+			}
+		}
 		panic(s.toolError(name, toolFailureMessage(result), result))
 	}
 	return s.rt.ToValue(toJSResult(result))

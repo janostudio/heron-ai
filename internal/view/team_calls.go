@@ -51,26 +51,27 @@ func eventSessionID(event storage.SessionEvent, turnToSession map[string]string)
 // woken many times and runs several calls, and a call is what a reader reads as
 // one step: what it thought, what it ran, what came back.
 type callView struct {
-	ID            string     `json:"id"`
-	CallID        string     `json:"call_id"`
-	CallType      string     `json:"call_type,omitempty"`
-	Team          string     `json:"team,omitempty"`
-	TeamSessionID string     `json:"team_session_id,omitempty"`
-	Instance      int        `json:"instance,omitempty"`
-	Seq           int64      `json:"seq"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	DurationMS    int64      `json:"duration_ms,omitempty"`
-	Status        string     `json:"status,omitempty"`
-	Rounds        int        `json:"rounds,omitempty"`
-	Tools         int        `json:"tools,omitempty"`
-	ToolFailures  int        `json:"tool_failures,omitempty"`
-	PromptTokens  int        `json:"prompt_tokens,omitempty"`
-	OutputTokens  int        `json:"output_tokens,omitempty"`
-	Models        []string   `json:"models,omitempty"`
-	Result        string     `json:"result,omitempty"`
-	Products      []string   `json:"products,omitempty"`
-	Verdict       string     `json:"verdict,omitempty"`
-	Error         string     `json:"error,omitempty"`
+	ID                 string         `json:"id"`
+	CallID             string         `json:"call_id"`
+	CallType           string         `json:"call_type,omitempty"`
+	Team               string         `json:"team,omitempty"`
+	TeamSessionID      string         `json:"team_session_id,omitempty"`
+	Instance           int            `json:"instance,omitempty"`
+	Seq                int64          `json:"seq"`
+	StartedAt          *time.Time     `json:"started_at,omitempty"`
+	DurationMS         int64          `json:"duration_ms,omitempty"`
+	Status             string         `json:"status,omitempty"`
+	Rounds             int            `json:"rounds,omitempty"`
+	Tools              int            `json:"tools,omitempty"`
+	ToolFailures       int            `json:"tool_failures,omitempty"`
+	ToolFailureClasses map[string]int `json:"tool_failure_classes,omitempty"`
+	PromptTokens       int            `json:"prompt_tokens,omitempty"`
+	OutputTokens       int            `json:"output_tokens,omitempty"`
+	Models             []string       `json:"models,omitempty"`
+	Result             string         `json:"result,omitempty"`
+	Products           []string       `json:"products,omitempty"`
+	Verdict            string         `json:"verdict,omitempty"`
+	Error              string         `json:"error,omitempty"`
 	// Entry marks the agent the user addressed: the one belonging to the Team
 	// session nothing dispatched. Its final call is what the turn answers with.
 	Entry bool `json:"entry,omitempty"`
@@ -179,6 +180,14 @@ func collectTurnCalls(group []storage.SessionEvent, index map[string]*teamSessio
 		case types.EventToolCallFailed:
 			view := ensure(event)
 			view.ToolFailures++
+			if view.ToolFailureClasses == nil {
+				view.ToolFailureClasses = make(map[string]int)
+			}
+			class := stringField(event.Payload, "error_class")
+			if class == "" {
+				class = "unknown"
+			}
+			view.ToolFailureClasses[class]++
 			if message := firstLine(stringField(event.Payload, "error")); message != "" && view.Error == "" {
 				view.Error = message
 			}

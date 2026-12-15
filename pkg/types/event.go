@@ -124,6 +124,11 @@ const (
 	EventToolCallCompleted  = "session.tool_call.completed"
 	EventToolCallFailed     = "session.tool_call.failed"
 	EventContextCompacted   = "session.context.compacted"
+
+	// EventAgentModelRetry records one retryable model failure and the wait
+	// before the next attempt. Retries are invisible to the turn result unless
+	// something records them; this is the event that makes backoff observable.
+	EventAgentModelRetry = "session.agent.model_retry"
 	// EventRuleInjected records that a conditional rule entered this turn's
 	// context because a tool touched a matching path. The rule body is not in the
 	// payload: it is already in agent.jsonl's request, and repeating it here

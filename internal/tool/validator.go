@@ -7,6 +7,48 @@ import (
 	"strings"
 )
 
+// NormalizeParameters validates params against schema and returns a copy with
+// declared aliases renamed to their canonical parameter name. A property may
+// list alternative names in "aliases"; the runtime accepts them so a model
+// that knows a parameter by another name does not lose a round to a rejection.
+// The canonical name wins when both are present.
+func NormalizeParameters(schema map[string]any, params map[string]any) (map[string]any, error) {
+	if schema == nil {
+		return params, ValidateParameters(schema, params)
+	}
+	normalized := make(map[string]any, len(params))
+	for key, value := range params {
+		normalized[key] = value
+	}
+	for name, definition := range schema {
+		property, ok := definition.(map[string]any)
+		if !ok {
+			continue
+		}
+		aliases, ok := stringSlice(property["aliases"])
+		if !ok {
+			continue
+		}
+		for _, alias := range aliases {
+			if alias == "" || alias == name {
+				continue
+			}
+			value, exists := normalized[alias]
+			if !exists {
+				continue
+			}
+			if _, canonicalSet := normalized[name]; !canonicalSet {
+				normalized[name] = value
+			}
+			delete(normalized, alias)
+		}
+	}
+	if err := ValidateParameters(schema, normalized); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
 // ValidateParameters validates the small JSON-like parameter contract exposed
 // by Tool.Parameters. It intentionally stays dependency-free and accepts the
 // native Go values produced by the model adapters.

@@ -75,6 +75,11 @@ func (e *ToolExecutor) Execute(ctx context.Context, name string, args map[string
 		if err != nil {
 			return &types.ToolResult{Success: false, Error: err.Error()}, nil
 		}
+		if result == nil {
+			result = &types.ToolResult{Success: false, Error: "tool returned nil result"}
+		}
+		applyResultClassification(result)
+		appendTruncationNotice(result)
 		return result, nil
 	}
 	if e.registry == nil {
@@ -83,16 +88,20 @@ func (e *ToolExecutor) Execute(ctx context.Context, name string, args map[string
 	t, err := e.registry.Lookup(name)
 	if err != nil {
 		return &types.ToolResult{
-			Success: false,
-			Error:   err.Error(),
+			Success:    false,
+			Error:      err.Error(),
+			ErrorClass: types.ToolErrorInvalidInput,
 		}, nil
 	}
-	if err := ValidateParameters(t.Parameters(), args); err != nil {
+	normalized, err := NormalizeParameters(t.Parameters(), args)
+	if err != nil {
 		return &types.ToolResult{
-			Success: false,
-			Error:   err.Error(),
+			Success:    false,
+			Error:      err.Error(),
+			ErrorClass: types.ToolErrorInvalidInput,
 		}, nil
 	}
+	args = normalized
 
 	// Guarantee a deadline so a hung tool cannot strand the AgentTurn. A tool
 	// with its own (shorter) timeout still fires first; ctx without a deadline
@@ -107,22 +116,29 @@ func (e *ToolExecutor) Execute(ctx context.Context, name string, args map[string
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return &types.ToolResult{
-				Success: false,
-				Error:   fmt.Sprintf("tool %q timed out after %s", name, DefaultToolTimeout),
+				Success:    false,
+				Error:      fmt.Sprintf("tool %q timed out after %s", name, DefaultToolTimeout),
+				ErrorClass: types.ToolErrorTimeout,
 			}, nil
 		}
-		return &types.ToolResult{
+		result = &types.ToolResult{
 			Success: false,
 			Error:   err.Error(),
-		}, nil
+		}
+	}
+	if result == nil {
+		result = &types.ToolResult{Success: false, Error: "tool returned nil result"}
 	}
 	// A tool that returns a result rather than an error can still have hit the
 	// backstop; surface it instead of a success that hides a timeout.
 	if ctx.Err() == context.DeadlineExceeded && result.Success {
 		result.Success = false
 		result.Error = fmt.Sprintf("tool %q timed out after %s", name, DefaultToolTimeout)
+		result.ErrorClass = types.ToolErrorTimeout
 	}
 
+	applyResultClassification(result)
+	appendTruncationNotice(result)
 	return result, nil
 }
 

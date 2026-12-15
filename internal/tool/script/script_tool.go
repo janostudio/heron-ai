@@ -315,6 +315,14 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 	}
 	if err != nil {
 		result.Error = err.Error()
+		result.ErrorClass = ex.ErrorClass
+		if result.ErrorClass == "" {
+			if ex.TimedOut {
+				result.ErrorClass = types.ToolErrorTimeout
+			} else {
+				result.ErrorClass = types.ClassifyToolError(err.Error())
+			}
+		}
 		if result.Content == "" {
 			result.Content = err.Error()
 		}

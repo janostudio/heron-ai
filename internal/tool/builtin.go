@@ -224,10 +224,12 @@ func (t *BashTool) Parameters() map[string]any {
 		"timeout_ms": map[string]any{
 			"type":        "integer",
 			"description": "Optional timeout in milliseconds (default 600000 = 10 minutes; a command always has a deadline)",
+			"aliases":     []string{"timeout"},
 		},
 		"max_output_bytes": map[string]any{
 			"type":        "integer",
 			"description": "Maximum stdout/stderr bytes returned",
+			"aliases":     []string{"max_output_tokens", "max_output"},
 		},
 	}
 }
@@ -386,8 +388,8 @@ func (t *GrepTool) Parameters() map[string]any {
 		"include":     map[string]any{"type": "string", "description": "Optional filename pattern such as *.go"},
 		"regex":       map[string]any{"type": "boolean", "description": "Interpret pattern as a regular expression"},
 		"ignore_case": map[string]any{"type": "boolean", "description": "Ignore case when matching"},
-		"max_results": map[string]any{"type": "integer", "description": "Maximum number of matching lines"},
-		"max_chars":   map[string]any{"type": "integer", "description": "Maximum result characters"},
+		"max_results": map[string]any{"type": "integer", "description": "Maximum number of matching lines", "aliases": []string{"head_limit", "limit"}},
+		"max_chars":   map[string]any{"type": "integer", "description": "Maximum result characters", "aliases": []string{"max_output_chars"}},
 	}
 }
 func (t *GrepTool) Execute(ctx context.Context, params map[string]any) (*types.ToolResult, error) {
@@ -451,7 +453,7 @@ func (t *GlobTool) Execution() types.ToolExecutionSpec {
 func (t *GlobTool) Parameters() map[string]any {
 	return map[string]any{
 		"pattern":      map[string]any{"type": "string", "description": "Glob pattern (e.g., **/*.go)", "required": true},
-		"max_results":  map[string]any{"type": "integer", "description": "Maximum number of paths"},
+		"max_results":  map[string]any{"type": "integer", "description": "Maximum number of paths", "aliases": []string{"head_limit", "limit"}},
 		"include_dirs": map[string]any{"type": "boolean", "description": "Include matching directories"},
 	}
 }

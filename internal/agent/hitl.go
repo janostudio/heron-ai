@@ -9,6 +9,12 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
+// ApprovalTimeoutReason is the reason the gate records when a pending approval
+// timed out. It is a constant because callers distinguish "no one answered"
+// from an explicit refusal; matching it by guessing substrings breaks silently
+// when the wording changes.
+const ApprovalTimeoutReason = "approval timeout"
+
 type HITLGate struct {
 	mu      sync.Mutex
 	pending map[string]chan types.HITLResponse
@@ -45,7 +51,7 @@ func (g *HITLGate) RequestApproval(ctx context.Context, req types.HITLRequest) (
 		return types.HITLResponse{
 			RequestID: req.RequestID,
 			Approved:  false,
-			Reason:    "approval timeout",
+			Reason:    ApprovalTimeoutReason,
 		}, nil
 	case <-ctx.Done():
 		g.mu.Lock()

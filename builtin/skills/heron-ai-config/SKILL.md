@@ -80,7 +80,7 @@ tools:
 | `context.max_input_tokens` | 模型容量（如 960000） | 它是**容量覆盖**。写 40000 = 窗口砍到 1/24，压缩线落到 36K，长任务的历史被反复折掉——最常见的自伤 |
 | `context.target_ratio` / `compaction_threshold` | 0.45 / 0.90 | 晚压压狠是算过成本的：每次压缩 = 一次摘要调用 + 一次缓存重置 |
 | `context.compactor` | `llm` | 内部旋钮；调之前先有压缩相关的证据 |
-| `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 5 / 10 / 3 | 判停守卫；放宽前先确认不是真的卡住 |
+| `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` / `max_same_failure_class` | 5 / 10 / 3 / 3 | 判停守卫；放宽前先确认不是真的卡住 |
 
 ### 不能写
 
@@ -97,6 +97,7 @@ tools:
 | `agent budget exceeded: max_input_tokens` | 累计 prompt token 到顶 | 抬 `budget.max_input_tokens` 或删除 |
 | `session.context.compacted` 出现得频繁 | 窗口是否被覆盖；单条工具输出是否过大 | 删 `max_input_tokens`；仍频繁再加 `max_tool_output_chars` |
 | `agent stuck: same read returned N times` | 是否压缩导致重读同一文件 | 删窗口覆盖；确属只读任务再放宽 `loop.stuck.max_repeated_reads` |
+| `agent stuck: the same tool kept failing with the same error class N times` | 是否同一错误类连续失败（被拒、超时、参数错） | 先看错误文案；确属调试循环再放宽 `loop.stuck.max_same_failure_class` 或改成软提示策略 |
 | 模型说"没有某工具" | `tools.builtin` 名字拼写 | 改名字（写错不报错） |
 | 模型说"不能判定" | `tools.judge` 是否启用 | 看 `--check-config` 的 `judge tool`：**无此行**=没开；`disabled (…)`=开了但目录里没有 `type: decision` 的模型；`enabled (model X)`=还要在 `tools.builtin` 里列 `Judge` |
 | 判定永远走 `default` 分支 | record 里有没有 `verdict` | 检查产出 verdict 的 call 是否真的执行、`output.record` 与 `from_record` 是否同名 |
