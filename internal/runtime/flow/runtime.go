@@ -685,6 +685,7 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, replay.Events)...)
 	sortInterrupted(interrupted)
 	r.markReplayBlocked(r.definitions.Snapshot(), interrupted)
+	r.markResumableIsolatedTasks(ctx, sessionID, replay.Events, interrupted)
 	/* A progress checkpoint is a resume point that re-runs nothing: the turn
 	 * continues from where the tools left it. The replay policy that withdraws
 	 * "safe to retry" guards a whole-turn retry, which is a different thing. */
@@ -793,6 +794,24 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		}
 		if target.TeamID == "" {
 			return types.FlowTurnResult{}, fmt.Errorf("interrupted %s cannot be retried because no Team was recorded", target.Kind)
+		}
+		/* A dispatched Task has a durable record to rebuild from: resuming it
+		 * on the same instance and task_key is what keeps the work done so far
+		 * instead of asking the entry team to reconstruct it from a message.
+		 * Handled before the replay-policy check because resuming continues the
+		 * recorded conversation rather than replaying completed calls. */
+		if replay, replayErr := r.sessions.Replay(ctx, sessionID); replayErr == nil && replay != nil {
+			if spec, resumable := r.resumableTeamSpec(ctx, sessionID, replay.Events, target); resumable {
+				base := r.lifecycle
+				if base == nil {
+					base = context.Background()
+				}
+				session := status.Session
+				targetRef := target
+				request := req
+				go r.resumeDispatchedTeam(base, sessionID, spec, targetRef, request)
+				return types.FlowTurnResult{Session: session}, nil
+			}
 		}
 		/* Refused here rather than inside the turn: the retry runs on the
 		 * lifecycle context and its failure is only logged, so a definition
