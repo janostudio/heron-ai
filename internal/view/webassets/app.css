@@ -3,7 +3,7 @@
 
    Text contrast is measured, not eyeballed (WCAG relative luminance):
    light #101828/#475467/#576375 = 17.75 / 7.69 / 6.09 on white,
-   dark  #e6edf3/#b1bac4/#8b949e = 16.02 / 9.63 / 6.15 on #0d1117.
+   dark  #c9d1d9/#b1bac4/#8b949e = 12.26 / 9.63 / 6.15 on #0d1117.
    --text-3 is the weakest colour allowed on text; nothing may be lighter.
 
    Rules are measured the same way: --border/--border-strong sit at 1.45 / 1.80
@@ -92,7 +92,7 @@
     --border: #30363d;
     --border-strong: #3d444d;
 
-    --text: #e6edf3;
+    --text: #c9d1d9;
     --text-2: #b1bac4;
     --text-3: #8b949e;
 
@@ -1830,7 +1830,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
    makes a multi-session answer readable — several Teams answer one question,
    and a flat list of their turns reads as several answers. */
 .user-turn { margin-bottom: var(--s6); }
-.user-turn + .user-turn { padding-top: var(--s5); border-top: 1px solid var(--border); }
+.user-turn + .user-turn { padding-top: var(--s5); }
 .ut-question { margin-bottom: var(--s2); }
 .ut-meta { margin: 2px 0 var(--s3); font-size: var(--fs-xs); color: var(--text-3);
   font-variant-numeric: tabular-nums; }
