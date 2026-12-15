@@ -192,6 +192,31 @@ func (r *Runtime) teamBusy(sessionID, teamID string) bool {
 	return r.busyTeams[teamKey{sessionID: sessionID, teamID: teamID}]
 }
 
+// teamExecuting reports whether any instance of a Team is executing in one
+// session, isolated ones included. A message for that Team has to wait for it
+// rather than start a second round on top of it.
+func (r *Runtime) teamExecuting(sessionID, teamID string) bool {
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
+	for key := range r.busyTeams {
+		if key.sessionID == sessionID && key.teamID == teamID {
+			return true
+		}
+	}
+	return false
+}
+
+// targetBusy reports whether the Team a message is aimed at is occupied in
+// this session — a live turn of its own, a turn claimed for it, or a round
+// executing under any instance. Only that Team's work holds the message back;
+// other Teams running do not.
+func (r *Runtime) targetBusy(sessionID, teamID string) bool {
+	if r.teamTurnBusy(sessionID, teamID) {
+		return true
+	}
+	return r.teamExecuting(sessionID, teamID)
+}
+
 // liveTeamsFor returns the Teams executing in one session. Recovery and the
 // running-team check read it: a Team running in another session must neither
 // be reported as interrupted in this one nor block its input.

@@ -1568,6 +1568,34 @@ function fillCallBody(body, group, call, turnPages, answerText, events) {
   });
 }
 
+/* Message input the user sent while a turn was already running (steering). It
+ * belongs to that turn's block, never a block of its own. */
+var INJECTED_EVENT = "session.user_input.injected";
+
+/* injectedInputsOf collects the mid-turn user inputs of one question group,
+ * ordered by the seq they were taken at. */
+function injectedInputsOf(turns) {
+  var items = [];
+  (turns || []).forEach(function (turn) {
+    (turn.events || []).forEach(function (event) {
+      if (!event || event.type !== INJECTED_EVENT) { return; }
+      var text = String((event.payload || {}).input || "").trim();
+      if (!text) { return; }
+      items.push({ seq: event.seq || 0, at: event.created_at || "", text: text });
+    });
+  });
+  items.sort(function (a, b) { return a.seq - b.seq; });
+  return items;
+}
+
+function interjectionRow(item) {
+  return el("div", { class: "cs-interject" },
+    el("div", { class: "cs-interject-head" },
+      el("span", { class: "cs-interject-tag" }, "\u4f60\uff08\u63d2\u8bdd\uff09"),
+      stamp(item.at)),
+    el("div", { class: "cs-interject-body" }, renderMarkdown(item.text)));
+}
+
 /* The stream shows every call in the order they started. Which row opens:
  * - a call that is running, because its process is arriving and belongs to it;
  * - the last call while the block has no answer yet;
@@ -1579,7 +1607,23 @@ function callStream(group, turnPages, calls, answerText, events, options) {
   var counters = {};
   var lastPosition = calls.length - 1;
   var anyRunning = calls.some(function (call) { return call.status === "running"; });
+  var interjections = (settings.interjections || []).slice().sort(function (a, b) {
+    return a.seq - b.seq;
+  });
+  var nextInterjection = 0;
+
+  /* Inputs taken before a call started belong above that call's row; the ones
+   * taken while the last call was still running land after it. */
+  function flushInterjections(seq) {
+    if (!seq) { return; }
+    while (nextInterjection < interjections.length && interjections[nextInterjection].seq < seq) {
+      wrap.appendChild(interjectionRow(interjections[nextInterjection]));
+      nextInterjection += 1;
+    }
+  }
+
   calls.forEach(function (call, position) {
+    flushInterjections(call.seq);
     var label = callLabel(call);
     counters[label] = (counters[label] || 0) + 1;
     var state = callState(call);
@@ -1605,6 +1649,10 @@ function callStream(group, turnPages, calls, answerText, events, options) {
     if (node.open) { fillCallBody(body, group, call, turnPages, answerText, events); }
     wrap.appendChild(node);
   });
+  while (nextInterjection < interjections.length) {
+    wrap.appendChild(interjectionRow(interjections[nextInterjection]));
+    nextInterjection += 1;
+  }
   return wrap;
 }
 
@@ -1655,6 +1703,7 @@ function renderBlock(group, turnPages) {
     var pageTurn = (turnPages || {})[root] || {};
     var calls = callsOfGroup(current, pageTurn, events);
     var answerText = (split.answer && split.answer.reply) || "";
+    var interjections = injectedInputsOf(turns);
 
     var ownIDs = {};
     calls.forEach(function (call) { ownIDs[call.id] = true; });
@@ -1673,7 +1722,8 @@ function renderBlock(group, turnPages) {
         call.result ? "1" : "0", call.durationMS || 0, (call.products || []).join(",")].join(":");
     }).join("|") + "#" + (split.answer ? split.answer.id : "-") + "#" +
       split.progress.length + "/" + (split.dropped || []).length + "#" +
-      eventCount + "@" + lastSeq + "#" + turns.length;
+      eventCount + "@" + lastSeq + "#" + turns.length + "#" +
+      interjections.map(function (item) { return item.seq; }).join(",");
     if (signature === painted) { return; }
     painted = signature;
 
@@ -1692,6 +1742,7 @@ function renderBlock(group, turnPages) {
     clear(streamSlot);
     if (calls.length) {
       streamSlot.appendChild(callStream(current, turnPages, calls, answerText, events, {
+        interjections: interjections,
         open: opened,
         autoOpen: !split.answer,
         onToggle: function (callID, isOpen) {
@@ -1940,11 +1991,12 @@ export function renderTurn(turn, pageTurn, options) {
     var payload = event.payload || {};
     // Input the user sent while this turn was running: same reason as the live
     // view — the reply below is answering it, so it has to be visible.
-    if (event.type === "session.user_input.injected") {
+    if (event.type === INJECTED_EVENT) {
       run.segment();
-      box.appendChild(el("div", { class: "msg from-user" },
-        el("div", { class: "who" }, "\u4f60\uff08\u63d2\u8bdd\uff09", stamp(event.created_at)),
-        el("div", { class: "body markdown" }, renderMarkdown(payload.input || ""))));
+      box.appendChild(interjectionRow({
+        at: event.created_at || "",
+        text: String(payload.input || "")
+      }));
       return;
     }
     if (event.type === "session.agent.model_response") {

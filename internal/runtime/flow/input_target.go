@@ -56,20 +56,23 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	// A turn of this process is running: this is the queueing case, and it has to
-	// be decided before the recovery check. That check reads the event log, where
-	// "running right now" and "died mid-flight" look identical except for the
-	// live index — and the index covers the flow turn, not the team and call
-	// turns inside it, so a healthy turn read as an unfinished execution and the
-	// second message was refused instead of queued.
-	if session.Status == types.SessionRunning && r.isTurnRunning(sessionID) {
+	// A turn of this process is running for this Team: this is the queueing
+	// case, and it has to be decided before the recovery check. That check reads
+	// the event log, where "running right now" and "died mid-flight" look
+	// identical except for the live index — and the index covers the flow turn,
+	// not the team and call turns inside it, so a healthy turn read as an
+	// unfinished execution and the second message was refused instead of queued.
+	//
+	// Only the Team the message is aimed at makes it wait: another Team's turn
+	// is work in parallel, not something this message has to sit behind.
+	if r.targetBusy(sessionID, target) {
 		// Queued, not judged. The mailbox exists for messages that arrive while a
 		// turn is running, and whether this Team's dependency will have produced by
 		// the time the message is served is a fact about the future: asking now
 		// refuses exactly the case the mailbox was built for.
 		return r.queueUserInput(ctx, session, in)
 	}
-	if err := r.checkNewTurnAllowed(ctx, session); err != nil {
+	if err := r.checkNewTurnAllowed(ctx, session, target); err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	// Nothing is queued on this path: the turn starts inside this call, so a
@@ -94,10 +97,12 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	in.Team = target
-	busy := session.Status == types.SessionRunning && r.isTurnRunning(sessionID)
+	// Only the Team this message belongs to makes it wait. A message for another
+	// Team starts its own turn in parallel; the default target (entry Team) is
+	// routed exactly as it is when nothing is running.
+	busy := r.targetBusy(sessionID, target)
 	if !busy {
-		if err := r.checkNewTurnAllowed(ctx, session); err != nil {
+		if err := r.checkNewTurnAllowed(ctx, session, target); err != nil {
 			return types.FlowTurnResult{}, err
 		}
 	}
@@ -122,23 +127,20 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 		go r.drainQueuedInput(context.Background(), sessionID)
 		return queued, nil
 	}
-	// The turn is running: hand the message to it. This is the case that used to
-	// make the user wait behind work they may have just invalidated — the turn
-	// reads it before its next model round instead of finishing first.
-	//
-	// A message aimed at a Team is the exception. Steering injects into the Agent
-	// loop that is running right now, so the aimed message would be answered by
-	// the very Team the person is asking about. It waits for its own turn instead.
-	if steerable(target, entryTarget(r.definitions.Snapshot())) {
-		if r.steerUserInput(sessionID, message, blocks) {
+	// Hand the message to the turn that is running for this Team: it is the one
+	// the person is talking to, and its next model round reads the message.
+	// Another Team's turn has no inbox for this target, so the message stays
+	// queued and runs as its own turn once this Team is free.
+	if r.teamTurnRunning(sessionID, target) {
+		if r.steerUserInputFor(sessionID, target, message, blocks) {
 			queued.Steered = true
 			queued.Reply = userInputSteeredReply
 			return queued, nil
 		}
 	}
-	// The turn ended between the busy check and the hand-off, or the message is
-	// aimed: nobody else will drain it. The idle branch above is the only other
-	// starter, and it was skipped because the session looked busy.
+	// The turn ended between the busy check and the hand-off: nobody else will
+	// drain the message. The idle branch above is the only other starter, and it
+	// was skipped because the Team looked busy.
 	go r.drainQueuedInput(context.Background(), sessionID)
 	return queued, nil
 }
@@ -207,16 +209,14 @@ func (r *Runtime) checkTargetDependencies(ctx context.Context, session types.Flo
 	return nil
 }
 
-// steerable reports whether a message may be handed to the turn that is running.
-//
-// Steering injects into the Agent loop that is running right now, so a message
-// aimed at another Team would be answered by the Team the person is asking
-// about. Such a message waits for its own turn instead.
-func steerable(target, entry string) bool {
-	if target == "" {
-		return true
+// steerable reports whether a message aimed at target may join the turn that
+// is running: only a turn that belongs to the same Team can take it, because
+// steering injects into the Agent loop that is running right now.
+func steerable(target string, runningTeams map[string]bool) bool {
+	if len(runningTeams) == 0 {
+		return false
 	}
-	return target == entry
+	return runningTeams[target]
 }
 
 // targetFromText fills the target from a leading "@name" when the caller did not

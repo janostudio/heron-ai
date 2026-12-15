@@ -281,6 +281,19 @@ func oldestPendingUserInput(box map[string]types.MailboxMessage) (types.MailboxM
 	return oldest, found
 }
 
+// sortedPendingUserInput returns every pending user message, oldest first.
+func sortedPendingUserInput(box map[string]types.MailboxMessage) []types.MailboxMessage {
+	out := make([]types.MailboxMessage, 0, len(box))
+	for _, msg := range box {
+		if msg.Kind != mailboxKindUser || msg.Status != types.MailboxPending {
+			continue
+		}
+		out = append(out, msg)
+	}
+	sort.Slice(out, func(i, j int) bool { return mailboxOlder(out[i], out[j]) })
+	return out
+}
+
 // mailboxOlder reports whether a arrived before b.
 func mailboxOlder(a, b types.MailboxMessage) bool {
 	if !a.CreatedAt.Equal(b.CreatedAt) {
