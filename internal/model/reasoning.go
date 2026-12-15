@@ -70,13 +70,93 @@ func ValidateReasoning(profile types.ModelProfile, reasoning *types.ReasoningCon
 // ApplyReasoningPolicy is the fixed prelude every provider runs after merging
 // profile defaults and before building a request. A request to turn reasoning
 // off is first reduced to "send nothing" when the model cannot honour it (the
-// returned warning says what was dropped); what remains is then validated
-// against the model's declared effort values, where a mismatch is an error
-// rather than a request the provider would reject.
+// returned warning says what was dropped); an effort the model does not declare
+// is then fitted to that model statically — its declared default when one
+// applies, otherwise no explicit effort — rather than sent or refused. What is
+// left is checked by ValidateReasoning as before.
 func ApplyReasoningPolicy(profile types.ModelProfile, cfg *types.ModelConfig) (string, error) {
 	normalized, warning := NormalizeReasoning(profile, cfg.Reasoning)
-	cfg.Reasoning = normalized
-	return warning, ValidateReasoning(profile, cfg.Reasoning)
+	fitted, fitWarning := FitReasoning(profile, normalized)
+	cfg.Reasoning = fitted
+	warnings := []string{}
+	if warning != "" {
+		warnings = append(warnings, warning)
+	}
+	if fitWarning != "" {
+		warnings = append(warnings, fitWarning)
+	}
+	return strings.Join(warnings, " "), ValidateReasoning(profile, cfg.Reasoning)
+}
+
+// FitReasoning fits a stored effort to the model's declared values without
+// asking the provider. A declared effort is kept; an undeclared one falls back
+// to the model's declared default effort when that is declared too, and
+// otherwise to no explicit effort (the provider default applies).
+func FitReasoning(profile types.ModelProfile, reasoning *types.ReasoningConfig) (*types.ReasoningConfig, string) {
+	if reasoning == nil {
+		return nil, ""
+	}
+	fitted, warning := FitReasoningEffort(profile, reasoning.Effort)
+	if warning == "" {
+		return reasoning, ""
+	}
+	normalized := *reasoning
+	normalized.Effort = fitted
+	if fitted != "" && ReasoningEffortOff(normalized.Type) {
+		normalized.Type = ""
+	}
+	return &normalized, warning
+}
+
+// FitReasoningEffort returns the effort to use for profile in place of effort,
+// plus a sentence naming the change (empty when effort already fits).
+//
+// Every model's registry entry is the static authority on which efforts it
+// accepts; configurations written before that entry changed, or switched to a
+// different model, still name the old value. Fitting them here keeps one rule
+// for every entry point and avoids a turn that fails after the model was
+// already selected.
+func FitReasoningEffort(profile types.ModelProfile, effort string) (string, string) {
+	effort = strings.TrimSpace(effort)
+	if effort == "" || ReasoningEffortOff(effort) {
+		return effort, ""
+	}
+	name := reasoningModelName(profile)
+	if profile.SupportsReasoning != nil && !*profile.SupportsReasoning {
+		return "", fmt.Sprintf("model %s does not take a reasoning effort; ignored effort=%q", name, effort)
+	}
+	if len(profile.ReasoningEfforts) == 0 || reasoningEffortDeclared(profile, effort) {
+		return effort, ""
+	}
+	if fallback := declaredDefaultEffort(profile); fallback != "" {
+		return fallback, fmt.Sprintf("model %s accepts %s; replaced effort=%q with %q",
+			name, strings.Join(profile.ReasoningEfforts, "/"), effort, fallback)
+	}
+	return "", fmt.Sprintf("model %s accepts %s; ignored effort=%q so the model default applies",
+		name, strings.Join(profile.ReasoningEfforts, "/"), effort)
+}
+
+func reasoningEffortDeclared(profile types.ModelProfile, effort string) bool {
+	for _, allowed := range profile.ReasoningEfforts {
+		if strings.EqualFold(strings.TrimSpace(allowed), effort) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaredDefaultEffort returns profile's declared default effort when the
+// model lists it among its accepted values: a default the model does not
+// accept cannot rescue an undeclared effort.
+func declaredDefaultEffort(profile types.ModelProfile) string {
+	if profile.Reasoning == nil {
+		return ""
+	}
+	effort := strings.TrimSpace(profile.Reasoning.Effort)
+	if effort == "" || ReasoningEffortOff(effort) || !reasoningEffortDeclared(profile, effort) {
+		return ""
+	}
+	return effort
 }
 
 // NormalizeReasoning drops a "turn reasoning off" request that the model cannot
