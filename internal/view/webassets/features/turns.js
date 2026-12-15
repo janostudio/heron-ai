@@ -1640,11 +1640,20 @@ function callStream(group, turnPages, calls, answerText, events, options) {
     var node = el("details", { class: "cs-node", "data-call": call.id }, row, body);
     node.open = call.status === "running" || Boolean(openIDs[call.id]) ||
       (settings.autoOpen !== false && !anyRunning && position === lastPosition);
+    var manual = false;
+    /* A programmatic `open = true` still fires an asynchronous toggle event;
+     * only a click or key on the summary is the reader asking to keep this row
+     * open, so auto-expanded running calls are not remembered as manual. */
+    row.addEventListener("click", function () { manual = true; });
+    row.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") { manual = true; }
+    });
     node.addEventListener("toggle", function () {
       if (node.open && !body.childNodes.length) {
         fillCallBody(body, group, call, turnPages, answerText, events);
       }
-      if (settings.onToggle) { settings.onToggle(call.id, node.open); }
+      if (manual && settings.onToggle) { settings.onToggle(call.id, node.open); }
+      manual = false;
     });
     if (node.open) { fillCallBody(body, group, call, turnPages, answerText, events); }
     wrap.appendChild(node);
@@ -1693,6 +1702,7 @@ function renderBlock(group, turnPages) {
   });
 
   var opened = {};
+  var hadAnswer = false;
   var painted = null;
   var entry = { section: section, callIDs: {}, paint: paint };
   blocks[root] = entry;
@@ -1704,6 +1714,11 @@ function renderBlock(group, turnPages) {
     var calls = callsOfGroup(current, pageTurn, events);
     var answerText = (split.answer && split.answer.reply) || "";
     var interjections = injectedInputsOf(turns);
+    /* The answer is the result: whatever the process rows were showing while
+     * it ran, they all close when the result lands. Manual opens after that
+     * still persist across repaints. */
+    if (split.answer && !hadAnswer) { opened = {}; }
+    hadAnswer = Boolean(split.answer);
 
     var ownIDs = {};
     calls.forEach(function (call) { ownIDs[call.id] = true; });
