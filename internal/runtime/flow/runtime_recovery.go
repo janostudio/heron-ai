@@ -898,13 +898,69 @@ func (r *Runtime) resumeDispatchedTeam(
 	target types.InterruptedExecution,
 	request types.RecoveryRequest,
 ) {
-	outcome, err := r.RunTeam(ctx, spec)
-	if err != nil || outcome.Error != "" {
-		reason := ""
-		if err != nil {
-			reason = err.Error()
-		} else {
-			reason = outcome.Error
+	session, err := r.loadSession(ctx, sessionID)
+	if err != nil {
+		logging.Warn("durable recovery load session failed", map[string]any{
+			"flow_session_id": sessionID,
+			"error":           err.Error(),
+		})
+		return
+	}
+	plan, err := r.resolveTaskDispatch(ctx, sessionID, spec.TeamID, strings.TrimSpace(spec.TaskKey), spec.DispatchedBy)
+	if err != nil {
+		logging.Warn("durable recovery resolve task failed", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         spec.TeamID,
+			"task_key":        spec.TaskKey,
+			"error":           err.Error(),
+		})
+		return
+	}
+	if !plan.created && !plan.authorization.ScopesEqual(spec.Authorization) {
+		logging.Warn("durable recovery authorization mismatch", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         spec.TeamID,
+			"task_key":        spec.TaskKey,
+		})
+		return
+	}
+	work := activation{
+		teamID:             spec.TeamID,
+		callerTeam:         spec.CallerTeam,
+		sessionSeq:         plan.sessionSeq,
+		taskKey:            strings.TrimSpace(spec.TaskKey),
+		taskContextID:      plan.taskContextID,
+		taskDepth:          plan.depth,
+		authorization:      plan.authorization,
+		subscriptions:      spec.Subscriptions,
+		dispatchedBy:       spec.DispatchedBy,
+		dispatchCount:      plan.dispatchCount,
+		reopenCount:        plan.reopenCount,
+		reopened:           plan.reopened,
+		resumeCallID:       spec.ResumeCallID,
+		resumeCheckpointID: spec.ResumeCheckpointID,
+		force:              true,
+		attempt:            target.Attempt + 1,
+		recoveryOf:         recoveryTargetID(target),
+	}
+	// A real Flow turn so the session is visibly running while the resumed
+	// Team executes and a reader refreshing mid-recovery sees the same state.
+	result, runErr := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session,
+		teamCallInputText(spec.Item), nil, []activation{work}, turnOriginMailbox, time.Time{}, nil, nil)
+	if runErr != nil {
+		logging.Warn("durable recovery retry failed", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         spec.TeamID,
+			"task_key":        spec.TaskKey,
+			"error":           runErr.Error(),
+		})
+		return
+	}
+	outcome, ok := r.recoveryTurnOutcome(ctx, sessionID, result.Turn.ID, spec.TeamID)
+	if !ok || outcome.Error != "" {
+		reason := outcome.Error
+		if !ok {
+			reason = "recovery turn produced no team result"
 		}
 		logging.Warn("durable recovery retry failed", map[string]any{
 			"flow_session_id": sessionID,
@@ -941,6 +997,57 @@ func (r *Runtime) resumeDispatchedTeam(
 			"error":           err.Error(),
 		})
 	}
+}
+
+// recoveryTurnOutcome reads the Team answer back from the terminal event of
+// the recovery turn. The turn itself is intermediate (its reply is cleared
+// from the flow-level event), so the Team's own result event is the record
+// that still carries what the caller needs to hear.
+func (r *Runtime) recoveryTurnOutcome(
+	ctx context.Context,
+	sessionID, flowTurnID, teamID string,
+) (types.TeamCallOutcome, bool) {
+	replay, err := r.sessions.Replay(ctx, sessionID)
+	if err != nil || replay == nil {
+		return types.TeamCallOutcome{}, false
+	}
+	for index := len(replay.Events) - 1; index >= 0; index-- {
+		event := replay.Events[index]
+		if event.Type != types.EventTeamTurnEnded || event.FlowTurnID != flowTurnID {
+			continue
+		}
+		if teamID != "" && event.TeamID != teamID {
+			continue
+		}
+		raw, ok := event.Payload["team_result"]
+		if !ok {
+			continue
+		}
+		var result types.TeamTurnResult
+		if err := decodeValue(raw, &result); err != nil {
+			continue
+		}
+		outcome := types.TeamCallOutcome{
+			Status:        "done",
+			Reply:         result.Reply,
+			Error:         result.Error,
+			TeamSessionID: event.TeamSessionID,
+		}
+		stopReason, _ := event.Payload["stop_reason"].(string)
+		if stopReason == string(types.StopFailed) || stopReason == string(types.StopCancelled) {
+			outcome.Status = "failed"
+			if outcome.Error == "" {
+				outcome.Error = "team execution failed"
+			}
+		}
+		for _, record := range result.Records {
+			if record.Name != "" {
+				outcome.Records = append(outcome.Records, record.Name)
+			}
+		}
+		return outcome, true
+	}
+	return types.TeamCallOutcome{}, false
 }
 
 func (r *Runtime) appendRecoveryCompleted(
