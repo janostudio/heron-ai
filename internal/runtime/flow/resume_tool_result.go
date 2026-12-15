@@ -314,6 +314,11 @@ func (r *Runtime) settleCallerProgress(ctx context.Context, sessionID, callerTea
 const toolResultWaitLimit = 45 * time.Second
 
 // waitForIdle polls until the session can accept a turn again.
+//
+// waiting_tool is "no turn running, waiting for Tool tasks to report": the
+// result arriving is what it was waiting for, so the caller turn can start.
+// Treating it as busy left every Team result deferred until the timeout and
+// then dropped, because a completion callback fires only once.
 func (r *Runtime) waitForIdle(ctx context.Context, sessionID string, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for {
@@ -322,7 +327,7 @@ func (r *Runtime) waitForIdle(ctx context.Context, sessionID string, limit time.
 			return err
 		}
 		switch session.Status {
-		case types.SessionIdle, types.SessionCreated:
+		case types.SessionIdle, types.SessionCreated, types.SessionWaitingTool:
 			return nil
 		}
 		if time.Now().After(deadline) {

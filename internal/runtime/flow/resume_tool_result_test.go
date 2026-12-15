@@ -98,6 +98,45 @@ func TestResumeForToolResultAppendsToolResult(t *testing.T) {
 	require.NotEmpty(t, recorder.recorded(), "结果回来后要把 loop 重新跑起来")
 }
 
+// waiting_tool 不是"会话忙"：它表示没有回合在跑、正在等 Tool 任务的结果。
+// 结果到达就应该启动调用方回合，不能等到超时后把结果无声丢在转录里。
+func TestResumeForToolResultRunsWhenSessionWaitingTool(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	session := seedMailboxSession(t, rt, "fs-waiting-tool", types.SessionWaitingTool)
+	id := callerTranscriptID(session.ID, "default", "coordinator")
+	require.NoError(t, transcripts.Save(context.Background(), types.AgentTranscript{
+		ID:            id,
+		FlowSessionID: session.ID,
+		TeamID:        "default",
+		CallID:        "coordinator",
+		Messages: []types.Message{
+			{Role: "system", Content: "sys"},
+			{Role: "user", Content: "查看线上日志"},
+		},
+	}))
+
+	err := rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+		TaskID:     "task-1",
+		TeamID:     "owner",
+		CallerTeam: "default",
+		CallID:     "coordinator",
+		Status:     "done",
+		Reply:      "调查完成",
+	})
+
+	require.NoError(t, err)
+	stored, loadErr := transcripts.Load(context.Background(), id)
+	require.NoError(t, loadErr)
+	require.Len(t, stored.Messages, 4)
+	require.Equal(t, "tool", stored.Messages[3].Role)
+	require.NotEmpty(t, recorder.recorded(), "waiting_tool 会话收到结果后应立即重跑调用方回合")
+}
+
 // 会话正忙时不打断：结果留在任务记录上，下一回合再读。
 func TestResumeForToolResultSkipsBusySession(t *testing.T) {
 	recorder := &inputRecordingTeamRuntime{}
