@@ -278,10 +278,10 @@ const CONFIG_FIXTURE = {
   runtime: {
     values: {
       max_team_turns: 4, max_calls_per_team_turn: 100, max_agent_rounds: 12,
-      max_parallel_teams: 20, max_parallel_calls: 20, max_coordinate_retries: 20,
-      max_parallel_tools: 2, max_active_team_sessions: 8, max_task_context_depth: 3,
+      max_parallel: 2, max_coordinate_retries: 20,
+      max_active_team_sessions: 8, max_task_context_depth: 3,
     },
-    explicit: ["max_team_turns", "max_agent_rounds", "max_parallel_tools"],
+    explicit: ["max_team_turns", "max_agent_rounds", "max_parallel"],
   },
   logging: {
     values: { level: "info", output: "", dir: ".agents/data/logs", max_file_size: "50MB", retention_days: 7 },

@@ -20,10 +20,12 @@ var ErrToolTaskNotFound = errors.New("tool task not found")
 // is absent; future versions must not be resumed silently.
 const CurrentAgentCheckpointVersion = 2
 
-// AgentBudget is the execution budget for one AgentTurn. Zero means use the
-// runtime default for MaxModelRounds and no explicit limit for the other
-// dimensions.
+// AgentBudget is the execution budget for one AgentTurn. Zero means no
+// explicit limit for that dimension.
 type AgentBudget struct {
+	// Deprecated aliases, folded at config load: max_model_rounds becomes
+	// loop.max_rounds when the definition sets none, max_tool_calls is dropped
+	// (rounds and the parallel bound already cap tool work).
 	MaxModelRounds  int    `yaml:"max_model_rounds,omitempty" json:"max_model_rounds,omitempty"`
 	MaxToolCalls    int    `yaml:"max_tool_calls,omitempty" json:"max_tool_calls,omitempty"`
 	MaxWallTime     string `yaml:"max_wall_time,omitempty" json:"max_wall_time,omitempty"` // no longer honoured: kept so a stale config is rejected, not silently ignored

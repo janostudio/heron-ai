@@ -193,7 +193,7 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 			}
 			ready = map[string]types.Call{req.ResumeCallID: resumeCall}
 		}
-		ready = limitCalls(ready, limits.MaxParallelCalls)
+		ready = limitCalls(ready, limits.MaxParallel)
 		if len(ready) == 0 {
 			result.Error = "team call dependency graph cannot make progress"
 			result.Next = &types.Route{Action: types.NextFail, Reason: result.Error}

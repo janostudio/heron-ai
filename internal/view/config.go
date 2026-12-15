@@ -30,8 +30,8 @@ const (
 var (
 	runtimeConfigFields = []string{
 		"max_team_turns", "max_calls_per_team_turn", "max_agent_rounds",
-		"max_parallel_teams", "max_parallel_calls", "max_coordinate_retries",
-		"max_parallel_tools", "max_active_team_sessions", "max_task_context_depth",
+		"max_parallel", "max_coordinate_retries",
+		"max_active_team_sessions", "max_task_context_depth",
 	}
 	loggingConfigFields = []string{"level", "output", "dir", "max_file_size", "max_backups", "retention_days"}
 	permissionFields    = []string{"bash", "write", "websearch", "webfetch"}

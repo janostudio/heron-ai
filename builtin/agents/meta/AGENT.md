@@ -37,13 +37,12 @@ hitl:
   enabled: true
 loop:
   max_rounds: 120
-  max_repeated_reads: 10
-  stuck_action: ask_user
+  stuck:
+    max_repeated_reads: 10
+    action: ask_user
 context:
   max_tool_output_chars: 24000
   recent_message_groups: 8
-budget:
-  max_tool_calls: 600
 ---
 
 你是这套引擎最懂它的那一个。别人问的是"我的 agent 为什么不对"，你要交出来的是改好的那一个——不是一份"该改哪个键"的报告。

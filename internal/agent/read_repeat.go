@@ -8,12 +8,6 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// defaultMaxRepeatedReads is how many times one read-only call may come back
-// with the same arguments before the turn is treated as stuck. It only counts
-// repeats with no workspace write in between, so an edit-and-verify loop is not
-// affected: the write resets the count.
-const defaultMaxRepeatedReads = 3
-
 // readOnlyTools are the calls that depend on their arguments and the workspace
 // alone. Repeating one with identical arguments returns the same bytes, which
 // is what makes the second copy redundant rather than new information.
@@ -70,13 +64,13 @@ func readCallTarget(call types.ToolCall) string {
 	return ""
 }
 
-// repeatedReadCap resolves the configured cap, falling back to a conservative
-// built-in one so the guard is on by default rather than never firing.
-func repeatedReadCap(loop types.LoopConfig) int {
-	if loop.MaxRepeatedReads > 0 {
-		return loop.MaxRepeatedReads
+// repeatedReadCap resolves the configured cap, falling back to the built-in
+// default so the guard is on unless a definition overrides it.
+func repeatedReadCap(stuck types.StuckConfig) int {
+	if stuck.MaxRepeatedReads > 0 {
+		return stuck.MaxRepeatedReads
 	}
-	return defaultMaxRepeatedReads
+	return types.DefaultMaxRepeatedReads
 }
 
 // repeatedReadNotice is the one-time nudge handed to the model when a read-only

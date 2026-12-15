@@ -64,9 +64,9 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 | `flows/*.yml` 的 `teams` 与 `can_activate` | 有哪些 team、谁被允许派给谁 | 绑定了 `can_activate` 时，`flow.jsonl` 里的 `team_id` 必须是它的子集；没绑定则任意 team 都可能出现 |
 | `teams/*.yml` 的 `calls` | 每个 team 跑哪些 call、依赖顺序 | `team.jsonl` 的 `agent_turn.*` / `command_turn.*` 应与 calls 对应 |
 | `teams/*.yml` 的 `output.record` | 该 team 发布什么 record | `session.record.published` 的 `name` |
-| `AGENT.md` 的 `loop.max_rounds` / `budget.*` | 轮数上限（取 min） | `requests` 长度不应超过生效值 |
+| `AGENT.md` 的 `loop.max_rounds` | 轮数上限（未写时用 `runtime.max_agent_rounds`） | `requests` 长度不应超过生效值 |
 | `AGENT.md` 的 `structured_output` | 会不会有重试 | 有 `session.agent.feedback` = 模型没按 schema 输出 |
-| `settings.json` 的 `runtime` | 编排兜底上限 | 触发时 `stop_reason=max_rounds` / `max_tool_calls` / `max_tokens` |
+| `settings.json` 的 `runtime` | 编排兜底上限 | 触发时 `stop_reason=max_rounds` / `max_tokens`；触顶会带部分产出返回 |
 
 典型结论：
 - 实际激活的 team 不在 `can_activate` 里 → 要么加载的不是你以为的那份定义，要么这个绑定没写 `can_activate`（不写即无边界）。

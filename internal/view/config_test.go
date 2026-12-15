@@ -29,7 +29,7 @@ func (c *configRuntime) Topology(context.Context, string) (types.FlowTopology, e
 const configSettings = `{
   "logging": {"level": "info", "dir": ".agents/data/logs", "max_file_size": "50MB",
     "retention_days": 7, "sink_token": "log-secret"},
-  "runtime": {"max_agent_rounds": 12, "max_team_turns": 4, "max_parallel_tools": 2,
+  "runtime": {"max_agent_rounds": 12, "max_team_turns": 4, "max_parallel": 2,
     "internal_budget": 99},
   "env": {"SERVICE_TOKEN": "env-secret-value", "WORKSPACE": "/path/to/workspace"},
   "tools": {"repl": {"enabled": true, "sandbox": "internal"}, "web": {"enabled": false}}
@@ -105,10 +105,10 @@ func TestHandleConfigReportsSettingsWithoutSecrets(t *testing.T) {
 	values := runtime["values"].(map[string]any)
 	require.EqualValues(t, 12, values["max_agent_rounds"])
 	require.EqualValues(t, 4, values["max_team_turns"])
-	require.EqualValues(t, 2, values["max_parallel_tools"])
+	require.EqualValues(t, 2, values["max_parallel"])
 	require.EqualValues(t, 100, values["max_calls_per_team_turn"], "unset limits fall back to the default")
 	require.Len(t, values, len(runtimeConfigFields))
-	require.Equal(t, []any{"max_team_turns", "max_agent_rounds", "max_parallel_tools"}, runtime["explicit"],
+	require.Equal(t, []any{"max_team_turns", "max_agent_rounds", "max_parallel"}, runtime["explicit"],
 		"the page can tell a configured value from a default")
 
 	logging := body["logging"].(map[string]any)
@@ -195,7 +195,7 @@ func TestHandleConfigUpdateMergesEditableSections(t *testing.T) {
 	handler := newConfigFixture(t)
 	require.NoError(t, handler.files.Write(settingsConfigPath, []byte(`{
   "logging": {"level": "info", "dir": ".agents/data/logs", "max_file_size": "50MB", "retention_days": 7},
-  "runtime": {"max_agent_rounds": 12, "max_team_turns": 4, "max_parallel_tools": 2},
+  "runtime": {"max_agent_rounds": 12, "max_team_turns": 4, "max_parallel": 2},
   "env": {"SERVICE_TOKEN": "env-secret-value"},
   "tools": {"repl": {"enabled": true, "sandbox": "internal"}},
   "permissions": {"posture": "ask"}

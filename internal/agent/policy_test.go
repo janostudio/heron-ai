@@ -235,9 +235,11 @@ func TestTurnLoopStuckDetectionStopsRepeatedToolCalls(t *testing.T) {
 	result, err := loop.Run(context.Background(), types.AgentConfig{
 		Tools: types.ToolConfig{Builtin: []string{"Read"}},
 		Loop: types.LoopConfig{
-			MaxRounds:        3,
-			MaxSameToolCalls: 2,
-			StuckAction:      "fail",
+			MaxRounds: 3,
+			Stuck: types.StuckConfig{
+				MaxSameToolCalls: 2,
+				Action:           "fail",
+			},
 		},
 	}, types.AgentRequest{})
 	require.NoError(t, err)

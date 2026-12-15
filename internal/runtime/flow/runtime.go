@@ -1272,7 +1272,7 @@ func (r *Runtime) runTurnWithOrigin(
 		}
 
 		ready, blocked := takeReadyActivations(queue, completedTeams, failedTeams, defs.Flow)
-		ready, deferred := limitActivations(ready, r.limits.WithDefaults().MaxParallelTeams)
+		ready, deferred := limitActivations(ready, r.limits.WithDefaults().MaxParallel)
 		queue = append(deferred, blocked...)
 		if len(ready) == 0 {
 			// Activations whose dependencies failed are intentionally

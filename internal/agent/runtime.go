@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"net/http"
 	"sort"
@@ -304,6 +305,8 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}
 	}
 
+	// loop.max_rounds is the single round ceiling; runtime.max_agent_rounds is
+	// only the default for a definition that does not set one.
 	maxRounds := agent.Loop.MaxRounds
 	if maxRounds <= 0 {
 		maxRounds = req.MaxAgentRounds
@@ -311,12 +314,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	if maxRounds <= 0 {
 		maxRounds = 200
 	}
-	if req.MaxAgentRounds > 0 && maxRounds > req.MaxAgentRounds {
-		maxRounds = req.MaxAgentRounds
-	}
-	if agent.Budget.MaxModelRounds > 0 && maxRounds > agent.Budget.MaxModelRounds {
-		maxRounds = agent.Budget.MaxModelRounds
-	}
+	stuck := agent.Loop.ResolvedStuck()
 	// Bash is withheld from an agent that has private knowledge (bash_gate.go).
 	// Resolved once here, at the top of the turn, and then used by BOTH
 	// enforcement points: the schema list below (so the model is never told
@@ -352,7 +350,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	if req.ResumeCheckpointID != "" && t.checkpoints == nil {
 		return nil, fmt.Errorf("agent checkpoint store is not configured")
 	}
-	budget, err := newBudgetTracker(agent.Budget, 0, time.Now().UTC())
+	budget, err := newBudgetTracker(agent.Budget, time.Now().UTC())
 	if err != nil {
 		t.emitErrorHook(ctx, agent, req, 0, err)
 		return nil, err
@@ -671,6 +669,17 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	// conversation this is, so it marks the context once, before the loop.
 	ctx = types.WithModelSession(ctx, req.FlowSessionID)
 
+	seenEvidence := make(map[string]struct{})
+	finalNudgeSent := false
+	// How many rounds before the ceiling the model is asked to wrap up: at
+	// most 10, and at most the last quarter of a smaller budget.
+	finalAnswerWindow := maxRounds / 4
+	if finalAnswerWindow > 10 {
+		finalAnswerWindow = 10
+	}
+	if finalAnswerWindow < 1 {
+		finalAnswerWindow = 1
+	}
 	for round := startRound; round < maxRounds; round++ {
 		// Nothing more is owed once the turn is cancelled: stop before spending
 		// another model round on work the user withdrew.
@@ -755,6 +764,21 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				})
 			}
 		}
+		// Round budget is nearly spent: ask the model to wrap up once, and on
+		// the last round remove tools so the reply has to be text.
+		remainingRounds := maxRounds - round
+		if remainingRounds <= finalAnswerWindow && !finalNudgeSent && round > startRound {
+			finalNudgeSent = true
+			nudge := fmt.Sprintf("已接近轮次上限（还剩 %d 轮）：停止继续检索，直接用已有证据给出最终答复，不要再调用工具。", remainingRounds)
+			if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: nudge}); addErr != nil {
+				return nil, addErr
+			}
+			t.emitAgentEvent(ctx, req, round, types.EventAgentFeedback, map[string]any{"round": round, "content": nudge})
+		}
+		roundToolSchemas := toolSchemas
+		if remainingRounds <= 1 && round > startRound {
+			roundToolSchemas = nil
+		}
 		modelConfig := structuredModelConfig(agent)
 		var resp *types.ChatResponse
 		var chatErr error
@@ -784,14 +808,14 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			requestStats = append(requestStats, buildModelRequestStats(
 				round,
 				requestMessages,
-				toolSchemas,
+				roundToolSchemas,
 				contextStats.EstimatedTokens,
 				contextManager.CompactionCount() > observedCompactions || contextRecovered,
 			))
 			observedCompactions = contextManager.CompactionCount()
 
 			callStarted := time.Now()
-			resp, chatErr = t.model.Chat(ctx, requestMessages, toolSchemas, modelConfig)
+			resp, chatErr = t.model.Chat(ctx, requestMessages, roundToolSchemas, modelConfig)
 			callDuration = time.Since(callStarted)
 			// The answer may arrive after the user cancelled — a fast model can
 			// finish before the cancel reaches it. Nothing from that response may
@@ -1148,7 +1172,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				lastText = resp.Text
 				continue
 			}
-			if agent.Loop.MaxSameModelTexts > 0 && sameModelTexts >= agent.Loop.MaxSameModelTexts {
+			if stuck.MaxSameModelTexts > 0 && sameModelTexts >= stuck.MaxSameModelTexts {
 				stuck := fmt.Errorf("agent stuck: same model response repeated %d times", sameModelTexts)
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, stuck, nil,
@@ -1176,11 +1200,6 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			return &types.AgentResult{Status: types.TurnCompleted, Reply: reply, Parsed: parsed, Next: route, Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls}, nil
 		}
 
-		if budgetErr := budget.beforeTool(ctx, len(resp.ToolCalls)); budgetErr != nil {
-			t.emitErrorHook(ctx, agent, req, round, budgetErr)
-			return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round, resp.Text, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil,
-				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
-		}
 		// Fill in any missing Tool call ids before they reach the transcript, the
 		// events and the Tool messages. A model that omits an id used to get one
 		// synthesised inside executeToolCalls (for the event pairing) while the
@@ -1188,8 +1207,6 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		// tool result back to its call and strict providers rejected the request.
 		resp.ToolCalls = ensureToolCallIDs(resp.ToolCalls, round)
 		toolCalls += len(resp.ToolCalls)
-		// Charge the model-requested Tool calls before any policy gate. An
-		// approval wait or a denied call must not bypass MaxToolCalls.
 		budget.addTool(len(resp.ToolCalls), 0, 0)
 		for _, call := range resp.ToolCalls {
 			usedTools[call.Name] = true
@@ -1346,7 +1363,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				}
 				repeatReads[signature]++
 				repeatAtWriteGen[signature] = writeGeneration
-				if readCap := repeatedReadCap(agent.Loop); repeatReads[signature] >= readCap && !softenedReads[signature] {
+				if readCap := repeatedReadCap(stuck); repeatReads[signature] >= readCap && !softenedReads[signature] {
 					// First trip: warn instead of failing. A read-only task has
 					// no write to reset the streak, so the cap alone cannot tell
 					// "the model forgot after a compaction" from "the model is
@@ -1402,11 +1419,27 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				"checkpoint_id": checkpoint.ID,
 			})
 		}
+		// Progress means new evidence: a write, or a successful result whose
+		// content has not been seen before in this turn. A tool that keeps
+		// succeeding with the same bytes is not progress.
 		progress := false
 		for _, toolResult := range results {
-			if toolResult != nil && (toolResult.Success || len(toolResult.WorkspaceOps) > 0 || len(toolResult.RecordRefs) > 0) {
-				progress = true
-				break
+			if toolResult == nil {
+				continue
+			}
+			for _, op := range toolResult.WorkspaceOps {
+				if op.Kind != "read" {
+					progress = true
+				}
+			}
+			if !toolResult.Success {
+				continue
+			}
+			if key := toolResultEvidenceKey(toolResult); key != "" {
+				if _, seen := seenEvidence[key]; !seen {
+					seenEvidence[key] = struct{}{}
+					progress = true
+				}
 			}
 		}
 		if progress {
@@ -1449,8 +1482,8 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			}
 			return agentResult, nil
 		}
-		if stuckReason := stuckReason(agent.Loop, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads); stuckReason != "" {
-			if agent.Loop.StuckAction == "ask_user" {
+		if stuckReason := stuckReason(stuck, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads); stuckReason != "" {
+			if stuck.Action == "ask_user" {
 				waiting := &types.AgentResult{
 					Status: types.TurnWaitingInput,
 					Reply:  "Agent appears stuck: " + stuckReason,
@@ -1468,17 +1501,22 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}
 	}
 
-	// Reaching the round limit ends the turn as a failure, not a completion.
-	// The loop only exits here when the model never produced a tool-free final
-	// answer: every round asked for another Tool call. Reporting that as
-	// TurnCompleted handed the Flow a successful Team result with the last
-	// tool-round text as the reply, so a runaway agent looked like a finished
-	// one — no coordinate, no failure, nothing to see in the logs. The budget
-	// path (max_model_rounds) already fails the same way; this is the same
-	// condition reached through the loop's own bound.
-	limitErr := fmt.Errorf("agent loop reached the round limit (%d) without a final answer", maxRounds)
+	// Round budget exhausted without a tool-free answer. Keep what was produced:
+	// return the last text (or the last assistant text already in context, or an
+	// explicit note) as a completed partial result instead of an empty failure
+	// that throws the whole turn's evidence away.
+	partial := strings.TrimSpace(lastText)
+	if partial == "" {
+		partial = lastAssistantText(contextManager.Messages())
+	}
+	reply := partial
+	if reply == "" {
+		reply = fmt.Sprintf("已达到轮次上限（%d 轮）仍未得出最终答复；本轮已调用工具 %d 次。请缩小问题范围，或提高 loop.max_rounds。", maxRounds, toolCalls)
+	} else {
+		reply = fmt.Sprintf("（已达到轮次上限 %d 轮，以下为已产出的内容）\n\n%s", maxRounds, reply)
+	}
 	if t.guardrail != nil {
-		if guardErr := t.guardrail.CheckOutput(lastText); guardErr != nil {
+		if guardErr := t.guardrail.CheckOutput(reply); guardErr != nil {
 			logging.Warn("guardrail blocked output", map[string]any{
 				"call_id":  req.CallID,
 				"agent_id": req.AgentID,
@@ -1487,21 +1525,29 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				"error":    guardErr.Error(),
 			})
 			t.emitErrorHook(ctx, agent, req, maxRounds, guardErr)
-			return &types.AgentResult{Status: types.TurnFailed, Reply: lastText, Error: guardErr.Error(), Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls, Next: &types.Route{Action: types.NextCoordinate, Reason: guardErr.Error()}}, nil
+			return &types.AgentResult{Status: types.TurnFailed, Reply: reply, Error: guardErr.Error(), Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls, Next: &types.Route{Action: types.NextCoordinate, Reason: guardErr.Error()}}, nil
 		}
 	}
-	logging.Warn("agent loop reached the round limit", map[string]any{
+	logging.Warn("agent loop reached the round limit; returning partial output", map[string]any{
 		"call_id":    req.CallID,
 		"agent_id":   req.AgentID,
 		"team_id":    req.TeamID,
 		"max_rounds": maxRounds,
 		"tool_calls": toolCalls,
 	})
-	t.emitErrorHook(ctx, agent, req, maxRounds, limitErr)
-	return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
-		maxRounds, lastText, workspaceOps, toolCalls, types.TurnFailed,
-		limitErr, nil,
-		loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+	partialResult := &types.AgentResult{
+		Status:       types.TurnCompleted,
+		Reply:        reply,
+		Next:         &types.Route{Action: types.NextProceed, Reason: "round limit reached; partial output returned"},
+		Usage:        totalUsage,
+		WorkspaceOps: workspaceOps,
+		ToolCalls:    toolCalls,
+	}
+	if checkpoint, cpErr := t.saveCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, maxRounds, reply, workspaceOps, nil, types.TurnCompleted,
+		loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)); cpErr == nil && checkpoint != nil {
+		partialResult.Checkpoint = checkpoint
+	}
+	return partialResult, nil
 }
 
 func isStructuredOutputTruncated(reason string) bool {
@@ -2711,21 +2757,49 @@ func toolCallSignature(calls []types.ToolCall) string {
 	return hashJSON(stable)
 }
 
-func stuckReason(loop types.LoopConfig, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads int) string {
-	if loop.MaxSameToolCalls > 0 && sameToolCalls >= loop.MaxSameToolCalls {
+func stuckReason(stuck types.StuckConfig, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads int) string {
+	if stuck.MaxSameToolCalls > 0 && sameToolCalls >= stuck.MaxSameToolCalls {
 		return fmt.Sprintf("same Tool call repeated %d times", sameToolCalls)
 	}
-	if loop.MaxNoProgressRounds > 0 && noProgressRounds >= loop.MaxNoProgressRounds {
+	if stuck.MaxNoProgressRounds > 0 && noProgressRounds >= stuck.MaxNoProgressRounds {
 		return fmt.Sprintf("no measurable progress for %d rounds", noProgressRounds)
 	}
-	if loop.MaxSameModelTexts > 0 && sameModelTexts >= loop.MaxSameModelTexts {
+	if stuck.MaxSameModelTexts > 0 && sameModelTexts >= stuck.MaxSameModelTexts {
 		return fmt.Sprintf("same model response repeated %d times", sameModelTexts)
 	}
 	// A read-only call that keeps returning the same bytes has nothing left to
 	// tell the model. This is a different signal from "same Tool call": the
 	// calls may be spread across rounds that each also did something else.
-	if repeatedReads >= repeatedReadCap(loop) {
+	if repeatedReads >= repeatedReadCap(stuck) {
 		return fmt.Sprintf("the same read returned %d times with no write in between", repeatedReads)
+	}
+	return ""
+}
+
+// toolResultEvidenceKey identifies the content a tool result carries so the
+// progress counter can tell a new answer from the same bytes again.
+func toolResultEvidenceKey(result *types.ToolResult) string {
+	content := toolResultContent(result)
+	if content == "" && len(result.RecordRefs) == 0 {
+		return ""
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(content))
+	for _, ref := range result.RecordRefs {
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(ref))
+	}
+	return fmt.Sprintf("%x:%d", h.Sum64(), len(content))
+}
+
+// lastAssistantText returns the most recent non-empty assistant text already in
+// the context, used as the partial answer when the round budget runs out.
+func lastAssistantText(messages []types.Message) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i]
+		if message.Role == "assistant" && strings.TrimSpace(message.Content) != "" {
+			return strings.TrimSpace(message.Content)
+		}
 	}
 	return ""
 }

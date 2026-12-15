@@ -3,33 +3,28 @@
 `../SKILL.md` §2 说这些键"别写"。这一份是例外手册：**先有症状，再来这里找一个键**。
 每个键都给出默认值、触发条件、代价与验证方式——一次只改一个。
 
-## 0. 先理解一个总规则：上限取 min
+## 0. 先理解一个总规则：轮次只有一个上限
 
 ```
-生效轮次 = min(
-  loop.max_rounds,              # 不写 = 200
-  settings.runtime.max_agent_rounds,   # 默认 200
-  budget.max_model_rounds       # 0 = 不限
-)
+生效轮次 = loop.max_rounds        # agent 定义写了就用它
+         ? settings.runtime.max_agent_rounds   # agent 没写时的默认值（默认 200）
 ```
 
-写两个不同的值，小的那个静默生效；事后从事件里看不出是谁在钳制。**只要一个上限够用，就别写第二个。**
+没有第二个轮次字段参与取 min：`budget.max_model_rounds` 是已废弃别名（加载时映射进 `loop.max_rounds`），`budget.max_tool_calls` 已移除（工具工作量由轮次与并发上限约束）。写下就是生效值。
 
 ## 0.5 起手值：一组，不分类型
 
-| `max_rounds` | `max_tool_calls` | `max_repeated_reads` |
-|---|---|---|
-| 120 | 600 | 10 |
+| `max_rounds` | `loop.stuck`（默认一组） |
+|---|---|
+| 120 | `max_repeated_reads: 10`、`action: ask_user`，其余取默认 |
 
-三个数一起给，它们互相钳制，单独改一个没有意义：
+1. **`max_rounds` 是唯一轮次上限**。写 120 就是 120，不会被 settings 里更大的默认值顶掉，也不会被别的字段压小。
+2. **卡死检测默认开启**：同参数工具 5 次 / 无新证据 10 轮 / 同文回复 3 次 / 重复读 10 次，命中后按 `action`（默认 `ask_user`）停下来问。默认值已经为只读分析留了余量，通常不用改。
+3. **触顶不再丢弃成果**：轮次用尽时返回最后一次文本（或已有答复摘要）作为部分产出，并在回复里标明已达到轮次上限。要在收口窗口前主动收口，见 §7 的轮次观测。
 
-1. **`max_tool_calls ÷ max_rounds` 至少 2**。分析型 agent 每轮大约 1~2 次工具调用；比值低于 1.5 时轮次还没到就先撞工具上限，`max_rounds` 形同虚设。反例：内置 meta 默认 40 轮 / 60 次，三十几轮就撞工具上限，轮次上限一次都没生效。
-2. **`budget.*` 是 agent session 累计，跨 turn 不清零**。审批挂起后恢复的那轮继续累加同一份额度；"一轮 60 次"是错的，写 60 就是整个会话 60 次。
-3. **`max_repeated_reads: 10` 要配 `stuck_action: ask_user`**。默认 3 是给改码型 agent 定的，只读任务没有写操作来重置计数，同一文件读到第 4 次就判停；默认 `fail` 判停即清空 `reply`，前面几十轮的结论一起丢。
+内置 agent 的取值写在各自的 `AGENT.md` 里（如 `meta` 的 120），`settings.json` 的 `agents` 段只对文件定义的 agent 生效，覆盖不了内建定义。
 
-不够就按比例整体抬（240 轮 → 1200 次），不要只抬轮次或只抬工具数。
-
-**内置 agent 也有写死值**：`meta`（引擎内建）是 40 / 60，且 `settings.json` 的 `agents` 段覆盖不了它（具名报 `overrides an unknown agent`，`"*"` 只作用于文件定义的 agent）。要改就在工作区放同名 `.agents/agents/<name>/AGENT.md`。
+**内置 agent 也有写死值**：`meta`（引擎内建）是 120，且 `settings.json` 的 `agents` 段覆盖不了它（具名报 `overrides an unknown agent`，`"*"` 只作用于文件定义的 agent）。要改就在工作区放同名 `.agents/agents/<name>/AGENT.md`。
 
 ## 1. 上下文与压缩
 
@@ -48,9 +43,11 @@
 
 | 键 | 默认 | 什么时候改 | 代价 |
 |---|---|---|---|
-| `loop.max_repeated_reads` | 3 | 纯只读任务（取证、分析），第一次触顶提示后仍合理重读 | 放宽后真的原地打转时更晚被发现 |
-| `loop.stuck_action` | `fail` | 希望判停时先问人而不是判死 | `ask_user` 需要有人能回答；Spawn 出来的子 agent 无人可答，会挂起 |
-| `loop.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 内置 | 只在确认"模型在有效推进但被判停"时 | 与 `max_repeated_reads` 同 |
+| `loop.stuck.max_repeated_reads` | 10 | 纯只读任务（取证、分析），第一次触顶提示后仍合理重读 | 放宽后真的原地打转时更晚被发现 |
+| `loop.stuck.action` | `ask_user` | 无人应答的子 agent 希望直接失败时改 `fail` | `ask_user` 需要有人能回答；Spawn 出来的子 agent 无人可答，会挂起 |
+| `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 5 / 10 / 3 | 只在确认"模型在有效推进但被判停"时 | 与 `max_repeated_reads` 同 |
+
+四个阈值都默认开启；"无进展"只认新证据（新内容的工具结果或写操作），重复返回旧内容的成功调用不计进展。
 
 注意：判停前引擎已经会先给一次提示（"同一内容已返回 N 次…"）。看到提示不等于要改配置，
 先确认是不是压缩导致重读同一文件——那种情况该改的是窗口，不是阈值。
@@ -60,9 +57,9 @@
 | 键 | 默认 | 什么时候改 | 代价 |
 |---|---|---|---|
 | `budget.max_input_tokens` | 0（不限） | 有明确成本上限（如"这个 agent 每次最多 X token"） | 它是**累计** prompt token，不是窗口。按窗口 × 轮数估：24 轮 × 25K ≈ 600K；写 120000 会在第 5 轮左右中止 |
-| `budget.max_tool_calls` | 0 | 防止失控地反复调工具 | 与 prompt 里写的"最多 N 次"要一致，否则模型以为自己还能调 |
-| `budget.max_model_rounds` | 0 | 一般不用（见 §0，与 `max_rounds` 重复） | 与 `loop.max_rounds` 互相钳制 |
 | `budget.max_file_changes` | 0 | 只读 agent 想硬性禁止写 | 读工具的"写"计数口径要确认（改文件才计） |
+
+不再有工具调用次数预算：轮次和并发上限已经给出上界，需要限制工具量时调 `max_rounds` 或 `runtime.max_parallel`。
 
 ## 4. 工具与执行模式
 
@@ -70,7 +67,6 @@
 |---|---|---|---|
 | `tools.builtin` | 无 | 需要能力时加；只在**确认不需要**时减 | 工具定义常驻上下文；写错名字不报错，只是模型看不见 |
 | `loop.tool_execution` | `sequential` | 需要同批只读工具并行时改 `parallel_safe` | 并行会一次产生多条大输出，上下文涨得快 |
-| `loop.max_parallel_tools` | 引擎默认 | 并行度不够 | 只读并行建议 4~8；再高会一次产生多条大输出，上下文涨得快 |
 | `loop.async_tools` | 空 | 需要长任务脱离本轮（下载、构建） | 异步任务的生命周期要自己收 |
 | `loop.max_model_retries` | 引擎默认 | provider 抖动导致失败 | 与"上下文超限恢复"是两套机制，后者只试一次 |
 
@@ -88,7 +84,8 @@
 | 段 | 默认 | 什么时候改 | 代价 |
 |---|---|---|---|
 | `runtime.max_team_turns` | 100 / 每 FlowTurn | 合法的长编排被截断（先确认不是路由成环） | 调高会掩盖成环问题 |
-| `runtime.max_agent_rounds` | 200 | 同 §0，会与 `loop.max_rounds` 取 min | 同上 |
+| `runtime.max_agent_rounds` | 200 | agent 没写 `loop.max_rounds` 时的默认值；要全局收紧只能改各 agent 的定义 | 不再覆盖 agent 显式写的值 |
+| `runtime.max_parallel` | 20 | 同时并行的 Team / Call / 工具不够用 | 调高会同时产生多条大输出，上下文与耗时一起涨 |
 | `runtime.max_active_team_sessions` | 8 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
 | `logging.level` | `info` | 要 `model request usage` 之类细节 | 日志体积上涨 |
 | `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起。匹配是**整条命令文本的子串**判定，扫 heredoc、引号内、grep 模式串——只读分析里把受控短语当搜索词写进命令会反复命中（实测 `rm -rf` 出现在 python 列表常量里也命中），改成从文件读清单或换只读检索工具 |

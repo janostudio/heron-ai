@@ -898,19 +898,13 @@ func TestTurnLoop_RetriesOnceAfterProviderContextLimit(t *testing.T) {
 func TestBudgetTracker_EnforcesIndependentLimits(t *testing.T) {
 	now := time.Now().UTC()
 	budget, err := newBudgetTracker(types.AgentBudget{
-		MaxModelRounds: 2,
-		MaxToolCalls:   1,
 		MaxInputTokens: 10,
-	}, 0, now)
+	}, now)
 	require.NoError(t, err)
 	require.NoError(t, budget.beforeModel(context.Background()))
 	budget.usage.ModelRounds++
 	budget.usage.InputTokens = 11
 	require.ErrorContains(t, budget.checkUsage(), "max_input_tokens")
-	require.ErrorContains(t, budget.beforeTool(context.Background(), 2), "max_tool_calls")
-	require.NoError(t, budget.beforeModel(context.Background()))
-	budget.usage.ModelRounds++
-	require.ErrorContains(t, budget.beforeModel(context.Background()), "max_model_rounds")
 }
 
 func TestFileCheckpointStore_SaveLoadDelete(t *testing.T) {
@@ -958,7 +952,7 @@ func TestTurnLoop_Run_BudgetLimitReturnsCheckpoint(t *testing.T) {
 	loop.SetCheckpointStore(store)
 	result, err := loop.Run(context.Background(), types.AgentConfig{
 		Tools:  types.ToolConfig{Builtin: []string{"Read"}},
-		Budget: types.AgentBudget{MaxToolCalls: 0, MaxOutputTokens: 1},
+		Budget: types.AgentBudget{MaxOutputTokens: 1},
 		Loop:   types.LoopConfig{MaxRounds: 2},
 	}, types.AgentRequest{AgentID: "assistant", AgentTurnID: "turn-1"})
 	require.NoError(t, err)
@@ -1300,12 +1294,13 @@ func TestTurnLoop_Run_MaxAgentRoundsLimit(t *testing.T) {
 		MaxAgentRounds: 3,
 	})
 	require.NoError(t, err)
-	// Running out of rounds without a final answer is a failed turn: the
-	// Agent never answered, and reporting NextProceed made the Flow treat the
-	// last Tool-round text as a finished result.
-	assert.Equal(t, types.TurnFailed, result.Status)
-	assert.Equal(t, types.NextFail, result.Next.Action)
-	assert.Contains(t, result.Error, "round limit")
+	// Running out of rounds keeps what the turn produced instead of failing
+	// with an empty reply: the caller gets a partial answer marked by the
+	// notice, so the evidence gathered so far is not discarded.
+	assert.Equal(t, types.TurnCompleted, result.Status)
+	assert.Equal(t, types.NextProceed, result.Next.Action)
+	assert.Contains(t, result.Reply, "轮次上限")
+	assert.Contains(t, result.Reply, "round 3")
 	assert.Equal(t, 30, result.Usage.TotalTokens)
 }
 
@@ -1445,12 +1440,11 @@ func TestTurnLoop_Run_GuardrailBlocksOutputAtLoopLimit(t *testing.T) {
 
 	agent := types.AgentConfig{
 		Tools: types.ToolConfig{Builtin: []string{"Read"}},
-		Loop:  types.LoopConfig{MaxRounds: 5},
+		Loop:  types.LoopConfig{MaxRounds: 2},
 	}
 
 	result, err := loop.Run(context.Background(), agent, types.AgentRequest{
-		ContextBlocks:  []types.ContextBlock{{Kind: "input", Text: "hello"}},
-		MaxAgentRounds: 2,
+		ContextBlocks: []types.ContextBlock{{Kind: "input", Text: "hello"}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, types.TurnFailed, result.Status)

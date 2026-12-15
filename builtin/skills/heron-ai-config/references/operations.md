@@ -113,7 +113,7 @@ heron skill heron-ai-config scripts/serve.sh stop
 | flow | `--flow` > `server.flow` > `.agents/flows/default.yml` 或 `.yaml` |
 | 日志级别 | `--log-level` > `logging.level` > `info` |
 | 默认模型 | `--model` > `models.json` 的 `model` |
-| 轮次上限 | `--max-rounds` > `loop.max_rounds`（再与 `runtime.max_agent_rounds` 取 min） |
+| 轮次上限 | agent 写了 `loop.max_rounds` 用它；未写时用 `--max-rounds` > `runtime.max_agent_rounds`（默认 200） |
 
 字段含义与默认值见 `settings.md`，模型侧见 `models.md`。
 

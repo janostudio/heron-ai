@@ -198,23 +198,95 @@ func (c ToolConfig) HasBuiltin(name string) bool {
 }
 
 type LoopConfig struct {
-	MaxRounds           int      `yaml:"max_rounds" json:"max_rounds"`
-	ToolExecution       string   `yaml:"tool_execution,omitempty" json:"tool_execution,omitempty"` // sequential | parallel_safe
-	MaxParallelTools    int      `yaml:"max_parallel_tools,omitempty" json:"max_parallel_tools,omitempty"`
-	AsyncTools          []string `yaml:"async_tools,omitempty" json:"async_tools,omitempty"`
-	MaxSameToolCalls    int      `yaml:"max_same_tool_calls,omitempty" json:"max_same_tool_calls,omitempty"`
-	MaxNoProgressRounds int      `yaml:"max_no_progress_rounds,omitempty" json:"max_no_progress_rounds,omitempty"`
-	MaxSameModelTexts   int      `yaml:"max_same_model_texts,omitempty" json:"max_same_model_texts,omitempty"`
-	// MaxRepeatedReads bounds how many times one read-only call may return with
-	// identical arguments before the turn is treated as stuck. Repeats that
-	// follow a workspace write do not count: that is an edit-and-verify loop,
-	// not a stall. Zero uses the built-in default.
-	MaxRepeatedReads int    `yaml:"max_repeated_reads,omitempty" json:"max_repeated_reads,omitempty"`
-	StuckAction      string `yaml:"stuck_action,omitempty" json:"stuck_action,omitempty"` // fail | ask_user
+	MaxRounds     int         `yaml:"max_rounds" json:"max_rounds"`
+	ToolExecution string      `yaml:"tool_execution,omitempty" json:"tool_execution,omitempty"` // sequential | parallel_safe
+	AsyncTools    []string    `yaml:"async_tools,omitempty" json:"async_tools,omitempty"`
+	Stuck         StuckConfig `yaml:"stuck,omitempty" json:"stuck,omitempty"`
 	// MaxModelRetries bounds retries for transient provider failures. Context
 	// limit recovery is handled separately and is attempted once.
 	MaxModelRetries int    `yaml:"max_model_retries,omitempty" json:"max_model_retries,omitempty"`
 	Timeout         string `yaml:"timeout,omitempty" json:"timeout,omitempty"` // no longer honoured: kept so a stale config is rejected, not silently ignored
+
+	// Deprecated flat stuck keys. The config loader (and ResolvedStuck for
+	// definitions constructed in code) folds them into Stuck so old
+	// definitions keep their thresholds.
+	LegacyMaxSameToolCalls    int    `yaml:"max_same_tool_calls,omitempty" json:"-"`
+	LegacyMaxNoProgressRounds int    `yaml:"max_no_progress_rounds,omitempty" json:"-"`
+	LegacyMaxSameModelTexts   int    `yaml:"max_same_model_texts,omitempty" json:"-"`
+	LegacyMaxRepeatedReads    int    `yaml:"max_repeated_reads,omitempty" json:"-"`
+	LegacyStuckAction         string `yaml:"stuck_action,omitempty" json:"-"`
+}
+
+// StuckConfig is the single group of stall detectors for one AgentTurn. The
+// thresholds default to on so a loop that stops making progress ends (or asks
+// the user) long before the round ceiling.
+type StuckConfig struct {
+	// MaxSameToolCalls ends the turn after the same tool call (same name and
+	// arguments) repeats this many rounds in a row.
+	MaxSameToolCalls int `yaml:"max_same_tool_calls,omitempty" json:"max_same_tool_calls,omitempty"`
+	// MaxNoProgressRounds ends the turn after this many rounds without new
+	// evidence (a tool result whose content was not already seen, or a write).
+	MaxNoProgressRounds int `yaml:"max_no_progress_rounds,omitempty" json:"max_no_progress_rounds,omitempty"`
+	// MaxSameModelTexts ends the turn after the model repeats identical text
+	// this many times in a row.
+	MaxSameModelTexts int `yaml:"max_same_model_texts,omitempty" json:"max_same_model_texts,omitempty"`
+	// MaxRepeatedReads bounds how many times one read-only call may return
+	// identical arguments; repeats after a workspace write do not count.
+	MaxRepeatedReads int `yaml:"max_repeated_reads,omitempty" json:"max_repeated_reads,omitempty"`
+	// Action is what happens when a detector trips: fail or ask_user.
+	Action string `yaml:"action,omitempty" json:"action,omitempty"`
+}
+
+// StuckConfig defaults. They are enabled rather than zero-means-off: the
+// guards exist to catch a stalled loop, and a guard that is off unless someone
+// configures it never fires.
+const (
+	DefaultMaxSameToolCalls    = 5
+	DefaultMaxNoProgressRounds = 10
+	DefaultMaxSameModelTexts   = 3
+	DefaultMaxRepeatedReads    = 10
+	DefaultStuckAction         = "ask_user"
+)
+
+// WithDefaults fills zero fields with the built-in defaults.
+func (c StuckConfig) WithDefaults() StuckConfig {
+	if c.MaxSameToolCalls <= 0 {
+		c.MaxSameToolCalls = DefaultMaxSameToolCalls
+	}
+	if c.MaxNoProgressRounds <= 0 {
+		c.MaxNoProgressRounds = DefaultMaxNoProgressRounds
+	}
+	if c.MaxSameModelTexts <= 0 {
+		c.MaxSameModelTexts = DefaultMaxSameModelTexts
+	}
+	if c.MaxRepeatedReads <= 0 {
+		c.MaxRepeatedReads = DefaultMaxRepeatedReads
+	}
+	if c.Action == "" {
+		c.Action = DefaultStuckAction
+	}
+	return c
+}
+
+// ResolvedStuck merges the deprecated flat keys into Stuck and fills defaults.
+func (l LoopConfig) ResolvedStuck() StuckConfig {
+	c := l.Stuck
+	if c.MaxSameToolCalls <= 0 {
+		c.MaxSameToolCalls = l.LegacyMaxSameToolCalls
+	}
+	if c.MaxNoProgressRounds <= 0 {
+		c.MaxNoProgressRounds = l.LegacyMaxNoProgressRounds
+	}
+	if c.MaxSameModelTexts <= 0 {
+		c.MaxSameModelTexts = l.LegacyMaxSameModelTexts
+	}
+	if c.MaxRepeatedReads <= 0 {
+		c.MaxRepeatedReads = l.LegacyMaxRepeatedReads
+	}
+	if c.Action == "" {
+		c.Action = l.LegacyStuckAction
+	}
+	return c.WithDefaults()
 }
 
 // CompletionConfig describes task-level completion evidence. All fields are

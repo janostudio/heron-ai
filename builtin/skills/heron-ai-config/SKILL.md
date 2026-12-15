@@ -63,10 +63,10 @@ tools:
 |---|---|
 | `model.model` | 只有要把某个 agent 钉在特定模型上时才写。**不写就跟随 `models.json` 顶层 `model`**，这是多数 agent 想要的行为；写了则固定，全局换模型时它不跟着变 |
 | `context.max_tool_output_chars` | 单条工具输出会挤掉上下文（日志、大文件）；先跑，看到压缩频繁再加 |
-| `loop.max_rounds` | 默认 200；只在"确实要更早停"时写 |
-| `loop.max_repeated_reads` / `stuck_action` | 只在真的被判停、且重读合理（纯只读分析）时放宽 |
+| `loop.max_rounds` | 没写时用 `runtime.max_agent_rounds`（200）；只在"确实要更早停"时写 |
+| `loop.stuck.*` | 四个阈值默认开启（5 / 10 / 3 / 10，`ask_user`）；只在真的被判停、且确认模型在有效推进时放宽 |
 | `budget.max_input_tokens` | 有明确的单轮成本上限要求时（按窗口 × 轮数估，别凭感觉给数） |
-| `budget.max_tool_calls` / `max_file_changes` | 要防失控调用 / 只读任务想硬性禁写时 |
+| `budget.max_file_changes` | 只读任务想硬性禁写时 |
 | `completion.*` | 只在 prompt 已写清完成判据、模型仍反复不收口时开 |
 | `hitl` | 只有需要人工审批的动作才开 |
 | `workspace.read_roots` | agent 必须读工作区根之外的目录时 |
@@ -80,14 +80,13 @@ tools:
 | `context.max_input_tokens` | 模型容量（如 960000） | 它是**容量覆盖**。写 40000 = 窗口砍到 1/24，压缩线落到 36K，长任务的历史被反复折掉——最常见的自伤 |
 | `context.target_ratio` / `compaction_threshold` / `output_reserve_ratio` / `tool_output_ratio` | 0.45 / 0.90 / 0 / 0.10 | 晚压压狠是算过成本的：每次压缩 = 一次摘要调用 + 一次缓存重置 |
 | `context.microcompact_*` / `compactor` / `recent_message_groups` | 8192 / 4096 / `llm` / 2 | 内部旋钮；调之前先有压缩相关的证据 |
-| `loop.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 内置 | 判停守卫；放宽前先确认不是真的卡住 |
-| `budget.max_model_rounds` | 0 | 与 `loop.max_rounds` 取 **min**，写它等于给同一个上限加第二个入口，事后看不出谁在生效 |
+| `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 5 / 10 / 3 | 判停守卫；放宽前先确认不是真的卡住 |
 
 ### 不能写
 
 | 键 | 现状 |
 |---|---|
-| `loop.timeout` / `budget.max_wall_time` | 已移除：turn 由轮次与工具调用约束，不看墙钟。写了**加载报错** |
+| `loop.timeout` / `budget.max_wall_time` | 已移除：turn 由轮次约束，不看墙钟。写了**加载报错** |
 | `context.hard_limit_ratio` | 已移除：硬限 = `1 - output_reserve_ratio`。写了**加载报错** |
 | `handoffs` / `spawn_targets` 等自造键 | 引擎没有这些字段；YAML 非严格解码 → **静默丢弃**，不报错也不生效 |
 
@@ -98,7 +97,7 @@ tools:
 | 启动日志 `narrows the model window` | 是否写了 `max_input_tokens` | 删掉它 |
 | `agent budget exceeded: max_input_tokens` | 累计 prompt token 到顶 | 抬 `budget.max_input_tokens` 或删除 |
 | `session.context.compacted` 出现得频繁 | 窗口是否被覆盖；单条工具输出是否过大 | 删 `max_input_tokens`；仍频繁再加 `max_tool_output_chars` |
-| `agent stuck: same read returned N times` | 是否压缩导致重读同一文件 | 删窗口覆盖；确属只读任务再放宽 `max_repeated_reads` |
+| `agent stuck: same read returned N times` | 是否压缩导致重读同一文件 | 删窗口覆盖；确属只读任务再放宽 `loop.stuck.max_repeated_reads` |
 | 模型说"没有某工具" | `tools.builtin` 名字拼写 | 改名字（写错不报错） |
 | 模型说"不能判定" | `tools.judge` 是否启用 | 看 `--check-config` 的 `judge tool`：**无此行**=没开；`disabled (…)`=开了但目录里没有 `type: decision` 的模型；`enabled (model X)`=还要在 `tools.builtin` 里列 `Judge` |
 | 判定永远走 `default` 分支 | record 里有没有 `verdict` | 检查产出 verdict 的 call 是否真的执行、`output.record` 与 `from_record` 是否同名 |
@@ -106,7 +105,7 @@ tools:
 | 配了 `speed` / `instructions` 但没变化 | provider 是不是 `elevenlabs` | 这两个字段只有 openai 形状有；换 `provider: openai` 或接受忽略（加载时会提示） |
 | 子 agent 返回 `needs_input` / 找不到文件 | 路径是否相对**进程 cwd** | 改路径，或补 `read_roots` |
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
-| `stop_reason=max_rounds` | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `max_rounds` |
+| 答复开头标"已达到轮次上限 N 轮" | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `loop.max_rounds`。触顶会返回已有产出，不再判失败 |
 | 模型每轮都重发大段工具输出、token 涨得快 | 是否整读文件 | 加 `max_tool_output_chars`，或改用 Grep 定位 |
 | 模型反复派同一个任务，或在回复里"等结果" | 有没有看到自动回传的 `Collect` 结果与 `[任务清单]` | 先读 `references/handoff.md`：结果由引擎回传，不需要等也不需要再派一次 |
 | 派活之后没有任何下文 | 这次是 `--prompt` 一次性运行还是 `--serve` | 换 `--serve`：回传靠常驻进程的唤醒 |
@@ -135,7 +134,7 @@ heron --check-config      # 退出码 0 才算合法
 | `entry` / `agent` / `skill` / `rule` / `record` 引用缺失 | 未知键（静默丢弃） |
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
 | `loop.timeout` / `max_wall_time` / `hard_limit_ratio` | 字段缺失带来的默认行为 |
-| 比率顺序（`target < threshold < 硬限`） | 多个上限互相钳制（取 min） |
+| 比率顺序（`target < threshold < 硬限`） | 旧键别名迁移（`budget.max_model_rounds` 进 `max_rounds`、`max_parallel_*` 进 `max_parallel`） |
 | `can_activate` / `routes` 指向 `user_only` 的 team | MCP 的连接参数（`transport` / `command` / `url` 在建连时才校验） |
 | `settings.json` 的 `agents` 覆盖了不存在的 agent | skill 脚本运行期失败（只校验声明与文件存在） |
 

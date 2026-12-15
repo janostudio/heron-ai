@@ -6,7 +6,7 @@
 
 | 指标 | 怎么取 | 说明什么 |
 |---|---|---|
-| 终态分布 | `Record(layer=flow, limit=200)` 里 `turn.ended` 的 `stop_reason` 计数 | `max_rounds` / `max_tool_calls` 占比高 = 任务没被收口，不是模型不行 |
+| 终态分布 | `Record(layer=flow, limit=200)` 里 `turn.ended` 的 `stop_reason` 计数 | `max_rounds` 占比高 = 任务没被收口（或触顶后只返回了部分产出），不是模型不行 |
 | 失败聚类 | `Logs(level=error, scope=all)` 按 `msg` 分组 | 同一 msg 反复出现 = 系统性缺陷，不是偶发 |
 | 轮次与 token | `Record` 的 `agent_turn`：`requests[].usage` 与 `call_result.usage`，字段落点与 jq 见 `heron-ai-config` 的 observe §7 | 单轮成本突然翻倍，通常是重读或上下文没压缩 |
 | 无效重读 | `Record(layer=agent)` 里同文件多次 Read | 压缩太早或任务本来就只读 |

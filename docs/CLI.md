@@ -71,7 +71,7 @@ heron --version
 | `--session` | string | empty | Resume an existing FlowSession by id. **Only honoured together with `--prompt`**; the TUI branch ignores it |
 | `--model` | string | empty | Override the default model from `models.json`. |
 | `--log-level` | string | from `settings.json` | `debug`, `info`, `warn`, `error`. |
-| `--max-rounds` | int | `0` (use config) | Override the per-Agent max rounds. |
+| `--max-rounds` | int | `0` (use config) | Default per-Agent max rounds for definitions that do not set `loop.max_rounds`. |
 | `--list` | bool | false | List sessions and pick one to resume. |
 | `--approve` | string | empty | Approve a pending approval by id. Requires `--session`. |
 | `--deny` | string | empty | Refuse a pending approval by id. Requires `--session`. |

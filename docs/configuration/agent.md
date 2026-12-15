@@ -123,7 +123,6 @@ rules:
 loop:
   max_rounds: 5
   tool_execution: sequential
-  max_parallel_tools: 5
   async_tools: []
 context:
   # 按当前模型能力比例控制 Active Context
@@ -133,8 +132,6 @@ context:
   tool_output_ratio: 0.10
   max_tool_output_chars: 65536
 budget:
-  max_model_rounds: 30
-  max_tool_calls: 100
   max_input_tokens: 100000
   max_output_tokens: 20000
   max_file_changes: 100
@@ -363,17 +360,16 @@ Behaviour worth knowing:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `max_rounds` | integer | Max LLM turns per execution |
+| `max_rounds` | integer | Max LLM turns per execution. The single round ceiling; only `runtime.max_agent_rounds` (when this is unset) is consulted as a default |
 | `tool_execution` | string | `sequential` or `parallel_safe` |
-| `max_parallel_tools` | integer | Max concurrent read-only tools |
 | `async_tools` | array | Tool names allowed to create durable async tasks |
-| `max_same_tool_calls` | integer | Stuck detection: retries of an identical tool call before acting |
-| `max_no_progress_rounds` | integer | Stuck detection: model rounds without new tool results |
-| `max_same_model_texts` | integer | Stuck detection: identical model replies in a row |
-| `max_repeated_reads` | integer | Stuck detection: repeats of one read-only call (same tool, same arguments) with no write in between; default 3 |
-| `stuck_action` | string | What to do when stuck: `fail` or `ask_user` |
+| `stuck` | object | Stall detection group: `max_same_tool_calls` (default 5), `max_no_progress_rounds` (10, counts rounds without new evidence), `max_same_model_texts` (3), `max_repeated_reads` (10), `action` (`ask_user` default, or `fail`). Enabled by default |
 | `max_model_retries` | integer | Retries for transient provider failures (context-limit recovery is separate and tried once) |
-| ~~`timeout`~~ | — | Removed: an agent turn is bounded by rounds and tool calls, not by wall clock. Setting it is a load error. |
+| ~~`timeout`~~ | — | Removed: an agent turn is bounded by rounds, not by wall clock. Setting it is a load error. |
+
+Flat keys `max_same_tool_calls`, `max_no_progress_rounds`, `max_same_model_texts`,
+`max_repeated_reads` and `stuck_action` are still read and folded into `stuck`
+by the config loader; new definitions use the `stuck` block.
 
 ### context
 
@@ -412,17 +408,17 @@ steps.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `max_model_rounds` | integer | Maximum model calls |
-| `max_tool_calls` | integer | Maximum Tool calls |
+| ~~`max_model_rounds`~~ | — | Deprecated alias: folded into `loop.max_rounds` when the definition sets none |
+| ~~`max_tool_calls`~~ | — | Removed: ignored with a warning (tool work is bounded by `loop.max_rounds` and `runtime.max_parallel`) |
 | ~~`max_wall_time`~~ | — | Removed: a turn is bounded by work, not by the clock. Setting it is a load error. |
 | `max_input_tokens` | integer | Maximum cumulative model input tokens |
 | `max_output_tokens` | integer | Maximum cumulative model output tokens |
 | `max_file_changes` | integer | Maximum Workspace write operations |
 | `max_tool_output` | integer | Maximum cumulative Tool output characters |
 
-Zero means no explicit limit for that dimension. `loop.max_rounds` remains the
-backwards-compatible loop boundary; `budget.max_model_rounds` can make it
-stricter.
+Zero means no explicit limit for that dimension. Round limits live only in
+`loop.max_rounds`; `runtime.max_agent_rounds` is the default for definitions
+that leave it unset (no min across fields).
 
 ### structured_output
 

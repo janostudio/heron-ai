@@ -71,23 +71,22 @@
 
 ## runtime
 
-九个上限，全是**防跑飞的兜底**，不是编排旋钮。正常编排的计数远低于它们。
+七个上限，全是**防跑飞的兜底**，不是编排旋钮。正常编排的计数远低于它们。
 
 | 字段 | 默认 | 窗口 |
 |---|---|---|
 | `max_team_turns` | 100 | 每个 FlowTurn 内跑几个 TeamTurn |
 | `max_calls_per_team_turn` | 100 | 每个 TeamTurn 内跑几个 Call |
-| `max_agent_rounds` | 200 | 每个 AgentTurn 的模型轮次；与 `loop.max_rounds` 取 **min** |
-| `max_parallel_teams` | 20 | 同时跑几个 Team |
-| `max_parallel_calls` | 20 | 一个 TeamTurn 内同时跑几个 Call；超出的顺延到下一批，不丢弃 |
-| `max_parallel_tools` | 20 | 一个 AgentTurn 内同时跑几个工具调用 |
+| `max_agent_rounds` | 200 | agent 定义没写 `loop.max_rounds` 时的默认轮次上限 |
+| `max_parallel` | 20 | 同时并行度：并行 Team / 并行 Call / 并行工具共用；超出的顺延到下一批，不丢弃 |
 | `max_coordinate_retries` | 20 | 一个 Team 在一个 FlowTurn 内把决定交回激活者的次数；超了跳过该路由，不判失败 |
 | `max_active_team_sessions` | 8 | `isolated` 实例上限，未关闭的实例一直占配额 |
 | `max_task_context_depth` | 3 | `isolated` 任务的嵌套深度 |
 
-`max_*_parallel*` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
-老配置里的 `max_call_turns` / `max_tool_calls` 会被当作迁移别名接受，新写法用
-上表的名字。什么时候才动这些值见 `tuning.md` §6。
+`max_parallel` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
+旧配置里的 `max_parallel_teams` / `max_parallel_calls` / `max_parallel_tools`
+会被接受并合并为 `max_parallel`（取三者中最小的正值）；更老的
+`max_call_turns` / `max_tool_calls` 仍是迁移别名。什么时候才动这些值见 `tuning.md` §6。
 
 ## permissions
 
@@ -262,7 +261,7 @@ HTTP 与 IM 看到的是同一批会话。
 |---|---|
 | `logging.output` | 没有消费者，日志只写文件 |
 | `paths.data` | 数据目录固定 `.agents/data/` |
-| `agent`（单数） | 没有这个段；覆盖 agent 定义用 `agents`，全局轮次上限在 `runtime.max_agent_rounds` |
+| `agent`（单数） | 没有这个段；覆盖 agent 定义用 `agents`，默认轮次上限在 `runtime.max_agent_rounds` |
 | `observability` | 相关包已删 |
 | `im[].show_thinking` | 解析了但没有消费点 |
 | `tools.image` / `judge` / `speech` 的 `unknown setting` 警告 | 误报，配置生效 |
