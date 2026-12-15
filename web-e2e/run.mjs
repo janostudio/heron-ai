@@ -2874,7 +2874,7 @@ await run("markdown: a mermaid fence renders as a flowchart", async () => {
 await run("record: code, JSON and diffs render by kind", async () => {
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_formats_demo`);
-  await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
   await openTimeline(page);
 
   // A fence the user pasted renders like the answer's own.
