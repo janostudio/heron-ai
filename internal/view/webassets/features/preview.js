@@ -742,43 +742,127 @@ export function ensureImageSequence(target) {
     }).map(function (entry) {
       return previewJoin(base, entry.name);
     });
-    if (paths.indexOf(target.path) < 0) { paths.push(target.path); }
+    if (!paths.some(function (path) { return samePath(path, target.path); })) { paths.push(target.path); }
     previewState.imageSeq = { dir: base, paths: paths };
   }).catch(function () {
     previewState.imageSeq = { dir: dir, paths: [target.path] };
   });
 }
 
+// A path arrives spelled more than one way: a list names "shots/a.png" while
+// a reply links "./shots/a.png", and both reach the same file.
+function samePath(a, b) {
+  function normalize(value) {
+    return String(value || "").replace(/^\.\//, "").replace(/\/+/g, "/");
+  }
+  return normalize(a) === normalize(b);
+}
+
 /* The picture alone, over everything, closed by click or Esc.
  *
- * The panel keeps its own steps (← / →) and its own size toggle; this is only
- * "show me this one, big". One viewer at a time: a second double-click replaces
- * the first rather than stacking overlays. */
-export function openPhotoViewer(url, name, width, height) {
-  var existing = document.querySelector(".photo-viewer");
-  if (existing) { existing.remove(); }
+ * Its neighbours in the same directory sit one step away: the panel's steps
+ * already say a folder of screenshots is a set to leaf through, and lifting a
+ * picture out of the panel is not a reason to lose that. Stepping here moves
+ * the panel to the same picture, so the address and the panel never disagree
+ * with the one being shown. One viewer at a time: a second open replaces the
+ * first rather than stacking overlays. */
+var activePhotoViewer = null;
 
-  var meta = name;
-  if (width && height) { meta = name + "  " + width + " \u00d7 " + height; }
-  var viewer = el("div", { class: "photo-viewer", role: "dialog", "aria-modal": "true",
-    title: "\u5173\u95ed\uff08Esc\uff09" },
-    el("img", { src: url, alt: name }),
-    el("div", { class: "photo-meta" }, meta));
-
-  function close() {
-    viewer.remove();
-    document.removeEventListener("keydown", onKey, true);
-  }
-  /* Capture, so Esc closes the picture and not the panel behind it. */
-  function onKey(event) {
-    if (event.key !== "Escape") { return; }
-    event.preventDefault();
-    event.stopPropagation();
+export function closePhotoViewer() {
+  if (typeof activePhotoViewer === "function") {
+    var close = activePhotoViewer;
+    activePhotoViewer = null;
     close();
   }
+}
+
+export function openPhotoViewer(view) {
+  closePhotoViewer();
+  var paths = view.paths && view.paths.length ? view.paths : [view.path];
+  var index = typeof view.index === "number" && view.index >= 0 && view.index < paths.length
+    ? view.index : 0;
+
+  var picture = el("img", { alt: "" });
+  var meta = el("div", { class: "photo-meta" });
+  var counter = el("span", { class: "photo-count" });
+  var prev = el("button", { type: "button", class: "photo-step prev",
+    title: "\u4e0a\u4e00\u5f20\uff08\u2190\uff09", "aria-label": "\u4e0a\u4e00\u5f20" }, icon("back", true));
+  var next = el("button", { type: "button", class: "photo-step next",
+    title: "\u4e0b\u4e00\u5f20\uff08\u2192\uff09", "aria-label": "\u4e0b\u4e00\u5f20" }, icon("back", true));
+  var sequence = paths.length > 1;
+  if (!sequence) {
+    prev.hidden = true;
+    next.hidden = true;
+  }
+  var viewer = el("div", { class: "photo-viewer", role: "dialog", "aria-modal": "true",
+    title: "\u5173\u95ed\uff08Esc\uff09" },
+    el("div", { class: "photo-stage" }, prev, picture, next),
+    el("div", { class: "photo-caption" }, meta, counter));
+  var closed = false;
+  var shown = 0;
+
+  function show() {
+    var path = paths[index];
+    var name = previewBaseName(path);
+    var ticket = ++shown;
+    meta.textContent = name;
+    counter.textContent = sequence ? (index + 1) + " / " + paths.length : "";
+    picture.alt = name;
+    view.load(path).then(function (url) {
+      if (closed || ticket !== shown) { return; }
+      // The size is read off the decoded picture: a file's header is not what
+      // the browser draws when it sniffs something else.
+      picture.onload = function () {
+        if (picture.naturalWidth && picture.naturalHeight) {
+          meta.textContent = name + "  " + picture.naturalWidth + " \u00d7 " + picture.naturalHeight;
+        }
+      };
+      picture.src = url;
+    }).catch(function (error) {
+      if (closed || ticket !== shown) { return; }
+      picture.removeAttribute("src");
+      meta.textContent = name + "\uff1a" + (error.message || error);
+    });
+  }
+
+  function step(delta) {
+    if (paths.length < 2) { return; }
+    index = (index + delta + paths.length) % paths.length;
+    show();
+    if (view.onIndex) { view.onIndex(index); }
+  }
+
+  function close() {
+    if (closed) { return; }
+    closed = true;
+    viewer.remove();
+    document.removeEventListener("keydown", onKey, true);
+    if (activePhotoViewer === close) { activePhotoViewer = null; }
+  }
+  /* Capture, so Esc closes the picture and the arrows step the album, rather
+   * than the panel behind it acting on the same key. */
+  function onKey(event) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      event.stopPropagation();
+      step(-1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      step(1);
+    }
+  }
+  prev.addEventListener("click", function (event) { event.stopPropagation(); step(-1); });
+  next.addEventListener("click", function (event) { event.stopPropagation(); step(1); });
   viewer.addEventListener("click", close);
   document.addEventListener("keydown", onKey, true);
   document.body.appendChild(viewer);
+  activePhotoViewer = close;
+  show();
 }
 
 /* One image at a time, with its neighbours in the same directory. The step
@@ -787,8 +871,10 @@ export function openPhotoViewer(url, name, width, height) {
 export function mountImageView(host, target) {
   clear(host);
   var images = (previewState.imageSeq && previewState.imageSeq.paths) || [target.path];
-  var index = images.indexOf(target.path);
-  if (index < 0) { index = 0; }
+  var index = 0;
+  images.forEach(function (path, at) {
+    if (samePath(path, target.path)) { index = at; }
+  });
   var cache = {};
 
   var bar = el("div", { class: "p-imgbar" });
@@ -798,22 +884,11 @@ export function mountImageView(host, target) {
   var size = el("span", { class: "p-imgsize" });
   var forward = el("button", { type: "button", class: "p-imgstep next", title: "\u4e0b\u4e00\u5f20\uff08\u2192\uff09" },
     icon("back", true));
-  /* Full screen is a deliberate choice, not what a click on the image means.
-   * Typing on an image is how a reader asks for 1:1; lifting it out of the
-   * panel is a different intent and gets a control of its own. */
-  var expand = el("button", { type: "button", class: "p-imgstep", title: "\u5168\u5c4f\u67e5\u770b" },
-    icon("external", true));
-  expand.addEventListener("click", function () {
-    var picture = stage.querySelector(".p-img");
-    if (!picture) { return; }
-    openPhotoViewer(picture.src, picture.alt || "", picture.naturalWidth, picture.naturalHeight);
-  });
   var stage = el("div", { class: "p-stage" });
   bar.appendChild(back);
   bar.appendChild(counter);
   bar.appendChild(size);
   bar.appendChild(forward);
-  bar.appendChild(expand);
   host.appendChild(bar);
   host.appendChild(stage);
 
@@ -841,6 +916,17 @@ export function mountImageView(host, target) {
         size.textContent = image.naturalWidth + " \u00d7 " + image.naturalHeight;
       });
       image.addEventListener("click", function () { stage.classList.toggle("actual"); });
+      // Double-click lifts the picture out of the panel; a single click stays
+      // inside it as the 1:1 toggle.
+      image.addEventListener("dblclick", function (event) {
+        event.preventDefault();
+        openPhotoViewer({
+          paths: images,
+          index: index,
+          load: loadImage,
+          onIndex: function (next) { index = next; paint(); }
+        });
+      });
       stage.appendChild(image);
     }).catch(function (error) {
       clear(stage);
@@ -858,11 +944,36 @@ export function mountImageView(host, target) {
     if (!cache[path]) { loadImage(path).then(null, function () { /* the step will report it */ }); }
   }
 
+  function syncHead(target) {
+    var panel = previewPanel();
+    var head = panel ? panel.querySelector(".p-head") : null;
+    if (!head) { return; }
+    head.replaceWith(previewHead(target));
+  }
+
   function paint() {
     var path = images[index];
+    var target = { kind: "image", path: path, name: previewBaseName(path) };
+    var previous = previewState.target ? previewState.target.path : "";
+    previewState.target = target;
+    // The header names the picture on screen: its copy and download controls
+    // read the same path, and a stale name above a new picture reads as the
+    // wrong file being open.
+    if (previous !== path) { syncHead(target); }
     counter.textContent = (index + 1) + " / " + images.length;
     show(path);
-    savePreviewPosition(path, { index: index, dir: previewDirOf(path) });
+    previewState.dir = previewDirOf(path);
+    savePreviewPosition(path, { index: index, dir: previewState.dir });
+    // A step is a navigation like any other: the address and the remembered
+    // place name the picture on screen, so leaving and coming back — by a
+    // refresh or by the 文件 button — lands on this one rather than on the
+    // picture the panel was first opened with.
+    rememberPreviewPlace({
+      root: previewState.root ? previewState.root.path : ".",
+      dir: previewState.dir,
+      file: path
+    });
+    syncPreviewURL(path, "");
     preload(index - 1);
     preload(index + 1);
   }
@@ -885,6 +996,9 @@ export function mountImageView(host, target) {
   paint();
 
   return function cleanup() {
+    // The viewer borrows these blob URLs: leaving them revoked under an open
+    // overlay would turn the picture into a broken icon.
+    closePhotoViewer();
     document.removeEventListener("keydown", onKey);
     Object.keys(cache).forEach(function (path) {
       cache[path].then(function (url) { URL.revokeObjectURL(url); }, function () { /* never loaded */ });
