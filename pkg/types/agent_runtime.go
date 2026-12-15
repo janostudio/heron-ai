@@ -110,6 +110,15 @@ type AgentLoopState struct {
 	SameModelTexts    int      `json:"same_model_texts,omitempty"`
 	UsedTools         []string `json:"used_tools,omitempty"`
 	SuccessfulTools   []string `json:"successful_tools,omitempty"`
+
+	// FailureStreaks carries the per-tool/error-class consecutive failure
+	// counts across a checkpoint resume; without it a resumed turn would
+	// restart the counter and an identical failing loop could outlive the cap.
+	FailureStreaks map[string]int `json:"failure_streaks,omitempty"`
+	// SoftenedFailures remembers the failure keys that already received their
+	// one warning; without it a resumed turn would warn again instead of
+	// stopping on the second trip.
+	SoftenedFailures map[string]bool `json:"softened_failures,omitempty"`
 }
 
 // PendingToolTask is the Team-level view of an Agent checkpoint waiting for

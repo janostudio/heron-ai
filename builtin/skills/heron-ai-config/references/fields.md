@@ -257,6 +257,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `stuck.max_no_progress_rounds` | 10 | 连续几轮没有新证据判停（重复返回旧内容不计进展） |
 | 选 | `stuck.max_same_model_texts` | 3 | 相同模型回复连续出现几次判停 |
 | 选 | `stuck.max_repeated_reads` | 10 | 同一只读调用（同参数）重复几次判停；**写操作后的重复不计** |
+| 选 | `stuck.max_same_failure_class` | 3 | 同一工具同一错误类连续失败几次判停；**第一次触顶只提示模型换手段，再次触顶才判停** |
 | 选 | `stuck.action` | `ask_user` | `ask_user` / `fail`（`ask_user` 在无人可答的子 agent 会挂起） |
 | 别 | `max_model_retries` | 引擎默认 | provider 瞬时失败重试 |
 | 禁 | `timeout` | — | 已移除，写了加载报错 |

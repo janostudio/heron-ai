@@ -234,6 +234,11 @@ type StuckConfig struct {
 	// MaxRepeatedReads bounds how many times one read-only call may return
 	// identical arguments; repeats after a workspace write do not count.
 	MaxRepeatedReads int `yaml:"max_repeated_reads,omitempty" json:"max_repeated_reads,omitempty"`
+	// MaxSameFailureClass bounds how many consecutive failed calls of one tool
+	// with the same error class may accumulate. Variants of the same failing
+	// action (another path, another loop variable) share the class, so the
+	// guard catches "the same wall, another angle" rather than exact repeats.
+	MaxSameFailureClass int `yaml:"max_same_failure_class,omitempty" json:"max_same_failure_class,omitempty"`
 	// Action is what happens when a detector trips: fail or ask_user.
 	Action string `yaml:"action,omitempty" json:"action,omitempty"`
 }
@@ -246,6 +251,7 @@ const (
 	DefaultMaxNoProgressRounds = 10
 	DefaultMaxSameModelTexts   = 3
 	DefaultMaxRepeatedReads    = 10
+	DefaultMaxSameFailureClass = 3
 	DefaultStuckAction         = "ask_user"
 )
 
@@ -262,6 +268,9 @@ func (c StuckConfig) WithDefaults() StuckConfig {
 	}
 	if c.MaxRepeatedReads <= 0 {
 		c.MaxRepeatedReads = DefaultMaxRepeatedReads
+	}
+	if c.MaxSameFailureClass <= 0 {
+		c.MaxSameFailureClass = DefaultMaxSameFailureClass
 	}
 	if c.Action == "" {
 		c.Action = DefaultStuckAction

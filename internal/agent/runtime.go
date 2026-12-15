@@ -206,7 +206,7 @@ func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, r
 	// process log needs it too: an operator reads the log first, and finding
 	// nothing there sends them into the session jsonl to search by timestamp.
 	if eventType == types.EventToolCallFailed {
-		logging.Warn("tool call failed", map[string]any{
+		fields := map[string]any{
 			"flow_session_id": req.FlowSessionID,
 			"flow_turn_id":    req.FlowTurnID,
 			"team_id":         req.TeamID,
@@ -215,7 +215,14 @@ func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, r
 			"tool_name":       payload["tool_name"],
 			"tool_call_id":    payload["tool_call_id"],
 			"error":           payload["error"],
-		})
+		}
+		if class, ok := payload["error_class"]; ok {
+			fields["error_class"] = class
+		}
+		if retryable, ok := payload["retryable"]; ok {
+			fields["retryable"] = retryable
+		}
+		logging.Warn("tool call failed", fields)
 	}
 	event := storage.SessionEvent{
 		EventHeader: types.EventHeader{
@@ -426,6 +433,14 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	// turn. Counted per turn like the streak itself.
 	softenedReads := make(map[string]bool)
 	repeatedReads := 0
+	// Consecutive failures of the same tool with the same error class. Variants
+	// of one failing action (another path, another loop variable) share the
+	// class, so this catches "the same wall, another angle" rather than exact
+	// repeats. A success of the tool or a workspace write starts the streak
+	// over: both mean the loop made progress.
+	failureStreaks := make(map[string]int)
+	softenedFailures := make(map[string]bool)
+	sameFailureRepeats := 0
 	// Generation counter for workspace writes. A read result carries its own
 	// read operation, so counting every operation would reset the streak on the
 	// read itself; only a write means the earlier answer is stale.
@@ -464,6 +479,13 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		sameToolCalls = checkpoint.LoopState.SameToolCalls
 		noProgressRounds = checkpoint.LoopState.NoProgressRounds
 		sameModelTexts = checkpoint.LoopState.SameModelTexts
+		if len(checkpoint.LoopState.FailureStreaks) > 0 {
+			failureStreaks = copyIntMap(checkpoint.LoopState.FailureStreaks)
+			sameFailureRepeats = maxFailureStreak(failureStreaks)
+		}
+		if len(checkpoint.LoopState.SoftenedFailures) > 0 {
+			softenedFailures = copyBoolMap(checkpoint.LoopState.SoftenedFailures)
+		}
 		for _, name := range checkpoint.LoopState.UsedTools {
 			usedTools[name] = true
 		}
@@ -493,15 +515,26 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			policyRejected := false
 			if !req.ResumeApproval.Approved {
 				approvedResult.Error = "approval denied: " + req.ResumeApproval.Reason
+				// A timed-out wait is not a refusal of the action: no one said
+				// no. Keeping the two classes apart lets the model tell "ask
+				// again / report" from "do not retry this route".
+				lowerReason := strings.ToLower(strings.TrimSpace(req.ResumeApproval.Reason))
+				if lowerReason == strings.ToLower(ApprovalTimeoutReason) {
+					approvedResult.ErrorClass = types.ToolErrorTimeout
+				} else {
+					approvedResult.ErrorClass = types.ToolErrorPermission
+				}
 			} else {
 				decision, policyReason, policyErr := t.toolDecision(ctx, agent, req, types.ToolCall{
 					ID: pending.ToolCallID, Name: pending.ToolName, Arguments: pending.Arguments,
 				})
 				if policyErr != nil {
 					approvedResult.Error = policyErr.Error()
+					approvedResult.ErrorClass = types.ClassifyToolError(policyErr.Error())
 					policyRejected = true
 				} else if decision == ToolDeny {
 					approvedResult.Error = "approval no longer valid: " + policyReason
+					approvedResult.ErrorClass = types.ToolErrorPermission
 					policyRejected = true
 				} else {
 					// The approval path executes the same Tool the batch path
@@ -545,12 +578,11 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				fields["tool_call_id"] = pending.ToolCallID
 				t.emitAgentEvent(ctx, req, startRound, types.EventToolCallCompleted, fields)
 			} else {
-				t.emitAgentEvent(ctx, req, startRound, types.EventToolCallFailed, map[string]any{
-					"round":        startRound,
-					"tool_name":    pending.ToolName,
-					"tool_call_id": pending.ToolCallID,
-					"error":        approvedResult.Error,
-				})
+				fields := toolFailureEventFields(approvedResult, approvedResult.Error)
+				fields["round"] = startRound
+				fields["tool_name"] = pending.ToolName
+				fields["tool_call_id"] = pending.ToolCallID
+				t.emitAgentEvent(ctx, req, startRound, types.EventToolCallFailed, fields)
 			}
 			content := toolResultContent(approvedResult)
 			if addErr := contextManager.AddMessageContext(ctx, types.Message{
@@ -629,7 +661,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				err := fmt.Errorf("async Tool task %q ended with status %s: %s", task.ID, task.Status, task.Error)
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					startRound, lastText, workspaceOps, toolCalls, types.TurnFailed, err, nil,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 			}
 		}
 		if strings.TrimSpace(inputText) != "" {
@@ -693,7 +725,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				return nil, budgetErr
 			}
 			return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round, lastText, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil,
-				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 		}
 		select {
 		case <-ctx.Done():
@@ -895,6 +927,13 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 						"content": hint,
 					})
 					delay := modelRetryDelay(modelRetries, nil)
+					t.emitAgentEvent(ctx, req, round, types.EventAgentModelRetry, map[string]any{
+						"round":     round,
+						"attempt":   modelRetries,
+						"delay_ms":  delay.Milliseconds(),
+						"reason":    "empty_response",
+						"retryable": true,
+					})
 					// The usage line below is reached only for replies that
 					// survive this branch, so an empty reply would otherwise
 					// leave no record of its prompt size or stop reason. Those
@@ -954,6 +993,16 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			addProviderErrorFields(fields, chatErr)
 			fields["span_id"] = modelSpanID(req, round)
 			logging.Warn("model call failed, retrying", fields)
+			retryFields := map[string]any{
+				"round":       round,
+				"attempt":     modelRetries,
+				"delay_ms":    delay.Milliseconds(),
+				"reason":      "provider_error",
+				"retryable":   true,
+				"error":       chatErr.Error(),
+				"error_class": "provider_error",
+			}
+			t.emitAgentEvent(ctx, req, round, types.EventAgentModelRetry, retryFields)
 			if retryErr := sleepModelRetry(ctx, delay); retryErr != nil {
 				chatErr = retryErr
 				break
@@ -989,7 +1038,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		if budgetErr := budget.checkUsage(); budgetErr != nil {
 			t.emitErrorHook(ctx, agent, req, round, budgetErr)
 			return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil,
-				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 		}
 		totalUsage.PromptTokens += resp.Usage.PromptTokens
 		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
@@ -1082,7 +1131,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			t.emitErrorHook(ctx, agent, req, round, emptyErr)
 			return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 				round+1, lastText, workspaceOps, toolCalls, types.TurnFailed, emptyErr, nil,
-				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 		}
 		lastText = resp.Text
 		if strings.TrimSpace(resp.Text) != "" && strings.TrimSpace(resp.Text) == strings.TrimSpace(lastModelText) {
@@ -1156,7 +1205,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				if round+1 >= maxRounds {
 					return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 						round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed,
-						errors.New(feedback), nil, loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+						errors.New(feedback), nil, loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 				}
 				if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "assistant", Content: resp.Text}); addErr != nil {
 					return nil, addErr
@@ -1176,7 +1225,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				stuck := fmt.Errorf("agent stuck: same model response repeated %d times", sameModelTexts)
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, stuck, nil,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 			}
 			// Record what the Agent just told the user, so the next turn in this
 			// session continues the conversation instead of restarting it. Without
@@ -1240,7 +1289,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				}
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round, resp.Text, workspaceOps, toolCalls, types.TurnFailed, policyErr, nil,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 			}
 			if decision == ToolRequireApproval {
 				pending := &types.AgentPendingApproval{
@@ -1263,7 +1312,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				}
 				return t.saveApprovalCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round+1, resp.Text, workspaceOps, waiting,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools))
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures))
 			}
 			if hookErr := t.executeHook(ctx, HookOnToolStart, hookPayload(agent, req, round, &asyncCall, nil)); hookErr != nil {
 				t.emitErrorHook(ctx, agent, req, round, hookErr)
@@ -1344,8 +1393,32 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if toolResult == nil {
 				continue
 			}
+			failureNotice := ""
 			if toolResult.Success {
 				successfulTools[call.Name] = true
+				resetFailureStreaks(failureStreaks, call.Name)
+				resetSoftenedFailures(softenedFailures, call.Name)
+				sameFailureRepeats = maxFailureStreak(failureStreaks)
+			} else if toolResult.Next == nil || toolResult.Next.Action != types.NextWaitApproval {
+				class := toolResult.ErrorClass
+				if class == "" {
+					class = types.ClassifyToolError(toolResult.Error)
+				}
+				key := call.Name + "\x00" + string(class)
+				cap := sameFailureCap(stuck)
+				failureStreaks[key]++
+				if failureStreaks[key] >= cap {
+					if !softenedFailures[key] {
+						// First trip: warn instead of failing, like the repeated
+						// read guard. A failing command can still be part of a
+						// legitimate edit-and-retry loop; stopping the turn on the
+						// first trip would throw away the work already done.
+						softenedFailures[key] = true
+						failureStreaks[key] = 0
+						failureNotice = failureStreakNotice(call.Name, class, cap)
+					}
+				}
+				sameFailureRepeats = maxFailureStreak(failureStreaks)
 			}
 			content := toolResultContent(toolResult)
 			if toolResult.Next != nil && toolResult.Next.Action == types.NextWaitApproval {
@@ -1354,6 +1427,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "tool", ToolCallID: call.ID, Content: content}); addErr != nil {
 				t.emitErrorHook(ctx, agent, req, round, addErr)
 				return nil, addErr
+			}
+			if failureNotice != "" {
+				if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: failureNotice}); addErr != nil {
+					t.emitErrorHook(ctx, agent, req, round, addErr)
+					return nil, addErr
+				}
 			}
 			if signature := readCallSignature(call); signature != "" {
 				if repeatAtWriteGen[signature] != writeGeneration {
@@ -1400,6 +1479,9 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			budget.usage.FileChanges += fileChanges
 			if fileChanges > 0 {
 				writeGeneration++
+				failureStreaks = make(map[string]int)
+				softenedFailures = make(map[string]bool)
+				sameFailureRepeats = 0
 			}
 			if budgetErr := budget.checkUsage(); budgetErr != nil {
 				t.emitErrorHook(ctx, agent, req, round, budgetErr)
@@ -1462,7 +1544,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 					PendingInput: toolResult.PendingInput,
 				}
 				return t.saveWaitingCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, lastText, workspaceOps, toolCalls, waiting,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools))
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures))
 			}
 			if toolResult.Next == nil || toolResult.Next.Action == types.NextProceed {
 				continue
@@ -1478,11 +1560,11 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			}
 			if toolResult.Next.Action == types.NextWaitApproval {
 				return t.saveApprovalCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, lastText, workspaceOps, agentResult,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools))
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures))
 			}
 			return agentResult, nil
 		}
-		if stuckReason := stuckReason(stuck, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads); stuckReason != "" {
+		if stuckReason := stuckReason(stuck, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads, sameFailureRepeats); stuckReason != "" {
 			if stuck.Action == "ask_user" {
 				waiting := &types.AgentResult{
 					Status: types.TurnWaitingInput,
@@ -1492,12 +1574,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				}
 				return t.saveWaitingCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round+1, lastText, workspaceOps, toolCalls, waiting,
-					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools))
+					loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures))
 			}
 			return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 				round+1, lastText, workspaceOps, toolCalls, types.TurnFailed,
 				errors.New("agent stuck: "+stuckReason), nil,
-				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)), nil
+				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 		}
 	}
 
@@ -1544,7 +1626,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		ToolCalls:    toolCalls,
 	}
 	if checkpoint, cpErr := t.saveCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, maxRounds, reply, workspaceOps, nil, types.TurnCompleted,
-		loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools)); cpErr == nil && checkpoint != nil {
+		loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)); cpErr == nil && checkpoint != nil {
 		partialResult.Checkpoint = checkpoint
 	}
 	return partialResult, nil
@@ -2084,15 +2166,14 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 				t.emitAgentEvent(ctx, req, round, types.EventToolCallCompleted, fields)
 			} else {
 				errMsg := "tool returned nil result"
-				if result != nil {
+				if result != nil && result.Error != "" {
 					errMsg = result.Error
 				}
-				t.emitAgentEvent(ctx, req, round, types.EventToolCallFailed, map[string]any{
-					"round":        round,
-					"tool_name":    parallelCalls[i].Name,
-					"tool_call_id": parallelCalls[i].ID,
-					"error":        errMsg,
-				})
+				fields := toolFailureEventFields(result, errMsg)
+				fields["round"] = round
+				fields["tool_name"] = parallelCalls[i].Name
+				fields["tool_call_id"] = parallelCalls[i].ID
+				t.emitAgentEvent(ctx, req, round, types.EventToolCallFailed, fields)
 			}
 		}
 		return results
@@ -2144,12 +2225,11 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 			fields["tool_call_id"] = call.ID
 			t.emitAgentEvent(ctx, req, round, types.EventToolCallCompleted, fields)
 		} else {
-			t.emitAgentEvent(ctx, req, round, types.EventToolCallFailed, map[string]any{
-				"round":        round,
-				"tool_name":    call.Name,
-				"tool_call_id": call.ID,
-				"error":        result.Error,
-			})
+			fields := toolFailureEventFields(result, result.Error)
+			fields["round"] = round
+			fields["tool_name"] = call.Name
+			fields["tool_call_id"] = call.ID
+			t.emitAgentEvent(ctx, req, round, types.EventToolCallFailed, fields)
 		}
 		t.normalizePauseRequest(req, call, result)
 		results[i] = result
@@ -2451,13 +2531,18 @@ func (t *TurnLoop) rejectToolCall(
 		"tool_call_id": call.ID,
 		"arguments":    call.Arguments,
 	})
-	t.emitAgentEvent(ctx, req, round, types.EventToolCallFailed, map[string]any{
-		"round":        round,
-		"tool_name":    name,
-		"tool_call_id": call.ID,
-		"error":        reason,
-	})
-	return &types.ToolResult{Success: false, Error: reason, Refused: refused}
+	result := &types.ToolResult{Success: false, Error: reason, Refused: refused}
+	if refused {
+		result.ErrorClass = types.ToolErrorPermission
+	} else {
+		result.ErrorClass = types.ClassifyToolError(reason)
+	}
+	fields := toolFailureEventFields(result, reason)
+	fields["round"] = round
+	fields["tool_name"] = name
+	fields["tool_call_id"] = call.ID
+	t.emitAgentEvent(ctx, req, round, types.EventToolCallFailed, fields)
+	return result
 }
 
 func (t *TurnLoop) executeHook(ctx context.Context, event string, payload types.HookPayload) error {
@@ -2542,6 +2627,32 @@ func toolResultEventFields(result *types.ToolResult) map[string]any {
 	}
 	for key, value := range result.Metadata {
 		fields[key] = value
+	}
+	return fields
+}
+
+// toolFailureEventFields is the payload for a failed call. The class and the
+// retryable flag travel with the event so a consumer can group failures by
+// what they need (model fix, policy stop, retry) without parsing the message.
+func toolFailureEventFields(result *types.ToolResult, fallback string) map[string]any {
+	fields := map[string]any{"error": fallback}
+	if result == nil {
+		fields["error_class"] = string(types.ClassifyToolError(fallback))
+		return fields
+	}
+	if result.Error != "" {
+		fields["error"] = result.Error
+	}
+	class := result.ErrorClass
+	if class == "" {
+		class = types.ClassifyToolError(fields["error"].(string))
+	}
+	fields["error_class"] = string(class)
+	if result.Retryable {
+		fields["retryable"] = true
+	}
+	if result.Refused {
+		fields["refused"] = true
 	}
 	return fields
 }
@@ -2711,15 +2822,51 @@ func loopStateSnapshot(
 	lastToolSignature string,
 	sameToolCalls, noProgressRounds, sameModelTexts int,
 	usedTools, successfulTools map[string]bool,
+	failureStreaks map[string]int,
+	softenedFailures map[string]bool,
 ) types.AgentLoopState {
 	return types.AgentLoopState{
 		LastToolSignature: lastToolSignature,
 		SameToolCalls:     sameToolCalls,
 		NoProgressRounds:  noProgressRounds,
 		SameModelTexts:    sameModelTexts,
+		FailureStreaks:    copyIntMap(failureStreaks),
+		SoftenedFailures:  copyBoolMap(softenedFailures),
 		UsedTools:         sortedBoolKeys(usedTools),
 		SuccessfulTools:   sortedBoolKeys(successfulTools),
 	}
+}
+
+func copyBoolMap(source map[string]bool) map[string]bool {
+	if len(source) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(source))
+	for key, value := range source {
+		if value {
+			out[key] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func copyIntMap(source map[string]int) map[string]int {
+	if len(source) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(source))
+	for key, value := range source {
+		if value > 0 {
+			out[key] = value
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func sortedBoolKeys(values map[string]bool) []string {
@@ -2757,7 +2904,58 @@ func toolCallSignature(calls []types.ToolCall) string {
 	return hashJSON(stable)
 }
 
-func stuckReason(stuck types.StuckConfig, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads int) string {
+// resetFailureStreaks clears the failure counters for one tool, called when a
+// call to it succeeds: a working call means the failure mode is no longer
+// blocking progress, even if the same class appears again later.
+func resetFailureStreaks(streaks map[string]int, tool string) {
+	prefix := tool + "\x00"
+	for key := range streaks {
+		if strings.HasPrefix(key, prefix) {
+			delete(streaks, key)
+		}
+	}
+}
+
+// resetSoftenedFailures clears the warn-once marks for one tool, called when a
+// call to it succeeds: the next failure streak should get its own warning.
+func resetSoftenedFailures(softened map[string]bool, tool string) {
+	prefix := tool + "\x00"
+	for key := range softened {
+		if strings.HasPrefix(key, prefix) {
+			delete(softened, key)
+		}
+	}
+}
+
+// failureStreakNotice is the one-time nudge handed to the model when a tool
+// keeps failing with the same error class. It names the pattern and the way
+// out, mirroring the repeated-read guard.
+func failureStreakNotice(tool string, class types.ToolErrorClass, cap int) string {
+	return fmt.Sprintf(
+		"[system] %s has failed %d times in a row with %s errors. Read the error, change the approach "+
+			"(different arguments, a different tool, or report the blocker), or stop and explain. "+
+			"Repeating this class of failure again ends this turn with a stuck-guard failure.",
+		tool, cap, class)
+}
+
+func maxFailureStreak(streaks map[string]int) int {
+	max := 0
+	for _, count := range streaks {
+		if count > max {
+			max = count
+		}
+	}
+	return max
+}
+
+func sameFailureCap(stuck types.StuckConfig) int {
+	if stuck.MaxSameFailureClass > 0 {
+		return stuck.MaxSameFailureClass
+	}
+	return types.DefaultMaxSameFailureClass
+}
+
+func stuckReason(stuck types.StuckConfig, sameToolCalls, noProgressRounds, sameModelTexts, repeatedReads, sameFailures int) string {
 	if stuck.MaxSameToolCalls > 0 && sameToolCalls >= stuck.MaxSameToolCalls {
 		return fmt.Sprintf("same Tool call repeated %d times", sameToolCalls)
 	}
@@ -2772,6 +2970,9 @@ func stuckReason(stuck types.StuckConfig, sameToolCalls, noProgressRounds, sameM
 	// calls may be spread across rounds that each also did something else.
 	if repeatedReads >= repeatedReadCap(stuck) {
 		return fmt.Sprintf("the same read returned %d times with no write in between", repeatedReads)
+	}
+	if sameFailures >= sameFailureCap(stuck) {
+		return fmt.Sprintf("the same tool kept failing with the same error class %d times", sameFailures)
 	}
 	return ""
 }

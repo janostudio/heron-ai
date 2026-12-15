@@ -361,7 +361,7 @@ Behaviour worth knowing:
 | `max_rounds` | integer | Max LLM turns per execution. The single round ceiling; only `runtime.max_agent_rounds` (when this is unset) is consulted as a default |
 | `tool_execution` | string | `sequential` or `parallel_safe` |
 | `async_tools` | array | Tool names allowed to create durable async tasks |
-| `stuck` | object | Stall detection group: `max_same_tool_calls` (default 5), `max_no_progress_rounds` (10, counts rounds without new evidence), `max_same_model_texts` (3), `max_repeated_reads` (10), `action` (`ask_user` default, or `fail`). Enabled by default |
+| `stuck` | object | Stall detection group: `max_same_tool_calls` (default 5), `max_no_progress_rounds` (10, counts rounds without new evidence), `max_same_model_texts` (3), `max_repeated_reads` (10), `max_same_failure_class` (3, consecutive failures of one tool with the same error class; warns once before stopping), `action` (`ask_user` default, or `fail`). Enabled by default |
 | `max_model_retries` | integer | Retries for transient provider failures (context-limit recovery is separate and tried once) |
 
 Removed keys are rejected at load with an error naming the key.

@@ -39,6 +39,7 @@ loop:
   max_rounds: 120
   stuck:
     max_repeated_reads: 10
+    max_same_failure_class: 3
     action: ask_user
 context:
   max_tool_output_chars: 24000

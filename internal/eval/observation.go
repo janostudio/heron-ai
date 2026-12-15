@@ -95,8 +95,12 @@ type CallTurnFact struct {
 	// not available from CallResult, which only reports successful tool
 	// call counts.
 	ToolFailures int
-	Workspace    WorkspaceFact
-	Records      []RecordFact
+	// ToolFailureClasses counts the same failures by their error_class, so a
+	// report can tell a bad-argument failure (the model can fix it) from a
+	// permission refusal (retrying cannot help).
+	ToolFailureClasses map[string]int
+	Workspace          WorkspaceFact
+	Records            []RecordFact
 	// CheckpointID is non-empty when the call ended waiting and can be
 	// resumed from a checkpoint.
 	CheckpointID string
@@ -151,22 +155,24 @@ func (s *SessionFacts) Usage() types.TokenUsage {
 // factIndex holds the payloads a single pass over the timeline extracted,
 // keyed so the graph walk can look them up without rescanning.
 type factIndex struct {
-	callResults  map[string]types.CallResult
-	teamResults  map[string]types.TeamTurnResult
-	flowTurns    map[string]types.FlowTurn
-	teamTurns    map[string]types.TeamTurn
-	toolFailures map[string]int
-	records      map[string][]RecordFact
+	callResults        map[string]types.CallResult
+	teamResults        map[string]types.TeamTurnResult
+	flowTurns          map[string]types.FlowTurn
+	teamTurns          map[string]types.TeamTurn
+	toolFailures       map[string]int
+	toolFailureClasses map[string]map[string]int
+	records            map[string][]RecordFact
 }
 
 func newFactIndex(events []storage.SessionEvent) *factIndex {
 	index := &factIndex{
-		callResults:  make(map[string]types.CallResult),
-		teamResults:  make(map[string]types.TeamTurnResult),
-		flowTurns:    make(map[string]types.FlowTurn),
-		teamTurns:    make(map[string]types.TeamTurn),
-		toolFailures: make(map[string]int),
-		records:      make(map[string][]RecordFact),
+		callResults:        make(map[string]types.CallResult),
+		teamResults:        make(map[string]types.TeamTurnResult),
+		flowTurns:          make(map[string]types.FlowTurn),
+		teamTurns:          make(map[string]types.TeamTurn),
+		toolFailures:       make(map[string]int),
+		toolFailureClasses: make(map[string]map[string]int),
+		records:            make(map[string][]RecordFact),
 	}
 	for _, event := range events {
 		switch event.Type {
@@ -206,6 +212,14 @@ func newFactIndex(events []storage.SessionEvent) *factIndex {
 		case types.EventToolCallFailed:
 			if event.CallTurnID != "" {
 				index.toolFailures[event.CallTurnID]++
+				class := "unknown"
+				if value, ok := event.Payload["error_class"].(string); ok && value != "" {
+					class = value
+				}
+				if index.toolFailureClasses[event.CallTurnID] == nil {
+					index.toolFailureClasses[event.CallTurnID] = make(map[string]int)
+				}
+				index.toolFailureClasses[event.CallTurnID][class]++
 			}
 		case types.EventSharedRecordPublished:
 			if record, ok := payloadAs[types.SharedRecord](event.Payload, "record"); ok {
@@ -388,16 +402,28 @@ func deriveTeamTurn(index *factIndex, node *Node, callNodes []*Node) TeamTurnFac
 	return fact
 }
 
+func copyFailureClasses(source map[string]int) map[string]int {
+	if len(source) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(source))
+	for class, count := range source {
+		out[class] = count
+	}
+	return out
+}
+
 func deriveCallTurn(index *factIndex, node *Node) CallTurnFact {
 	fact := CallTurnFact{
-		CallTurnID:   node.ID,
-		CallID:       node.CallID,
-		CallType:     node.CallType,
-		AgentID:      node.AgentID,
-		Status:       types.TurnStatus(node.Status),
-		ToolFailures: index.toolFailures[node.ID],
-		StartedAt:    node.StartedAt,
-		FinishedAt:   node.FinishedAt,
+		CallTurnID:         node.ID,
+		CallID:             node.CallID,
+		CallType:           node.CallType,
+		AgentID:            node.AgentID,
+		Status:             types.TurnStatus(node.Status),
+		ToolFailures:       index.toolFailures[node.ID],
+		ToolFailureClasses: copyFailureClasses(index.toolFailureClasses[node.ID]),
+		StartedAt:          node.StartedAt,
+		FinishedAt:         node.FinishedAt,
 	}
 	result, ok := index.callResults[node.ID]
 	if !ok {
