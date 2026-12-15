@@ -10,7 +10,7 @@ import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
 import { applyInterruptedState, bumpHeaderStat, reloadRecord } from "./record.js";
 import { applyRowState, ensureSessionRow, refreshSidebar, rememberSession } from "./sidebar.js";
-import { attachmentChips, buildTool, foldProcess, groupByTurn, markRecallable, modelReply, multiTeam, reasoningText, refreshLiveGroups, renderAskInto, renderContributors, renderDeliveries, renderTurnOutcome, speakerLabel, syncRecallable, thinkingText, toolRun, toolSummary, turnAttachments } from "./turns.js";
+import { attachmentChips, buildTool, foldProcess, groupByTurn, markRecallable, modelReply, mountLiveTurn, multiTeam, reasoningText, refreshLiveGroups, renderAskInto, renderContributors, renderDeliveries, renderTurnOutcome, speakerLabel, syncRecallable, thinkingText, toolRun, toolSummary, turnAttachments } from "./turns.js";
 import { app } from "../core/refs.js";
 
 /* ---------- live run ---------- */
@@ -646,7 +646,9 @@ export function attachSessionStream(body) {
   function turnFor(id) {
     if (!turns[id]) {
       turns[id] = createLiveTurn(id);
-      container.appendChild(turns[id].box);
+      /* A call the record already lists gets its process inside its own row;
+       * anything the record never summarised keeps the old bottom placement. */
+      if (!mountLiveTurn(id, turns[id].box)) { container.appendChild(turns[id].box); }
       // First turn of a conversation: the hint that says there is none has to
       // go, or it stays above the message the reader just sent.
       dropEmptyHint();

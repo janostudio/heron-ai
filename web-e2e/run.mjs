@@ -70,6 +70,10 @@ const files = {
   topologyMulti: JSON.parse(await readFile(path.join(fixtures, "topology-multi.json"), "utf8")),
   stream: await readFile(path.join(fixtures, "stream.txt"), "utf8"),
   streamOpenTurn: await readFile(path.join(fixtures, "stream-open-turn.txt"), "utf8"),
+  // A folded question whose call summary already says one call is running: the
+  // process arrives on the stream, not in the record.
+  liveCall: JSON.parse(await readFile(path.join(fixtures, "record-live-call.json"), "utf8")),
+  streamLiveCall: await readFile(path.join(fixtures, "stream-live-call.txt"), "utf8"),
   // One frame: the first turn of a conversation that had none. Used to prove the
   // "new conversation" hint leaves when the turn it was waiting for arrives.
   streamFirstTurn: await readFile(path.join(fixtures, "stream-first-turn.txt"), "utf8"),
@@ -171,8 +175,9 @@ const server = createServer(async (req, res) => {
     // A session that was already running when the page opened gets its own
     // frames: this is the case where the record is a snapshot of a turn that
     // keeps growing.
-    const streamText = url.searchParams.get("session_id") === "fs_open_turn"
-      ? files.streamOpenTurn
+    const subscribedID = url.searchParams.get("session_id") || "";
+    const streamText = subscribedID === "fs_open_turn" ? files.streamOpenTurn
+      : subscribedID === "fs_live_call" ? files.streamLiveCall
       : files.stream;
     // Honour Last-Event-ID like the real endpoint: a subscriber that resumes
     // must not get frames it already has, otherwise the page would render the
@@ -834,6 +839,7 @@ function apiRouter(options = {}) {
         : id === "fs_live_turn" ? files.liveTurn
         : id === "fs_reasoning" ? files.reasoning
         : id === "fs_open_turn" ? files.openTurn
+        : id === "fs_live_call" ? files.liveCall
         : id === "fs_approval" ? files.approval
         : id === "fs_approval_pending" ? files.approvalPending
         : id === "fs_interleave" ? files.interleave
@@ -2435,6 +2441,31 @@ await run("composer: stop button only while a turn runs", async () => {
     await live.page.evaluate(() => document.body.className));
   check("停止后无 console error", live.errors.length === 0, live.errors.join(" | "));
   await live.context.close();
+});
+
+/* ---------- a streamed call lands in its own row ---------- */
+await run("live: a streamed call's process lands in that call's row", async () => {
+  // The record arrived folded and its summary already says one call is running
+  // (the page drew the row from that summary, with no open turn of its own).
+  // The process then arrives on the stream: it has to open that row and land
+  // inside it, not float below the block with no team-agent to belong to.
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  await page.goto(`${base}/s/fs_live_call`);
+  await page.waitForSelector(".chat .cs-node", { timeout: 5000 });
+
+  await page.waitForSelector(".chat .cs-node[open] .cs-body .think-text", { timeout: 5000 });
+  const placed = await page.evaluate(() => {
+    const node = document.querySelector('.chat .cs-node[data-call="tt_live_b:analyze"]');
+    const body = node ? node.querySelector(".cs-body").innerText : "";
+    const outside = [...document.querySelectorAll(".chat .think-text")]
+      .filter((text) => !text.closest(".cs-node")).length;
+    return { open: node ? node.open : false, body: body.slice(0, 80), outside };
+  });
+  check("运行中的那一行被展开并带着流里的思考",
+    placed.open && placed.body.includes("先确认白名单报错的量级"), JSON.stringify(placed));
+  checkEqual("没有浮在调用行外的实时块", placed.outside, 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
 });
 
 /* ---------- a running turn keeps the column ---------- */

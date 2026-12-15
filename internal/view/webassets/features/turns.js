@@ -1542,7 +1542,8 @@ function callStream(group, turnPages, calls, answerText, options) {
       (settings.autoOpen !== false && !settings.live && position === lastPosition);
     var built = false;
     function build() {
-      if (built || liveHere) { return; }
+      /* A row hosting a streamed live turn is filled by the stream itself. */
+      if (built || liveHere || node.getAttribute("data-live") === "1") { return; }
       built = true;
       fillCallBody(body, group, call, turnPages, answerText);
     }
@@ -1554,6 +1555,32 @@ function callStream(group, turnPages, calls, answerText, options) {
     wrap.appendChild(node);
   });
   return wrap;
+}
+
+/* A live turn that shows up after the page was drawn — a call still running in
+ * a block that was rendered from the record's summary — belongs to the row
+ * that runs it. Mounting it there keeps streamed thinking under its own
+ * team-agent; when no row matches (the call never reached a summary) the caller
+ * keeps its own fallback. */
+export function mountLiveTurn(turnID, box) {
+  var events = (currentRecord && currentRecord.events) || [];
+  var ids = [];
+  events.forEach(function (event) {
+    if (!event || event.flow_turn_id !== turnID) { return; }
+    var id = event.call_turn_id || "";
+    if (id && ids.indexOf(id) < 0) { ids.push(id); }
+  });
+  for (var index = 0; index < ids.length; index += 1) {
+    var node = document.querySelector('.cs-node[data-call="' + ids[index] + '"]');
+    if (!node) { continue; }
+    var body = node.querySelector(".cs-body");
+    if (!body) { continue; }
+    node.setAttribute("data-live", "1");
+    node.open = true;
+    body.appendChild(box);
+    return true;
+  }
+  return false;
 }
 
 function sessionCountOf(calls) {
