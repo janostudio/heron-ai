@@ -10,7 +10,7 @@
          ? settings.runtime.max_agent_rounds   # agent 没写时的默认值（默认 200）
 ```
 
-没有第二个轮次字段参与取 min：`budget.max_model_rounds` 是已废弃别名（加载时映射进 `loop.max_rounds`），`budget.max_tool_calls` 已移除（工具工作量由轮次与并发上限约束）。写下就是生效值。
+轮次只有一个字段，写下就是生效值；已删除的旧字段会在加载时报错。
 
 ## 0.5 起手值：一组，不分类型
 
@@ -34,7 +34,6 @@
 | `context.max_tool_output_chars` | 容量 × 0.10 × 4（1000K 窗口约 40 万字符，**等于不限制**） | 单条工具输出过大（整读日志/大文件），压缩频繁但窗口没被覆盖。分析型 agent 直接给 24000 | 截断后模型看不到全文，只能重读或换手段 |
 | `context.target_ratio` | 0.45 | 压缩后上下文仍太满，且压缩本身成为主要成本 | 压得越浅，压缩次数越多（每次都付摘要调用 + 缓存重置） |
 | `context.compaction_threshold` | 0.90 | 需要更早压缩以留出长工具输出空间 | 同上；且必须低于硬限，否则加载报错 |
-| `context.recent_message_groups` | 2 | 压缩把"当前任务"也折掉了（压完模型问"我刚才要干什么"） | 保留更多原文 = 压得更浅 |
 | `context.compactor` | `llm` | 只想裁剪不想付摘要调用（廉价、质量低） | `mechanical` 不调模型，信息损失更大 |
 
 **判断顺序**：先看 `session.context.compacted` 出现次数 → 再看窗口是否被覆盖 → 最后才调 `max_tool_output_chars`。

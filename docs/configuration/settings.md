@@ -148,11 +148,6 @@ them only when you want a runaway loop to fail earlier.
 counter would eventually make a long-running conversation stop accepting input,
 which is a worse failure than a bounded loop.
 
-Legacy settings keys `max_parallel_teams` / `max_parallel_calls` /
-`max_parallel_tools` are read and folded into `max_parallel` (the smallest
-positive value wins); `max_call_turns` and `max_tool_calls` remain accepted as
-older aliases for `max_calls_per_team_turn` and `max_agent_rounds`.
-
 ## knowledge
 
 ```json

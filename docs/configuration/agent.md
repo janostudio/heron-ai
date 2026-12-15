@@ -128,8 +128,6 @@ context:
   # 按当前模型能力比例控制 Active Context
   target_ratio: 0.45
   compaction_threshold: 0.90
-  output_reserve_ratio: 0.15
-  tool_output_ratio: 0.10
   max_tool_output_chars: 65536
 budget:
   max_input_tokens: 100000
@@ -365,11 +363,8 @@ Behaviour worth knowing:
 | `async_tools` | array | Tool names allowed to create durable async tasks |
 | `stuck` | object | Stall detection group: `max_same_tool_calls` (default 5), `max_no_progress_rounds` (10, counts rounds without new evidence), `max_same_model_texts` (3), `max_repeated_reads` (10), `action` (`ask_user` default, or `fail`). Enabled by default |
 | `max_model_retries` | integer | Retries for transient provider failures (context-limit recovery is separate and tried once) |
-| ~~`timeout`~~ | — | Removed: an agent turn is bounded by rounds, not by wall clock. Setting it is a load error. |
 
-Flat keys `max_same_tool_calls`, `max_no_progress_rounds`, `max_same_model_texts`,
-`max_repeated_reads` and `stuck_action` are still read and folded into `stuck`
-by the config loader; new definitions use the `stuck` block.
+Removed keys are rejected at load with an error naming the key.
 
 ### context
 
@@ -380,22 +375,13 @@ may be compacted before the next model call.
 | Field | Type | Description |
 |-------|------|-------------|
 | `max_input_tokens` | integer | Optional capacity **override** for runtimes that cannot expose the model profile. Omit it: the value comes from `models.json`, and writing a smaller number here shrinks the window (compaction then triggers proportionally earlier). It is not a token-cost cap — use `budget.max_input_tokens` for that. |
-| `target_ratio` | number | Target Active Context ratio after compaction |
-| `compaction_threshold` | number | Ratio that triggers compaction; must stay below the hard limit (`1 - output_reserve_ratio`) or loading fails |
-| ~~`hard_limit_ratio`~~ | — | Removed: the hard limit is derived as `1 - output_reserve_ratio`. Setting it is a load error. |
-| `output_reserve_ratio` | number | Ratio reserved for model output (default 0). The hard limit is `1 - this value`; there is no separate hard-limit field. |
-| `tool_output_ratio` | number | Default Tool output budget ratio |
-| `max_tool_output_chars` | integer | Optional per-tool-result character limit |
+| `target_ratio` | number | Target Active Context ratio after compaction (default 0.45) |
+| `compaction_threshold` | number | Ratio that triggers compaction (default 0.90); must stay above `target_ratio` or loading fails |
+| `max_tool_output_chars` | integer | Per-tool-result character limit. Omit to derive it from the window (10% of capacity, in characters) |
+| `compactor` | string | `llm` (default) or `mechanical` |
 
 If `max_input_tokens` is omitted, the runtime uses the selected model profile's
-`maxInputTokens` when available. Recommended defaults are:
-
-```yaml
-target_ratio: 0.45
-compaction_threshold: 0.90
-output_reserve_ratio: 0.15
-tool_output_ratio: 0.10
-```
+`maxInputTokens` when available.
 
 Compaction is the expensive path: each run costs one summarisation call over
 everything dropped, resets the cached prompt prefix, and can interrupt a turn
@@ -408,9 +394,6 @@ steps.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| ~~`max_model_rounds`~~ | — | Deprecated alias: folded into `loop.max_rounds` when the definition sets none |
-| ~~`max_tool_calls`~~ | — | Removed: ignored with a warning (tool work is bounded by `loop.max_rounds` and `runtime.max_parallel`) |
-| ~~`max_wall_time`~~ | — | Removed: a turn is bounded by work, not by the clock. Setting it is a load error. |
 | `max_input_tokens` | integer | Maximum cumulative model input tokens |
 | `max_output_tokens` | integer | Maximum cumulative model output tokens |
 | `max_file_changes` | integer | Maximum Workspace write operations |

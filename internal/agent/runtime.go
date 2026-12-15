@@ -314,7 +314,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	if maxRounds <= 0 {
 		maxRounds = 200
 	}
-	stuck := agent.Loop.ResolvedStuck()
+	stuck := agent.Loop.Stuck.WithDefaults()
 	// Bash is withheld from an agent that has private knowledge (bash_gate.go).
 	// Resolved once here, at the top of the turn, and then used by BOTH
 	// enforcement points: the schema list below (so the model is never told

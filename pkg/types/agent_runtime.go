@@ -23,12 +23,10 @@ const CurrentAgentCheckpointVersion = 2
 // AgentBudget is the execution budget for one AgentTurn. Zero means no
 // explicit limit for that dimension.
 type AgentBudget struct {
-	// Deprecated aliases, folded at config load: max_model_rounds becomes
-	// loop.max_rounds when the definition sets none, max_tool_calls is dropped
-	// (rounds and the parallel bound already cap tool work).
+	// Removed keys, kept so the loader rejects them instead of ignoring them.
 	MaxModelRounds  int    `yaml:"max_model_rounds,omitempty" json:"max_model_rounds,omitempty"`
 	MaxToolCalls    int    `yaml:"max_tool_calls,omitempty" json:"max_tool_calls,omitempty"`
-	MaxWallTime     string `yaml:"max_wall_time,omitempty" json:"max_wall_time,omitempty"` // no longer honoured: kept so a stale config is rejected, not silently ignored
+	MaxWallTime     string `yaml:"max_wall_time,omitempty" json:"max_wall_time,omitempty"`
 	MaxInputTokens  int    `yaml:"max_input_tokens,omitempty" json:"max_input_tokens,omitempty"`
 	MaxOutputTokens int    `yaml:"max_output_tokens,omitempty" json:"max_output_tokens,omitempty"`
 	MaxFileChanges  int    `yaml:"max_file_changes,omitempty" json:"max_file_changes,omitempty"`

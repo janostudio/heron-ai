@@ -17,137 +17,27 @@ func TestContextConfigWithDefaults(t *testing.T) {
 		{
 			name: "all zero falls back to defaults",
 			in:   ContextConfig{},
-			want: ContextConfig{
-				TargetRatio:                0.45,
-				CompactionThreshold:        0.90,
-				OutputReserveRatio:         0,
-				ToolOutputRatio:            0.10,
-				MaxToolOutputChars:         0,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       4096,
-				RecentMessageGroups:        2,
-			},
+			want: ContextConfig{TargetRatio: 0.45, CompactionThreshold: 0.90},
 		},
 		{
 			name: "ratio out of range clamps to default",
-			in: ContextConfig{
-				TargetRatio:          -1,
-				CompactionThreshold:  1.5,
-				OutputReserveRatio:   -0.5,
-				ToolOutputRatio:      1,
-				MicrocompactMaxChars: 100000,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.45,
-				CompactionThreshold:        0.90,
-				OutputReserveRatio:         0.15,
-				ToolOutputRatio:            0.10,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       8192, // clamped to threshold
-				RecentMessageGroups:        2,
-			},
-		},
-		{
-			name: "ratio exactly zero clamps except output reserve allows zero",
-			in: ContextConfig{
-				TargetRatio:         0,
-				CompactionThreshold: 0,
-				OutputReserveRatio:  0,
-				ToolOutputRatio:     0,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.45,
-				CompactionThreshold:        0.90,
-				OutputReserveRatio:         0,
-				ToolOutputRatio:            0.10,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       4096,
-				RecentMessageGroups:        2,
-			},
-		},
-		{
-			name: "ratio exactly one clamps the ratios but leaves reserve alone",
-			in: ContextConfig{
-				TargetRatio:         1,
-				CompactionThreshold: 1,
-				OutputReserveRatio:  1,
-				ToolOutputRatio:     1,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.45,
-				CompactionThreshold:        0.90,
-				OutputReserveRatio:         0.15,
-				ToolOutputRatio:            0.10,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       4096,
-				RecentMessageGroups:        2,
-			},
+			in:   ContextConfig{TargetRatio: -1, CompactionThreshold: 1.5},
+			want: ContextConfig{TargetRatio: 0.45, CompactionThreshold: 0.90},
 		},
 		{
 			name: "valid ratios preserved",
-			in: ContextConfig{
-				TargetRatio:         0.55,
-				CompactionThreshold: 0.75,
-				OutputReserveRatio:  0.20,
-				ToolOutputRatio:     0.05,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.55,
-				CompactionThreshold:        0.75,
-				OutputReserveRatio:         0.20,
-				ToolOutputRatio:            0.05,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       4096,
-				RecentMessageGroups:        2,
-			},
-		},
-		{
-			name: "compaction threshold is no longer clamped by the removed hard limit",
-			in: ContextConfig{
-				TargetRatio:         0.70,
-				CompactionThreshold: 0.95,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.70,
-				CompactionThreshold:        0.95,
-				OutputReserveRatio:         0,
-				ToolOutputRatio:            0.10,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       4096,
-				RecentMessageGroups:        2,
-			},
+			in:   ContextConfig{TargetRatio: 0.55, CompactionThreshold: 0.75},
+			want: ContextConfig{TargetRatio: 0.55, CompactionThreshold: 0.75},
 		},
 		{
 			name: "negative tool output chars clamps to zero",
-			in: ContextConfig{
-				MaxToolOutputChars: -5,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.45,
-				CompactionThreshold:        0.90,
-				OutputReserveRatio:         0,
-				ToolOutputRatio:            0.10,
-				MaxToolOutputChars:         0,
-				MicrocompactThresholdChars: 8192,
-				MicrocompactMaxChars:       4096,
-				RecentMessageGroups:        2,
-			},
+			in:   ContextConfig{MaxToolOutputChars: -5},
+			want: ContextConfig{TargetRatio: 0.45, CompactionThreshold: 0.90},
 		},
 		{
-			name: "microcompact max clamped to threshold",
-			in: ContextConfig{
-				MicrocompactThresholdChars: 1000,
-				MicrocompactMaxChars:       2000,
-			},
-			want: ContextConfig{
-				TargetRatio:                0.45,
-				CompactionThreshold:        0.90,
-				OutputReserveRatio:         0,
-				ToolOutputRatio:            0.10,
-				MicrocompactThresholdChars: 1000,
-				MicrocompactMaxChars:       1000,
-				RecentMessageGroups:        2,
-			},
+			name: "compactor preserved",
+			in:   ContextConfig{Compactor: "mechanical"},
+			want: ContextConfig{TargetRatio: 0.45, CompactionThreshold: 0.90, Compactor: "mechanical"},
 		},
 	}
 
@@ -240,58 +130,6 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 		}
 		got := in.WithDefaults()
 		require.Equal(t, in, got)
-	})
-}
-
-func TestRuntimeLimitsUnmarshalJSONLegacyAliases(t *testing.T) {
-	t.Run("legacy names migrate to current fields", func(t *testing.T) {
-		var l RuntimeLimits
-		err := json.Unmarshal([]byte(`{
-			"max_call_turns": 5,
-			"max_tool_calls": 6,
-			"max_parallel_calls": 7
-		}`), &l)
-		require.NoError(t, err)
-		require.Equal(t, 5, l.MaxCallsPerTeamTurn)
-		require.Equal(t, 6, l.MaxAgentRounds)
-		require.Equal(t, 7, l.MaxParallel, "legacy max_parallel_calls maps to max_parallel")
-	})
-
-	t.Run("three legacy parallel knobs fold into max_parallel by the strictest", func(t *testing.T) {
-		var l RuntimeLimits
-		err := json.Unmarshal([]byte(`{
-			"max_parallel_teams": 4,
-			"max_parallel_calls": 3,
-			"max_parallel_tools": 8
-		}`), &l)
-		require.NoError(t, err)
-		require.Equal(t, 3, l.MaxParallel)
-	})
-
-	t.Run("current fields take priority over legacy", func(t *testing.T) {
-		var l RuntimeLimits
-		err := json.Unmarshal([]byte(`{
-			"max_calls_per_team_turn": 100,
-			"max_call_turns": 5
-		}`), &l)
-		require.NoError(t, err)
-		require.Equal(t, 100, l.MaxCallsPerTeamTurn)
-	})
-
-	t.Run("legacy zero does not override current", func(t *testing.T) {
-		var l RuntimeLimits
-		err := json.Unmarshal([]byte(`{
-			"max_calls_per_team_turn": 100,
-			"max_call_turns": 0
-		}`), &l)
-		require.NoError(t, err)
-		require.Equal(t, 100, l.MaxCallsPerTeamTurn)
-	})
-
-	t.Run("invalid json returns error", func(t *testing.T) {
-		var l RuntimeLimits
-		err := json.Unmarshal([]byte(`{`), &l)
-		require.Error(t, err)
 	})
 }
 

@@ -384,7 +384,7 @@ func (m *MessageContextManager) toolOutputLimitChars() int {
 		return m.config.MaxToolOutputChars
 	}
 	if m.config.MaxInputTokens > 0 {
-		limit := int(float64(m.config.MaxInputTokens) * m.config.ToolOutputRatio * 4)
+		limit := int(float64(m.config.MaxInputTokens) * types.DefaultToolOutputRatio * 4)
 		if limit > 0 {
 			return limit
 		}
@@ -411,7 +411,7 @@ func (m *MessageContextManager) compactLocked(ctx context.Context, force ...bool
 	}
 
 	system, anchor, existingSummary, groups := splitContextLayers(m.active)
-	groups = microcompactGroups(groups, len(groups)-m.config.RecentMessageGroups, m.config, &m.microcompacts)
+	groups = microcompactGroups(groups, len(groups)-types.DefaultRecentMessageGroups, &m.microcompacts)
 	prefix := cloneMessages(system)
 	prefix = append(prefix, anchor...)
 	target := m.targetLimitTokens()
@@ -452,8 +452,8 @@ func (m *MessageContextManager) compactLocked(ctx context.Context, force ...bool
 		dropped = append([][]types.Message{group}, dropped...)
 	}
 
-	if forced && len(dropped) == 0 && len(groups) > m.config.RecentMessageGroups {
-		keepFrom := len(groups) - m.config.RecentMessageGroups
+	if forced && len(dropped) == 0 && len(groups) > types.DefaultRecentMessageGroups {
+		keepFrom := len(groups) - types.DefaultRecentMessageGroups
 		dropped = append(dropped, groups[:keepFrom]...)
 		selected = flattenMessageGroups(groups[keepFrom:])
 	}
@@ -549,11 +549,11 @@ func (m *MessageContextManager) compactLocked(ctx context.Context, force ...bool
 
 func (m *MessageContextManager) applyMicrocompactLocked() {
 	system, anchor, existingSummary, groups := splitContextLayers(m.active)
-	before := len(groups) - m.config.RecentMessageGroups
+	before := len(groups) - types.DefaultRecentMessageGroups
 	if before <= 0 {
 		return
 	}
-	compactedGroups := microcompactGroups(groups, before, m.config, &m.microcompacts)
+	compactedGroups := microcompactGroups(groups, before, &m.microcompacts)
 	if m.microcompacts == 0 {
 		return
 	}
@@ -570,7 +570,7 @@ func (m *MessageContextManager) applyMicrocompactLocked() {
 	m.active = candidate
 }
 
-func microcompactGroups(groups [][]types.Message, before int, config types.ContextConfig, count *int) [][]types.Message {
+func microcompactGroups(groups [][]types.Message, before int, count *int) [][]types.Message {
 	if before <= 0 {
 		return groups
 	}
@@ -585,7 +585,7 @@ func microcompactGroups(groups [][]types.Message, before int, config types.Conte
 				continue
 			}
 			original := message.Content
-			compacted := microcompactToolContent(message.ToolName, original, config)
+			compacted := microcompactToolContent(message.ToolName, original)
 			if compacted != original {
 				result[i][j].Content = compacted
 				if count != nil {
@@ -605,14 +605,11 @@ func flattenMessageGroups(groups [][]types.Message) []types.Message {
 	return result
 }
 
-func microcompactToolContent(toolName, content string, config types.ContextConfig) string {
-	if utf8.RuneCountInString(content) <= config.MicrocompactThresholdChars {
+func microcompactToolContent(toolName, content string) string {
+	if utf8.RuneCountInString(content) <= types.DefaultMicrocompactThresholdChars {
 		return content
 	}
-	limit := config.MicrocompactMaxChars
-	if limit <= 0 {
-		limit = 4096
-	}
+	limit := types.DefaultMicrocompactMaxChars
 	lines := strings.Split(content, "\n")
 	if len(lines) <= 4 {
 		return truncateContextText(content, limit)

@@ -42,7 +42,6 @@ loop:
     action: ask_user
 context:
   max_tool_output_chars: 24000
-  recent_message_groups: 8
 ---
 
 你是这套引擎最懂它的那一个。别人问的是"我的 agent 为什么不对"，你要交出来的是改好的那一个——不是一份"该改哪个键"的报告。

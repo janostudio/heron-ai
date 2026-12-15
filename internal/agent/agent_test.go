@@ -663,7 +663,6 @@ func TestContextManager_PreservesCanonicalAndCompactsActiveMessages(t *testing.T
 			MaxInputTokens:      100,
 			TargetRatio:         0.40,
 			CompactionThreshold: 0.50,
-			OutputReserveRatio:  0.20,
 			MaxToolOutputChars:  24,
 		},
 		charCountEstimator{},
@@ -697,7 +696,6 @@ func TestContextManagerCompactionKeepsStableSystemAndRecentToolGroup(t *testing.
 			MaxInputTokens:      120,
 			TargetRatio:         0.35,
 			CompactionThreshold: 0.45,
-			OutputReserveRatio:  0.25,
 			MaxToolOutputChars:  24,
 		},
 		charCountEstimator{},
@@ -745,7 +743,6 @@ func TestContextManagerCompactionKeepsInjectedProvenance(t *testing.T) {
 			MaxInputTokens:      120,
 			TargetRatio:         0.35,
 			CompactionThreshold: 0.45,
-			OutputReserveRatio:  0.25,
 			MaxToolOutputChars:  24,
 		},
 		charCountEstimator{},
@@ -803,7 +800,7 @@ func TestContextManager_ToolOutputTruncatedOnlyInActiveContext(t *testing.T) {
 
 func TestContextManager_ContextCancel(t *testing.T) {
 	manager := NewContextManagerWithEstimator(
-		types.ContextConfig{MaxInputTokens: 20, CompactionThreshold: 0.5, OutputReserveRatio: 0.1},
+		types.ContextConfig{MaxInputTokens: 20, CompactionThreshold: 0.5},
 		charCountEstimator{},
 	)
 	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: "1234567890"}))
@@ -827,12 +824,7 @@ func TestContextManager_StatsReportsActiveAndCanonicalContext(t *testing.T) {
 
 func TestContextManager_MicrocompactsOldToolOutput(t *testing.T) {
 	manager := NewContextManagerWithEstimator(
-		types.ContextConfig{
-			MaxInputTokens:             1000,
-			MicrocompactThresholdChars: 100,
-			MicrocompactMaxChars:       80,
-			RecentMessageGroups:        1,
-		},
+		types.ContextConfig{MaxInputTokens: 100000, MaxToolOutputChars: 100000},
 		charCountEstimator{},
 	)
 	require.NoError(t, manager.AddMessage(types.Message{Role: "system", Content: "stable"}))
@@ -842,19 +834,18 @@ func TestContextManager_MicrocompactsOldToolOutput(t *testing.T) {
 	}))
 	require.NoError(t, manager.AddMessage(types.Message{
 		Role: "tool", ToolCallID: "old", ToolName: "Bash",
-		Content: strings.Repeat("line-1\nline-2\nline-3\nline-4\nline-5\nline-6\n", 8),
+		Content: strings.Repeat("line-1\nline-2\nline-3\nline-4\nline-5\nline-6\n", 200),
 	}))
-	require.NoError(t, manager.AddMessage(types.Message{
-		Role: "assistant", ToolCalls: []types.ToolCall{{ID: "new", Name: "Read"}},
-	}))
-	require.NoError(t, manager.AddMessage(types.Message{
-		Role: "tool", ToolCallID: "new", ToolName: "Read", Content: "latest",
-	}))
+	// Two newer exchanges keep the old tool result outside the recent groups.
+	for i := 0; i < 4; i++ {
+		require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: "later task"}))
+		require.NoError(t, manager.AddMessage(types.Message{Role: "assistant", Content: "later answer"}))
+	}
 
 	active := manager.Messages()
 	require.Greater(t, manager.Stats().MicrocompactCount, 0)
 	require.Contains(t, strings.Join(messageContents(active), "\n"), "microcompacted")
-	require.Contains(t, strings.Join(messageContents(active), "\n"), "latest")
+	require.Contains(t, strings.Join(messageContents(active), "\n"), "later answer")
 }
 
 func TestIsContextLimitError(t *testing.T) {

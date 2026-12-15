@@ -13,22 +13,27 @@ func TestValidateContextConfigDefaultsPass(t *testing.T) {
 	require.NoError(t, validateContextConfig("default-agent", types.ContextConfig{}))
 }
 
-// 旧配置里的 hard_limit_ratio 会被 loader 拒绝，并给出可照做的迁移值。
-// 静默忽略更糟：用户以为配了 0.80，实际生效的是派生值。
-func TestValidateContextConfigRejectsDeprecatedHardLimit(t *testing.T) {
-	err := validateContextConfig("legacy", types.ContextConfig{HardLimitRatio: 0.80})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "hard_limit_ratio")
-	require.Contains(t, err.Error(), "output_reserve_ratio: 0.2")
-}
-
-// 预留 15% 后硬限是 0.85，默认阈值 0.90 越界：以前会被静默钳到 0.85，
-// 现在直接拒绝，并说明哪个数真正生效。
-func TestValidateContextConfigRejectsThresholdAtHardLimit(t *testing.T) {
-	err := validateContextConfig("overlap", types.ContextConfig{OutputReserveRatio: 0.15})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "hard limit")
-	require.Contains(t, err.Error(), "0.85")
+// 已移除的 context 键要报错，而不是被非严格 YAML 解码静默丢弃。
+func TestValidateContextConfigRejectsRemovedKeys(t *testing.T) {
+	cases := []struct {
+		name   string
+		config types.ContextConfig
+		field  string
+	}{
+		{"hard limit", types.ContextConfig{HardLimitRatio: 0.80}, "context.hard_limit_ratio"},
+		{"output reserve", types.ContextConfig{OutputReserveRatio: 0.15}, "context.output_reserve_ratio"},
+		{"tool output ratio", types.ContextConfig{ToolOutputRatio: 0.2}, "context.tool_output_ratio"},
+		{"microcompact threshold", types.ContextConfig{MicrocompactThresholdChars: 1024}, "context.microcompact_threshold_chars"},
+		{"microcompact max", types.ContextConfig{MicrocompactMaxChars: 512}, "context.microcompact_max_chars"},
+		{"recent message groups", types.ContextConfig{RecentMessageGroups: 8}, "context.recent_message_groups"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateContextConfig("legacy", tc.config)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.field)
+		})
+	}
 }
 
 // 压缩目标必须在触发点之下，否则压缩会朝更大的体积去压。
@@ -38,11 +43,10 @@ func TestValidateContextConfigRejectsTargetAboveThreshold(t *testing.T) {
 	require.Contains(t, err.Error(), "target_ratio")
 }
 
-// 显式把阈值调到硬限以下、目标位低于阈值就合法。
+// 显式把目标位设在阈值之下就合法。
 func TestValidateContextConfigAcceptsOrderedRatios(t *testing.T) {
 	require.NoError(t, validateContextConfig("ordered", types.ContextConfig{
 		TargetRatio:         0.40,
 		CompactionThreshold: 0.75,
-		OutputReserveRatio:  0.15,
 	}))
 }
