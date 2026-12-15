@@ -1,0 +1,8 @@
+id: 21
+data: {"seq": 21, "type": "session.agent_turn.started", "flow_turn_id": "ft_live_tool", "team_turn_id": "tt_live_b", "call_turn_id": "tt_live_b:analyze", "team_id": "analyze", "created_at": "2026-11-04T02:00:22.000Z", "payload": {"call": {"id": "analyze", "type": "agent", "agent": "analyst"}}}
+
+id: 22
+data: {"seq": 22, "type": "session.agent.model_response", "flow_turn_id": "ft_live_tool", "team_turn_id": "tt_live_b", "call_turn_id": "tt_live_b:analyze", "team_id": "analyze", "created_at": "2026-11-04T02:00:25.000Z", "payload": {"round": 0, "reasoning": "先确认白名单报错的量级，再决定要不要拉明细。", "reply": ""}}
+
+id: 23
+data: {"seq": 23, "type": "session.tool_call.started", "flow_turn_id": "ft_live_tool", "team_turn_id": "tt_live_b", "call_turn_id": "tt_live_b:analyze", "team_id": "analyze", "created_at": "2026-11-04T02:00:27.000Z", "payload": {"tool_call_id": "c1", "tool_name": "Bash", "arguments": {"command": "echo probe"}}}
