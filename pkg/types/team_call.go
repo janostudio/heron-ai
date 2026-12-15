@@ -52,6 +52,11 @@ type TeamCallSpec struct {
 	Item any
 	// Summary is a short description of the task, for display while it runs.
 	Summary string
+	// ResumeCallID and ResumeCheckpointID continue an interrupted call from
+	// its progress checkpoint instead of replaying the event log. Recovery
+	// sets them; a normal dispatch leaves both empty.
+	ResumeCallID       string
+	ResumeCheckpointID string
 }
 
 // TeamCallOutcome is what the caller receives as the tool result.
