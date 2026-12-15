@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -96,6 +97,35 @@ func TestResumeForToolResultAppendsToolResult(t *testing.T) {
 	require.Contains(t, result.Content, "5,945,696")
 
 	require.NotEmpty(t, recorder.recorded(), "结果回来后要把 loop 重新跑起来")
+}
+
+// 普通回合派发了后台 Team 任务后应按正常回合收尾为 idle；否则结果回调
+// 等不到 idle，会话与结果都卡在 waiting_tool。
+func TestOrdinaryTurnStaysIdleWithBackgroundTask(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	writer := storage.NewJSONLSessionWriter(files)
+	tasks := agent.NewFileToolTaskStore(files)
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	rt.SetTaskStore(tasks)
+
+	session := seedMailboxSession(t, rt, "fs-background-task", types.SessionIdle)
+	require.NoError(t, tasks.Save(ctx, types.ToolTask{
+		ID:            "task-bg",
+		FlowSessionID: session.ID,
+		ToolName:      types.ToolNameTeamRun,
+		Status:        types.ToolTaskRunning,
+		CreatedAt:     time.Now().UTC(),
+		UpdatedAt:     time.Now().UTC(),
+	}))
+
+	result, err := rt.HandleInput(ctx, session.ID, "hello")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionIdle, result.Session.Status,
+		"a background Team task must not turn an ordinary turn into waiting_tool")
+	loaded, err := rt.loadSession(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, types.SessionIdle, loaded.Status)
 }
 
 // waiting_tool 不是"会话忙"：它表示没有回合在跑、正在等 Tool 任务的结果。
