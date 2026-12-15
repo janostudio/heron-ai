@@ -43,7 +43,7 @@ func TestSubmit1AcceptsBeforeTheTurnFinishes(t *testing.T) {
 
 	start := time.Now()
 	acceptedBody, acceptedStatus, err := e.do(
-		http.MethodPost, "/api/sessions/"+sessionID+"/events", map[string]any{"input": "慢一点"},
+		http.MethodPost, "/api/sessions/"+sessionID+"/turns", map[string]any{"input": "慢一点"},
 	)
 	elapsed := time.Since(start)
 	if err != nil {
@@ -104,12 +104,12 @@ func TestSubmit2SecondInputIsQueuedNotRefused(t *testing.T) {
 	}
 	sessionID := created.Session.ID
 
-	if _, first, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/events", map[string]any{"input": "第一句"}); err != nil || first != http.StatusAccepted {
+	if _, first, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/turns", map[string]any{"input": "第一句"}); err != nil || first != http.StatusAccepted {
 		t.Fatalf("first submit: status=%d err=%v", first, err)
 	}
 	// Second submit must be accepted, not refused.
 	secondBody, secondStatus, err := e.do(
-		http.MethodPost, "/api/sessions/"+sessionID+"/events", map[string]any{"input": "第二句"},
+		http.MethodPost, "/api/sessions/"+sessionID+"/turns", map[string]any{"input": "第二句"},
 	)
 	if err != nil {
 		t.Fatalf("second submit: %v", err)

@@ -668,7 +668,7 @@ export function saveConfig(container) {
       writtenFiles = files || [];
       if (!defaultModel) { return null; }
       return apiFetch("/api/models/default", {
-        method: "POST",
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(defaultEffort
           ? { model: defaultModel, reasoning: defaultEffort }
@@ -730,10 +730,12 @@ export function submitAgentModels(updates) {
   var written = [];
   return updates.reduce(function (chain, item) {
     return chain.then(function () {
-      return apiFetch("/api/agents/model", {
-        method: "POST",
+      var target = { model: item.model };
+      if (item.reasoning !== undefined) { target.reasoning = item.reasoning; }
+      return apiFetch("/api/agents/" + encodeURIComponent(item.agent) + "/model", {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(item)
+        body: JSON.stringify(target)
       }).then(function (response) {
         if (!response.ok) {
           return response.text().then(function (text) {

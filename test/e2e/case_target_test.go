@@ -88,8 +88,8 @@ func TestTargetRejectsUnmetDependency(t *testing.T) {
 		t.Fatalf("decode session: %v", err)
 	}
 
-	body, status, err := e.do(http.MethodPost, "/api/run", map[string]any{
-		"input": "@work hello", "flow_session_id": session.Session.ID,
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+session.Session.ID+"/turns?wait=1", map[string]any{
+		"input": "@work hello",
 	})
 	if err != nil {
 		t.Fatalf("POST /api/run: %v", err)

@@ -35,7 +35,7 @@ func TestTargetQueuedWhileBusyRunsAtNamedTeam(t *testing.T) {
 	pending := e.runTurnAsync(map[string]any{"input": "make a plan", "flow_session_id": session.Session.ID})
 	waitForTeamTurn(t, e.Root, session.Session.ID, "desk", 5*time.Second)
 
-	body, queuedStatus, err := e.do(http.MethodPost, "/api/sessions/"+session.Session.ID+"/events",
+	body, queuedStatus, err := e.do(http.MethodPost, "/api/sessions/"+session.Session.ID+"/turns",
 		map[string]any{"input": "@work why did it stop"})
 	if err != nil {
 		t.Fatalf("submit: %v", err)

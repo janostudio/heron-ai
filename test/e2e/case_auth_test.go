@@ -53,7 +53,7 @@ func TestAuth2RejectsUnauthorizedRequests(t *testing.T) {
 		{name: "missing", token: ""},
 		{name: "wrong", token: "not-the-token"},
 	} {
-		body, status, err := e.doWithToken("POST", "/api/run", credential.token, map[string]any{"input": "unauthorized"})
+		body, status, err := e.doWithToken("POST", "/api/sessions", credential.token, map[string]any{"input": "unauthorized"})
 		if err != nil {
 			t.Fatalf("%s token: request failed: %v", credential.name, err)
 		}
@@ -69,7 +69,7 @@ func TestAuth2RejectsUnauthorizedRequests(t *testing.T) {
 		t.Fatalf("unauthenticated requests reached the model %d times; want 0", calls)
 	}
 
-	body, status, err := e.do("POST", "/api/run", map[string]any{"input": "authorized"})
+	body, status, err := e.do("POST", "/api/sessions", map[string]any{"input": "authorized"})
 	if err != nil {
 		t.Fatalf("authorized request failed: %v", err)
 	}

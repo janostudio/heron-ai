@@ -13,7 +13,7 @@ import { speakerLabel } from "./turns.js";
 export var runState = { teams: [], agents: [] };
 
 /* The configured graph for the session being viewed, or null when the server
- * does not expose /api/topology. Events alone can only describe what ran; the
+ * does not expose /api/sessions/{id}/topology. Events alone can only describe what ran; the
  * graph is what lets the board show the Teams that have not started yet. */
 
 export function resetRunState(record) {
@@ -131,7 +131,7 @@ export function avatar(name, delay) {
     (name || "?").charAt(0).toUpperCase());
 }
 
-/* Two sources, on purpose: /api/topology says which Teams and Calls exist
+/* Two sources, on purpose: /api/sessions/{id}/topology says which Teams and Calls exist
  * (the shape, whether or not anything ran), the event fold says which of them
  * is executing right now. An older server without the endpoint degrades to
  * the event view, which shows only what has already run. */

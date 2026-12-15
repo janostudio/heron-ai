@@ -36,9 +36,9 @@ type stream struct {
 
 func startStream(t *testing.T, e *env, sessionID string, lastEventID int64) *stream {
 	t.Helper()
-	path := "/api/stream?session_id=" + sessionID
+	path := "/api/sessions/" + sessionID + "/stream"
 	if lastEventID > 0 {
-		path += "&last_event_id=" + strconv.FormatInt(lastEventID, 10)
+		path += "?last_event_id=" + strconv.FormatInt(lastEventID, 10)
 	}
 	return startStreamPathWithID(t, e, path, lastEventID)
 }

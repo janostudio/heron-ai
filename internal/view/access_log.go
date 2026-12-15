@@ -100,11 +100,7 @@ func sessionIDFromPath(p string) string {
 		return strings.SplitN(rest, "/", 2)[0]
 	}
 	if rest, ok := strings.CutPrefix(clean, "/api/sessions/"); ok {
-		id := strings.SplitN(rest, "/", 2)[0]
-		if id == "turn" {
-			return ""
-		}
-		return id
+		return strings.SplitN(rest, "/", 2)[0]
 	}
 	return ""
 }

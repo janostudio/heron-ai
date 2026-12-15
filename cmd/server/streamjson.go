@@ -107,11 +107,18 @@ func (c *streamJSONClient) Serve(reader io.Reader) error {
 			} else if len(content) > 0 {
 				payload = content
 			}
-			body := map[string]any{"flow_session_id": c.session, "input": text}
+			body := map[string]any{"input": text}
 			if payload != nil {
 				body["content"] = payload
 			}
-			result, err := c.post("/api/run", body)
+			// A new conversation is POST /api/sessions; continuing one puts the
+			// session in the path. wait=1 keeps this mode synchronous: the result
+			// comes back in the response, not on a stream this client never reads.
+			path := "/api/sessions"
+			if c.session != "" {
+				path = "/api/sessions/" + urlPathEscape(c.session) + "/turns?wait=1"
+			}
+			result, err := c.post(path, body)
 			if err != nil {
 				if writeErr := c.write(map[string]any{"type": "error", "subtype": "request_failed", "error": err.Error()}); writeErr != nil {
 					return writeErr
@@ -128,7 +135,7 @@ func (c *streamJSONClient) Serve(reader io.Reader) error {
 			if input.Approved == nil {
 				return c.write(map[string]any{"type": "error", "subtype": "invalid_approval", "error": "approved is required: true to approve, false to deny"})
 			}
-			result, err := c.post("/api/approvals?session_id="+urlQueryEscape(c.session), map[string]any{
+			result, err := c.post("/api/sessions/"+urlPathEscape(c.session)+"/approvals", map[string]any{
 				"approval_id": input.ApprovalID, "approved": *input.Approved,
 				"reason": input.Reason, "approver_id": input.ApproverID,
 				"approver": input.Approver, "channel": input.Channel,
@@ -143,7 +150,7 @@ func (c *streamJSONClient) Serve(reader io.Reader) error {
 			if c.session == "" {
 				return c.write(map[string]any{"type": "error", "subtype": "invalid_resume", "error": "session_id is required"})
 			}
-			result, err := c.get("/api/result?session_id=" + urlQueryEscape(c.session))
+			result, err := c.get("/api/sessions/" + urlPathEscape(c.session) + "/state")
 			if err != nil {
 				return c.write(map[string]any{"type": "error", "subtype": "resume_failed", "error": err.Error()})
 			}
@@ -241,4 +248,8 @@ func (c *streamJSONClient) write(value any) error {
 
 func urlQueryEscape(value string) string {
 	return url.QueryEscape(value)
+}
+
+func urlPathEscape(value string) string {
+	return url.PathEscape(value)
 }

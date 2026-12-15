@@ -49,7 +49,7 @@ func TestWrite1CreateAndReadBack(t *testing.T) {
 		t.Fatalf("the read result never reached the model; messages=%s", e.Mock.summary())
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"bytes": len(content)})
 }
 
@@ -84,7 +84,7 @@ func TestWrite2CreateOnExistingFileFails(t *testing.T) {
 		t.Fatalf("failure reason did not reach the model; messages=%s", e.Mock.summary())
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"failed_events": countEvents(events, "session.tool_call.failed")})
 }
 
@@ -122,7 +122,7 @@ func TestSearch1GlobAndGrepReturnRealHits(t *testing.T) {
 		t.Fatalf("grep output never reached the model; messages=%s", e.Mock.summary())
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"model_calls": len(requests)})
 }
 
@@ -160,7 +160,7 @@ func TestStructured1EnvelopeBecomesReadableReply(t *testing.T) {
 			data = candidate
 		}
 	}
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"reply": reply, "record_keys": keysOf(data)})
 
 	if data == nil {
@@ -194,7 +194,7 @@ func TestEntry1TurnAndResumePaths(t *testing.T) {
 
 	first := e.runTurn(map[string]any{"input": "第一问"})
 
-	body, status, err := e.do(http.MethodPost, "/api/sessions/turn?session_id="+first.Session.ID, map[string]any{"input": "第二问"})
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+first.Session.ID+"/turns?wait=1", map[string]any{"input": "第二问"})
 	if err != nil {
 		t.Fatalf("POST /api/sessions/turn: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestEntry1TurnAndResumePaths(t *testing.T) {
 		t.Fatalf("turn path reply=%q; want turn 路径答复", got)
 	}
 
-	resumeBody, resumeStatus, err := e.do(http.MethodPost, "/api/resume?session_id="+first.Session.ID, map[string]any{"input": "第三问"})
+	resumeBody, resumeStatus, err := e.do(http.MethodPost, "/api/sessions/"+first.Session.ID+"/resume", map[string]any{"input": "第三问"})
 	if err != nil {
 		t.Fatalf("POST /api/resume: %v", err)
 	}

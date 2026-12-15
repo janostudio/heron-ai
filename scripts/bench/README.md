@@ -52,8 +52,8 @@ go run -C heron-ai ./scripts/bench -concurrency 8 -rounds 10 -base http://127.0.
 | `-rounds M` | 10 | 每个 worker 的请求轮数 |
 | `-base URL` | `http://127.0.0.1:8080` | 服务端地址 |
 
-每个 worker 第一轮 `POST /api/run` 开新会话，后续轮次用返回的
-`session_id` 走 `POST /api/sessions/turn?session_id=...` 续聊，从而覆盖
+每个 worker 第一轮 `POST /api/sessions` 开新会话，后续轮次用返回的
+`session_id` 走 `POST /api/sessions/{id}/turns?wait=1` 续聊，从而覆盖
 会话续聊热路径。
 
 输出示例：

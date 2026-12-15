@@ -23,17 +23,11 @@ func TestErr1MissingParameterIs400(t *testing.T) {
 		param  string
 		body   any
 	}{
-		{name: "turn", method: http.MethodPost, path: "/api/sessions/turn", param: "session_id", body: map[string]any{"input": "x"}},
-		{name: "status", method: http.MethodGet, path: "/api/status", param: "session_id"},
-		{name: "result", method: http.MethodGet, path: "/api/result", param: "session_id"},
-		{name: "stream", method: http.MethodGet, path: "/api/stream", param: "session_id"},
-		{name: "resume", method: http.MethodPost, path: "/api/resume", param: "session_id", body: map[string]any{"input": "x"}},
-		{name: "approvals", method: http.MethodPost, path: "/api/approvals", param: "session_id", body: map[string]any{"request_id": "r1"}},
-		{name: "cancel", method: http.MethodPost, path: "/api/cancel", param: "session_id"},
-		{name: "recovery_status", method: http.MethodGet, path: "/api/recovery/status", param: "session_id"},
-		{name: "tasks", method: http.MethodGet, path: "/api/tasks", param: "task_id"},
-		{name: "tasks_cancel", method: http.MethodPost, path: "/api/tasks/cancel", param: "task_id"},
-		{name: "tasks_stream", method: http.MethodGet, path: "/api/tasks/stream", param: "task_id"},
+		{name: "turn", method: http.MethodPost, path: "/api/sessions/fs_x/turns", param: "input", body: map[string]any{}},
+		{name: "approvals", method: http.MethodPost, path: "/api/sessions/fs_x/approvals", param: "approval_id", body: map[string]any{"approved": true}},
+		{name: "recall", method: http.MethodPost, path: "/api/sessions/fs_x/recall", param: "flow_turn_id", body: map[string]any{}},
+		{name: "session patch", method: http.MethodPatch, path: "/api/sessions/fs_x", param: "title", body: map[string]any{}},
+		{name: "agent model", method: http.MethodPut, path: "/api/agents/writer/model", param: "model", body: map[string]any{}},
 	}
 
 	for _, tc := range cases {
@@ -68,22 +62,18 @@ func TestErr2UnknownResourceIs404(t *testing.T) {
 		body    any
 		subject string // the id the 404 has to quote back (I-ERR-2)
 	}{
-		{name: "turn", method: http.MethodPost, path: "/api/sessions/turn?session_id=fs_unknown", body: map[string]any{"input": "x"}, subject: "fs_unknown"},
-		// The other public turn entry. It used to answer 400 here, and a client
-		// reading that retries a session that no longer exists.
-		{name: "run_body", method: http.MethodPost, path: "/api/run", body: map[string]any{"flow_session_id": "fs_unknown", "input": "x"}, subject: "fs_unknown"},
-		{name: "run_query", method: http.MethodPost, path: "/api/run?flow_session_id=fs_unknown", body: map[string]any{"input": "x"}, subject: "fs_unknown"},
-		{name: "status", method: http.MethodGet, path: "/api/status?session_id=fs_unknown", subject: "fs_unknown"},
-		{name: "result", method: http.MethodGet, path: "/api/result?session_id=fs_unknown", subject: "fs_unknown"},
-		{name: "stream", method: http.MethodGet, path: "/api/stream?session_id=fs_unknown", subject: "fs_unknown"},
-		{name: "resume", method: http.MethodPost, path: "/api/resume?session_id=fs_unknown", body: map[string]any{"input": "x"}, subject: "fs_unknown"},
-		{name: "cancel", method: http.MethodPost, path: "/api/cancel?session_id=fs_unknown", subject: "fs_unknown"},
-		{name: "approvals", method: http.MethodPost, path: "/api/approvals?session_id=fs_unknown", body: map[string]any{"request_id": "req_unknown", "approved": true}, subject: "fs_unknown"},
-		{name: "recovery_status", method: http.MethodGet, path: "/api/recovery/status?session_id=fs_unknown", subject: "fs_unknown"},
-		{name: "recovery", method: http.MethodPost, path: "/api/recovery?session_id=fs_unknown", body: map[string]any{}, subject: "fs_unknown"},
-		{name: "tasks", method: http.MethodGet, path: "/api/tasks?task_id=t_unknown", subject: "t_unknown"},
-		{name: "tasks_stream", method: http.MethodGet, path: "/api/tasks/stream?task_id=t_unknown", subject: "t_unknown"},
-		{name: "tasks_cancel", method: http.MethodPost, path: "/api/tasks/cancel?task_id=t_unknown", subject: "t_unknown"},
+		{name: "turn", method: http.MethodPost, path: "/api/sessions/fs_unknown/turns?wait=1", body: map[string]any{"input": "x"}, subject: "fs_unknown"},
+		{name: "status", method: http.MethodGet, path: "/api/sessions/fs_unknown/status", subject: "fs_unknown"},
+		{name: "state", method: http.MethodGet, path: "/api/sessions/fs_unknown/state", subject: "fs_unknown"},
+		{name: "stream", method: http.MethodGet, path: "/api/sessions/fs_unknown/stream", subject: "fs_unknown"},
+		{name: "resume", method: http.MethodPost, path: "/api/sessions/fs_unknown/resume", body: map[string]any{"input": "x"}, subject: "fs_unknown"},
+		{name: "cancel", method: http.MethodPost, path: "/api/sessions/fs_unknown/cancel", subject: "fs_unknown"},
+		{name: "approvals", method: http.MethodPost, path: "/api/sessions/fs_unknown/approvals", body: map[string]any{"request_id": "req_unknown", "approved": true}, subject: "fs_unknown"},
+		{name: "recovery_status", method: http.MethodGet, path: "/api/sessions/fs_unknown/recovery", subject: "fs_unknown"},
+		{name: "recovery", method: http.MethodPost, path: "/api/sessions/fs_unknown/recovery", body: map[string]any{}, subject: "fs_unknown"},
+		{name: "tasks", method: http.MethodGet, path: "/api/tool-tasks/t_unknown", subject: "t_unknown"},
+		{name: "tasks_stream", method: http.MethodGet, path: "/api/tool-tasks/t_unknown/stream", subject: "t_unknown"},
+		{name: "tasks_cancel", method: http.MethodPost, path: "/api/tool-tasks/t_unknown/cancel", subject: "t_unknown"},
 	}
 
 	for _, tc := range cases {
@@ -107,11 +97,45 @@ func TestErr2UnknownResourceIs404(t *testing.T) {
 	}
 }
 
+// TestErr3SessionCreationRefusesNamedSession pins the boundary between starting
+// a conversation and continuing one: POST /api/sessions takes no session id, and
+// a caller that names one is told where to go instead of silently receiving a
+// second conversation.
+func TestErr3SessionCreationRefusesNamedSession(t *testing.T) {
+	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-ERR-1"})
+
+	cases := []struct {
+		name string
+		path string
+		body any
+	}{
+		{name: "in body", path: "/api/sessions", body: map[string]any{"flow_session_id": "fs_unknown", "input": "x"}},
+		{name: "in query", path: "/api/sessions?flow_session_id=fs_unknown", body: map[string]any{"input": "x"}},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			judge(t, "I-ERR-1", "http")
+			body, status, err := e.do(http.MethodPost, tc.path, tc.body)
+			if err != nil {
+				t.Fatalf("POST %s: %v", tc.path, err)
+			}
+			if status != http.StatusBadRequest {
+				t.Fatalf("POST %s: status=%d body=%s; want 400", tc.path, status, strings.TrimSpace(string(body)))
+			}
+			if !strings.Contains(string(body), "/api/sessions/{id}/turns") {
+				t.Fatalf("POST %s: body %q does not point at the turns endpoint", tc.path, strings.TrimSpace(string(body)))
+			}
+		})
+	}
+}
+
 // TestErr4WrongMethodIs405 covers I-ERR-3: a path answers only the methods it
 // declares.
 //
 // The failure this guards is not cosmetic. Every route here used to accept any
-// method, so `GET /api/cancel?session_id=…` cancelled a session and
+// method, so `GET /api/sessions/fs_x/cancel` cancelled a session and
 // `GET /api/sessions/turn` started a turn — a read request with a write effect,
 // which no client-side retry policy can be right about.
 func TestErr4WrongMethodIs405(t *testing.T) {
@@ -122,16 +146,18 @@ func TestErr4WrongMethodIs405(t *testing.T) {
 		method string
 		path   string
 	}{
-		{name: "turn_via_get", method: http.MethodGet, path: "/api/sessions/turn?session_id=fs_x"},
-		{name: "resume_via_get", method: http.MethodGet, path: "/api/resume?session_id=fs_x"},
-		{name: "approvals_via_get", method: http.MethodGet, path: "/api/approvals?session_id=fs_x"},
-		{name: "cancel_via_get", method: http.MethodGet, path: "/api/cancel?session_id=fs_x"},
-		{name: "recovery_via_get", method: http.MethodGet, path: "/api/recovery?session_id=fs_x"},
-		{name: "tasks_cancel_via_get", method: http.MethodGet, path: "/api/tasks/cancel?task_id=t_x"},
-		{name: "status_via_post", method: http.MethodPost, path: "/api/status?session_id=fs_x"},
-		{name: "tasks_via_post", method: http.MethodPost, path: "/api/tasks?task_id=t_x"},
+		{name: "turn_via_get", method: http.MethodGet, path: "/api/sessions/fs_x/turns"},
+		{name: "turns_via_put", method: http.MethodPut, path: "/api/sessions/fs_x/turns?wait=1"},
+		{name: "resume_via_get", method: http.MethodGet, path: "/api/sessions/fs_x/resume"},
+		{name: "approvals_via_get", method: http.MethodGet, path: "/api/sessions/fs_x/approvals"},
+		{name: "cancel_via_get", method: http.MethodGet, path: "/api/sessions/fs_x/cancel"},
+		{name: "recovery_via_delete", method: http.MethodDelete, path: "/api/sessions/fs_x/recovery"},
+		{name: "session_via_get", method: http.MethodGet, path: "/api/sessions/fs_x"},
+		{name: "tasks_cancel_via_get", method: http.MethodGet, path: "/api/tool-tasks/t_x/cancel"},
+		{name: "status_via_post", method: http.MethodPost, path: "/api/sessions/fs_x/status"},
+		{name: "tasks_via_post", method: http.MethodPost, path: "/api/tool-tasks/t_x"},
+		{name: "agent_model_via_post", method: http.MethodPost, path: "/api/agents/writer/model"},
 		{name: "health_via_post", method: http.MethodPost, path: "/api/health"},
-		{name: "run_via_put", method: http.MethodPut, path: "/api/run"},
 		{name: "sessions_via_delete", method: http.MethodDelete, path: "/api/sessions"},
 	}
 
@@ -178,9 +204,9 @@ func TestErr5TooLargeBodyIs413(t *testing.T) {
 	const capBytes = 32 << 20
 	payload := `{"input":"` + strings.Repeat("x", capBytes) + `"}`
 
-	body, status, err := e.doRaw(http.MethodPost, "/api/run", "application/json", []byte(payload))
+	body, status, err := e.doRaw(http.MethodPost, "/api/sessions", "application/json", []byte(payload))
 	if err != nil {
-		t.Fatalf("POST /api/run: %v", err)
+		t.Fatalf("POST /api/sessions: %v", err)
 	}
 	if status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413 (body=%s)", status, strings.TrimSpace(string(body)))
@@ -188,7 +214,7 @@ func TestErr5TooLargeBodyIs413(t *testing.T) {
 	if !strings.Contains(strings.ToLower(string(body)), "limit") {
 		t.Fatalf("body %q does not state the limit", strings.TrimSpace(string(body)))
 	}
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: status},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: status},
 		"", map[string]any{"body_len": len(payload)})
 
 	// A chunked request carries no Content-Length, so the up-front check cannot
@@ -196,7 +222,7 @@ func TestErr5TooLargeBodyIs413(t *testing.T) {
 	// answer 413 rather than 400. Without this the two paths could disagree and
 	// only one of them would be honest.
 	t.Run("chunked body is refused while reading", func(t *testing.T) {
-		req, reqErr := http.NewRequest(http.MethodPost, e.BaseURL+"/api/run",
+		req, reqErr := http.NewRequest(http.MethodPost, e.BaseURL+"/api/sessions",
 			io.LimitReader(bytes.NewReader([]byte(payload)), int64(len(payload))))
 		if reqErr != nil {
 			t.Fatalf("build request: %v", reqErr)
@@ -207,7 +233,7 @@ func TestErr5TooLargeBodyIs413(t *testing.T) {
 
 		resp, doErr := http.DefaultClient.Do(req)
 		if doErr != nil {
-			t.Fatalf("POST /api/run (chunked): %v", doErr)
+			t.Fatalf("POST /api/sessions (chunked): %v", doErr)
 		}
 		defer resp.Body.Close()
 		chunkedBody, _ := io.ReadAll(resp.Body)

@@ -443,7 +443,7 @@ tool and still requires only a write tool.
 
 Approval is a durable checkpoint, not a blocking read from a terminal: the turn
 ends as `waiting_approval`, the pending approval carries the tool, the reason and
-the arguments, and the answer comes back through the host — `POST /api/approvals`
+the arguments, and the answer comes back through the host — `POST /api/sessions/{id}/approvals`
 on a `--serve` instance, the JSON-RPC `approve` method, or `--approve <id>` on the
 CLI. Without this flag an `ask` decision cannot be answered, and the call is
 reported as denied instead of waiting forever.

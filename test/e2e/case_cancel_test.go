@@ -37,7 +37,7 @@ func TestCancel1TurnStopsAndSessionStaysUsable(t *testing.T) {
 		t.Fatalf("turn never created a session")
 	}
 
-	body, status, err := e.do(http.MethodPost, "/api/cancel?session_id="+sessionID, nil)
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/cancel", nil)
 	if err != nil {
 		t.Fatalf("POST /api/cancel: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestCancel1TurnStopsAndSessionStaysUsable(t *testing.T) {
 		t.Fatalf("engine unusable after cancel: reply=%q", got)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/cancel", Status: status},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions/{id}/cancel", Status: status},
 		sessionID, map[string]any{"next_reply": replyOf(next)})
 }
 
@@ -92,11 +92,11 @@ func TestRecover1InterruptedTurnIsIdentifiable(t *testing.T) {
 
 	e.killAndRestart()
 
-	body, status, err := e.do(http.MethodGet, "/api/recovery/status?session_id="+sessionID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/"+sessionID+"/recovery", nil)
 	if err != nil {
 		t.Fatalf("GET /api/recovery/status: %v", err)
 	}
-	writeTrace(t, e, httpTrace{Method: http.MethodGet, Path: "/api/recovery/status", Status: status},
+	writeTrace(t, e, httpTrace{Method: http.MethodGet, Path: "/api/sessions/{id}/recovery", Status: status},
 		sessionID, map[string]any{"body": strings.TrimSpace(string(body))})
 
 	if status != http.StatusOK {
@@ -137,7 +137,7 @@ func TestRecover2InterruptedWorkIsNotReportedAsSuccess(t *testing.T) {
 
 	// Recovery is explicit in this engine: inspect reports what was left
 	// unfinished instead of pretending the turn completed.
-	body, status, err := e.do(http.MethodPost, "/api/recovery?session_id="+sessionID, map[string]any{"action": "inspect"})
+	body, status, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/recovery", map[string]any{"action": "inspect"})
 	if err != nil {
 		t.Fatalf("POST /api/recovery: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestRecover2InterruptedWorkIsNotReportedAsSuccess(t *testing.T) {
 
 	events := readSession(t, e.Root, sessionID)
 	reply, conclusions := conclusionOf(events)
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/recovery", Status: status},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions/{id}/recovery", Status: status},
 		sessionID, map[string]any{"conclusions": conclusions, "reply": reply, "events": len(events)})
 
 	if conclusions > 0 && strings.Contains(reply, "很慢的答复") {

@@ -25,7 +25,7 @@ func TestResult2MidStateIsNotAConclusion(t *testing.T) {
 		t.Fatalf("handoff turn already has a conclusion %q", reply)
 	}
 
-	body, status, err := e.do(http.MethodGet, "/api/result?session_id="+result.Session.ID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/"+result.Session.ID+"/state", nil)
 	if err != nil {
 		t.Fatalf("GET /api/result: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestResult2MidStateIsNotAConclusion(t *testing.T) {
 		t.Fatalf("polled result reports the downstream conclusion %q while the worker is still running", polledReply)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodGet, Path: "/api/result", Status: status},
+	writeTrace(t, e, httpTrace{Method: http.MethodGet, Path: "/api/sessions/{id}/state", Status: status},
 		result.Session.ID, map[string]any{"polled_reply": polledReply, "polled_status": polled.Session.Status})
 }
 
@@ -83,7 +83,7 @@ func TestRun5ConcurrentSessionsStayIsolated(t *testing.T) {
 		}
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		first.Result.Session.ID, map[string]any{"second_session": second.Result.Session.ID})
 }
 
@@ -98,16 +98,16 @@ func TestCancel2CancelIsIdempotent(t *testing.T) {
 
 	result := e.runTurn(map[string]any{"input": "做一个普通回合"})
 
-	firstBody, firstStatus, err := e.do(http.MethodPost, "/api/cancel?session_id="+result.Session.ID, nil)
+	firstBody, firstStatus, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/cancel", nil)
 	if err != nil {
 		t.Fatalf("first cancel: %v", err)
 	}
-	secondBody, secondStatus, err := e.do(http.MethodPost, "/api/cancel?session_id="+result.Session.ID, nil)
+	secondBody, secondStatus, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/cancel", nil)
 	if err != nil {
 		t.Fatalf("second cancel: %v", err)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/cancel", Status: secondStatus},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions/{id}/cancel", Status: secondStatus},
 		result.Session.ID, map[string]any{"first": firstStatus, "second": secondStatus})
 
 	if firstStatus >= 500 || secondStatus >= 500 {
@@ -141,7 +141,7 @@ func TestErr3ErrorBodyExplainsProblem(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			body, status, err := e.doRaw(http.MethodPost, "/api/run", tc.contentType, tc.body)
+			body, status, err := e.doRaw(http.MethodPost, "/api/sessions", tc.contentType, tc.body)
 			if err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
 			}

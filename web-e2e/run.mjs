@@ -165,11 +165,12 @@ const server = createServer(async (req, res) => {
     res.writeHead(204).end();
     return;
   }
-  if (url.pathname === "/api/stream") {
+  const streamPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stream$/);
+  if (streamPath) {
     // A history-paging case reads a record and nothing else. The stream fixture
     // carries turns the record never mentioned, which would land beside the
     // paged turns and make the count under test meaningless.
-    const subscribed = url.searchParams.get("session_id") || "";
+    const subscribed = decodeURIComponent(streamPath[1]);
     if (subscribed === "fs_long" || subscribed === "fs_paged_broken") {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
       res.end();
@@ -179,7 +180,7 @@ const server = createServer(async (req, res) => {
     // A session that was already running when the page opened gets its own
     // frames: this is the case where the record is a snapshot of a turn that
     // keeps growing.
-    const subscribedID = url.searchParams.get("session_id") || "";
+    const subscribedID = subscribed;
     const streamText = subscribedID === "fs_open_turn" ? files.streamOpenTurn
       : subscribedID === "fs_live_call" ? files.streamLiveCall
       : files.stream;
@@ -470,17 +471,19 @@ function apiRouter(options = {}) {
     }
     // One real PNG for a workspace image, 404 for the path the fixture says is
     // missing. The page has to distinguish "fetched" from "cannot be shown".
-    if (url.pathname === "/api/sessions/title") {
-      state.titleUpdates.push(JSON.parse(request.postData() || "{}"));
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ updated: true }) });
-    }
-    if (url.pathname === "/api/sessions/archive") {
+    const sessionPatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (sessionPatch && request.method() === "PATCH") {
+      const patchID = decodeURIComponent(sessionPatch[1]);
       const body = JSON.parse(request.postData() || "{}");
-      state.archiveCalls.push(body);
+      if (Object.prototype.hasOwnProperty.call(body, "title")) {
+        state.titleUpdates.push({ session_id: patchID, title: body.title });
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ updated: true }) });
+      }
+      state.archiveCalls.push({ session_id: patchID, archived: !!body.archived });
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ session_id: body.session_id, archived: !!body.archived }),
+        body: JSON.stringify({ session_id: patchID, archived: !!body.archived }),
       });
     }
     if (url.pathname === "/api/preview") {
@@ -505,7 +508,8 @@ function apiRouter(options = {}) {
     }
     // The page asks whether the session has an interrupted execution; the
     // fixtures carry none, so the banner stays out of every existing scenario.
-    if (url.pathname === "/api/recovery/status") {
+    const recoveryPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/recovery$/);
+    if (recoveryPath && request.method() === "GET") {
       return route.fulfill({
         status: 200, contentType: "application/json",
         body: JSON.stringify({ session: null, interrupted: [] }),
@@ -540,10 +544,11 @@ function apiRouter(options = {}) {
         "base64");
       return route.fulfill({ status: 200, contentType: "image/png", body: png });
     }
-    if (url.pathname === "/api/topology") {
+    const topologyPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/topology$/);
+    if (topologyPath) {
       // The graph has to describe the same Flow as the record being viewed, so
       // the multi-agent session gets its own fixture.
-      const graph = url.searchParams.get("session_id") === "fs_multi_agent"
+      const graph = decodeURIComponent(topologyPath[1]) === "fs_multi_agent"
         ? files.topologyMulti
         : files.topology;
       return route.fulfill({
@@ -557,7 +562,7 @@ function apiRouter(options = {}) {
     // the same snapshot with the flags the real endpoint sets.
     // Switching an Agent's model edits a definition file, so the page posts to
     // its own endpoint instead of patching settings.json.
-    if (url.pathname === "/api/models/default" && request.method() === "POST") {
+    if (url.pathname === "/api/models/default" && request.method() === "PUT") {
       state.defaultModelUpdates.push(JSON.parse(request.postData() || "{}"));
       return route.fulfill({
         status: 200,
@@ -565,19 +570,21 @@ function apiRouter(options = {}) {
         body: JSON.stringify({ updated: true, restart_required: true, files: [".agents/models.json"] }),
       });
     }
-    if (url.pathname === "/api/agents/model" && request.method() === "POST") {
-      state.agentModelUpdates.push(JSON.parse(request.postData() || "{}"));
+    const agentModelPath = url.pathname.match(/^\/api\/agents\/([^/]+)\/model$/);
+    if (agentModelPath && request.method() === "PUT") {
+      const update = JSON.parse(request.postData() || "{}");
+      state.agentModelUpdates.push(Object.assign({ agent: decodeURIComponent(agentModelPath[1]) }, update));
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ updated: true, files: [".agents/agents/planner/AGENT.md"] }),
       });
     }
-    if (url.pathname === "/api/cancel") {
+    if (/^\/api\/sessions\/[^/]+\/cancel$/.test(url.pathname)) {
       state.cancelled = true;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ cancelled: true }) });
     }
-    if (url.pathname === "/api/approvals") {
+    if (/^\/api\/sessions\/[^/]+\/approvals$/.test(url.pathname)) {
       state.approvalPosts = (state.approvalPosts || 0) + 1;
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ approved: true }) });
     }
@@ -886,8 +893,9 @@ function apiRouter(options = {}) {
       }
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
     }
-    if (url.pathname === "/api/sessions/recall" && request.method() === "POST") {
-      const body = JSON.parse(request.postData() || "{}");
+    const recallPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/recall$/);
+    if (recallPath && request.method() === "POST") {
+      const body = Object.assign({ session_id: decodeURIComponent(recallPath[1]) }, JSON.parse(request.postData() || "{}"));
       state.recalled = body;
       return route.fulfill({
         status: 200,
@@ -902,7 +910,7 @@ function apiRouter(options = {}) {
     }
     // 202 accepted: the turn runs in the background and its events arrive on the
     // session stream, so the reply says "accepted", not "done".
-    const eventsPost = url.pathname.match(/^\/api\/sessions\/([^/]+)\/events$/);
+    const eventsPost = url.pathname.match(/^\/api\/sessions\/([^/]+)\/turns$/);
     if (eventsPost && request.method() === "POST") {
       state.sent = {
         url: request.url(),
@@ -924,7 +932,7 @@ function apiRouter(options = {}) {
         body: JSON.stringify({ session: { id: eventsPost[1], status: "running" }, queued: false }),
       });
     }
-    if (url.pathname === "/api/sessions/turn") {
+    if (/^\/api\/sessions\/[^/]+\/turns$/.test(url.pathname)) {
       state.sent = {
         url: request.url(),
         method: request.method(),
@@ -939,7 +947,7 @@ function apiRouter(options = {}) {
       }
       return route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
     }
-    if (url.pathname === "/api/stream") {
+    if (/^\/api\/sessions\/[^/]+\/stream$/.test(url.pathname)) {
       if (options.firstTurn) {
         return route.fulfill({ status: 200, headers: { "Content-Type": "text/event-stream" },
           body: files.streamFirstTurn });
@@ -2060,7 +2068,7 @@ await run("composer", async () => {
   checkEqual("请求方法", state.sent && state.sent.method, "POST");
   check("请求带 Bearer", ((state.sent && state.sent.headers.authorization) || "").startsWith("Bearer "));
   checkEqual("请求体 input", state.sent && state.sent.body.input, "文字发送");
-  check("发给当前会话", state.sent && state.sent.url.endsWith("/api/sessions/fs_single_agent/events"));
+  check("发给当前会话", state.sent && state.sent.url.endsWith("/api/sessions/fs_single_agent/turns"));
   // Stop appears beside send, it does not replace it: a second message steers the
   // running turn, and hiding send also dropped the auto margin that kept the row
   // right-aligned.

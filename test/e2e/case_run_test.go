@@ -22,7 +22,7 @@ func TestRun1SingleTurnProducesTerminalResult(t *testing.T) {
 	e.Mock.script(textStep("e2e-answer-1"))
 
 	started := time.Now()
-	body, status, err := e.do(http.MethodPost, "/api/run", map[string]any{"input": "第一个问题"})
+	body, status, err := e.do(http.MethodPost, "/api/sessions", map[string]any{"input": "第一个问题"})
 	if err != nil {
 		t.Fatalf("POST /api/run: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestRun1SingleTurnProducesTerminalResult(t *testing.T) {
 		t.Fatalf("no session id in response: %s", strings.TrimSpace(string(body)))
 	}
 	writeTrace(t, e, httpTrace{
-		Method: http.MethodPost, Path: "/api/run", Status: status,
+		Method: http.MethodPost, Path: "/api/sessions", Status: status,
 		DurationMS: time.Since(started).Milliseconds(), BodyLen: len(body),
 	}, result.Session.ID, nil)
 
@@ -75,7 +75,7 @@ func TestRun2EmptyBodyOpensASessionWithoutExecuting(t *testing.T) {
 	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-RUN-2"})
 	before := sessionDirs(t, e.Root)
 
-	body, status, err := e.do(http.MethodPost, "/api/run", nil)
+	body, status, err := e.do(http.MethodPost, "/api/sessions", nil)
 	if err != nil {
 		t.Fatalf("POST /api/run: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestRun2EmptyBodyOpensASessionWithoutExecuting(t *testing.T) {
 	}
 
 	// Whitespace is a caller mistake, not a request for an empty session.
-	body, status, err = e.do(http.MethodPost, "/api/run", map[string]any{"input": "   "})
+	body, status, err = e.do(http.MethodPost, "/api/sessions", map[string]any{"input": "   "})
 	if err != nil {
 		t.Fatalf("POST whitespace input: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestRun2EmptyBodyOpensASessionWithoutExecuting(t *testing.T) {
 	}
 
 	malformed := []byte(`{"input": `)
-	body, status, err = e.doRaw(http.MethodPost, "/api/run", "application/json", malformed)
+	body, status, err = e.doRaw(http.MethodPost, "/api/sessions", "application/json", malformed)
 	if err != nil {
 		t.Fatalf("POST malformed: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestRun3SecondTurnSeesFirstInput(t *testing.T) {
 		t.Fatalf("second turn produced no reply")
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		second.Session.ID, map[string]any{
 			"model_calls":     len(requests),
 			"answers_visible": strings.Contains(text, "第一轮答案"),

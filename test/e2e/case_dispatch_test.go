@@ -125,7 +125,7 @@ func TestDispatch1HandoffLeavesATrace(t *testing.T) {
 		t.Fatalf("task lost the dispatched text: item=%q", got)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"task_file": task["_file"]})
 }
 
@@ -148,7 +148,7 @@ func TestDispatch2TurnDoesNotWaitForDownstream(t *testing.T) {
 	events := waitForEvent(t, e.Root, result.Session.ID, 20*time.Second, func(events []event) bool {
 		return hasEvent(events, "session.mailbox.message.enqueued") || countEvents(events, "session.turn.started") >= 2
 	})
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK,
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK,
 		DurationMS: elapsed.Milliseconds()}, result.Session.ID, map[string]any{
 		"turn_ms":   elapsed.Milliseconds(),
 		"turns":     countEvents(events, "session.turn.started"),
@@ -202,7 +202,7 @@ func TestDispatch3ResultBecomesTheConclusion(t *testing.T) {
 		t.Fatalf("no terminal turn event; events=%v", typesOf(events))
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"reply": reply, "terminals": terminals})
 }
 
@@ -244,7 +244,7 @@ func TestDispatch4DownstreamFailureIsReported(t *testing.T) {
 	workerCalls := len(requestsOf(e.Mock.requests(), "You are 执行者"))
 	reply, _ := conclusionOf(after)
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{
 			"task_success": success,
 			"turn_error":   turnError,

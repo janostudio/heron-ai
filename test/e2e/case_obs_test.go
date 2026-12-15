@@ -99,7 +99,7 @@ func TestObs1ExecutionLogsCarrySessionIdentity(t *testing.T) {
 		t.Fatalf("debug level wrote %d log lines, none carrying an identity (msgs=%v)", len(lines), messagesOf(lines))
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200}, result.Session.ID, map[string]any{
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200}, result.Session.ID, map[string]any{
 		"log_lines": len(lines),
 		"locatable": locatable(lines),
 		"messages":  messagesOf(lines),
@@ -119,7 +119,7 @@ func TestObs2LocatingDoesNotRequireDebug(t *testing.T) {
 	result := e.runTurn(map[string]any{"input": "问题"})
 	lines := readProcessLog(t, e.Root)
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200}, result.Session.ID, map[string]any{
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200}, result.Session.ID, map[string]any{
 		"log_lines": len(lines),
 		"locatable": locatable(lines),
 		"messages":  messagesOf(lines),

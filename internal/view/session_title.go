@@ -1,8 +1,6 @@
 package view
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -16,32 +14,18 @@ import (
 // the conversation is about, short enough that the sidebar row still shows it.
 const maxSessionTitleRunes = 120
 
-// HandleSessionTitle renames a conversation.
+// renameSession renames a conversation.
 //
 // The name is an event, not a sidecar field: sessions are event streams, and a
 // title that lives outside them would be invisible to replay, to the list, and
 // to anyone reading the file. Appending session.updated keeps the rename in the
 // same history as everything else the session did.
-func (h *Handler) HandleSessionTitle(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) renameSession(w http.ResponseWriter, r *http.Request, sessionID, title string) {
 	if h.sessions == nil {
 		http.Error(w, "sessions are not writable in this process", http.StatusServiceUnavailable)
 		return
 	}
-
-	var req struct {
-		SessionID string `json:"session_id"`
-		Title     string `json:"title"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	sessionID := strings.TrimSpace(req.SessionID)
-	if sessionID == "" {
-		http.Error(w, "session_id is required", http.StatusBadRequest)
-		return
-	}
-	title := strings.TrimSpace(req.Title)
+	title = strings.TrimSpace(title)
 	if utf8.RuneCountInString(title) > maxSessionTitleRunes {
 		http.Error(w, "title is longer than 120 characters", http.StatusBadRequest)
 		return

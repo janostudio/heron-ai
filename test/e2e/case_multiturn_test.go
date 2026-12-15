@@ -86,7 +86,7 @@ func TestTurn1EachTurnKeepsItsOwnReply(t *testing.T) {
 		t.Fatalf("model called %d times for %d text-only turns; want %d", requests, turns, turns)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		sessionID, map[string]any{"turns": turns, "events": len(events)})
 }
 
@@ -115,7 +115,7 @@ func TestTurn2HistoryAccumulatesExactlyOnce(t *testing.T) {
 		}
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		results[0].Session.ID, map[string]any{"turns": turns, "model_calls": len(requests)})
 }
 
@@ -148,7 +148,7 @@ func TestTurn3ToolContextSurvivesLaterTurns(t *testing.T) {
 		t.Fatalf("follow-up turn produced no reply")
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		first.Session.ID, map[string]any{"model_calls": len(requests)})
 }
 
@@ -178,7 +178,7 @@ func TestTurn4EarlierAnswerIsVisible(t *testing.T) {
 
 	// Record the metric either way: the count is what makes the behaviour
 	// visible over time, including when it changes.
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		first.Session.ID, map[string]any{
 			"answer_visible": visible,
 			"channel":        "assistant message or declared record",

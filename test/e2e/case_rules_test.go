@@ -75,7 +75,7 @@ func TestRules1ConditionalRuleInjectedOnMatchingPath(t *testing.T) {
 			injected, countType(after, "session.rule.injected"))
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200}, result.Session.ID,
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200}, result.Session.ID,
 		map[string]any{"rule_injected_events": injected})
 }
 

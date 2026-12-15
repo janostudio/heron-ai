@@ -14,7 +14,7 @@ layer.
 
 ### HTTP
 
-`POST /api/run`, `/api/sessions/turn`, and `/api/resume` accept either
+`POST /api/sessions`, `POST /api/sessions/{id}/turns`, and `POST /api/sessions/{id}/resume` accept either
 provider-neutral content blocks:
 
 （读回附件用 `GET /api/media?path=...`：Web UI 靠它把消息里的图片渲染出来。）

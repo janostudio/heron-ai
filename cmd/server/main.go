@@ -335,30 +335,13 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 		handler.SetDefinitionWriter(definitions.NewWriter(bundle.DefinitionStore))
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/run", handler.HandleRun)
+	// Sessions: GET lists, POST starts a new one. Everything that acts on one
+	// session lives under /api/sessions/{id}/ so its scope is in the path.
 	mux.HandleFunc("/api/sessions", handler.HandleRun)
-	mux.HandleFunc("/api/sessions/archive", handler.HandleArchive)
-	mux.HandleFunc("/api/sessions/recall", handler.HandleRecall)
-	mux.HandleFunc("/api/sessions/turn", handler.HandleTurn)
-	mux.HandleFunc("/api/status", handler.HandleStatus)
-	// Configuration graph plus per-session execution state. The event stream
-	// can only show what already ran; this is what lets a board show the Teams
-	// that have not started yet.
-	mux.HandleFunc("/api/topology", handler.HandleTopology)
-	// The settings the page shows behind its config entry: limits, the log
-	// destination, tool switches, model ids and the Flow graph. Credentials and
-	// environment values are not part of the answer. PATCH edits the fields the
-	// page can change; the file is merged, so the rest of it survives.
-	mux.HandleFunc("POST /api/agents/model", handler.HandleAgentModelUpdate)
-	mux.HandleFunc("POST /api/models/default", handler.HandleDefaultModelUpdate)
-	mux.HandleFunc("POST /api/sessions/title", handler.HandleSessionTitle)
-	mux.HandleFunc("POST /api/feedback", handler.HandleFeedback)
-	mux.HandleFunc("GET /api/config", handler.HandleConfig)
-	mux.HandleFunc("PATCH /api/config", handler.HandleConfigUpdate)
-	// Readiness for an embedding client: it starts sending work only after the
-	// engine reports it has a runtime, and the counts tell an operator whether
-	// the timers survived a restart.
-	mux.HandleFunc("/api/health", handler.HandleHealth)
+	mux.HandleFunc("PATCH /api/sessions/{id}", handler.HandlePatchSession)
+	// A turn: 202 by default, the turn's events arrive on the session stream;
+	// ?wait=1 runs the turn in the request and answers with its result.
+	mux.HandleFunc("POST /api/sessions/{id}/turns", handler.HandleTurns)
 	// Session record: one endpoint for the timeline, the execution tree and the
 	// derived counts. Reading history must not touch live turn state, so it
 	// serves from the file store rather than through the runtime.
@@ -369,10 +352,32 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	// The same events, paired into spans: where the time went, without asking a
 	// client to derive it from a flat sequence.
 	mux.HandleFunc("GET /api/sessions/{id}/trace", handler.HandleTrace)
-	// Asynchronous input: 202 now, the turn's events on the session stream.
-	// The page holds that stream already; the synchronous entry points remain
-	// for callers that do not.
-	mux.HandleFunc("POST /api/sessions/{id}/events", handler.HandleSubmitInput)
+	// Configuration graph plus per-session execution state. The event stream
+	// can only show what already ran; this is what lets a board show the Teams
+	// that have not started yet.
+	mux.HandleFunc("GET /api/sessions/{id}/topology", handler.HandleTopology)
+	mux.HandleFunc("GET /api/sessions/{id}/status", handler.HandleStatus)
+	mux.HandleFunc("GET /api/sessions/{id}/state", handler.HandleResult)
+	mux.HandleFunc("GET /api/sessions/{id}/stream", handler.HandleStream)
+	mux.HandleFunc("GET /api/sessions/{id}/recovery", handler.HandleRecoveryStatus)
+	mux.HandleFunc("POST /api/sessions/{id}/recovery", handler.HandleRecover)
+	mux.HandleFunc("POST /api/sessions/{id}/resume", handler.HandleResume)
+	mux.HandleFunc("POST /api/sessions/{id}/approvals", handler.HandleApproval)
+	mux.HandleFunc("POST /api/sessions/{id}/cancel", handler.HandleCancel)
+	mux.HandleFunc("POST /api/sessions/{id}/recall", handler.HandleRecall)
+	// The settings the page shows behind its config entry: limits, the log
+	// destination, tool switches, model ids and the Flow graph. Credentials and
+	// environment values are not part of the answer. PATCH edits the fields the
+	// page can change; the file is merged, so the rest of it survives.
+	mux.HandleFunc("PUT /api/agents/{id}/model", handler.HandleAgentModelUpdate)
+	mux.HandleFunc("PUT /api/models/default", handler.HandleDefaultModelUpdate)
+	mux.HandleFunc("POST /api/feedback", handler.HandleFeedback)
+	mux.HandleFunc("GET /api/config", handler.HandleConfig)
+	mux.HandleFunc("PATCH /api/config", handler.HandleConfigUpdate)
+	// Readiness for an embedding client: it starts sending work only after the
+	// engine reports it has a runtime, and the counts tell an operator whether
+	// the timers survived a restart.
+	mux.HandleFunc("/api/health", handler.HandleHealth)
 	// Attachments live on disk; the page cannot read a workspace path, so the
 	// bytes have to come back over HTTP for an image to be visible at all.
 	mux.HandleFunc("/api/media", handler.HandleMedia)
@@ -385,23 +390,17 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	mux.HandleFunc("GET /api/preview/roots", handler.HandlePreviewRoots)
 	mux.HandleFunc("GET /api/preview/list", handler.HandlePreviewList)
 	mux.HandleFunc("GET /api/preview/raw", handler.HandlePreviewRaw)
-	// The page. Everything unmatched falls here and resolves inside the embed
-	// FS, so a traversal attempt can only 404.
-	mux.HandleFunc("/", handler.HandleWebStatic)
-	mux.HandleFunc("/api/stream", handler.HandleStream)
+	// Asynchronous Tool tasks: state, cancel, and one task's SSE stream.
+	mux.HandleFunc("GET /api/tool-tasks/{task_id}", handler.HandleTaskStatus)
+	mux.HandleFunc("POST /api/tool-tasks/{task_id}/cancel", handler.HandleTaskCancel)
+	mux.HandleFunc("GET /api/tool-tasks/{task_id}/stream", handler.HandleTaskStream)
 	// Process counters in Prometheus text format. A long turn gives no signal
 	// while it runs; these numbers answer "is anything moving" without reading
 	// session files. Local to the process: a restart resets them.
 	mux.HandleFunc("/metrics", handleMetrics)
-	mux.HandleFunc("/api/recovery/status", handler.HandleRecoveryStatus)
-	mux.HandleFunc("/api/recovery", handler.HandleRecover)
-	mux.HandleFunc("/api/resume", handler.HandleResume)
-	mux.HandleFunc("/api/approvals", handler.HandleApproval)
-	mux.HandleFunc("/api/result", handler.HandleResult)
-	mux.HandleFunc("/api/cancel", handler.HandleCancel)
-	mux.HandleFunc("/api/tasks", handler.HandleTaskStatus)
-	mux.HandleFunc("/api/tasks/cancel", handler.HandleTaskCancel)
-	mux.HandleFunc("/api/tasks/stream", handler.HandleTaskStream)
+	// The page. Everything unmatched falls here and resolves inside the embed
+	// FS, so a traversal attempt can only 404.
+	mux.HandleFunc("/", handler.HandleWebStatic)
 
 	// A restart leaves the sessions the previous process was running at whatever
 	// status it wrote last, and no reader can tell that apart from a turn in
@@ -537,7 +536,7 @@ func writePromptResult(w io.Writer, flowID, modelName string, result types.FlowT
 		printf("Approval needed: %s — %s\n", pending.ToolName, pending.Reason)
 		printf("  approval id: %s\n", pending.RequestID)
 		printf("  this turn is parked, not failed: answer it with `--approve %s --session %s`, "+
-			"or POST /api/approvals on a --serve instance\n", pending.RequestID, result.Session.ID)
+			"or POST /api/sessions/%s/approvals on a --serve instance\n", pending.RequestID, result.Session.ID, result.Session.ID)
 	}
 	if usage := aggregateTeamUsage(result.TeamResults); usage.TotalTokens > 0 {
 		printf("Tokens: %d (prompt %d, completion %d)\n", usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens)

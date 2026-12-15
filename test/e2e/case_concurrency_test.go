@@ -131,7 +131,7 @@ func TestDispatch5SameTeamTasksQueueAndFinish(t *testing.T) {
 		t.Fatalf("no log line records the task waiting for its instance; a silent wait is indistinguishable from a hang")
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200},
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200},
 		result.Session.ID, map[string]any{"tasks": len(tasks), "worker_calls": len(workerCalls), "queued_logs": queued})
 }
 
@@ -161,7 +161,7 @@ func TestDispatch6DifferentTeamsRunInParallel(t *testing.T) {
 			second[0].StartedAt.Format("15:04:05.000"), second[0].FinishedAt.Format("15:04:05.000"))
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200},
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200},
 		result.Session.ID, map[string]any{"worker": len(first), "worker_b": len(second)})
 }
 
@@ -231,7 +231,7 @@ func TestDispatch7IsolatedInstancesRunConcurrently(t *testing.T) {
 		t.Fatalf("two isolated instances ran one after another; the lifecycle declares them concurrent")
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200},
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200},
 		result.Session.ID, map[string]any{"tasks": len(tasks), "worker_calls": len(workerCalls), "overlapping": true})
 }
 
@@ -313,6 +313,6 @@ func TestDispatch8SharedTeamQueuesDespiteDistinctTaskKeys(t *testing.T) {
 		t.Fatalf("no log line records the wait; the second dispatch should have queued, not started")
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200},
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200},
 		result.Session.ID, map[string]any{"tasks": len(tasks), "worker_calls": len(workerCalls), "queued_logs": queued})
 }

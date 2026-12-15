@@ -91,7 +91,7 @@ func TestLoop3StreamWithEmptyFramesCompletes(t *testing.T) {
 		t.Fatalf("streamed response reported %v total tokens; usage must survive the empty choices frames", tokens)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{"reply": reply, "total_tokens": tokens})
 }
 

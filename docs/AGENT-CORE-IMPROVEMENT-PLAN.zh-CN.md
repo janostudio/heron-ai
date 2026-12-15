@@ -101,7 +101,7 @@ Tool Policy / Tool NeedsApproval
   → waiting_approval
   → AgentCheckpoint.PendingApproval
   → Team / Flow waiting_approval
-  → POST /api/approvals
+  → POST /api/sessions/{id}/approvals
   → 重新执行 Tool Policy
   → 批准后执行 Tool，拒绝则 TurnFailed
 ```
@@ -111,7 +111,7 @@ Tool Policy / Tool NeedsApproval
 - Agent Tool Policy 的 `allow / deny / require_approval`
 - 审批等待的 Durable Checkpoint
 - Flow `ResumeApproval`
-- HTTP `/api/approvals?session_id=<id>`
+- HTTP `POST /api/sessions/{id}/approvals`
 - 审批后重新校验 Policy，防止“旧审批绕过新规则”
 - 审批拒绝不会执行 Tool
 

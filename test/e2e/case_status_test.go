@@ -23,7 +23,7 @@ func TestStatus1ReportsIdleWhenTurnWaitsForInput(t *testing.T) {
 
 	result := e.runTurn(map[string]any{"input": "问题"})
 
-	body, status, err := e.do(http.MethodGet, "/api/status?session_id="+result.Session.ID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/"+result.Session.ID+"/status", nil)
 	if err != nil {
 		t.Fatalf("GET /api/status: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestStatus2UnknownSessionIs404(t *testing.T) {
 
 	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-STATUS-2"})
 
-	body, status, err := e.do(http.MethodGet, "/api/status?session_id=fs_does_not_exist", nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/fs_does_not_exist/status", nil)
 	if err != nil {
 		t.Fatalf("GET /api/status: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestResult1AgreesWithStatus(t *testing.T) {
 
 	result := e.runTurn(map[string]any{"input": "问题"})
 
-	statusBody, statusCode, err := e.do(http.MethodGet, "/api/status?session_id="+result.Session.ID, nil)
+	statusBody, statusCode, err := e.do(http.MethodGet, "/api/sessions/"+result.Session.ID+"/status", nil)
 	if err != nil {
 		t.Fatalf("GET /api/status: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestResult1AgreesWithStatus(t *testing.T) {
 		t.Fatalf("GET /api/status: status=%d body=%s", statusCode, strings.TrimSpace(string(statusBody)))
 	}
 
-	resultBody, resultCode, err := e.do(http.MethodGet, "/api/result?session_id="+result.Session.ID, nil)
+	resultBody, resultCode, err := e.do(http.MethodGet, "/api/sessions/"+result.Session.ID+"/state", nil)
 	if err != nil {
 		t.Fatalf("GET /api/result: %v", err)
 	}

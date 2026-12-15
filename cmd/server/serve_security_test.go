@@ -65,7 +65,7 @@ func TestRequireBearerTokenRejectsMissingAndWrong(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, "/api/sessions/turn", nil)
+			request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs_x/turns", nil)
 			if testCase.header != "" {
 				request.Header.Set("Authorization", testCase.header)
 			}
@@ -86,7 +86,7 @@ func TestRequireBearerTokenDisabledWithoutToken(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_x/status", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("loopback mode must not require a token, got %d", recorder.Code)
 	}
@@ -124,7 +124,7 @@ func TestRequireBearerTokenLeavesOnlyTheShellOpen(t *testing.T) {
 		})
 	}
 
-	guarded := []string{"/api", "/api/", "/api/sessions", "/api/sessions/fs_abc123/record", "/api/status", "/api/stream", "/api/health"}
+	guarded := []string{"/api", "/api/", "/api/sessions", "/api/sessions/fs_abc123/record", "/api/sessions/fs_abc123/status", "/api/sessions/fs_abc123/stream", "/api/health"}
 	for _, path := range guarded {
 		t.Run("guarded "+path, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -148,7 +148,7 @@ func TestOpenWithoutTokenFailsClosed(t *testing.T) {
 	if !openWithoutToken("/") || !openWithoutToken("/static/app.js") {
 		t.Fatal("the viewer shell must stay open")
 	}
-	for _, path := range []string{"/api", "/api/sessions", "/api/tasks", "/api/anything-new"} {
+	for _, path := range []string{"/api", "/api/sessions", "/api/tool-tasks", "/api/anything-new"} {
 		if openWithoutToken(path) {
 			t.Fatalf("%s must require the token", path)
 		}

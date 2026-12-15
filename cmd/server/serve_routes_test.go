@@ -22,7 +22,7 @@ func TestWithMethodGuard(t *testing.T) {
 	t.Run("wrong method is refused with Allow", func(t *testing.T) {
 		reached = 0
 		rr := httptest.NewRecorder()
-		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/cancel?session_id=fs_x", nil))
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_x/cancel", nil))
 		if rr.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
 		}
@@ -37,9 +37,56 @@ func TestWithMethodGuard(t *testing.T) {
 	t.Run("declared method passes through", func(t *testing.T) {
 		reached = 0
 		rr := httptest.NewRecorder()
-		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/cancel?session_id=fs_x", nil))
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/sessions/fs_x/cancel", nil))
 		if rr.Code != http.StatusOK || reached != 1 {
 			t.Fatalf("status = %d reached = %d, want 200/1", rr.Code, reached)
+		}
+	})
+
+	t.Run("session patch is the only method on the session itself", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_x", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+		if allow := rr.Header().Get("Allow"); allow != http.MethodPatch {
+			t.Fatalf("Allow = %q, want PATCH", allow)
+		}
+		rr = httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPatch, "/api/sessions/fs_x", nil))
+		if rr.Code != http.StatusOK || reached != 1 {
+			t.Fatalf("status = %d reached = %d, want 200/1", rr.Code, reached)
+		}
+	})
+
+	t.Run("a turn is posted, never read", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_x/turns", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+		if allow := rr.Header().Get("Allow"); allow != http.MethodPost {
+			t.Fatalf("Allow = %q, want POST", allow)
+		}
+	})
+
+	t.Run("tool task cancel is posted", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/tool-tasks/task_1/cancel", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+	})
+
+	t.Run("agent model switch is put", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/agents/writer/model", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
 		}
 	})
 
@@ -92,7 +139,7 @@ func TestWithBodyLimit(t *testing.T) {
 		})
 		h := withBodyLimit(limit, next)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(strings.Repeat("x", limit*2)))
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(strings.Repeat("x", limit*2)))
 		h.ServeHTTP(rr, req)
 		if rr.Code != http.StatusRequestEntityTooLarge {
 			t.Fatalf("status = %d, want %d", rr.Code, http.StatusRequestEntityTooLarge)
@@ -110,7 +157,7 @@ func TestWithBodyLimit(t *testing.T) {
 		})
 		h := withBodyLimit(limit, next)
 		rr := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(strings.Repeat("x", limit*2)))
+		req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(strings.Repeat("x", limit*2)))
 		req.ContentLength = -1 // chunked: nothing to check up front
 		h.ServeHTTP(rr, req)
 		if readErr == nil {
@@ -127,7 +174,7 @@ func TestWithBodyLimit(t *testing.T) {
 		})
 		h := withBodyLimit(limit, next)
 		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader("small")))
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader("small")))
 		if rr.Code != http.StatusOK || got != "small" {
 			t.Fatalf("status = %d body = %q, want 200/small", rr.Code, got)
 		}

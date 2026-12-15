@@ -38,7 +38,8 @@ func newStreamFixture(t *testing.T) (*Handler, string) {
 // Without follow the old contract holds: one turn's events, then close.
 func TestStreamClosesAfterTurnWithoutFollow(t *testing.T) {
 	handler, sessionID := newStreamFixture(t)
-	request := httptest.NewRequest("GET", "/api/sessions/stream?session_id="+sessionID, nil)
+	request := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream", nil)
+	request.SetPathValue("id", sessionID)
 	recorder := httptest.NewRecorder()
 
 	handler.HandleStream(recorder, request)
@@ -53,7 +54,8 @@ func TestStreamClosesAfterTurnWithoutFollow(t *testing.T) {
 func TestStreamFollowSurvivesCompletedTurn(t *testing.T) {
 	handler, sessionID := newStreamFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	request := httptest.NewRequest("GET", "/api/sessions/stream?session_id="+sessionID+"&follow=1", nil).WithContext(ctx)
+	request := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream?follow=1", nil).WithContext(ctx)
+	request.SetPathValue("id", sessionID)
 	recorder := httptest.NewRecorder()
 
 	done := make(chan struct{})
@@ -126,7 +128,8 @@ func TestStreamFollowEmitsHeartbeat(t *testing.T) {
 	handler, sessionID := newStreamFixture(t)
 	handler.streamHeartbeat = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
-	request := httptest.NewRequest("GET", "/api/sessions/stream?session_id="+sessionID+"&follow=1", nil).WithContext(ctx)
+	request := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream?follow=1", nil).WithContext(ctx)
+	request.SetPathValue("id", sessionID)
 	recorder := newSyncRecorder()
 
 	done := make(chan struct{})
@@ -159,7 +162,8 @@ func TestStreamFollowEmitsHeartbeat(t *testing.T) {
 func TestStreamWithoutFollowHasNoHeartbeat(t *testing.T) {
 	handler, sessionID := newStreamFixture(t)
 	handler.streamHeartbeat = time.Millisecond
-	request := httptest.NewRequest("GET", "/api/sessions/stream?session_id="+sessionID, nil)
+	request := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream", nil)
+	request.SetPathValue("id", sessionID)
 	recorder := httptest.NewRecorder()
 
 	handler.HandleStream(recorder, request)

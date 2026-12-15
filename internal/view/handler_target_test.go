@@ -41,11 +41,12 @@ func TestTurnPassesTeamToRuntime(t *testing.T) {
 	runtime := &targetedHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
 
-	request := httptest.NewRequest(http.MethodPost, "/api/sessions/turn?session_id=fs-1",
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/turns?wait=1",
 		strings.NewReader(`{"input":"look at it","team":"review"}`))
+	request.SetPathValue("id", "fs-1")
 	recorder := httptest.NewRecorder()
 
-	handler.HandleTurn(recorder, request)
+	handler.HandleTurns(recorder, request)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.NotNil(t, runtime.received)
@@ -59,11 +60,12 @@ func TestTurnRejectsTeamWhenRuntimeCannotTarget(t *testing.T) {
 	runtime := &untargetedHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
 
-	request := httptest.NewRequest(http.MethodPost, "/api/sessions/turn?session_id=fs-1",
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/turns?wait=1",
 		strings.NewReader(`{"input":"look at it","team":"review"}`))
+	request.SetPathValue("id", "fs-1")
 	recorder := httptest.NewRecorder()
 
-	handler.HandleTurn(recorder, request)
+	handler.HandleTurns(recorder, request)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "does not support")
@@ -76,12 +78,12 @@ func TestSubmitInputPassesTeamToRuntime(t *testing.T) {
 	runtime := &targetedHandlerRuntime{}
 	handler := NewRuntimeHandler(runtime)
 
-	request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/events",
+	request := httptest.NewRequest(http.MethodPost, "/api/sessions/fs-1/turns",
 		strings.NewReader(`{"input":"look at it","team":"review"}`))
 	request.SetPathValue("id", "fs-1")
 	recorder := httptest.NewRecorder()
 
-	handler.HandleSubmitInput(recorder, request)
+	handler.HandleTurns(recorder, request)
 
 	require.Equal(t, http.StatusAccepted, recorder.Code)
 	require.NotNil(t, runtime.received)

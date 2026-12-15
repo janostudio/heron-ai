@@ -52,6 +52,6 @@ func TestMedia1AttachmentReachesTheModel(t *testing.T) {
 		t.Fatal("no request carried the text and the image together")
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		"", map[string]any{"requests": len(requests), "image_carried": carried})
 }

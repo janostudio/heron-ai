@@ -135,9 +135,9 @@ IM 的凭证不走这些变量，写在 `settings.json` 的 `im[].credentials` �
 |---|---|
 | `GET /` | 内置 Web UI（会话 / 拓扑 / 对话） |
 | `GET /api/health` | 健康检查（版本、commit、`pending_wakeups`、`sessions_loaded`） |
-| `GET /api/topology?session_id=` | 该会话的 flow 拓扑 |
-| `GET /api/stream` | SSE 事件流 |
-| `POST /api/sessions/{id}/events` | 提交用户输入 |
+| `GET /api/sessions/{id}/topology` | 该会话的 flow 拓扑 |
+| `GET /api/sessions/{id}/stream` | SSE 事件流 |
+| `POST /api/sessions/{id}/turns` | 提交一轮（默认 202，`?wait=1` 同步返回） |
 
 非 loopback 绑定必须给 token，否则**启动即拒绝**（不是先起后报）。
 

@@ -58,6 +58,6 @@ func TestLedger1SummaryTurnSeesDispatchedTask(t *testing.T) {
 		t.Fatalf("ledger has no handle; the caller cannot read the full answer back:\n%s", summary)
 	}
 
-	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/run", Status: 200},
+	writeTrace(t, e, httpTrace{Method: "POST", Path: "/api/sessions", Status: 200},
 		result.Session.ID, map[string]any{"rounds": len(rounds), "ledger_present": true})
 }

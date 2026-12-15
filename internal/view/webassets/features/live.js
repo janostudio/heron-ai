@@ -49,7 +49,7 @@ export function oldestSeqOf(events) {
 export function subscribeLive(sessionID, lastSeq, onEvent, onError) {
   var controller = new AbortController();
   var stopped = false;
-  apiFetch("/api/stream?session_id=" + encodeURIComponent(sessionID) + "&follow=1", {
+  apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/stream?follow=1", {
     headers: { "Last-Event-ID": String(lastSeq || 0) },
     signal: controller.signal
   })

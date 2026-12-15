@@ -93,7 +93,7 @@ func TestChain1ThreeTeamsInOneTurn(t *testing.T) {
 		t.Fatalf("completed Team tasks = %d, want 2 (frontdesk→worker and worker→probe)", tasks)
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		result.Session.ID, map[string]any{
 			"reply": reply, "frontdesk_calls": len(frontdesk), "worker_calls": len(worker), "probe_calls": len(probe),
 		})

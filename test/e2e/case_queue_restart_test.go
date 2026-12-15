@@ -44,7 +44,7 @@ func TestQueue6RestartKeepsQueuedInputUntilRecovery(t *testing.T) {
 	<-first // the killed turn's caller gets an error; reading it keeps the goroutine from leaking
 
 	// The crash leaves the session interrupted and the message stored, not run.
-	body, status, err := e.do(http.MethodGet, "/api/status?session_id="+sessionID, nil)
+	body, status, err := e.do(http.MethodGet, "/api/sessions/"+sessionID+"/status", nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status after restart: status=%d err=%v", status, err)
 	}
@@ -64,8 +64,8 @@ func TestQueue6RestartKeepsQueuedInputUntilRecovery(t *testing.T) {
 	// New input is refused until the interrupted execution is dealt with: the
 	// session cannot answer while its state is unknown. 409, not 400 — the
 	// request is well formed and the state is what refuses it.
-	newBody, newStatus, err := e.do(http.MethodPost, "/api/run", map[string]any{
-		"flow_session_id": sessionID, "input": "重启后新问题",
+	newBody, newStatus, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/turns?wait=1", map[string]any{
+		"input": "重启后新问题",
 	})
 	if err != nil {
 		t.Fatalf("POST /api/run after restart: %v", err)
@@ -81,7 +81,7 @@ func TestQueue6RestartKeepsQueuedInputUntilRecovery(t *testing.T) {
 	// Recovery is what lets the stored message run. Wait for the message itself
 	// rather than for a turn count: the number of turns recovery produces is an
 	// implementation detail, "the stored question was asked" is the promise.
-	recoverBody, recoverStatus, err := e.do(http.MethodPost, "/api/recovery?session_id="+sessionID, map[string]any{
+	recoverBody, recoverStatus, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/recovery", map[string]any{
 		"action": "coordinate",
 	})
 	if err != nil || recoverStatus != http.StatusOK {
@@ -90,13 +90,13 @@ func TestQueue6RestartKeepsQueuedInputUntilRecovery(t *testing.T) {
 	waitForModelRequest(t, e, "排队问题", 45*time.Second)
 
 	// And the session is usable again.
-	finalBody, finalStatus, err := e.do(http.MethodPost, "/api/run", map[string]any{
-		"flow_session_id": sessionID, "input": "恢复后再问",
+	finalBody, finalStatus, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/turns?wait=1", map[string]any{
+		"input": "恢复后再问",
 	})
 	if err != nil || finalStatus != http.StatusOK {
 		t.Fatalf("POST /api/run after recovery: status=%d err=%v body=%s", finalStatus, err, strings.TrimSpace(string(finalBody)))
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/recovery", Status: recoverStatus},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions/{id}/recovery", Status: recoverStatus},
 		sessionID, map[string]any{"queued_survived_crash": true, "recovered": true})
 }

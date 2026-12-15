@@ -106,7 +106,7 @@ func TestQueue1SecondInputMidTurnDispatchesAnotherTeam(t *testing.T) {
 		t.Fatal("no 'user input queued behind a running turn' log line: the deferral is invisible in the process log")
 	}
 
-	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/run", Status: http.StatusOK},
+	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
 		sessionID, map[string]any{
 			"turns": len(events), "worker_calls": len(worker), "worker_b_calls": len(workerB), "queued_logs": queuedLogs,
 		})

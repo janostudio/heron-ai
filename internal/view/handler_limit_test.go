@@ -19,7 +19,7 @@ func TestHandleRunTooLargeBodyIs413(t *testing.T) {
 
 	body := `{"input":"` + strings.Repeat("x", 1024) + `"}`
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/run", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(body))
 	// Stand in for the server's cap without building a 32 MiB payload.
 	req.Body = http.MaxBytesReader(rr, req.Body, 16)
 
@@ -44,11 +44,12 @@ func TestHandleTurnTooLargeBodyIs413(t *testing.T) {
 	h := NewRuntimeHandler(rt)
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/sessions/turn?session_id=fs_x",
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/fs_x/turns?wait=1",
 		strings.NewReader(`{"input":"`+strings.Repeat("x", 1024)+`"}`))
+	req.SetPathValue("id", "fs_x")
 	req.Body = http.MaxBytesReader(rr, req.Body, 16)
 
-	h.HandleTurn(rr, req)
+	h.HandleTurns(rr, req)
 
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want %d (body=%s)", rr.Code, http.StatusRequestEntityTooLarge, rr.Body.String())

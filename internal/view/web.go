@@ -101,30 +101,45 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 // the request, and "../" in an id would address a directory outside the tree.
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-// HandleArchive serves POST /api/sessions/archive with {"session_id",
-// "archived"}. Archiving writes a marker beside the transcript rather than an
-// event: the session is unchanged and stays readable by URL, the page just
-// stops listing it. Un-archiving removes the marker.
-func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if h.files == nil {
-		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+// HandlePatchSession serves PATCH /api/sessions/{id} and edits the session's
+// own attributes: a title or the archive marker. Exactly one of the two is
+// accepted per request.
+func (h *Handler) HandlePatchSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !sessionIDPattern.MatchString(id) {
+		http.Error(w, "invalid session id", http.StatusBadRequest)
 		return
 	}
 	var req struct {
-		SessionID string `json:"session_id"`
-		Archived  bool   `json:"archived"`
+		Title    *string `json:"title"`
+		Archived *bool   `json:"archived"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
+		writeDecodeError(w, err)
 		return
 	}
-	id := strings.TrimSpace(req.SessionID)
-	if !sessionIDPattern.MatchString(id) {
-		http.Error(w, "invalid session id", http.StatusBadRequest)
+	if req.Title == nil && req.Archived == nil {
+		http.Error(w, "title or archived is required", http.StatusBadRequest)
+		return
+	}
+	if req.Title != nil && req.Archived != nil {
+		http.Error(w, "send title or archived, not both", http.StatusBadRequest)
+		return
+	}
+	if req.Title != nil {
+		h.renameSession(w, r, id, strings.TrimSpace(*req.Title))
+		return
+	}
+	h.setSessionArchived(w, r, id, *req.Archived)
+}
+
+// setSessionArchived writes or removes the archive marker. Archiving writes a
+// marker beside the transcript rather than an event: the session is unchanged
+// and stays readable by URL, the page just stops listing it. Un-archiving
+// removes the marker.
+func (h *Handler) setSessionArchived(w http.ResponseWriter, r *http.Request, id string, archived bool) {
+	if h.files == nil {
+		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	dir := sessionlist.SessionsDir + "/" + id
@@ -136,7 +151,7 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	marker := dir + "/" + sessionlist.ArchiveMarker
-	if req.Archived {
+	if archived {
 		if err := h.files.Write(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n")); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -148,14 +163,14 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 	// The list serves archived sessions straight from its index, so the change
 	// has to be written there too — otherwise the next list keeps reporting the
 	// old state until something else touches the file.
-	sessionlist.SetArchived(h.files, id, req.Archived)
+	sessionlist.SetArchived(h.files, id, archived)
 	// Archiving is the point where a conversation stops growing, so that is when
 	// its logs are compressed: reading them costs one decompression, and writing
 	// one is impossible by definition. Un-archiving restores them.
 	for _, name := range []string{"flow.jsonl", "team.jsonl", "agent.jsonl"} {
 		logPath := dir + "/" + name
 		var err error
-		if req.Archived {
+		if archived {
 			err = storage.PackLayer(h.files, logPath)
 		} else {
 			err = storage.UnpackLayer(h.files, logPath)
@@ -164,16 +179,16 @@ func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 			logging.Error("pack archived session log", map[string]any{
 				"session_id": id,
 				"log":        name,
-				"archived":   req.Archived,
+				"archived":   archived,
 				"error":      err.Error(),
 			})
 		}
 	}
-	writeJSON(w, map[string]any{"session_id": id, "archived": req.Archived})
+	writeJSON(w, map[string]any{"session_id": id, "archived": archived})
 }
 
-// HandleRecall serves POST /api/sessions/recall with {"session_id",
-// "flow_turn_id", "recall_id", "reason"}.
+// HandleRecall serves POST /api/sessions/{id}/recall with {"flow_turn_id",
+// "recall_id", "reason"}.
 //
 // It takes back the latest user turn: the conversation is rebuilt without it, so
 // the next turn's model call no longer contains it. What it does not do is undo
@@ -190,7 +205,6 @@ func (h *Handler) HandleRecall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		SessionID  string `json:"session_id"`
 		FlowTurnID string `json:"flow_turn_id"`
 		RecallID   string `json:"recall_id"`
 		Reason     string `json:"reason"`
@@ -199,7 +213,7 @@ func (h *Handler) HandleRecall(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	id := strings.TrimSpace(req.SessionID)
+	id := strings.TrimSpace(r.PathValue("id"))
 	if !sessionIDPattern.MatchString(id) {
 		http.Error(w, "invalid session id", http.StatusBadRequest)
 		return

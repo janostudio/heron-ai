@@ -16,24 +16,28 @@
 |---|---|---|
 | 会话列表 | `GET /api/sessions` | 一次性 JSON，全量返回，无分页 |
 | 历史记录 | `GET /api/sessions/{id}/record?after_seq=&limit=` | 一次性 JSON，游标分页（默认 500） |
-| 过程事件 | `GET /api/stream?session_id=&follow=1` | SSE，带 `Last-Event-ID` 续传 |
-| 提交一轮（异步） | `POST /api/sessions/{id}/events` | **202 受理**，回合在后台执行，事件走会话流 |
-| 提交一轮（同步） | `POST /api/sessions/turn` 或 `POST /api/run` | 等整轮结束返回 `FlowTurnResult`，给没有常驻流的调用方 |
+| 过程事件 | `GET /api/sessions/{id}/stream?follow=1` | SSE，带 `Last-Event-ID` 续传 |
+| 提交一轮（异步） | `POST /api/sessions/{id}/turns` | **202 受理**，回合在后台执行，事件走会话流 |
+| 提交一轮（同步） | `POST /api/sessions/{id}/turns?wait=1` | 等整轮结束返回 `FlowTurnResult`，给没有常驻流的调用方 |
 
 代码位置：路由在 `cmd/server/main.go`，处理在 `internal/view/{handler.go,web.go}`，
 事件订阅在 `internal/storage/session.go`。
 
 除上表外，`--serve` 还注册了 `GET /api/health`（就绪探针，返回 `ready`、`version`、
-`commit`、`pending_wakeups`、`sessions_loaded`，免 token）、`GET /metrics`（进程计数器，
-Prometheus 文本格式，与其它 API 一样需要 Bearer token）、`GET /api/status`、
-`GET /api/result`、`POST /api/resume`、`POST /api/cancel`、`POST /api/approvals`、
-`GET/POST /api/recovery*`、`GET/POST /api/tasks*` 与 `GET /api/media`。完整清单以
+`commit`、`pending_wakeups`、`sessions_loaded`）、`GET /metrics`（进程计数器，
+Prometheus 文本格式）、`GET /api/sessions/{id}/status`、`GET /api/sessions/{id}/state`、
+`POST /api/sessions/{id}/resume`、`POST /api/sessions/{id}/cancel`、
+`POST /api/sessions/{id}/approvals`、`GET/POST /api/sessions/{id}/recovery`、
+`POST /api/sessions/{id}/recall`、`PATCH /api/sessions/{id}`、
+`GET /api/sessions/{id}/topology`、`GET /api/sessions/{id}/trace`、`POST /api/sessions`、
+`GET/POST /api/tool-tasks*`、`GET /api/media`、`GET/PATCH /api/config`、
+`PUT /api/agents/{id}/model`、`PUT /api/models/default` 与 `GET /api/preview*`。完整清单以
 `cmd/server/main.go` 的注册为准，`docs/CLI.md` 有对照表。
 
 `/metrics` 的数值是进程本地的，重启归零——它回答的是"这个进程现在在动吗"，不是
 历史累计。指标名与埋点位置见 `internal/metrics` 与 `internal/runtime/flow/metrics.go`。
 
-### 1.2 浏览器实际走的是「常驻跟随 + 同步提交」
+### 1.2 浏览器实际走的是「常驻跟随 + 202 提交」
 
 页面打开后先取记录、再建立一条**常驻订阅**，之后所有 turn 的事件都从这条流进来
 （`internal/view/webassets/features/live.js` 的 `connect()` / `sessionStream`）。断线按指数退避
@@ -42,11 +46,11 @@ Prometheus 文本格式，与其它 API 一样需要 Bearer token）、`GET /api
 ```
 进入会话
   ├── GET /api/sessions/{id}/record        ← 历史 + latest_seq
-  └── GET /api/stream?follow=1             ← 常驻订阅，Last-Event-ID = latest_seq
+  └── GET /api/sessions/{id}/stream?follow=1 ← 常驻订阅，Last-Event-ID = latest_seq
         断线 → 退避重连，重连仍带 Last-Event-ID
 
 发消息
-  └── POST /api/sessions/{id}/events       ← 202：受理即返回
+  └── POST /api/sessions/{id}/turns        ← 202：受理即返回
         事件不来自这个响应，而来自上面那条常驻流
 ```
 
@@ -101,7 +105,7 @@ Prometheus 文本格式，与其它 API 一样需要 Bearer token）、`GET /api
 | # | 问题 | 影响 | 证据 |
 |---|---|---|---|
 | 1 | 过程与终态来自两条通道 | 客户端解析两套 schema；两路可能不一致，需 `missed` 回退 | `features/live.js` |
-| 2 | ~~提交同步阻塞，期间无数据~~ | **已修复**（2026-11-10）：`POST /api/sessions/{id}/events` 202 受理，后台执行 | `handler.go` `HandleSubmit` |
+| 2 | ~~提交同步阻塞，期间无数据~~ | **已修复**（2026-11-10）：`POST /api/sessions/{id}/turns` 202 受理，后台执行 | `handler.go` `HandleTurns` |
 | 3 | ~~收尾靠 `setTimeout(800)`~~ | **已修复**（2026-11-10）：改为常驻订阅 | `features/live.js` `sessionStream` |
 | 4 | ~~刷新后不重连~~ | **已修复**（2026-11-10）：页面常驻订阅 + `Last-Event-ID` 续传 | `features/live.js` `connect()` |
 | 5 | 历史接口无会话状态 | 前端无法判断是否该重连 | `web.go:216-219`、`projectFacts` |
@@ -117,11 +121,11 @@ Prometheus 文本格式，与其它 API 一样需要 Bearer token）、`GET /api
 | 形态 | 提交 | 接收 | 丢事件窗口 | 连接数 |
 |---|---|---|---|---|
 | **A** 单请求单流 | `POST` 带 `Accept: text/event-stream`，连接本身即流 | 同一连接 | 无（提交与订阅原子） | 1 |
-| **B** 提交/订阅分离 | `POST .../events` → 202 | `GET .../events` 长连接 | 有，需「先注册订阅再写响应头」契约消除 | 2 |
+| **B** 提交/订阅分离 | `POST .../turns` → 202 | `GET .../stream` 长连接 | 有，需「先注册订阅再写响应头」契约消除 | 2 |
 | **C** 同步阻塞 | `POST` 等整轮 → JSON | 无 | 无，但客户端干等 | 1 |
 
 当前实现是 **B 的一半 + C 的替代**：接收侧是常驻订阅（B 的形态），提交侧已切到
-202 受理（§3.3 已落地），同步阻塞只剩给 CLI / 脚本用的 `/api/sessions/turn`。
+202 受理（§3.3 已落地），同步阻塞只剩给 CLI / 脚本用的 `/api/sessions/{id}/turns?wait=1`。
 
 ### 3.2 A 不再必要
 
@@ -134,7 +138,7 @@ A（单请求单流）成立的前提是「客户端没有常驻流，需要靠�
 ### 3.3 提交改为 202 受理
 
 ```
-POST /api/sessions/{id}/events
+POST /api/sessions/{id}/turns
 Idempotency-Key: <客户端 UUID>
 Content-Type: application/json
 
@@ -159,8 +163,8 @@ Content-Type: application/json
   去重目前没有实现，handler 不读该请求头，重复提交会真的再跑一轮。实现前调用方
   必须自己保证不重试。
 
-现有 `POST /api/sessions/turn` / `POST /api/run` 保留同步语义，给 CLI 和脚本用：
-它们没有常驻流，需要一次调用拿到结果。
+`POST /api/sessions/{id}/turns?wait=1` 保留同步语义，给 CLI 和脚本用：它们没有常驻流，
+需要一次调用拿到结果。新建会话是 `POST /api/sessions`，它只负责开新会话。
 
 ### 3.4 runtime 侧要补的能力
 
@@ -201,8 +205,8 @@ SubmitInput(ctx, sessionID, input, blocks):
   字段和相关日志行里（`<call_turn_id>:round:<n>`、`<call_turn_id>:<tool_call_id>`），
   所以一条日志行可以直接和这里的某个 span 对上，不需要按时间戳猜。
 
-**用 `team` 指定起跑 Team**：`POST /api/run`、`/api/sessions/turn`、
-`/api/sessions/{id}/events` 的请求体都接受可选字段 `team`，值为当前 Flow 的
+**用 `team` 指定起跑 Team**：`POST /api/sessions` 与
+`POST /api/sessions/{id}/turns` 的请求体都接受可选字段 `team`，值为当前 Flow 的
 binding 名；留空仍从 entry 起跑。文本首部的 `@name` 是同一个意思（服务端解析，
 客户端不必自己解析）。三种情况都是 400：名字没有对应 binding（body 会列出可用的
 名字）、目标 `depends_on` 的 Team 在本会话还没有产出（body 会点出缺哪个 record）、
@@ -227,7 +231,7 @@ binding 名；留空仍从 entry 起跑。文本首部的 `@name` 是同一个�
         断线 → 退避重连，带 Last-Event-ID
 
 发消息
-  └── POST /api/sessions/{id}/events → 202
+  └── POST /api/sessions/{id}/turns → 202
         事件全部来自上面那条流；不再需要 setTimeout(800) 猜收尾
 ```
 
