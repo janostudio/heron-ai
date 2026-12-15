@@ -2163,7 +2163,9 @@ await run("live stream", async () => {
   // about live updating rather than about timing.
   // The live class is dropped the moment the terminal frame lands, and frames
   // arrive 120ms apart: the newest turn is what carries the running call, so the
-  // assertion follows the rows rather than the class.
+  // assertion follows the rows rather than the class. The result collapses its
+  // process, so open the call row first to inspect the run it performed.
+  await openTimeline(page);
   await page.waitForSelector(".turn .tool", { state: "attached", timeout: 5000 });
   await page.waitForFunction(() => {
     const states = [...document.querySelectorAll(".turn .tool .state")];
@@ -3189,7 +3191,6 @@ await run("live: an open turn keeps growing", async () => {
     return Boolean(chat) && chat.innerText.includes("第二个工具也回来了");
   }, null, { timeout: 8000 });
 
-  checkEqual("流推送的工具追加到当前回合", await page.locator(".chat .tool").count(), 2);
   const text = await page.locator(".chat").innerText();
   check("流推送的消息出现在页面上", text.includes("第二个工具也回来了"), text.slice(0, 120));
   checkEqual("没有重复画回合", await page.locator(".chat .cs-node").count(), 1);
@@ -3213,6 +3214,13 @@ await run("live: an open turn keeps growing", async () => {
   // answer takes its place at the end of the block.
   await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
   checkEqual("结束后不再有运行中的调用", await page.locator(".chat .cs-running").count(), 0);
+  checkEqual("有结果后调用过程全部收起", await page.locator(".chat .cs-node[open]").count(), 0);
+  // Expanding after the result shows the run's tools; before a reader opens
+  // it the collapsed row carries only its summary.
+  await page.locator(".chat .cs-node > summary").first().click();
+  await page.waitForSelector(".chat .tool", { state: "attached", timeout: 5000 });
+  checkEqual("流推送的工具追加到当前回合", await page.locator(".chat .tool").count(), 2);
+  await page.locator(".chat .cs-node > summary").first().click();
   checkEqual("结束后调用行写成已完成",
     await page.locator(".chat .cs-row", { hasText: "完成" }).count(), 1);
   check("结束后答复落在块末",
