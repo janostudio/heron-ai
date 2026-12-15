@@ -508,6 +508,19 @@ function apiRouter(options = {}) {
         body: JSON.stringify({ roots: [{ name: "workspace", path: "." }] }),
       });
     }
+    // The panel and the full-screen view both read a directory's pictures from
+    // this list; two of them is the smallest album whose steps can be told apart.
+    if (url.pathname === "/api/preview/list") {
+      const dir = url.searchParams.get("path") || ".";
+      const entries = dir === "." ? [
+        { name: "shot.png", dir: false, size: 96, kind: "image" },
+        { name: "frame.png", dir: false, size: 96, kind: "image" },
+      ] : [];
+      return route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({ path: dir, entries }),
+      });
+    }
     if (url.pathname === "/api/preview/raw") {
       state.previewPaths.push(url.searchParams.get("path") || "");
       if ((url.searchParams.get("path") || "").includes("missing")) {
@@ -2625,28 +2638,22 @@ await run("markdown: bold renders, images load from the workspace and are bounde
   });
   check("外链图片直连", remote);
 
-  /* Clicking the image is how a reader asks for 1:1 inside the panel. Lifting it
-   * onto the whole window is a different intent, so it gets its own control —
-   * a double-click used to do that, which made an ordinary click on a picture
-   * feel like it had left the panel. */
+  /* Clicking the image is how a reader asks for 1:1 inside the panel; a
+   * double-click is how they ask for it on the whole window. */
   await page.locator(".chat .md-img").first().click();
   await page.waitForSelector(".p-stage .p-img", { timeout: 5000 });
   await page.locator(".p-stage .p-img").click();
   check("单击在面板内切到 1:1",
     await page.locator(".p-stage.actual").count() === 1);
 
-  /* dispatchEvent, not dblclick(): the viewer closes on its own click, so a
-   * synthetic double-click"s second click lands on the viewer it just opened and
-   * dismisses it — the assertion would then pass whether or not the handler is
-   * still bound. */
-  await page.locator(".p-stage .p-img").dispatchEvent("dblclick");
-  await page.waitForTimeout(300);
-  checkEqual("双击不再全屏", await page.locator(".photo-viewer").count(), 0);
+  checkEqual("面板没有全屏按钮",
+    await page.locator('.p-imgbar .p-imgstep[title="\u5168\u5c4f\u67e5\u770b"]').count(), 0);
 
-  await page.locator('.p-imgbar .p-imgstep[title="\u5168\u5c4f\u67e5\u770b"]').click();
-  await page.waitForTimeout(150);
-  checkEqual("工具栏按钮才全屏", await page.locator(".photo-viewer").count(), 1);
+  await page.locator(".p-stage .p-img").dispatchEvent("dblclick");
+  await page.waitForSelector(".photo-viewer", { timeout: 3000 });
+  checkEqual("双击进入全屏预览", await page.locator(".photo-viewer").count(), 1);
   await page.keyboard.press("Escape");
+  await page.waitForSelector(".photo-viewer", { state: "detached", timeout: 3000 });
 
   // A path link is not an outbound link: it opens the panel beside the
   // conversation, the same door the image uses.
@@ -2668,6 +2675,68 @@ await run("markdown: bold renders, images load from the workspace and are bounde
   // The 404 for ./missing.png is the case under test; the browser logs it anyway.
   const unexpected = errors.filter((text) => !text.includes("404"));
   check("图片渲染无意外 console error", unexpected.length === 0, unexpected.join(" | "));
+  await context.close();
+});
+
+/* ---------- preview: a step is a navigation, in the panel and full screen ---------- */
+await run("preview: the picture on screen is the one the address names", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_images`);
+  await page.waitForSelector(".chat .md", { state: "attached", timeout: 5000 });
+  await openTimeline(page);
+
+  await page.locator(".chat .md-img").first().click();
+  await page.waitForSelector(".p-stage .p-img", { timeout: 5000 });
+  checkEqual("面板列出同目录的两张图",
+    (await page.locator(".p-imgcount").innerText()).trim(), "1 / 2");
+  checkEqual("地址指向正在看的图",
+    new URL(page.url()).searchParams.get("preview"), "shot.png");
+
+  await page.locator(".p-imgbar .p-imgstep.next").click();
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".p-stage .p-img");
+    return img && img.alt === "frame.png";
+  }, null, { timeout: 3000 });
+  checkEqual("左右切换更新地址",
+    new URL(page.url()).searchParams.get("preview"), "frame.png");
+  checkEqual("切换后面板头部也跟着换",
+    (await page.locator(".p-head .fname").innerText()).trim(), "frame.png");
+
+  // A refresh has to land on the picture the reader stepped to, not back on
+  // the one the panel was opened with.
+  await page.reload();
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".p-stage .p-img");
+    return img && img.alt === "frame.png";
+  }, null, { timeout: 5000 });
+  checkEqual("刷新回到切换后的那张",
+    await page.locator(".p-stage .p-img").getAttribute("alt"), "frame.png");
+
+  // Full screen steps through the same album, and the panel follows so closing
+  // the overlay leaves the reader where the album actually is.
+  await page.locator(".p-stage .p-img").dispatchEvent("dblclick");
+  await page.waitForSelector(".photo-viewer", { timeout: 3000 });
+  checkEqual("全屏显示当前这张",
+    await page.locator(".photo-viewer img").getAttribute("alt"), "frame.png");
+  checkEqual("全屏显示它在相册里的位置",
+    (await page.locator(".photo-count").innerText()).trim(), "2 / 2");
+
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".photo-viewer img");
+    return img && img.alt === "shot.png";
+  }, null, { timeout: 3000 });
+  checkEqual("全屏切换也更新地址",
+    new URL(page.url()).searchParams.get("preview"), "shot.png");
+
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".photo-viewer", { state: "detached", timeout: 3000 });
+  checkEqual("关闭全屏后面板停在同一张",
+    await page.locator(".p-stage .p-img").getAttribute("alt"), "shot.png");
+  // The fixture's ./missing.png 404s while the record renders; that is not
+  // what this case is about.
+  const unexpected = errors.filter((text) => !text.includes("404"));
+  check("相册切换无意外 console error", unexpected.length === 0, unexpected.join(" | "));
   await context.close();
 });
 

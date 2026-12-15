@@ -1805,10 +1805,20 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .photo-viewer { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 12px; cursor: zoom-out;
   background: rgba(10, 12, 16, .93); }
-.photo-viewer img { max-width: 94vw; max-height: 88vh; object-fit: contain;
+.photo-stage { display: flex; align-items: center; justify-content: center; gap: 12px;
+  max-width: 96vw; }
+.photo-viewer img { max-width: 84vw; max-height: 88vh; object-fit: contain;
   box-shadow: 0 12px 48px rgba(0, 0, 0, .55); border-radius: var(--r-ctl); }
+.photo-step { display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px;
+  padding: 0; cursor: pointer; color: #fff; background: rgba(255, 255, 255, .12);
+  border: 0; border-radius: 999px; }
+.photo-step:hover { background: rgba(255, 255, 255, .24); }
+.photo-step.next .i { transform: rotate(180deg); }
+.photo-step[hidden] { display: none; }
+.photo-caption { display: flex; align-items: center; gap: 10px; max-width: 90vw; }
 .photo-viewer .photo-meta { color: var(--muted); font-size: var(--fs-sm);
-  max-width: 90vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  max-width: 80vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-count { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
 /* One question, one block: the question, what it cost, the Team sessions that
    answered it, the answer, and the process one fold in. The block is what
