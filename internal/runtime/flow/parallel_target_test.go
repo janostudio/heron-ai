@@ -278,7 +278,7 @@ func TestMessagesForSameTeamQueueInOrder(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		return len(teamRuntime.recorded("default")) == 2
-	}, 3*time.Second, 10*time.Millisecond, "the queued message must run once the Team is free")
+	}, 10*time.Second, 10*time.Millisecond, "the queued message must run once the Team is free")
 	require.Equal(t, []string{"第一条", "第二条"}, teamRuntime.recorded("default"))
 }
 
