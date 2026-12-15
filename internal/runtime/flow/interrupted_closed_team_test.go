@@ -156,6 +156,8 @@ type recoveryFakeTeamRuntime struct {
 	callerTurns  int
 	resumeCallID string
 	resumeCkptID string
+	started      chan struct{}
+	release      chan struct{}
 }
 
 func (f *recoveryFakeTeamRuntime) Run(_ context.Context, req types.TeamTurnRequest) (types.TeamTurnResult, error) {
@@ -166,7 +168,14 @@ func (f *recoveryFakeTeamRuntime) Run(_ context.Context, req types.TeamTurnReque
 		f.analyzeRuns = append(f.analyzeRuns, req.TeamSession.ID)
 		f.resumeCallID = req.ResumeCallID
 		f.resumeCkptID = req.ResumeCheckpointID
+		started, release := f.started, f.release
 		f.mu.Unlock()
+		if started != nil {
+			started <- struct{}{}
+		}
+		if release != nil {
+			<-release
+		}
 		return types.TeamTurnResult{
 			Turn:  req.TeamTurn,
 			Reply: "analysis done",
@@ -220,7 +229,16 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 	sessions := storage.NewJSONLSessionWriter(files)
 	tasks := agent.NewFileToolTaskStore(files)
 	transcripts := agent.NewFileTranscriptStore(files)
-	teamRuntime := &recoveryFakeTeamRuntime{}
+	teamRuntime := &recoveryFakeTeamRuntime{
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	released := false
+	defer func() {
+		if !released {
+			close(teamRuntime.release)
+		}
+	}()
 	rt := newTestRuntime(recoveryTestDefinitions(), teamRuntime, sessions, nil)
 	rt.SetTaskStore(tasks)
 	rt.SetTranscriptStore(transcripts)
@@ -336,6 +354,22 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 		AllowSideEffectReplay: true,
 	})
 	require.NoError(t, err)
+
+	select {
+	case <-teamRuntime.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery never started the dispatched team")
+	}
+	// While the resumed Team runs, the session must read as running to a page
+	// that refreshes or polls, not as an ended session with work still going.
+	runningStatus, err := rt.RecoveryStatus(ctx, sessionID)
+	require.NoError(t, err)
+	require.True(t, runningStatus.Running, "recovery execution must mark the session running")
+	loaded, err := rt.loadSession(ctx, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, types.SessionRunning, loaded.Status)
+	close(teamRuntime.release)
+	released = true
 
 	require.Eventually(t, func() bool {
 		teamRuntime.mu.Lock()
