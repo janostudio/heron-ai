@@ -2,7 +2,8 @@
  * and recall, approvals, and the chat the record page paints. */
 import { clear, el, icon, tag, text } from "../core/dom.js";
 import { cacheRate, clock, elapsed, stamp, tokenCount } from "../core/format.js";
-import { messageCopyButton, renderMarkdown } from "../core/render.js";
+import { copyText, messageCopyButton, paintCode, renderCode, renderMarkdown } from "../core/render.js";
+import { languageForPath, parseJsonText } from "../core/code.js";
 import { shell } from "../core/refs.js";
 import { activeSessionID, askSlot, currentRecord, liveTurnViews, recallEpoch, setAskSlot, setLiveTurnViews } from "../core/state.js";
 import { recordPane } from "../core/shell.js";
@@ -857,12 +858,15 @@ export function reasoningText(payload) {
  * process of the turn, and a fold per paragraph turned three steps into three
  * collapsible boxes the reader has to open one by one to follow one thought. */
 export function thinkingText(text) {
-  /* The 思考 tag is drawn by CSS (see .think-text::before): the paragraph keeps
+  /* The 思考 tag is drawn by CSS (see .think-text::before): the block keeps
      the model's own words, so what is copied and what is read is the same
-     string. Blank lines are the exception — the paragraph is pre-wrapped, so
-     every empty line the model wrote stays an empty line, and a fold of them
-     reads as gaps the text does not have. */
-  return el("div", { class: "think-text" }, String(text).replace(/\n{2,}/g, "\n"));
+     string. Markdown is rendered because reasoning carries fenced code and
+     inline code; the children sit directly under .think-text so the tag
+     stays on the first line. */
+  var box = el("div", { class: "think-text md" });
+  var rendered = renderMarkdown(String(text));
+  while (rendered.firstChild) { box.appendChild(rendered.firstChild); }
+  return box;
 }
 
 export function foldProcess(body) {
@@ -1122,7 +1126,7 @@ function metaText(stats, sessionCount) {
 function questionBlock(turn) {
   var message = el("div", { class: "msg from-user ut-question" },
     el("div", { class: "who" }, "\u4f60", stamp(turn.startedAt)),
-    el("div", { class: "body" }, turn.input));
+    el("div", { class: "body markdown" }, renderMarkdown(turn.input)));
   if (turn.attachments && turn.attachments.length) {
     message.appendChild(attachmentChips(turn.attachments));
   }
@@ -1852,7 +1856,7 @@ export function renderTurn(turn, pageTurn, options) {
       el("div", { class: "who" },
         "\u4f60",
         stamp(turn.startedAt)),
-      el("div", { class: "body" }, turn.input));
+      el("div", { class: "body markdown" }, renderMarkdown(turn.input)));
     if (turn.attachments && turn.attachments.length) {
       userMessage.appendChild(attachmentChips(turn.attachments));
     }
@@ -1882,7 +1886,7 @@ export function renderTurn(turn, pageTurn, options) {
       run.segment();
       box.appendChild(el("div", { class: "msg from-user" },
         el("div", { class: "who" }, "\u4f60\uff08\u63d2\u8bdd\uff09", stamp(event.created_at)),
-        el("div", { class: "body" }, payload.input || "")));
+        el("div", { class: "body markdown" }, renderMarkdown(payload.input || ""))));
       return;
     }
     if (event.type === "session.agent.model_response") {
@@ -1900,11 +1904,7 @@ export function renderTurn(turn, pageTurn, options) {
         run.segment();
         lastText = view.body;
         var body = el("div", { class: "body markdown" }, renderMarkdown(view.body));
-        if (view.raw) {
-          body.appendChild(el("details", { class: "raw-reply" },
-            el("summary", null, "\u539f\u59cb\u8f93\u51fa"),
-            el("pre", null, view.raw)));
-        }
+        if (view.raw) { body.appendChild(rawReplyDetails(view.raw)); }
         var speaker = speakerLabel(event);
         var who = el("div", { class: "who" },
           multiTeam() && speaker.team ? el("span", { class: "who-team" }, speaker.team + " / ") : null,
@@ -2049,6 +2049,17 @@ export function turnFoot(turnSpan, turn) {
   return foot;
 }
 
+/* The envelope's raw text stays available, formatted when it parses as JSON
+ * so a one-line payload can be read without an editor. */
+export function rawReplyDetails(raw) {
+  var parsed = parseJsonText(raw);
+  var pre = el("pre");
+  paintCode(pre, parsed ? parsed.pretty : raw, parsed ? "json" : "");
+  return el("details", { class: "raw-reply" },
+    el("summary", null, "\u539f\u59cb\u8f93\u51fa"),
+    pre);
+}
+
 /* A tool call reads better as "what did it act on" than as a JSON blob: Bash
  * wants its command, Read/Write their path, Team its description. The full
  * arguments stay available in the expanded body. */
@@ -2056,6 +2067,8 @@ export function toolSummary(name, args) {
   var value = args || {};
   if (typeof value === "string") { return value.slice(0, 160); }
   if (value.command) { return String(value.command).split("\n")[0].slice(0, 160); }
+  if (value.code) { return String(value.code).split("\n")[0].slice(0, 160); }
+  if (value.file) { return String(value.file); }
   if (value.file_path) { return value.file_path; }
   if (value.pattern) { return value.pattern + (value.path ? "  " + value.path : ""); }
   if (value.description) { return value.description.slice(0, 160); }
@@ -2069,7 +2082,8 @@ export function toolSummary(name, args) {
  * so the click is stopped here: opening the preview must not also fold the
  * call the reader is looking at. */
 export function toolOpenButton(call) {
-  var path = String((call.arguments || {}).file_path || "").trim();
+  var args = call.arguments || {};
+  var path = String(args.file || args.file_path || "").trim();
   if (!path) { return null; }
   var button = el("button", { type: "button", class: "tool-open",
     title: "\u5728\u53f3\u4fa7\u6253\u5f00", "aria-label": "\u5728\u53f3\u4fa7\u6253\u5f00 " + path },
@@ -2091,26 +2105,210 @@ function paintToolResult(card, payload, event, startedAt) {
     state.textContent = (event.type === "session.tool_call.failed" ? "\u5931\u8d25" : "\u6210\u529f") +
       (took ? " \u00b7 " + took : "");
   }
-  var pre = card.querySelector("pre.out");
-  if (!pre) { return; }
-  pre.textContent = event.type === "session.tool_call.failed"
-    ? (payload.error || "")
-    : (typeof payload.content === "string" ? payload.content : JSON.stringify(payload.content || "", null, 2));
+  fillToolOutput(card, payload, event);
+}
+
+/* Arguments are drawn by what the tool does with them: a command is a shell
+ * block, a program is source, a path and line range are a caption. Anything
+ * the renderer does not know stays key=value lines. */
+function metaLine(values) {
+  var parts = [];
+  Object.keys(values).forEach(function (key) {
+    var value = values[key];
+    if (value === undefined || value === null || value === "") { return; }
+    parts.push(key + "=" + (typeof value === "string" ? value : JSON.stringify(value)));
+  });
+  return parts.length ? el("div", { class: "tool-meta" }, parts.join(" \u00b7 ")) : null;
+}
+
+function toolArgsNodes(name, args) {
+  var rest = {};
+  Object.keys(args).forEach(function (key) { rest[key] = args[key]; });
+  function take(key) { var value = rest[key]; delete rest[key]; return value; }
+  var nodes = [];
+  if (name === "Bash" && typeof args.command === "string") {
+    take("command");
+    nodes.push(el("div", { class: "tool-args" }, renderCode(args.command, "bash")));
+  } else if (name === "REPL" && typeof args.code === "string") {
+    take("code");
+    nodes.push(el("div", { class: "tool-args" }, renderCode(args.code, "javascript")));
+  } else if (name === "Write") {
+    var file = take("file") || take("file_path");
+    var mode = take("mode");
+    var content = take("content");
+    if (file) {
+      nodes.push(el("div", { class: "tool-meta" },
+        String(file) + (mode ? " \u00b7 " + mode : "")));
+    }
+    if (typeof content === "string") {
+      nodes.push(el("div", { class: "tool-args" },
+        renderCode(content, languageForPath(file || "") || "text")));
+    }
+  } else if (name === "Read") {
+    var readFile = take("file") || take("file_path");
+    var start = take("line_start");
+    var end = take("line_end");
+    if (readFile) {
+      var range = "";
+      if (start !== undefined || end !== undefined) {
+        range = " \u00b7 \u884c " + (start || 1) + "\u2013" + (end || "\u2026");
+      }
+      nodes.push(el("div", { class: "tool-meta" }, String(readFile) + range));
+    }
+  } else if (name === "Grep" || name === "Glob") {
+    var query = [take("pattern"), take("path"), take("include"), take("glob")]
+      .filter(function (value) { return value !== undefined && value !== null && value !== ""; })
+      .join("  ");
+    if (query) { nodes.push(el("div", { class: "tool-meta" }, query)); }
+  } else if (name === "Team") {
+    var team = [take("subagent_type"), take("description")].filter(Boolean).join(" \u00b7 ");
+    if (team) { nodes.push(el("div", { class: "tool-meta" }, team)); }
+    var prompt = take("prompt");
+    if (typeof prompt === "string") { nodes.push(el("pre", { class: "args" }, prompt)); }
+  }
+  var leftover = metaLine(rest);
+  if (nodes.length) {
+    if (leftover) { nodes.push(leftover); }
+    return nodes;
+  }
+  if (!Object.keys(args).length) { return []; }
+  var pre = el("pre", { class: "args" });
+  paintCode(pre, JSON.stringify(args, null, 2), "json");
+  return [pre];
+}
+
+/* Output arrives as whatever the tool printed: a JSON document, a diff, source
+ * code or a log. The order below is conservative — a log that merely starts
+ * with "{" or contains "---" falls back to text instead of being misread. */
+var OUT_FOLD_LINES = 120;
+var OUT_PREVIEW_LINES = 40;
+var OUT_FOLD_CHARS = 8192;
+var OUT_PREVIEW_CHARS = 4096;
+
+function toolOutputKind(card, payload, content) {
+  var parsed = parseJsonText(content);
+  if (parsed) { return { text: parsed.pretty, language: "json" }; }
+  if (/(^|\n)diff --git /.test(content) || /(^|\n)@@ -\d/.test(content)) {
+    return { text: content, language: "diff" };
+  }
+  if ((payload.tool_name || "") === "Read") {
+    var args = card._toolArgs || {};
+    var language = languageForPath(args.file || args.file_path || "");
+    if (language) { return { text: content, language: language }; }
+  }
+  return { text: content, language: "" };
+}
+
+function toolOutputNotes(payload, failed) {
+  var parts = [];
+  if (!failed && typeof payload.exit_code === "number" && payload.exit_code !== 0) {
+    parts.push("\u9000\u51fa\u7801 " + payload.exit_code);
+  }
+  if (payload.timed_out) { parts.push("\u8d85\u65f6"); }
+  if (payload.canceled) { parts.push("\u5df2\u53d6\u6d88"); }
+  if (payload.truncated) { parts.push("\u8f93\u51fa\u5df2\u622a\u65ad"); }
+  if (typeof payload.steps === "number" && payload.steps > 1) { parts.push("\u6b65\u9aa4 " + payload.steps); }
+  return parts.join(" \u00b7 ");
+}
+
+function paintToolNotes(card, payload, event) {
+  var body = card.querySelector(".tool-body");
+  if (!body) { return; }
+  var label = toolOutputNotes(payload, event && event.type === "session.tool_call.failed");
+  var notes = body.querySelector(".tool-notes");
+  if (!label) { if (notes) { notes.remove(); } return; }
+  if (!notes) {
+    notes = el("div", { class: "tool-notes" });
+    body.insertBefore(notes, body.querySelector("pre.out") || null);
+  }
+  notes.textContent = label;
+}
+
+/* fillToolOutput is shared by the transcript and the live stream so a call's
+ * output reads the same whichever path drew the card. Outputs past the fold
+ * limit render their start; the rest is one click away. */
+export function fillToolOutput(card, payload, event) {
+  var body = card && card.querySelector(".tool-body");
+  var pre = body && body.querySelector("pre.out");
+  if (!body || !pre) { return; }
+  var failed = Boolean(event && event.type === "session.tool_call.failed");
+  var raw = failed ? (payload.error || "") :
+    (typeof payload.content === "string" ? payload.content : JSON.stringify(payload.content || "", null, 2));
+  var kind = failed ? { text: raw, language: "" } : toolOutputKind(card, payload, raw);
+  var full = kind.text;
+  var lines = full.split("\n");
+  var foldable = !failed && (lines.length > OUT_FOLD_LINES || full.length > OUT_FOLD_CHARS);
+  var expanded = false;
+
+  function previewText() {
+    var first = lines.slice(0, OUT_PREVIEW_LINES).join("\n");
+    if (first.length > OUT_PREVIEW_CHARS) {
+      first = first.slice(0, OUT_PREVIEW_CHARS);
+      var cut = first.lastIndexOf("\n");
+      if (cut > 0) { first = first.slice(0, cut); }
+    }
+    return first;
+  }
+  function foldLabel() {
+    var preview = previewText();
+    var hiddenLines = lines.length - preview.split("\n").length;
+    var hiddenChars = Math.max(0, full.length - preview.length);
+    var parts = [];
+    if (hiddenLines > 0) { parts.push(hiddenLines + " \u884c"); }
+    if (hiddenChars > 0) { parts.push("~" + humanSize(hiddenChars)); }
+    return "\u663e\u793a\u5168\u90e8\uff08\u8fd8\u6709 " + parts.join(" \u00b7 ") + "\uff09";
+  }
+  function paint() {
+    paintCode(pre, (!foldable || expanded) ? full : previewText(), kind.language);
+  }
+  paint();
+  paintToolNotes(card, payload, event);
+  if (!full) {
+    var stale = body.querySelector(".tool-actions");
+    if (stale) { stale.remove(); }
+    return;
+  }
+
+  var actions = body.querySelector(".tool-actions");
+  if (!actions) {
+    actions = el("div", { class: "tool-actions" });
+    var children = body.querySelector(".tool-children");
+    if (children) { body.insertBefore(actions, children); } else { body.appendChild(actions); }
+  }
+  clear(actions);
+  var copy = el("button", { type: "button", class: "tool-copy" }, "\u590d\u5236\u8f93\u51fa");
+  copy.addEventListener("click", function () { copyText(full, copy); });
+  actions.appendChild(copy);
+  if (foldable) {
+    var more = el("button", { type: "button", class: "out-more" }, foldLabel());
+    more.addEventListener("click", function () {
+      expanded = !expanded;
+      more.textContent = expanded ? "\u6536\u8d77" : foldLabel();
+      paint();
+    });
+    actions.appendChild(more);
+  }
 }
 
 export function buildTool(call) {
   var args = call.arguments || {};
-  return el("details", { class: "tool" },
+  var card = el("details", { class: "tool" },
     el("summary", null,
       el("span", { class: "name" }, call.tool_name || "tool"),
       el("span", { class: "arg" }, toolSummary(call.tool_name, args)),
       el("span", { class: "calls", hidden: "hidden" }),
       el("span", { class: "state" }, "\u8fdb\u884c\u4e2d"),
       toolOpenButton(call)),
-    el("div", { class: "tool-body" },
-      Object.keys(args).length ? el("pre", { class: "args" }, JSON.stringify(args, null, 2)) : null,
-      el("pre", { class: "out" }, ""),
-      el("div", { class: "tool-children", hidden: "hidden" })));
+    el("div", { class: "tool-body" }));
+  var body = card.querySelector(".tool-body");
+  toolArgsNodes(call.tool_name || "", args).forEach(function (node) {
+    body.appendChild(node);
+  });
+  body.appendChild(el("pre", { class: "out" }, ""));
+  body.appendChild(el("div", { class: "tool-children", hidden: "hidden" }));
+  card._toolArgs = args;
+  card._toolName = call.tool_name || "";
+  return card;
 }
 
 /* A turn's tool calls, folded behind a header per message.

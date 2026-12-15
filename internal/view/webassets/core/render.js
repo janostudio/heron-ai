@@ -6,6 +6,7 @@
  */
 import { el, text, icon } from "./dom.js";
 import { createMarkdown } from "./markdown.js";
+import { paintHighlight } from "./code.js";
 import { apiFetch } from "./api.js";
 import { openPreview, openPreviewBrowser, previewBaseName } from "../features/preview.js";
 
@@ -27,5 +28,7 @@ function renderer() {
 }
 
 export function renderMarkdown(source) { return renderer().renderMarkdown(source); }
+export function renderCode(source, language) { return renderer().renderCode(source, language); }
+export function paintCode(node, text, language) { return paintHighlight(node, text, language); }
 export function copyText(value, button) { return renderer().copyText(value, button); }
 export function messageCopyButton(value) { return renderer().messageCopyButton(value); }

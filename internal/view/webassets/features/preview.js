@@ -2,6 +2,7 @@
  * remembers, and the font controls that only affect it. */
 import { clear, el, icon, link, text } from "../core/dom.js";
 import { copyText } from "../core/render.js";
+import { LANGUAGE_BY_EXT, highlightCode, languageForPath } from "../core/code.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize } from "./composer.js";
 
@@ -562,22 +563,10 @@ export function previewFormatToggle(target, active, reason) {
 }
 
 /* ---------- highlighting ---------- */
-export var PREVIEW_LANG = {
-  go: "go", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
-  ts: "typescript", tsx: "typescript", json: "json", yaml: "yaml", yml: "yaml",
-  toml: "ini", ini: "ini", md: "markdown", markdown: "markdown",
-  sh: "bash", bash: "bash", zsh: "bash", css: "css", scss: "scss",
-  html: "xml", htm: "xml", xml: "xml", svg: "xml", vue: "xml",
-  py: "python", rb: "ruby", rs: "rust", java: "java", kt: "kotlin",
-  swift: "swift", php: "php", sql: "sql", c: "c", h: "c",
-  cc: "cpp", cpp: "cpp", hpp: "cpp"
-};
+export var PREVIEW_LANG = LANGUAGE_BY_EXT;
 
 export function previewLanguage(path) {
-  var name = String(path || "").toLowerCase();
-  var cut = name.lastIndexOf(".");
-  if (cut < 0) { return ""; }
-  return PREVIEW_LANG[name.slice(cut + 1)] || "";
+  return languageForPath(path);
 }
 
 /* Highlighted once per window and never split per line: a block comment or a
@@ -587,11 +576,7 @@ export function previewLanguage(path) {
 export function previewHighlight(text, path) {
   var language = previewLanguage(path);
   if (!window.hljs || !language || !text) { return ""; }
-  try {
-    return window.hljs.highlight(text, { language: language, ignoreIllegals: true }).value;
-  } catch (error) {
-    return "";
-  }
+  return highlightCode(text, language);
 }
 
 /* ---------- viewers ---------- */

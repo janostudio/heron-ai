@@ -2,15 +2,17 @@
  * rules, and inline code/bold/italic/strikethrough/links. Enough for what
  * models actually emit, small enough to read in review.
  *
- * It builds DOM nodes and never touches innerHTML. The input is model output,
+ * It builds DOM nodes and never parses HTML. The input is model output,
  * and the model sits in front of an agent that can run commands — HTML in the
- * text is shown as text, not parsed.
+ * text is shown as text. The one innerHTML write is code.js's highlighter,
+ * which escapes every code character before adding its token spans.
  *
  * Opening a path or an image belongs to the preview panel and to the API, so
  * those arrive as dependencies: this module only decides what the reader
  * clicked.
  */
 import { renderMermaid } from "./mermaid.js";
+import { fenceLanguage, paintHighlight, parseJsonText } from "./code.js";
 
 export function createMarkdown(deps) {
   var el = deps.el;
@@ -25,9 +27,9 @@ export function createMarkdown(deps) {
    * rules, and inline code/bold/italic/strikethrough/links. Enough for what
    * models actually emit, small enough to read in review.
    *
-   * It builds DOM nodes and never touches innerHTML. The input is model output,
+   * It builds DOM nodes and never parses HTML. The input is model output,
    * and the model sits in front of an agent that can run commands — HTML in the
-   * text is shown as text, not parsed.
+   * text is shown as text. Code highlighting delegates to code.js.
    */
   function renderMarkdown(source) {
     var root = el("div", { class: "md" });
@@ -39,17 +41,20 @@ export function createMarkdown(deps) {
     while (i < lines.length) {
       var line = lines[i];
 
-      if (/^```/.test(line)) {
-        var lang = line.slice(3).trim();
+      var fence = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+      if (fence) {
+        var marker = fence[1];
+        var lang = fence[2].trim();
         var code = [];
         i += 1;
-        while (i < lines.length && !/^```/.test(lines[i])) {
+        while (i < lines.length && !isFenceClose(lines[i], marker.charAt(0), marker.length)) {
           code.push(lines[i]);
           i += 1;
         }
         i += 1; // closing fence (a missing one just ends the block)
         var fenced = code.join("\n");
-        var diagram = /^mermaid$/i.test(lang) ? renderMermaid(fenced) : null;
+        var langToken = lang.split(/\s+/)[0] || "";
+        var diagram = /^mermaid$/i.test(langToken) ? renderMermaid(fenced) : null;
         root.appendChild(diagram ? mermaidBlock(fenced, diagram) : codeBlock(fenced, lang));
         continue;
       }
@@ -79,13 +84,14 @@ export function createMarkdown(deps) {
 
       if (line.indexOf("|") >= 0 && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
         var header = splitRow(line);
+        var aligns = splitAligns(lines[i + 1]);
         i += 2;
         var rows = [];
         while (i < lines.length && lines[i].indexOf("|") >= 0 && lines[i].trim()) {
           rows.push(splitRow(lines[i]));
           i += 1;
         }
-        root.appendChild(tableNode(header, rows));
+        root.appendChild(tableNode(header, rows, aligns));
         continue;
       }
 
@@ -120,8 +126,16 @@ export function createMarkdown(deps) {
   }
 
   function isBlockStart(line) {
-    return /^```/.test(line) || /^#{1,6}\s/.test(line) || /^>\s?/.test(line) ||
+    return /^\s*(`{3,}|~{3,})/.test(line) || /^#{1,6}\s/.test(line) || /^>\s?/.test(line) ||
       /^\s*([-*+]|\d+[.)])\s+/.test(line) || line.indexOf("|") >= 0;
+  }
+
+  /* A closing fence is the same character, at least as long as the opening
+   * one, with nothing else on the line — an indented "```" inside the code
+   * stays code. */
+  function isFenceClose(line, char, length) {
+    var match = line.match(/^\s*(`{3,}|~{3,})\s*$/);
+    return Boolean(match) && match[1].charAt(0) === char && match[1].length >= length;
   }
 
   function isTableDivider(line) {
@@ -134,23 +148,42 @@ export function createMarkdown(deps) {
     });
   }
 
-  function tableNode(header, rows) {
+  function splitAligns(line) {
+    return splitRow(line).map(function (cell) {
+      var left = cell.charAt(0) === ":";
+      var right = cell.charAt(cell.length - 1) === ":";
+      if (left && right) { return "center"; }
+      if (right) { return "right"; }
+      return "";
+    });
+  }
+
+  function alignAttrs(aligns, index) {
+    var value = aligns && aligns[index];
+    if (value === "center") { return { class: "md-align-center" }; }
+    if (value === "right") { return { class: "md-align-right" }; }
+    return null;
+  }
+
+  function tableNode(header, rows, aligns) {
     var table = el("table", { class: "md-table" });
-    var head = el("thead", null, el("tr", null));
-    header.forEach(function (cell) {
-      head.firstChild.appendChild(el("th", null, inlineNodes(cell)));
+    var head = el("thead", null, el("tr"));
+    header.forEach(function (cell, index) {
+      head.firstChild.appendChild(el("th", alignAttrs(aligns, index), inlineNodes(cell)));
     });
     table.appendChild(head);
     var body = el("tbody");
     rows.forEach(function (row) {
       var tr = el("tr");
       for (var index = 0; index < Math.max(row.length, header.length); index += 1) {
-        tr.appendChild(el("td", null, inlineNodes(row[index] || "")));
+        tr.appendChild(el("td", alignAttrs(aligns, index), inlineNodes(row[index] || "")));
       }
       body.appendChild(tr);
     });
     table.appendChild(body);
-    return table;
+    /* A wide table keeps its columns and scrolls sideways instead of pushing
+       the message wider than the column it lives in. */
+    return el("div", { class: "md-table-wrap" }, table);
   }
 
   /* Inline runs inside one line of text. Emphasis bodies are scanned again, so a
@@ -164,23 +197,34 @@ export function createMarkdown(deps) {
    * string that names a file qualifies — a slash plus an extension — because a
    * code span that is a flag, a command or a function name must stay text. */
   var PREVIEW_PATH = /^[\w@.][\w@./-]*\.[a-z0-9]{1,5}$/i;
+  var DIRECTORY_PATH = /^[\w@.][\w@./-]*\/$/;
 
-  function previewableCode(value) {
-    var path = String(value || "").trim();
-    if (path.indexOf("/") < 0 || /\s/.test(path) || !PREVIEW_PATH.test(path)) {
-      return el("code", null, value);
-    }
-    var node = el("code", { class: "path-link", role: "button", tabindex: "0",
-      title: "\u5728\u53f3\u4fa7\u6253\u5f00 " + path }, value);
-    node.addEventListener("click", function () {
-      openPreview({ kind: "file", path: path, name: previewBaseName(path) });
-    });
+  function pathButton(value, title, open) {
+    var node = el("code", { class: "path-link", role: "button", tabindex: "0", title: title }, value);
+    node.addEventListener("click", open);
     node.addEventListener("keydown", function (event) {
       if (event.key !== "Enter" && event.key !== " ") { return; }
       event.preventDefault();
       node.click();
     });
     return node;
+  }
+
+  function previewableCode(value) {
+    var path = String(value || "").trim();
+    if (/\s/.test(path) || path.indexOf("/") < 0) {
+      return el("code", null, value);
+    }
+    if (DIRECTORY_PATH.test(path)) {
+      return pathButton(value, "\u5728\u6587\u4ef6\u6d4f\u89c8\u4e2d\u6253\u5f00 " + path,
+        function () { openPreviewBrowser(); });
+    }
+    if (!PREVIEW_PATH.test(path)) {
+      return el("code", null, value);
+    }
+    return pathButton(value, "\u5728\u53f3\u4fa7\u6253\u5f00 " + path, function () {
+      openPreview({ kind: "file", path: path, name: previewBaseName(path) });
+    });
   }
 
   /* An image in a reply: the model writes ![alt](path) and the path is a file in
@@ -330,14 +374,49 @@ export function createMarkdown(deps) {
     return { url: url, tail: tail };
   }
 
+  /* A block taller than the fold limit shows its start and offers the rest:
+     a 300-line log in a transcript is scrolled past, not read. */
+  var CODE_FOLD_LINES = 60;
+  var CODE_PREVIEW_LINES = 30;
+
   function codeBlock(code, lang) {
+    var source = String(code === null || code === undefined ? "" : code);
+    var token = String(lang || "").trim().split(/\s+/)[0] || "";
+    var language = fenceLanguage(token);
+    var shown = source;
+    if (language === "json") {
+      var parsed = parseJsonText(source);
+      if (parsed) { shown = parsed.pretty; }
+    }
+    var lines = shown.split("\n");
+    var foldable = lines.length > CODE_FOLD_LINES;
+    var expanded = false;
     var copy = el("button", { type: "button", class: "code-copy" }, "\u590d\u5236");
-    copy.addEventListener("click", function () { copyText(code, copy); });
-    return el("div", { class: "code-block" },
+    copy.addEventListener("click", function () { copyText(shown, copy); });
+    var codeNode = el("code");
+    function foldLabel() {
+      return "\u663e\u793a\u5168\u90e8\uff08\u8fd8\u6709 " + (lines.length - CODE_PREVIEW_LINES) + " \u884c\uff09";
+    }
+    function paint() {
+      var text = !foldable || expanded ? shown : lines.slice(0, CODE_PREVIEW_LINES).join("\n");
+      paintHighlight(codeNode, text, language);
+    }
+    var block = el("div", { class: "code-block" },
       el("div", { class: "code-head" },
-        el("span", { class: "code-lang" }, lang || "text"),
+        el("span", { class: "code-lang" }, token || "text"),
         copy),
-      el("pre", null, el("code", null, code)));
+      el("pre", null, codeNode));
+    if (foldable) {
+      var more = el("button", { type: "button", class: "code-more" }, foldLabel());
+      more.addEventListener("click", function () {
+        expanded = !expanded;
+        more.textContent = expanded ? "\u6536\u8d77" : foldLabel();
+        paint();
+      });
+      block.appendChild(more);
+    }
+    paint();
+    return block;
   }
 
   /* A recognised mermaid diagram keeps the code-block chrome (language label
@@ -396,6 +475,7 @@ export function createMarkdown(deps) {
 
   return {
     renderMarkdown: renderMarkdown,
+    renderCode: codeBlock,
     copyText: copyText,
     messageCopyButton: messageCopyButton
   };
