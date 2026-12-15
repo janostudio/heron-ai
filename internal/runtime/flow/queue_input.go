@@ -65,7 +65,7 @@ func (r *Runtime) queueUserInput(ctx context.Context, session types.FlowSession,
 }
 
 // enqueueUserInput is queueUserInput with the stored message handed back, so the
-// caller can also push it into a running turn's inbox (see steerUserInput).
+// caller can also push it into a running turn's inbox (see steerUserInputFor).
 func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSession, in types.UserInput) (types.MailboxMessage, types.FlowTurnResult, error) {
 	defs := r.definitions.Snapshot()
 	aimed := strings.TrimSpace(in.Team)

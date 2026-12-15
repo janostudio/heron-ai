@@ -85,16 +85,6 @@ func (r *Runtime) steeringInboxFor(sessionID, teamID string) *steeringInbox {
 	return r.steering[steeringKey(sessionID, teamID)]
 }
 
-// steerUserInput hands a just-stored message to the turn that is running.
-//
-// It reports whether a live turn took it. False means no inbox is published —
-// the turn ended between the busy check and here, or another process owns it —
-// and the message stays queued, which is the previous behaviour and still
-// correct: the end-of-turn drain runs it as its own turn.
-func (r *Runtime) steerUserInput(sessionID string, message types.MailboxMessage, blocks []types.ContextBlock) bool {
-	return r.steerUserInputFor(sessionID, "", message, blocks)
-}
-
 // steerUserInputFor hands a message to the running turn that started at
 // teamID. A message aimed at Team B has no inbox when the running turn belongs
 // to Team A, so it stays queued for its own turn.
