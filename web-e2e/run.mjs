@@ -403,7 +403,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "" };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "" };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -498,7 +498,9 @@ function apiRouter(options = {}) {
     }
     if (url.pathname === "/api/preview") {
       const previewPath = url.searchParams.get("path") || "";
+      const mode = url.searchParams.get("mode") || "";
       state.previewPaths.push(previewPath);
+      state.previewModes.push(mode);
       // The panel picks its viewer from kind, so an image path has to say so —
       // otherwise every preview renders as text and the image viewer is never
       // reachable from a test.
@@ -506,6 +508,36 @@ function apiRouter(options = {}) {
         return route.fulfill({
           status: 200, contentType: "application/json",
           body: JSON.stringify({ path: previewPath, kind: "image", width: 4, height: 8, bytes: 96 }),
+        });
+      }
+      // Markdown, HTML and SVG have a reading layout: `mode=read` answers the
+      // whole document, the default answers the same text as a source window.
+      const document = /\.(md|markdown)$/i.test(previewPath) ? "# 文档标题\n\n正文段落\n"
+        : /\.(html?)$/i.test(previewPath) ? "<h1>页面标题</h1>\n"
+        : /\.svg$/i.test(previewPath) ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>'
+        : "";
+      // A document above the reading size cap answers the source window and
+      // says why the layout was not offered.
+      if (/big\.md$/i.test(previewPath)) {
+        return route.fulfill({
+          status: 200, contentType: "application/json",
+          body: JSON.stringify({
+            path: previewPath, kind: "text", content: "note",
+            line_start: 1, line_end: 1, total_lines: 1200, total_bytes: 4, truncated: true,
+            read_available: true, read_error: "文件超过 2 MiB，未进入阅读模式",
+          }),
+        });
+      }
+      if (document) {
+        const lines = document.replace(/\n$/, "").split("\n").length;
+        return route.fulfill({
+          status: 200, contentType: "application/json",
+          body: JSON.stringify({
+            path: previewPath, kind: "text", content: document,
+            line_start: 1, line_end: lines, total_lines: lines,
+            total_bytes: document.length, truncated: false,
+            read_available: true, reading: mode === "read",
+          }),
         });
       }
       return route.fulfill({
@@ -2952,6 +2984,64 @@ await run("preview: the crumb names the folder the open file is in", async () =>
 
   const unexpected = errors.filter((text) => !text.includes("404"));
   check("目录切换无意外 console error", unexpected.length === 0, unexpected.join(" | "));
+  await context.close();
+});
+
+/* ---------- preview: documents have a reading layout and a source one ---------- */
+await run("preview: markdown, html and svg open laid out and switch to source", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_images?preview=./docs/note.md`);
+  await page.waitForSelector(".p-read .md", { timeout: 5000 });
+  checkEqual("markdown 默认阅读版式", (await page.locator(".p-read .md h1").first().innerText()).trim(), "文档标题");
+  checkEqual("阅读版式没有行号", await page.locator(".p-gutter").count(), 0);
+  checkEqual("阅读版式请求带 mode=read", state.previewModes[state.previewModes.length - 1], "read");
+
+  await page.locator(".p-foot .p-more").click();
+  await page.waitForSelector(".p-code", { timeout: 5000 });
+  check("切到源码后不带 mode=read", state.previewModes[state.previewModes.length - 1] === "",
+    state.previewModes.join(" | "));
+  checkEqual("源码版式有行号", await page.locator(".p-gutter").count(), 1);
+  check("源码版式显示 markdown 原文",
+    (await page.locator(".p-pre code").innerText()).includes("# 文档标题"));
+
+  // The choice is remembered per file, so reopening keeps the source view.
+  await page.reload();
+  await page.waitForSelector(".p-code", { timeout: 5000 });
+  checkEqual("重新打开仍是源码", await page.locator(".p-read").count(), 0);
+
+  // HTML renders in a sandboxed frame: scripts off, no same-origin.
+  await page.goto(`${base}/s/fs_images?preview=./docs/page.html`);
+  await page.waitForSelector(".p-html .p-frame", { timeout: 5000 });
+  checkEqual("html 阅读版式用 iframe", await page.locator(".p-html iframe").count(), 1);
+  checkEqual("iframe 沙箱不放开脚本与同源", await page.locator(".p-frame").getAttribute("sandbox"), "");
+  check("iframe 载入文件内容", (await page.locator(".p-frame").getAttribute("src") || "").startsWith("blob:"));
+  check("html 页面标注脚本已禁用", (await page.locator(".p-foot .p-badge").innerText()).includes("脚本已禁用"));
+  const frame = page.frameLocator(".p-frame");
+  await frame.locator("h1").waitFor({ state: "attached", timeout: 5000 });
+  checkEqual("html 文档在沙箱里渲染", (await frame.locator("h1").innerText()).trim(), "页面标题");
+
+  await page.locator(".p-foot .p-more").click();
+  await page.waitForSelector(".p-code", { timeout: 5000 });
+  check("html 源码版式显示标签", (await page.locator(".p-pre code").innerText()).includes("<h1>"));
+
+  // SVG renders as a picture, not as source.
+  await page.goto(`${base}/s/fs_images?preview=./docs/icon.svg`);
+  await page.waitForSelector(".p-stage .p-img", { timeout: 5000 });
+  checkEqual("svg 阅读版式是图片", await page.locator(".p-stage .p-img").getAttribute("alt"), "icon.svg");
+  check("svg 图片来自阅读版式", (await page.locator(".p-stage .p-img").getAttribute("src") || "").startsWith("blob:"));
+  checkEqual("svg 阅读版式不显示源码", await page.locator(".p-code").count(), 0);
+
+  // A document above the reading size cap stays on the source window and says
+  // why the reading layout is not offered.
+  await page.goto(`${base}/s/fs_images?preview=./docs/big.md`);
+  await page.waitForSelector(".p-code", { timeout: 5000 });
+  checkEqual("超限文档回落到源码版式", await page.locator(".p-read").count(), 0);
+  const readToggle = page.locator(".p-foot .p-more").first();
+  checkEqual("超限文档的阅读按钮不可点", await readToggle.isDisabled(), true);
+  check("超限文档说明原因", (await readToggle.getAttribute("title") || "").includes("2 MiB"));
+
+  const unexpected = errors.filter((text) => !text.includes("404"));
+  check("阅读版式无意外 console error", unexpected.length === 0, unexpected.join(" | "));
   await context.close();
 });
 
