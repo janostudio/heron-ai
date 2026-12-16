@@ -267,3 +267,45 @@ func TestNextCallerTurnPollIntervalBacksOffAndCaps(t *testing.T) {
 	require.Equal(t, callerTurnPollMaxInterval, nextCallerTurnPollInterval(callerTurnPollMaxInterval))
 	require.Equal(t, callerTurnPollMaxInterval, nextCallerTurnPollInterval(callerTurnPollMaxInterval-1))
 }
+
+// A dispatch inherits the caller turn's record window: a record produced by an
+// upstream Team earlier in the same task predates this dispatch and still has
+// to be readable by the callee's command calls.
+func TestRunTeamRecordSinceKeepsUpstreamRecordsOfSameTask(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	worker := &recordCapturingTeam{}
+	rt := newTestRuntime(dispatchRecordDefinitions(), worker,
+		storage.NewJSONLSessionWriter(files), storage.NewJSONLEvidenceStore(files))
+
+	session := types.FlowSession{
+		ID:        "fs_dispatch_record_since",
+		FlowID:    "dispatch-records",
+		Status:    types.SessionIdle,
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+	}
+	writeFlowSession(t, rt, session)
+
+	base := time.Now().UTC().Add(-time.Hour)
+	require.NoError(t, rt.evidence.Publish(ctx, session.ID, types.SharedRecord{
+		RecordID: "desk-reply-upstream", Name: "DeskReply", Kind: "agent_result",
+		Scope: types.RecordScopeFlow, Status: types.RecordActive, Revision: 1,
+		Summary: "upstream result", CreatedAt: base,
+	}))
+
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "desk",
+		TeamID:        "worker",
+		TaskKey:       "task-upstream",
+		DispatchedAt:  base.Add(10 * time.Minute),
+		RecordSince:   base.Add(-time.Minute),
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs_dispatch_record_since:desk", CallID: "call-1"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, outcome.Error)
+
+	records := worker.lastRecords()
+	require.Len(t, records, 1)
+	require.Equal(t, "desk-reply-upstream", records[0].RecordID)
+}

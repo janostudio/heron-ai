@@ -1883,7 +1883,7 @@ func (r *Runtime) executeTeamTurn(
 			Stability: "dynamic", Priority: 70, Compressible: false,
 		})
 	}
-	teamResult, runErr := r.teams.Run(ctx, types.TeamTurnRequest{
+	teamResult, runErr := r.teams.Run(types.WithRecordScopeSince(ctx, scopeSince), types.TeamTurnRequest{
 		FlowSession:        session,
 		FlowTurn:           flowTurn,
 		TeamSession:        teamSession,

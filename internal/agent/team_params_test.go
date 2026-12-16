@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -78,4 +79,27 @@ func TestStringMapParamSkipsContainersAndKeepsText(t *testing.T) {
 	}}, "params")
 	require.Equal(t, map[string]string{"branch": "feat/123-slug", "count": "2"}, got)
 	require.Nil(t, stringMapParam(map[string]any{}, "params"))
+}
+
+func TestTeamToolForwardsRecordScopeSince(t *testing.T) {
+	since := time.Date(2026, 12, 16, 8, 3, 0, 0, time.UTC)
+	runner := &stubTeamRunner{answer: types.TeamCallOutcome{Status: "done", Reply: "ok"}}
+	tool := NewTeamTool(runner)
+
+	ctx := types.WithRecordScopeSince(callerIdentity("fs", "dev-lead", "fs:dev-lead"), since)
+	_, err := tool.Execute(ctx, map[string]any{
+		"subagent_type": "dev",
+		"prompt":        "verify the change",
+		"task_key":      "repoA-143",
+	})
+	require.NoError(t, err)
+	require.Len(t, runner.specs, 1)
+	require.Equal(t, since, runner.specs[0].RecordSince)
+
+	arguments := teamRunArguments(runner.specs[0])
+	dispatcher := NewTeamTaskDispatcher(NewTeamTool(runner), nil)
+	_, err = dispatcher.Execute(context.Background(), TeamRunToolName, arguments)
+	require.NoError(t, err)
+	require.Len(t, runner.specs, 2)
+	require.Equal(t, since, runner.specs[1].RecordSince, "the window must survive the durable task round trip")
 }

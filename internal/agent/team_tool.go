@@ -137,6 +137,9 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	spec.TaskKey = strings.TrimSpace(stringParam(params, "task_key"))
 	spec.DispatchParams = stringMapParam(params, "params")
 	spec.DispatchedAt = time.Now().UTC()
+	if since := types.RecordScopeSinceFromContext(ctx); !since.IsZero() {
+		spec.RecordSince = since
+	}
 
 	if t.tasks == nil {
 		// No durable task runner (unit tests, or an engine built without one):
@@ -207,6 +210,7 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 		AgentTurnID:    stringParam(args, "agent_turn_id"),
 		TaskKey:        stringParam(args, "task_key"),
 		DispatchedAt:   timeFromArgs(args, "dispatched_at"),
+		RecordSince:    timeFromArgs(args, "record_since"),
 		DispatchedBy:   dispatchedByFromArguments(rawDispatchedBy),
 		Item:           args["item"],
 		DispatchParams: stringMapParam(args, "params"),
@@ -347,6 +351,9 @@ func teamRunArguments(spec types.TeamCallSpec) map[string]any {
 	}
 	if !spec.DispatchedAt.IsZero() {
 		arguments["dispatched_at"] = spec.DispatchedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if !spec.RecordSince.IsZero() {
+		arguments["record_since"] = spec.RecordSince.UTC().Format(time.RFC3339Nano)
 	}
 	return arguments
 }
