@@ -608,9 +608,11 @@ export function currentInterrupted() {
  * two things a reader can do about it. The buttons themselves live in the
  * composer, so repeating them in a banner would be the same choice twice. */
 export function interruptedHint(interrupted) {
-  var first = (interrupted || [])[0] || {};
+  var items = interrupted || [];
+  var first = items[0] || {};
   var when = first.started_at ? relativeTime(first.started_at) : "";
-  return "\u6267\u884c\u88ab\u4e2d\u65ad" + (when ? "\uff08" + when + "\uff09" : "");
+  var more = items.length > 1 ? "\uff0c\u5171 " + items.length + " \u5904" : "";
+  return "\u6267\u884c\u88ab\u4e2d\u65ad" + (when ? "\uff08" + when + "\uff09" : "") + more;
 }
 
 /* The composer and the header answer "is anything running here" from the event
@@ -646,44 +648,60 @@ export function applyInterruptedState() {
 
 /* "Undo the turn and send again" is only a way out when the turn can actually
  * be undone. A turn that never finished — the process stopped in the middle of
- * a tool call — has no recall control: recall refuses unfinished turns, and the
- * retry refuses them too. Pointing at an undo that is not there leaves the
- * reader with nothing to do, so the advice depends on which case this is. */
+ * a tool call — has no recall control, and the runtime refuses a new message
+ * while it is unresolved, so the resume control is the one way forward. */
 export function resumeAdvice() {
   if (currentRecord && currentRecord.recallable_turn_id) {
     return "\u8bf7\u5148\u64a4\u9500\u8fd9\u4e00\u8f6e\uff0c\u518d\u91cd\u65b0\u53d1\u9001\u6d88\u606f\u3002";
   }
-  return "\u8fd9\u4e00\u8f6e\u6ca1\u6709\u6536\u5c3e\uff0c\u4e5f\u65e0\u6cd5\u64a4\u9500\uff1b\u76f4\u63a5\u53d1\u4e00\u6761\u65b0\u6d88\u606f\u4f1a\u5f00\u59cb\u65b0\u7684\u4e00\u8f6e\u3002";
+  return "\u8bf7\u5148\u70b9\u300c\u7ee7\u7eed\u300d\u6062\u590d\u672a\u6536\u5c3e\u7684\u6267\u884c\uff0c\u6062\u590d\u540e\u518d\u53d1\u9001\u6d88\u606f\u3002";
+}
+
+/* The execution one "继续" press can recover, and how.
+ *
+ * Retry re-runs a Team turn, so its target has to name one (team_turn_id /
+ * call_turn_id) and carry the TeamID the runtime activates; the first such
+ * target is used. When nothing can be retried — a FlowTurn started by a
+ * wake-up has no Team at all — coordinate hands the interruption back to the
+ * Flow's entry Team, which needs no TeamID. */
+export function pickResumeTarget(interrupted) {
+  var items = interrupted || [];
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i] || {};
+    if (item.team_id && item.safe_to_retry !== false) {
+      return { action: "retry", target: item };
+    }
+  }
+  if (!items.length) { return null; }
+  return { action: "coordinate", target: items[0] };
+}
+
+export function resumeTargetID(item) {
+  item = item || {};
+  return item.team_turn_id || item.call_turn_id || item.flow_turn_id || "";
 }
 
 export function requestResume(sessionID, interrupted, onError) {
-  var first = (interrupted || [])[0] || {};
-  /* Retry takes one target and the server refuses when several executions are
-   * unfinished, so retrying the first of them would act on a turn the reader
-   * did not pick. */
-  if ((interrupted || []).length > 1) {
-    onError("\u6709 " + interrupted.length +
-      " \u5904\u672a\u5b8c\u6210\u7684\u6267\u884c\uff0c\u65e0\u6cd5\u4e00\u952e\u7ee7\u7eed\u3002" + resumeAdvice());
+  var picked = pickResumeTarget(interrupted);
+  var targetID = picked ? resumeTargetID(picked.target) : "";
+  if (!picked || !targetID) {
+    onError("\u6ca1\u6709\u53ef\u6062\u590d\u7684\u6267\u884c\u3002" + resumeAdvice());
     return;
   }
-  /* safe_to_retry=false means the turn contains a command or webhook whose
-   * replay policy forbids re-running it. Sending the request anyway buys a
-   * refusal the reader cannot act on, so the reason is paired with the one
-   * path that works: undo the turn, then send the message again. */
-  if (first.safe_to_retry === false) {
-    onError("\u8fd9\u4e00\u8f6e\u65e0\u6cd5\u91cd\u8bd5\uff1a" +
-      (first.retry_reason || "\u542b\u6709\u4e0d\u53ef\u91cd\u653e\u7684\u547d\u4ee4\u6216\u56de\u8c03") +
-      "\u3002" + resumeAdvice());
-    return;
+  var payload = { action: picked.action, target_turn_id: targetID };
+  if (picked.action === "retry") {
+    /* Replay may repeat workspace or external side effects; the reader pressed
+     * the control that asks for the retry, so the permission travels with it. */
+    payload.allow_side_effect_replay = true;
+  } else if (!picked.target.input) {
+    /* A wake-up turn carries no text of its own and the entry Team still needs
+     * a sentence saying why it is being asked again. */
+    payload.input = "\u4e0a\u4e00\u8f6e\u6267\u884c\u88ab\u4e2d\u65ad\uff0c\u8bf7\u68c0\u67e5\u5f53\u524d\u72b6\u6001\u5e76\u63a5\u7eed\u5904\u7406\u3002";
   }
   apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      action: "retry",
-      target_turn_id: first.team_turn_id || first.call_turn_id || first.flow_turn_id || "",
-      allow_side_effect_replay: true,
-    }),
+    body: JSON.stringify(payload),
   }).then(function (response) {
     if (!response.ok) {
       return response.text().then(function (body) {
