@@ -140,6 +140,14 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	if dispatchSince.IsZero() {
 		dispatchSince = now
 	}
+	// The record window is inherited from the caller turn when the dispatch
+	// carries one: an upstream record of this task (a Team's result handed to
+	// the next Team) predates this dispatch and still belongs to the task.
+	// Without an inherited window the dispatch instant stays the start.
+	recordSince := spec.RecordSince
+	if recordSince.IsZero() {
+		recordSince = dispatchSince
+	}
 	// The parameters a dispatch needs ride on the caller's output record, which
 	// is still pending while this task is in flight. Read it as active for this
 	// dispatch; the store keeps saying "work in flight" for everyone else.
@@ -195,7 +203,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			resumeCheckpointID: spec.ResumeCheckpointID,
 			dispatchParams:     spec.DispatchParams,
 		},
-		teamCallInput(input, spec.DispatchParams), records, dispatchSince, nil)
+		teamCallInput(input, spec.DispatchParams), records, recordSince, nil)
 	releaseSlot()
 	if runErr != nil {
 		return types.TeamCallOutcome{Status: "failed", Error: runErr.Error()}, nil

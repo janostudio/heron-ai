@@ -817,6 +817,7 @@ func (r *Runtime) resumableTeamSpec(
 		Subscriptions:      teamSession.Subscriptions,
 		DispatchedBy:       teamSession.DispatchedBy,
 		DispatchedAt:       argTime(latest.Arguments, "dispatched_at"),
+		RecordSince:        argTime(latest.Arguments, "record_since"),
 		ResumeCallID:       target.CallID,
 		ResumeCheckpointID: checkpointID,
 	}

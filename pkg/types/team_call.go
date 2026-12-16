@@ -48,6 +48,11 @@ type TeamCallSpec struct {
 	// later question and must not become this task's input. Zero means the
 	// dispatch time is the moment the callee starts.
 	DispatchedAt time.Time
+	// RecordSince is the start of the window the callee reads records from. A
+	// dispatch inherits the caller turn's window so records produced earlier in
+	// the same task (an upstream Team's output) stay readable even though they
+	// predate this dispatch; zero means DispatchedAt starts the window.
+	RecordSince time.Time
 	// Item is the task handed to the callee.
 	Item any
 	// Summary is a short description of the task, for display while it runs.
