@@ -3252,6 +3252,50 @@ await run("record: a long call body is capped and keeps its scroll across repain
   }
 });
 
+/* ---------- a call body reads from its end while the call runs ---------- */
+await run("live: a call body opens at the bottom and follows new output", async () => {
+  // A capped call body is read like the transcript: from the end. Opening it
+  // lands at the bottom and output arriving while the call runs keeps it there.
+  streamStartDelayMs = 800;
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_formats_demo`);
+    await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+    await page.locator(".chat .cs-node > summary").first().click();
+    await page.waitForSelector(".chat .cs-node[open] .cs-body", { timeout: 5000 });
+    await page.waitForTimeout(200);
+
+    const opened = await page.evaluate(() => {
+      const body = document.querySelector(".chat .cs-node[open] .cs-body");
+      return {
+        height: Math.round(body.scrollHeight),
+        distance: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
+        scrollable: body.scrollHeight > body.clientHeight,
+      };
+    });
+    check("展开的调用体打开就在底部", opened.scrollable && opened.distance <= 24, JSON.stringify(opened));
+
+    await page.waitForFunction(() => {
+      const body = document.querySelector(".chat .cs-node[open] .cs-body");
+      return Boolean(body) && body.innerText.includes("流式到达");
+    }, null, { timeout: 8000 });
+    const followed = await page.evaluate(() => {
+      const body = document.querySelector(".chat .cs-node[open] .cs-body");
+      return {
+        height: Math.round(body.scrollHeight),
+        distance: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
+      };
+    });
+    check("运行中追加内容后仍贴着底部", followed.distance <= 24, JSON.stringify(followed));
+    check("新内容撑高了调用体", followed.height > opened.height,
+      JSON.stringify(opened) + " -> " + JSON.stringify(followed));
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
+  }
+});
+
 /* ---------- sidebar: three states, not two ---------- */
 await run("sidebar: a session says whether it is running, waiting, or at rest", async () => {
   // The list derived "active" from "the last turn has an awaiting value", and

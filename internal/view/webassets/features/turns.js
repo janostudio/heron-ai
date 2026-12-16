@@ -1598,14 +1598,35 @@ function loadTurnTurns(sessionID, rootID) {
   return pendingTurnEvents[rootID];
 }
 
+/* A call body taller than its cap scrolls inside its own box (.cs-body in
+ * app.css). It is read from the bottom while the call runs: new output keeps
+ * the body at the end until the reader scrolls up into what came before. */
+var CALL_BODY_FOLLOW_SLACK = 24;
+
+function callBodyAtBottom(body) {
+  return body.scrollHeight - body.scrollTop - body.clientHeight <= CALL_BODY_FOLLOW_SLACK;
+}
+
+/* Where a (re)painted body starts: the reader's own place when they scrolled
+ * into the earlier part, otherwise the bottom. */
+function placeCallBodyScroll(body) {
+  if (body._keepScroll !== undefined) {
+    body.scrollTop = body._keepScroll;
+    return;
+  }
+  body.scrollTop = body.scrollHeight;
+}
+
 function fillCallBody(body, group, call, turnPages, answerText, events) {
   if (callEventsOf(events, call.id).length) {
     paintCallBody(body, events, call, answerText);
+    placeCallBodyScroll(body);
     return;
   }
   var sessionID = (currentRecord && recordSessionID(currentRecord)) || "";
   if (!sessionID) {
     paintCallBody(body, events, call, answerText);
+    placeCallBodyScroll(body);
     return;
   }
   body.appendChild(el("div", { class: "cs-empty" }, "\u52a0\u8f7d\u4e2d\u2026"));
@@ -1616,7 +1637,7 @@ function fillCallBody(body, group, call, turnPages, answerText, events) {
     });
     clear(body);
     paintCallBody(body, fetched, call, answerText);
-    if (body._keepScroll) { body.scrollTop = body._keepScroll; }
+    placeCallBodyScroll(body);
   }).catch(function (error) {
     clear(body);
     body.appendChild(el("div", { class: "cs-empty" },
@@ -1661,6 +1682,7 @@ function callStream(group, turnPages, calls, answerText, events, options) {
   var settings = options || {};
   var openIDs = settings.open || {};
   var scrolls = settings.scrolls || {};
+  var sticks = settings.sticks || {};
   var wrap = el("div", { class: "cs-stream" });
   var counters = {};
   var interjections = (settings.interjections || []).slice().sort(function (a, b) {
@@ -1693,13 +1715,21 @@ function callStream(group, turnPages, calls, answerText, events, options) {
       el("span", { class: "cs-summary" },
         call.status === "failed" ? (call.error || "\u5931\u8d25") : (call.result || "")));
     var body = el("div", { class: "cs-body" });
-    /* A long call body scrolls inside its own box (.cs-body in app.css); the
-     * place the reader scrolled to is kept per call so the repaint the stream
-     * triggers on every chunk does not send them back to the top. */
+    /* A long call body scrolls inside its own box (.cs-body in app.css). The
+     * reader's place is kept per call so the repaint the stream triggers on
+     * every chunk does not send them back to the top; being at the end is what
+     * keeps new output following. */
     body.addEventListener("scroll", function () {
       if (body.scrollHeight <= body.clientHeight) { return; }
+      sticks[call.id] = callBodyAtBottom(body);
       scrolls[call.id] = body.scrollTop;
     });
+    /* Folding a tool open grows the body as well: a reader who was at the end
+     * stays there. Details toggles do not bubble, hence the capture phase. */
+    body.addEventListener("toggle", function () {
+      if (body._keepScroll !== undefined) { return; }
+      body.scrollTop = body.scrollHeight;
+    }, true);
     var node = el("details", { class: "cs-node", "data-call": call.id }, row, body);
     node.open = Boolean(openIDs[call.id]) ||
       (settings.autoOpen !== false && call.status === "running");
@@ -1712,8 +1742,12 @@ function callStream(group, turnPages, calls, answerText, events, options) {
       if (event.key === "Enter" || event.key === " ") { manual = true; }
     });
     node.addEventListener("toggle", function () {
-      if (node.open && !body.childNodes.length) {
-        fillCallBody(body, group, call, turnPages, answerText, events);
+      if (node.open) {
+        if (!body.childNodes.length) {
+          fillCallBody(body, group, call, turnPages, answerText, events);
+        } else {
+          placeCallBodyScroll(body);
+        }
       }
       if (manual && settings.onToggle) { settings.onToggle(call.id, node.open); }
       manual = false;
@@ -1766,6 +1800,7 @@ function renderBlock(group, turnPages) {
 
   var opened = {};
   var scrolls = {};
+  var sticks = {};
   var hadAnswer = false;
   var painted = null;
   var entry = { section: section, callIDs: {}, paint: paint };
@@ -1781,7 +1816,7 @@ function renderBlock(group, turnPages) {
     /* The answer is the result: whatever the process rows were showing while
      * it ran, they all close when the result lands. Manual opens after that
      * still persist across repaints. */
-    if (split.answer && !hadAnswer) { opened = {}; scrolls = {}; }
+    if (split.answer && !hadAnswer) { opened = {}; scrolls = {}; sticks = {}; }
     hadAnswer = Boolean(split.answer);
 
     var ownIDs = {};
@@ -1823,20 +1858,39 @@ function renderBlock(group, turnPages) {
         interjections: interjections,
         open: opened,
         scrolls: scrolls,
+        sticks: sticks,
         autoOpen: !split.answer,
         onToggle: function (callID, isOpen) {
-          if (isOpen) { opened[callID] = true; } else { delete opened[callID]; delete scrolls[callID]; }
+          if (isOpen) { opened[callID] = true; } else {
+            delete opened[callID]; delete scrolls[callID]; delete sticks[callID];
+          }
         }
       }));
       /* The rows only have a scroll box once they are in the document; the
-       * reader's place inside an open call body is put back here. */
+       * reader's place inside an open call body is put back here, and a body
+       * the reader never left starts at the end. */
       Array.prototype.forEach.call(streamSlot.querySelectorAll(".cs-node"), function (node) {
         var body = node.querySelector(".cs-body");
-        var top = scrolls[node.getAttribute("data-call")];
-        if (!body || !top) { return; }
-        body._keepScroll = top;
-        body.scrollTop = top;
+        if (!body) { return; }
+        var callID = node.getAttribute("data-call");
+        if (sticks[callID] === false) {
+          var top = scrolls[callID] || 0;
+          body._keepScroll = top;
+          body.scrollTop = top;
+          return;
+        }
+        body.scrollTop = body.scrollHeight;
       });
+      /* The first paint of a block runs before it is in the document: a body
+       * has no height to sit at the bottom of until layout exists. */
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(function () {
+          Array.prototype.forEach.call(streamSlot.querySelectorAll(".cs-node[open] .cs-body"), function (body) {
+            if (body._keepScroll !== undefined) { return; }
+            body.scrollTop = body.scrollHeight;
+          });
+        });
+      }
     } else {
       /* A record with no call to read (written before call_turn_id existed) is
        * still a transcript: draw its turns the old way rather than nothing. */
