@@ -1,0 +1,2 @@
+id: 18
+data: {"seq": 18, "type": "session.agent.model_response", "flow_turn_id": "ft_formats", "team_turn_id": "tt_formats", "call_turn_id": "tt_formats:coordinator", "team_id": "default", "created_at": "2026-11-20T00:02:30.000Z", "payload": {"model": "demo-model", "round": 1, "reasoning": "流式到达的一段思考：用来确认重绘不会把滚动位置带回顶部。", "reply": ""}}
