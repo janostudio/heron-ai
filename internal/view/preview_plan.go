@@ -40,6 +40,17 @@ var previewTextExt = map[string]bool{
 	".proto": true, ".graphql": true, ".vue": true, ".dockerfile": true, ".make": true,
 }
 
+// previewReadable answers whether the panel has a reading layout for this
+// name: markdown rendered, html and svg drawn in a sandboxed frame. The rest
+// of the file types read only as their source.
+func previewReadable(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".markdown", ".html", ".htm", ".svg":
+		return true
+	}
+	return false
+}
+
 // planPreview classifies a file by name only. The read path refines the answer
 // with the bytes — a ".txt" full of NUL is binary — but the listing has to be
 // able to say "this is an image" without opening every file in a directory.

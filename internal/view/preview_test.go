@@ -308,3 +308,77 @@ func TestPreviewFormatsJSONOnRequest(t *testing.T) {
 	require.Greater(t, laid.TotalLines, 1)
 	require.Contains(t, laid.Content, "  \"a\": 1")
 }
+
+func TestPreviewReadableNamesTheDocumentsWithAReadingLayout(t *testing.T) {
+	for _, name := range []string{"docs/note.md", "README.MARKDOWN", "page.html", "page.htm", "diagram.svg"} {
+		require.True(t, previewReadable(name), name+" has a reading layout")
+	}
+	for _, name := range []string{"main.go", "config.json", "notes.txt", "shot.png"} {
+		require.False(t, previewReadable(name), name+" has no reading layout")
+	}
+}
+
+// Reading mode answers the whole document instead of the source window: a page
+// cut at 400 lines would render as if the document ended there.
+func TestPreviewReadingReturnsTheWholeDocument(t *testing.T) {
+	root := t.TempDir()
+	long := strings.Repeat("段落\n", 1200)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "note.md"), []byte(long), 0o644))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	h := &Handler{}
+	h.SetWorkspace(ws)
+
+	source := decodePreview(t, previewCall(t, h, "path=note.md"))
+	require.True(t, source.ReadAvailable)
+	require.False(t, source.Reading)
+	require.Equal(t, previewDefaultLines, source.LineEnd)
+
+	read := decodePreview(t, previewCall(t, h, "path=note.md&mode=read"))
+	require.True(t, read.Reading)
+	require.Equal(t, 1200, read.TotalLines)
+	require.Equal(t, 1200, read.LineEnd)
+	require.False(t, read.Truncated)
+	require.Equal(t, long, read.Content)
+}
+
+// A reading layout needs the whole file, so an oversized document says why the
+// layout is not offered and answers the ordinary source window instead of a
+// capped whole-file page.
+func TestPreviewReadingRefusesOversizeDocuments(t *testing.T) {
+	root := t.TempDir()
+	big := strings.Repeat(strings.Repeat("x", 2048)+"\n", 1100)
+	require.Greater(t, len(big), previewFormatMaxBytes)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "big.html"), []byte(big), 0o644))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	h := &Handler{}
+	h.SetWorkspace(ws)
+
+	body := decodePreview(t, previewCall(t, h, "path=big.html&mode=read"))
+	require.False(t, body.Reading)
+	require.True(t, body.ReadAvailable)
+	require.Contains(t, body.ReadError, "2 MiB")
+	require.Equal(t, 1, body.LineStart)
+	require.Equal(t, 1100, body.TotalLines)
+	require.Less(t, body.LineEnd, body.TotalLines)
+	require.True(t, body.Truncated)
+}
+
+// The mode parameter only means something where a reading layout exists.
+func TestPreviewReadingIsIgnoredForOtherFiles(t *testing.T) {
+	h := previewTestHandler(t)
+	body := decodePreview(t, previewCall(t, h, "path=docs/note.md&mode=read"))
+	require.True(t, body.Reading, "markdown accepts the mode")
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "note.txt"), []byte("plain\n"), 0o644))
+	ws, err := workspace.NewLocalWithReadRoots(root, nil)
+	require.NoError(t, err)
+	plain := &Handler{}
+	plain.SetWorkspace(ws)
+	body = decodePreview(t, previewCall(t, plain, "path=note.txt&mode=read"))
+	require.False(t, body.Reading)
+	require.False(t, body.ReadAvailable)
+	require.Empty(t, body.ReadError)
+}

@@ -18,10 +18,13 @@ const (
 	// previewMaxBytes bounds those 400 lines when they are long: minified JSON
 	// and single-line logs are both one line and several megabytes.
 	previewMaxBytes = 128 * 1024
+	// previewReadMode is the mode query value that asks for a reading layout
+	// instead of the source window.
+	previewReadMode = "read"
 )
 
 type previewView struct {
-	Path       string `json:"path"`
+	Path string `json:"path"`
 	// Kind is the server's answer to "what can be done with this": text,
 	// binary or image. The page looks up a viewer by this and never guesses.
 	Kind       string `json:"kind"`
@@ -33,10 +36,16 @@ type previewView struct {
 	Truncated  bool   `json:"truncated"`
 	// Formatted marks an answer laid out for reading. The line numbers describe
 	// that layout, so SourceLines repeats how many lines the file actually has.
-	Formatted       bool `json:"formatted,omitempty"`
-	FormatAvailable bool `json:"format_available,omitempty"`
+	Formatted       bool   `json:"formatted,omitempty"`
+	FormatAvailable bool   `json:"format_available,omitempty"`
 	FormatError     string `json:"format_error,omitempty"`
 	SourceLines     int    `json:"source_lines,omitempty"`
+	// Reading marks an answer the page lays out as a document instead of
+	// showing the source: markdown rendered, html and svg drawn in a sandboxed
+	// frame. ReadAvailable says the page can offer that layout for this file.
+	Reading       bool   `json:"reading,omitempty"`
+	ReadAvailable bool   `json:"read_available,omitempty"`
+	ReadError     string `json:"read_error,omitempty"`
 	// Binary marks an answer that is not text. The content is empty then: the
 	// page has nothing to lay out, and sending the bytes would only reach the
 	// browser as replacement glyphs.
@@ -121,15 +130,18 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 
 	formattable := previewFormattable(path)
 	wantFormat := formattable && atoiDefault(r.URL.Query().Get("format"), 0) == 1
+	readable := previewReadable(path)
+	wantRead := readable && strings.TrimSpace(r.URL.Query().Get("mode")) == previewReadMode
 	request := workspace.ReadRequest{
 		Path:      path,
 		LineStart: start,
 		LineEnd:   end,
 		MaxBytes:  previewMaxBytes,
 	}
-	if wantFormat {
-		// Formatting needs the whole document: a window that stops mid-object
-		// is not JSON, and half a function is not Go.
+	if wantFormat || wantRead {
+		// A layout needs the whole document: a window that stops mid-object is
+		// not JSON, half a function is not Go, and half a page renders as if
+		// the document ended there.
 		request.LineStart, request.LineEnd, request.MaxBytes = 1, 0, previewFormatMaxBytes
 	}
 	result, err := h.workspace.Read(r.Context(), request)
@@ -139,6 +151,17 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 		// would confirm the file exists.
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
+	}
+	if readable && wantRead && result.TotalBytes > previewFormatMaxBytes {
+		// The reading layout is not offered above the size cap, so the answer
+		// goes back to the ordinary source window: a source view cut at the
+		// whole-file cap would paginate from a 2 MiB first page.
+		request.LineStart, request.LineEnd, request.MaxBytes = start, end, previewMaxBytes
+		result, err = h.workspace.Read(r.Context(), request)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
 	}
 
 	answer := previewView{
@@ -176,6 +199,19 @@ func (h *Handler) HandlePreview(w http.ResponseWriter, r *http.Request) {
 			answer.LineEnd = laid.LineCount
 			answer.TotalLines = laid.LineCount
 			answer.Truncated = laid.Truncated
+		}
+	}
+	if readable && !answer.Binary {
+		answer.ReadAvailable = true
+		if wantRead {
+			if result.TotalBytes > previewFormatMaxBytes {
+				answer.ReadError = "文件超过 2 MiB，未进入阅读模式"
+			} else {
+				answer.Reading = true
+				answer.LineStart = 1
+				answer.LineEnd = result.TotalLines
+				answer.Truncated = false
+			}
 		}
 	}
 	writeJSON(w, answer)

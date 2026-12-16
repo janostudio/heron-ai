@@ -256,6 +256,11 @@ summary::-webkit-details-marker { display: none; }
   font: inherit; font-variant-numeric: tabular-nums; }
 .p-pre { flex: 1 1 auto; margin: 0; padding: 6px 14px 6px 4px; min-width: 0; }
 .p-pre code { font: inherit; white-space: pre; color: var(--text); background: none; }
+/* Reading mode: the whole document laid out, with no line gutter. */
+.p-read { flex: 1 1 auto; min-height: 0; overflow: auto; background: var(--bg); }
+.p-md { padding: 12px 16px; }
+.p-html { display: flex; }
+.p-frame { flex: 1 1 auto; width: 100%; border: 0; background: #fff; }
 /* Token colours: the highlighter emits classes, the palette decides what they
    look like, so light and dark share one mapping. */
 .hljs-comment, .hljs-quote { color: var(--text-3); font-style: italic; }

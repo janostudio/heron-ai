@@ -1,7 +1,7 @@
 /* The preview panel: file, image, code and binary viewers, the positions it
  * remembers, and the font controls that only affect it. */
 import { clear, el, icon, link, text } from "../core/dom.js";
-import { copyText } from "../core/render.js";
+import { copyText, renderMarkdown } from "../core/render.js";
 import { LANGUAGE_BY_EXT, highlightCode, languageForPath } from "../core/code.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize } from "./composer.js";
@@ -578,6 +578,49 @@ export function previewFormatToggle(target, active, reason) {
   return button;
 }
 
+/* ---------- reading mode ---------- */
+/* Markdown, HTML and SVG have a reading layout besides their source: markdown
+ * rendered, HTML in a sandboxed frame, SVG as a picture. The reading layout is
+ * the default because the file exists to be read; the choice is remembered per
+ * file the same way the display format is. */
+export var PREVIEW_READ_EXT = /\.(md|markdown|html|htm|svg)$/i;
+
+export function previewReadDefault(path) {
+  return PREVIEW_READ_EXT.test(String(path || ""));
+}
+
+export function previewReadEnabled(path) {
+  var place = previewPosition(path);
+  if (place && typeof place.read === "boolean") { return place.read; }
+  return previewReadDefault(path);
+}
+
+export function previewReadToggle(target, active, reason) {
+  var button = el("button", { type: "button", class: "p-more" },
+    active ? "\u6e90\u7801" : "\u9605\u8bfb");
+  button.title = active ? "\u6309\u6587\u4ef6\u6e90\u7801\u663e\u793a" : "\u6309\u53ef\u9605\u8bfb\u7248\u5f0f\u663e\u793a\uff08\u4e0d\u4fee\u6539\u6587\u4ef6\uff09";
+  if (reason) {
+    // A refused layout stays refused on the same file, so the control says
+    // why instead of inviting a click that changes nothing.
+    button.title = reason;
+    button.disabled = true;
+  }
+  button.addEventListener("click", function () {
+    savePreviewPosition(target.path, { read: !active });
+    openPreview(previewState.target, { focus: false });
+  });
+  return button;
+}
+
+export var PREVIEW_READ_KIND = {
+  md: "markdown", markdown: "markdown", html: "html", htm: "html", svg: "svg"
+};
+
+export function previewReadKind(path) {
+  var match = String(path || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  return (match && PREVIEW_READ_KIND[match[1]]) || "";
+}
+
 /* ---------- highlighting ---------- */
 export var PREVIEW_LANG = LANGUAGE_BY_EXT;
 
@@ -661,6 +704,8 @@ export function buildCodeFooter(host, target, data) {
     foot.appendChild(previewFormatToggle(target, true));
   } else if (data.format_available) {
     foot.appendChild(previewFormatToggle(target, false, data.format_error));
+  } else if (data.read_available) {
+    foot.appendChild(previewReadToggle(target, false, data.read_error));
   }
   if (data.line_end < data.total_lines) {
     var more = el("button", { type: "button", class: "p-more" }, "\u7ee7\u7eed\u8bfb\u53d6");
@@ -688,7 +733,9 @@ export function appendCodeWindow(host, target, data) {
       line_end: next.line_end,
       total_lines: next.total_lines,
       total_bytes: next.total_bytes,
-      truncated: next.truncated
+      truncated: next.truncated,
+      read_available: next.read_available,
+      read_error: next.read_error
     }, "append");
     var after = host.querySelector(".p-code");
     if (after) { after.scrollTop = keep; }
@@ -719,6 +766,64 @@ export function trackCodeScroll(scroll, target, data) {
       savePreviewPosition(target.path, { line: line, size: data.total_bytes });
     }, 250);
   }, { passive: true });
+}
+
+/* ---------- reading viewers ---------- */
+/* A reading layout consumes the whole document and returns the cleanup for
+ * whatever it borrowed (a blob URL); the source window stays the viewer for
+ * every file without one. */
+export function mountReadView(host, target, data) {
+  clear(host);
+  var kind = previewReadKind(target.path);
+  var cleanup = null;
+  if (kind === "markdown") { cleanup = mountMarkdownDocument(host, data); }
+  else if (kind === "html") { cleanup = mountHtmlDocument(host, data); }
+  else { cleanup = mountSvgDocument(host, target, data); }
+  host.appendChild(buildReadFooter(target, data, kind));
+  return cleanup;
+}
+
+export function mountMarkdownDocument(host, data) {
+  host.appendChild(el("div", { class: "p-read p-md" },
+    renderMarkdown(String(data.content || ""))));
+  return null;
+}
+
+/* HTML renders in a sandboxed frame built from the file's own text. The sandbox
+ * attribute must never gain allow-scripts or allow-same-origin: a workspace
+ * file would then run as this page. Relative resources do not resolve because
+ * the document has no base URL to resolve them against. */
+export function mountHtmlDocument(host, data) {
+  var url = URL.createObjectURL(new Blob([String(data.content || "")], { type: "text/html;charset=utf-8" }));
+  var frame = el("iframe", { class: "p-frame", sandbox: "", referrerpolicy: "no-referrer" });
+  frame.src = url;
+  host.appendChild(el("div", { class: "p-read p-html" }, frame));
+  return function cleanup() { URL.revokeObjectURL(url); };
+}
+
+/* An SVG as an image: the browser draws it without running scripts, and it
+ * fits the panel the same way a screenshot does. */
+export function mountSvgDocument(host, target, data) {
+  var url = URL.createObjectURL(new Blob([String(data.content || "")], { type: "image/svg+xml;charset=utf-8" }));
+  var stage = el("div", { class: "p-stage" });
+  var image = el("img", { src: url, alt: previewBaseName(target.path), class: "p-img" });
+  image.addEventListener("click", function () { stage.classList.toggle("actual"); });
+  stage.appendChild(image);
+  host.appendChild(stage);
+  return function cleanup() { URL.revokeObjectURL(url); };
+}
+
+export function buildReadFooter(target, data, kind) {
+  var foot = el("div", { class: "p-foot" });
+  var badge = el("span", { class: "p-badge" },
+    kind === "html" ? "\u5df2\u6e32\u67d3 \u00b7 \u811a\u672c\u5df2\u7981\u7528" : "\u5df2\u6e32\u67d3");
+  if (kind === "html") {
+    badge.title = "\u811a\u672c\u5df2\u7981\u7528\uff1b\u76f8\u5bf9\u8def\u5f84\u7684\u8d44\u6e90\u4e0d\u4f1a\u52a0\u8f7d";
+  }
+  foot.appendChild(badge);
+  foot.appendChild(el("span", { class: "size" }, humanSize(data.total_bytes)));
+  foot.appendChild(previewReadToggle(target, true));
+  return foot;
 }
 
 export function mountBinaryView(host, target) {
@@ -1039,8 +1144,9 @@ export var PREVIEW_VIEWERS = {
 
 export function loadPreviewInto(host, target, lineStart) {
   var query = "/api/preview?path=" + encodeURIComponent(target.path) +
-    (lineStart > 1 ? "&line_start=" + lineStart : "") +
-    (previewFormatEnabled(target.path) ? "&format=1" : "");
+    (previewReadEnabled(target.path) ? "&mode=read" :
+      (lineStart > 1 ? "&line_start=" + lineStart : "") +
+      (previewFormatEnabled(target.path) ? "&format=1" : ""));
   apiFetch(query).then(function (response) {
     if (!response.ok) {
       return response.text().then(function (text) {
@@ -1081,7 +1187,7 @@ export function loadPreviewInto(host, target, lineStart) {
 }
 
 export function mountPreview(kind, host, target, data) {
-  var viewer = PREVIEW_VIEWERS[kind] || PREVIEW_VIEWERS.text;
+  var viewer = data && data.reading ? mountReadView : (PREVIEW_VIEWERS[kind] || PREVIEW_VIEWERS.text);
   // The previous viewer may hold a blob URL, a key listener or a timer; the
   // contract is that it hands back a cleanup and the panel calls it.
   if (typeof previewState.cleanup === "function") {
