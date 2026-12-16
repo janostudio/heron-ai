@@ -298,6 +298,7 @@ summary::-webkit-details-marker { display: none; }
   border-radius: var(--r-ctl); }
 .p-imgstep:hover { background: var(--bg-subtle); color: var(--text); }
 .p-imgstep.next .i { transform: rotate(180deg); }
+.p-step-next .i { transform: rotate(180deg); }
 .p-imgcount { flex: 1 1 auto; text-align: center; font-size: var(--fs-xs);
   color: var(--text-3); font-variant-numeric: tabular-nums; }
 .p-imgsize { font-size: var(--fs-xs); color: var(--text-3);

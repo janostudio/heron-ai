@@ -533,12 +533,22 @@ function apiRouter(options = {}) {
     }
     // The panel and the full-screen view both read a directory's pictures from
     // this list; two of them is the smallest album whose steps can be told apart.
+    // The mix directory holds one file per viewer so a step can cross kinds.
     if (url.pathname === "/api/preview/list") {
       const dir = url.searchParams.get("path") || ".";
-      const entries = dir === "." ? [
-        { name: "shot.png", dir: false, size: 96, kind: "image" },
-        { name: "frame.png", dir: false, size: 96, kind: "image" },
-      ] : [];
+      let entries = [];
+      if (dir === ".") {
+        entries = [
+          { name: "shot.png", dir: false, size: 96, kind: "image" },
+          { name: "frame.png", dir: false, size: 96, kind: "image" },
+        ];
+      } else if (dir === "mix" || dir === "./mix") {
+        entries = [
+          { name: "a.txt", dir: false, size: 4, kind: "text" },
+          { name: "b.png", dir: false, size: 96, kind: "image" },
+          { name: "c.md", dir: false, size: 4, kind: "text" },
+        ];
+      }
       return route.fulfill({
         status: 200, contentType: "application/json",
         body: JSON.stringify({ path: dir, entries }),
@@ -2875,6 +2885,12 @@ await run("preview: the picture on screen is the one the address names", async (
   }, null, { timeout: 3000 });
   checkEqual("全屏切换也更新地址",
     new URL(page.url()).searchParams.get("preview"), "shot.png");
+  // The panel follows the album asynchronously: the full-screen picture moves
+  // first, and the panel re-reads the file the overlay landed on.
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".p-stage .p-img");
+    return img && img.alt === "shot.png";
+  }, null, { timeout: 5000 });
 
   await page.keyboard.press("Escape");
   await page.waitForSelector(".photo-viewer", { state: "detached", timeout: 3000 });
@@ -2884,6 +2900,58 @@ await run("preview: the picture on screen is the one the address names", async (
   // what this case is about.
   const unexpected = errors.filter((text) => !text.includes("404"));
   check("相册切换无意外 console error", unexpected.length === 0, unexpected.join(" | "));
+  await context.close();
+});
+
+/* ---------- preview: a step crosses viewers, and the crumb names the file's own folder ---------- */
+await run("preview: steps walk every file in the folder, whatever the viewer", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_images?preview=./mix/a.txt`);
+  await page.waitForSelector(".p-code", { timeout: 5000 });
+  checkEqual("起点是文本文件", (await page.locator(".p-head .fname").innerText()).trim(), "a.txt");
+
+  await page.locator(".p-head .p-step-next").click();
+  await page.waitForSelector(".p-stage .p-img", { timeout: 5000 });
+  checkEqual("下一份是图片", (await page.locator(".p-head .fname").innerText()).trim(), "b.png");
+  checkEqual("图片栏数的是目录里的文件",
+    (await page.locator(".p-imgcount").innerText()).trim(), "2 / 3");
+
+  await page.locator(".p-head .p-step-next").click();
+  await page.waitForFunction(() => {
+    const name = document.querySelector(".p-head .fname");
+    return name && name.textContent.trim() === "c.md";
+  }, null, { timeout: 5000 });
+  checkEqual("再下一份回到文本", (await page.locator(".p-head .fname").innerText()).trim(), "c.md");
+  checkEqual("地址跟着走",
+    new URL(page.url()).searchParams.get("preview"), "./mix/c.md");
+
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForSelector(".p-stage .p-img", { timeout: 5000 });
+  checkEqual("← 回到上一份图片", (await page.locator(".p-head .fname").innerText()).trim(), "b.png");
+
+  const unexpected = errors.filter((text) => !text.includes("404"));
+  check("跨类型切换无意外 console error", unexpected.length === 0, unexpected.join(" | "));
+  await context.close();
+});
+
+await run("preview: the crumb names the folder the open file is in", async () => {
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_images?preview=./docs/note.md`);
+  await page.waitForSelector(".p-crumb", { timeout: 5000 });
+  checkEqual("面包屑是文件所在目录",
+    (await page.locator(".p-crumb .nm").innerText()).trim(), "docs");
+
+  // Clicking a file in another folder used to keep the old crumb above it.
+  await page.locator(".chat .md-img").first().click();
+  await page.waitForFunction(() => {
+    const name = document.querySelector(".p-head .fname");
+    return name && name.textContent.trim() === "shot.png";
+  }, null, { timeout: 5000 });
+  const crumb = (await page.locator(".p-crumb .nm").innerText()).trim();
+  check("面包屑跟着文件换目录", crumb !== "docs", crumb);
+
+  const unexpected = errors.filter((text) => !text.includes("404"));
+  check("目录切换无意外 console error", unexpected.length === 0, unexpected.join(" | "));
   await context.close();
 });
 

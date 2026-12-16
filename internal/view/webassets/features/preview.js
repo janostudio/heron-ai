@@ -15,7 +15,7 @@ export var PREVIEW_WIDTH_KEY = "heron.preview.width";
 // open is the reader's intent, not the panel's visibility: it survives a
 // session switch so a panel closed in A does not come back in B.
 export var previewState = { target: null, opener: null, open: null,
-  cleanup: null, codeText: "", imageSeq: null };
+  cleanup: null, codeText: "", fileSeq: null };
 export var previewPagehideBound = false;
 
 export function previewPanel() { return document.getElementById("preview"); }
@@ -99,6 +99,10 @@ export function previewHead(target) {
       copyButton.title = "\u590d\u5236\u8def\u5f84";
     }, 1200);
   } : null);
+  var stepButtons = path && target.kind !== "folder" ? [
+    previewAction("back", "\u4e0a\u4e00\u4efd\uff08\u2190\uff09", function () { previewStep(-1); }, "p-step-prev"),
+    previewAction("back", "\u4e0b\u4e00\u4efd\uff08\u2192\uff09", function () { previewStep(1); }, "p-step-next"),
+  ] : null;
   return el("div", { class: "p-head" },
     icon(target.kind === "folder" ? "folder" : (target.kind === "image" ? "image" : "file")),
     el("div", { class: "p-titles" },
@@ -106,6 +110,7 @@ export function previewHead(target) {
         target.name || (path ? previewBaseName(path) : "\u672a\u6253\u5f00\u6587\u4ef6")),
       path ? el("span", { class: "fpath", title: path }, path) : null),
     el("div", { class: "p-actions" },
+      stepButtons,
       previewState.root ? previewAction("folder", "\u56de\u5230\u76ee\u5f55", function () {
         loadPreviewDir(previewState.dir || previewState.root.path);
       }) : null,
@@ -115,6 +120,13 @@ export function previewHead(target) {
         previewDownload(path);
       }) : null,
       previewAction("close", "\u5173\u95ed\u9762\u677f\uff08Esc\uff09", function () { closePreview(); }, "p-close")));
+}
+
+function refreshPreviewHead(target) {
+  var panel = previewPanel();
+  var head = panel ? panel.querySelector(".p-head") : null;
+  if (!head) { return; }
+  head.replaceWith(previewHead(target));
 }
 
 /* The body is one window of the file, not the file: the answer carries its own
@@ -404,10 +416,14 @@ export function renderDirRows(list, data) {
     return;
   }
   var dirForJoin = dir;
-  previewState.imageSeq = {
-    dir: dir,
-    paths: entries.filter(function (entry) { return entry.kind === "image"; })
-      .map(function (entry) { return previewJoin(dirForJoin, entry.name); })
+  // The list order is what "next" means when a reader steps through a folder:
+  // every file in it, whatever its viewer.
+  previewState.fileSeq = {
+    dir: dirForJoin,
+    files: entries.filter(function (entry) { return !entry.dir; })
+      .map(function (entry) {
+        return { path: previewJoin(dirForJoin, entry.name), kind: entry.kind || "text" };
+      })
   };
   entries.forEach(function (entry) {
     var row = el("button", { type: "button", class: "p-row" + (entry.dir ? " dir" : "") },
@@ -420,7 +436,7 @@ export function renderDirRows(list, data) {
         loadPreviewDir(child);
         return;
       }
-      openPreview({ kind: "file", path: child, name: entry.name });
+      openPreview({ kind: entry.kind || "text", path: child, name: entry.name });
     });
     list.appendChild(row);
   });
@@ -715,24 +731,71 @@ export function mountBinaryView(host, target) {
   return null;
 }
 
-export function ensureImageSequence(target) {
+/* The files of one directory, in the order the list shows them. "Next" means
+ * the next file in the folder, whatever viewer it needs: notes, screenshots
+ * and markdown are one set to leaf through, so a step across kinds swaps the
+ * viewer instead of stopping at the images. */
+export function ensureFileSequence(target) {
   var dir = previewDirOf(target.path);
-  if (previewState.imageSeq && previewState.imageSeq.dir === dir) { return Promise.resolve(); }
+  if (previewState.fileSeq && samePath(previewState.fileSeq.dir, dir)) {
+    return Promise.resolve(previewState.fileSeq);
+  }
   return apiFetch("/api/preview/list?path=" + encodeURIComponent(dir)).then(function (response) {
     return response.ok ? response.json() : { entries: [] };
   }).then(function (data) {
     var base = data.path || dir;
-    var paths = (data.entries || []).filter(function (entry) {
-      return entry.kind === "image";
-    }).map(function (entry) {
-      return previewJoin(base, entry.name);
-    });
-    if (!paths.some(function (path) { return samePath(path, target.path); })) { paths.push(target.path); }
-    previewState.imageSeq = { dir: base, paths: paths };
+    var files = (data.entries || []).filter(function (entry) { return !entry.dir; })
+      .map(function (entry) {
+        return { path: previewJoin(base, entry.name), kind: entry.kind || "text" };
+      });
+    if (!files.some(function (file) { return samePath(file.path, target.path); })) {
+      files.push({ path: target.path, kind: target.kind || "text" });
+    }
+    previewState.fileSeq = { dir: base, files: files };
+    return previewState.fileSeq;
   }).catch(function () {
-    previewState.imageSeq = { dir: dir, paths: [target.path] };
+    previewState.fileSeq = {
+      dir: dir,
+      files: [{ path: target.path, kind: target.kind || "text" }]
+    };
+    return previewState.fileSeq;
   });
 }
+
+/* previewStep opens the file one place before or after the one on screen. The
+ * sequence wraps like the image album it grew out of: a folder is a set to leaf
+ * through, not a list with two dead ends. */
+export function previewStep(delta) {
+  var target = previewState.target;
+  if (!target || !target.path || target.kind === "folder") { return; }
+  ensureFileSequence(target).then(function (seq) {
+    var files = seq.files || [];
+    if (files.length < 2) { return; }
+    var index = -1;
+    files.forEach(function (file, at) { if (samePath(file.path, target.path)) { index = at; } });
+    if (index < 0) { return; }
+    var next = files[(index + delta + files.length) % files.length];
+    if (samePath(next.path, target.path)) { return; }
+    openPreview({ kind: next.kind, path: next.path, name: previewBaseName(next.path) });
+  });
+}
+
+/* Left/right step through the folder while the panel shows a file. The guard
+ * keeps typing in the composer from moving the panel. */
+function onPreviewStepKey(event) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") { return; }
+  var panel = previewPanel();
+  if (!panel || panel.hidden) { return; }
+  var target = previewState.target;
+  if (!target || !target.path || target.kind === "folder") { return; }
+  var active = document.activeElement;
+  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) {
+    return;
+  }
+  event.preventDefault();
+  previewStep(event.key === "ArrowLeft" ? -1 : 1);
+}
+document.addEventListener("keydown", onPreviewStepKey);
 
 // A path arrives spelled more than one way: a list names "shots/a.png" while
 // a reply links "./shots/a.png", and both reach the same file.
@@ -785,6 +848,20 @@ export function openPhotoViewer(view) {
     el("div", { class: "photo-caption" }, meta, counter));
   var closed = false;
   var shown = 0;
+  // The overlay owns the blobs it shows: stepping moves the panel too, and the
+  // panel's viewer revokes its own URLs on the way out.
+  var cache = {};
+  function loadImage(path) {
+    if (!cache[path]) {
+      cache[path] = apiFetch("/api/preview/raw?path=" + encodeURIComponent(path)).then(function (response) {
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.blob();
+      }).then(function (blob) {
+        return URL.createObjectURL(blob);
+      });
+    }
+    return cache[path];
+  }
 
   function show() {
     var path = paths[index];
@@ -793,7 +870,7 @@ export function openPhotoViewer(view) {
     meta.textContent = name;
     counter.textContent = sequence ? (index + 1) + " / " + paths.length : "";
     picture.alt = name;
-    view.load(path).then(function (url) {
+    loadImage(path).then(function (url) {
       if (closed || ticket !== shown) { return; }
       // The size is read off the decoded picture: a file's header is not what
       // the browser draws when it sniffs something else.
@@ -823,6 +900,9 @@ export function openPhotoViewer(view) {
     viewer.remove();
     document.removeEventListener("keydown", onKey, true);
     if (activePhotoViewer === close) { activePhotoViewer = null; }
+    Object.keys(cache).forEach(function (path) {
+      cache[path].then(function (url) { URL.revokeObjectURL(url); }, function () { /* never loaded */ });
+    });
   }
   /* Capture, so Esc closes the picture and the arrows step the album, rather
    * than the panel behind it acting on the same key. */
@@ -850,24 +930,32 @@ export function openPhotoViewer(view) {
   show();
 }
 
-/* One image at a time, with its neighbours in the same directory. The step
- * wraps: the last image leads back to the first, because a directory of
- * screenshots is a set to leaf through, not a list with two dead ends. */
+/* One image at a time. Stepping belongs to the panel (previewStep) and walks
+ * every file in the folder, so the neighbours are not necessarily pictures;
+ * double-click still opens the album of the folder's pictures. */
 export function mountImageView(host, target) {
   clear(host);
-  var images = (previewState.imageSeq && previewState.imageSeq.paths) || [target.path];
-  var index = 0;
-  images.forEach(function (path, at) {
-    if (samePath(path, target.path)) { index = at; }
+  var files = (previewState.fileSeq && previewState.fileSeq.files) || [];
+  var all = files.length ? files.map(function (file) { return file.path; }) : [target.path];
+  var images = files.filter(function (file) { return file.kind === "image"; })
+    .map(function (file) { return file.path; });
+  if (!images.some(function (path) { return samePath(path, target.path); })) { images.push(target.path); }
+  var at = 0;
+  all.forEach(function (path, index) {
+    if (samePath(path, target.path)) { at = index; }
+  });
+  var imageAt = 0;
+  images.forEach(function (path, index) {
+    if (samePath(path, target.path)) { imageAt = index; }
   });
   var cache = {};
 
   var bar = el("div", { class: "p-imgbar" });
-  var back = el("button", { type: "button", class: "p-imgstep", title: "\u4e0a\u4e00\u5f20\uff08\u2190\uff09" },
+  var back = el("button", { type: "button", class: "p-imgstep", title: "\u4e0a\u4e00\u4efd\uff08\u2190\uff09" },
     icon("back", true));
-  var counter = el("span", { class: "p-imgcount" });
+  var counter = el("span", { class: "p-imgcount" }, (at + 1) + " / " + all.length);
   var size = el("span", { class: "p-imgsize" });
-  var forward = el("button", { type: "button", class: "p-imgstep next", title: "\u4e0b\u4e00\u5f20\uff08\u2192\uff09" },
+  var forward = el("button", { type: "button", class: "p-imgstep next", title: "\u4e0b\u4e00\u4efd\uff08\u2192\uff09" },
     icon("back", true));
   var stage = el("div", { class: "p-stage" });
   bar.appendChild(back);
@@ -889,12 +977,12 @@ export function mountImageView(host, target) {
     return cache[path];
   }
 
-  function show(path) {
+  function show() {
     clear(stage);
     stage.appendChild(el("div", { class: "p-loading" }, "\u8bfb\u53d6\u4e2d\u2026"));
-    loadImage(path).then(function (url) {
+    loadImage(target.path).then(function (url) {
       clear(stage);
-      var image = el("img", { src: url, alt: previewBaseName(path), class: "p-img" });
+      var image = el("img", { src: url, alt: previewBaseName(target.path), class: "p-img" });
       // A 64px icon in an 800px panel looks like a broken image until its size
       // is stated; the label and the frame say "this is the whole picture".
       image.addEventListener("load", function () {
@@ -907,9 +995,11 @@ export function mountImageView(host, target) {
         event.preventDefault();
         openPhotoViewer({
           paths: images,
-          index: index,
-          load: loadImage,
-          onIndex: function (next) { index = next; paint(); }
+          index: imageAt,
+          onIndex: function (next) {
+            var path = images[next];
+            openPreview({ kind: "image", path: path, name: previewBaseName(path) });
+          }
         });
       });
       stage.appendChild(image);
@@ -923,68 +1013,18 @@ export function mountImageView(host, target) {
     });
   }
 
-  function preload(offset) {
-    if (images.length < 2) { return; }
-    var path = images[(offset + images.length) % images.length];
-    if (!cache[path]) { loadImage(path).then(null, function () { /* the step will report it */ }); }
-  }
-
-  function syncHead(target) {
-    var panel = previewPanel();
-    var head = panel ? panel.querySelector(".p-head") : null;
-    if (!head) { return; }
-    head.replaceWith(previewHead(target));
-  }
-
-  function paint() {
-    var path = images[index];
-    var target = { kind: "image", path: path, name: previewBaseName(path) };
-    var previous = previewState.target ? previewState.target.path : "";
-    previewState.target = target;
-    // The header names the picture on screen: its copy and download controls
-    // read the same path, and a stale name above a new picture reads as the
-    // wrong file being open.
-    if (previous !== path) { syncHead(target); }
-    counter.textContent = (index + 1) + " / " + images.length;
-    show(path);
-    previewState.dir = previewDirOf(path);
-    savePreviewPosition(path, { index: index, dir: previewState.dir });
-    // A step is a navigation like any other: the address and the remembered
-    // place name the picture on screen, so leaving and coming back — by a
-    // refresh or by the 文件 button — lands on this one rather than on the
-    // picture the panel was first opened with.
-    rememberPreviewPlace({
-      root: previewState.root ? previewState.root.path : ".",
-      dir: previewState.dir,
-      file: path
-    });
-    syncPreviewURL(path, "");
-    preload(index - 1);
-    preload(index + 1);
-  }
-
-  function step(delta) {
-    if (images.length < 2) { return; }
-    index = (index + delta + images.length) % images.length;
-    paint();
-  }
-
-  back.addEventListener("click", function () { step(-1); });
-  forward.addEventListener("click", function () { step(1); });
-
-  function onKey(event) {
-    if (!previewPanel() || previewPanel().hidden) { return; }
-    if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
-    if (event.key === "ArrowRight") { event.preventDefault(); step(1); }
-  }
-  document.addEventListener("keydown", onKey);
-  paint();
+  back.addEventListener("click", function () { previewStep(-1); });
+  forward.addEventListener("click", function () { previewStep(1); });
+  show();
 
   return function cleanup() {
+    // Stepping inside the full-screen album moves the panel to the same
+    // picture; that navigation must not close the overlay it came from. Any
+    // other exit from an image view closes it.
+    var next = previewState.target;
+    if (!next || next.kind !== "image") { closePhotoViewer(); }
     // The viewer borrows these blob URLs: leaving them revoked under an open
     // overlay would turn the picture into a broken icon.
-    closePhotoViewer();
-    document.removeEventListener("keydown", onKey);
     Object.keys(cache).forEach(function (path) {
       cache[path].then(function (url) { URL.revokeObjectURL(url); }, function () { /* never loaded */ });
     });
@@ -1009,13 +1049,30 @@ export function loadPreviewInto(host, target, lineStart) {
     }
     return response.json();
   }).then(function (data) {
-    if (data.kind === "image") {
-      return ensureImageSequence(target).then(function () {
-        mountPreview(data.kind, host, target, data);
+    return ensureFileSequence(target).then(function (seq) {
+      // The listing knows how the folder spells this file. Adopting that
+      // spelling keeps the address and the header in the same form a step
+      // through the folder will use.
+      var canonical = target.path;
+      var previousKind = target.kind;
+      (seq.files || []).forEach(function (file) {
+        if (samePath(file.path, target.path)) { canonical = file.path; }
       });
-    }
-    mountPreview(data.kind, host, target, data);
-    return null;
+      var changed = canonical !== target.path || (data.kind && data.kind !== previousKind);
+      target.path = canonical;
+      if (data.kind) { target.kind = data.kind; }
+      if (changed) {
+        previewState.target = target;
+        syncPreviewURL(canonical, "");
+        rememberPreviewPlace({
+          root: previewState.root ? previewState.root.path : ".",
+          dir: previewState.dir,
+          file: canonical
+        });
+        refreshPreviewHead(target);
+      }
+      mountPreview(data.kind, host, target, data);
+    });
   }).catch(function (error) {
     clear(host);
     host.appendChild(el("div", { class: "p-error" },
@@ -1065,6 +1122,11 @@ export function openPreview(target, options) {
   previewState.opener = document.activeElement;
   previewState.open = true;
   rememberPreviewClosed(false);
+  /* The directory is part of what the body draws (the crumb back to it), so it
+   * has to name the file being opened before the body is built — reading the
+   * previous directory left the crumb naming the folder the panel had been
+   * browsing instead of the one the file lives in. */
+  previewState.dir = previewDirOf(target.path);
   clear(panel);
   panel.appendChild(previewHandle());
   panel.appendChild(previewHead(target));
@@ -1075,7 +1137,6 @@ export function openPreview(target, options) {
   /* A file remembers the directory it came from as well: reopening should land
    * on the file itself, and that directory is the fallback when the file is
    * gone by the next open. */
-  previewState.dir = previewDirOf(target.path);
   rememberPreviewPlace({
     root: previewState.root ? previewState.root.path : ".",
     dir: previewState.dir,
@@ -1124,6 +1185,7 @@ export function closePreview(silent) {
   }
   previewState.dir = "";
   previewState.root = null;
+  previewState.fileSeq = null;
   panel.style.transform = "";
   if (!silent && previewState.opener && document.contains(previewState.opener)) {
     previewState.opener.focus();
