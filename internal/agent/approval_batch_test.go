@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -170,4 +171,39 @@ func TestMissingToolCallIDIsSharedByTranscriptAndResult(t *testing.T) {
 	}
 	require.NotEmpty(t, assistantID, "the assistant message must carry the synthesised id")
 	require.Equal(t, assistantID, toolID)
+}
+
+// A turn parked on approval that is never resumed leaves its pending tool call
+// without a result in the saved transcript. The next turn must close that call
+// before sending to the provider, or the provider rejects the request with
+// "tool calls and tool results do not match".
+func TestAbandonedApprovalNextTurnRepairsToolCallPairing(t *testing.T) {
+	loop, model, _, agent, req := approvalTurnLoop(t)
+	store := NewFileTranscriptStore(storage.NewFileStore(t.TempDir()))
+	loop.SetTranscriptStore(store)
+
+	first, err := loop.Run(context.Background(), agent, req)
+	require.NoError(t, err)
+	require.Equal(t, types.TurnWaitingApproval, first.Status)
+
+	req.AgentTurnID = "turn-2"
+	req.ResumeCheckpointID = ""
+	req.ResumeApprovalID = ""
+	req.ResumeApproval = nil
+	resumed, err := loop.Run(context.Background(), agent, req)
+	require.NoError(t, err)
+	require.Equal(t, types.TurnCompleted, resumed.Status)
+
+	pendingCalls := 0
+	toolReplies := 0
+	for _, message := range model.lastMessages {
+		if message.Role == "assistant" {
+			pendingCalls += len(message.ToolCalls)
+		}
+		if message.Role == "tool" {
+			toolReplies++
+		}
+	}
+	require.Equal(t, 2, pendingCalls)
+	require.Equal(t, 2, toolReplies, "the abandoned approval must not leave an unmatched tool_calls entry")
 }

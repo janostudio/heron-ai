@@ -264,3 +264,35 @@ func TestContinueTranscriptSwapSystemOnRetry(t *testing.T) {
 	require.Equal(t, 2, len(got), "重试不追加重复输入")
 	require.Equal(t, "新定义", got[0].Content)
 }
+
+// 上一轮审批暂停后没走恢复、直接开了新回合：transcript 里留着没有结果的
+// tool_call，续聊时必须先补上对应的 tool 消息，再追加本轮输入。
+func TestContinueTranscriptRepairsDanglingToolCall(t *testing.T) {
+	loop, _ := newTranscriptLoop(t)
+	req := transcriptReq("tt-1")
+	loop.saveTranscript(context.Background(), req,
+		[]types.Message{
+			{Role: "system", Content: "sys"},
+			{Role: "user", Content: "修复"},
+			{Role: "assistant", ToolCalls: []types.ToolCall{{ID: "call-repl", Name: "REPL"}}},
+		},
+		nil,
+		renderedFor("sys", "修复"),
+	)
+
+	got, previous := loop.continueTranscript(context.Background(), transcriptReq("tt-2"), renderedFor("sys", "继续"))
+	require.NotNil(t, previous)
+
+	callIndex, resultIndex := -1, -1
+	for index, message := range got {
+		if message.Role == "assistant" && len(message.ToolCalls) == 1 {
+			callIndex = index
+		}
+		if message.Role == "tool" && message.ToolCallID == "call-repl" {
+			resultIndex = index
+			require.Equal(t, interruptedToolResult, message.Content)
+		}
+	}
+	require.GreaterOrEqual(t, callIndex, 0, "the interrupted call stays in history")
+	require.Equal(t, callIndex+1, resultIndex, "the tool result must directly follow its call")
+}
