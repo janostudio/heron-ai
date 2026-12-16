@@ -271,17 +271,22 @@ type ModelProfile struct {
 	OnlyReasoning     bool             `json:"onlyReasoning,omitempty"`
 	Reasoning         *ReasoningConfig `json:"reasoning,omitempty"`
 
-	SupportsImages            *bool `json:"supportsImages,omitempty"`
-	SupportsAudio             *bool `json:"supportsAudio,omitempty"`
-	SupportsVideo             *bool `json:"supportsVideo,omitempty"`
-	SupportsDocuments         *bool `json:"supportsDocuments,omitempty"`
-	SupportsReasoning         *bool `json:"supportsReasoning,omitempty"`
+	SupportsImages    *bool `json:"supportsImages,omitempty"`
+	SupportsAudio     *bool `json:"supportsAudio,omitempty"`
+	SupportsVideo     *bool `json:"supportsVideo,omitempty"`
+	SupportsDocuments *bool `json:"supportsDocuments,omitempty"`
+	SupportsReasoning *bool `json:"supportsReasoning,omitempty"`
 	// ReasoningEfforts lists the effort values this model accepts, in the order a
 	// picker should offer them. Empty means "not declared": callers fall back to a
 	// generic set instead of refusing to configure anything, because most models
 	// in the wild never announce this.
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty" yaml:"reasoning_efforts,omitempty"`
-	SupportsToolCall          *bool `json:"supportsToolCall,omitempty"`
+	SupportsToolCall *bool    `json:"supportsToolCall,omitempty"`
+	// SupportsStrictTools controls the function-level strict flag on tool
+	// definitions. Nil means "try it": gateways that support strict use it and
+	// a schema rejection falls back to non-strict. False skips the failed
+	// request for providers known not to accept strict.
+	SupportsStrictTools       *bool `json:"supportsStrictTools,omitempty"`
 	SupportsTemperature       *bool `json:"supportsTemperature,omitempty"`
 	SupportsTopP              *bool `json:"supportsTopP,omitempty"`
 	SupportsTopK              *bool `json:"supportsTopK,omitempty"`
