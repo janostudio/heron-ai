@@ -35,11 +35,13 @@ func (f *fakeProvider) ChatStream(context.Context, []types.Message, []types.JSON
 
 func newTestRouter(primary string, profiles []types.ModelProfile, providers map[string]types.ModelProvider, now func() time.Time) *ProviderRouter {
 	r := &ProviderRouter{
-		defaultModel: primary,
-		profiles:     make(map[string]types.ModelProfile),
-		providers:    make(map[string]types.ModelProvider),
-		cooldown:     make(map[string]time.Time),
-		now:          now,
+		defaultModel:    primary,
+		profiles:        make(map[string]types.ModelProfile),
+		providers:       make(map[string]types.ModelProvider),
+		cooldown:        make(map[string]time.Time),
+		throttle:        make(map[string]time.Time),
+		throttleWaiters: make(map[string]int),
+		now:             now,
 	}
 	if r.now == nil {
 		r.now = time.Now
@@ -344,5 +346,57 @@ func TestSingleModelFailureIsNotReportedAsExhaustedFallback(t *testing.T) {
 	}
 	if strings.Contains(streamErr.Error(), "fallback") {
 		t.Fatalf("stream err = %q, must not talk about fallback when none is configured", streamErr.Error())
+	}
+}
+
+// A retry_after from a 429 opens a shared window for that model: the next call
+// waits the window out instead of sending the request the provider just
+// rejected, which is what keeps several Teams on one model from storming it.
+func TestRateLimitThrottleHoldsTheNextCallForTheSharedWindow(t *testing.T) {
+	calls := 0
+	router := newTestRouter("primary",
+		[]types.ModelProfile{{ID: "primary", Name: "primary"}},
+		map[string]types.ModelProvider{
+			"primary": &fakeProvider{chatFn: func() (*types.ChatResponse, error) {
+				calls++
+				if calls == 1 {
+					return nil, &types.ProviderError{
+						Kind:       types.KindRateLimit,
+						StatusCode: 429,
+						RetryAfter: 60 * time.Millisecond,
+					}
+				}
+				return okResponse("primary")
+			}},
+		}, nil)
+
+	if _, err := router.Chat(context.Background(), nil, nil, types.ModelConfig{Model: "primary"}); err == nil {
+		t.Fatalf("first Chat error = nil, want the rate limit")
+	}
+
+	start := time.Now()
+	resp, err := router.Chat(context.Background(), nil, nil, types.ModelConfig{Model: "primary"})
+	if err != nil {
+		t.Fatalf("second Chat error = %v, want nil", err)
+	}
+	if resp.Model != "primary" {
+		t.Fatalf("Model = %q, want primary", resp.Model)
+	}
+	if waited := time.Since(start); waited < 50*time.Millisecond {
+		t.Fatalf("second call waited %s, want at least the shared window", waited)
+	}
+}
+
+func TestRateLimitThrottleWaitStopsOnCancelledContext(t *testing.T) {
+	router := newTestRouter("primary",
+		[]types.ModelProfile{{ID: "primary", Name: "primary"}},
+		map[string]types.ModelProvider{"primary": &fakeProvider{chatFn: func() (*types.ChatResponse, error) { return okResponse("primary") }}},
+		nil)
+	router.noteThrottle("primary", time.Minute)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := router.Chat(ctx, nil, nil, types.ModelConfig{Model: "primary"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Chat error = %v, want context.Canceled", err)
 	}
 }

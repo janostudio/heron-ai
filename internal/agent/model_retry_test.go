@@ -157,3 +157,20 @@ func TestTurnLoopRecordsFinishReasonInRequestStats(t *testing.T) {
 	require.Len(t, result.Requests, 1)
 	require.Equal(t, "stop", result.Requests[0].FinishReason)
 }
+
+func TestTurnLoopDoesNotRetryProviderRetryForbidden(t *testing.T) {
+	model := &mockModelProvider{err: &types.ProviderError{Kind: types.KindRateLimit, StatusCode: 429, RetryForbidden: true}}
+	loop := newEmptyResponseLoop(model)
+
+	_, err := loop.Run(context.Background(), types.AgentConfig{
+		Model: types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:  types.LoopConfig{MaxRounds: 2, MaxModelRetries: 2},
+	}, types.AgentRequest{})
+	require.Error(t, err)
+	require.Equal(t, 1, model.attempts, "retry_policy.retry=false must not be retried")
+}
+
+func TestIsRetryableModelErrorHonoursRetryForbiddenAndQuota(t *testing.T) {
+	require.False(t, isRetryableModelError(&types.ProviderError{Kind: types.KindRateLimit, StatusCode: 429, RetryForbidden: true}))
+	require.False(t, isRetryableModelError(&types.ProviderError{Kind: types.KindQuota, StatusCode: 429}))
+}

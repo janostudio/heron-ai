@@ -817,6 +817,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		var callDuration time.Duration
 		contextRecovered := false
 		modelRetries := 0
+		modelRetryWaited := time.Duration(0)
 		maxRetries := agent.Loop.MaxModelRetries
 		if maxRetries == 0 {
 			maxRetries = 2
@@ -975,8 +976,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if maxRetries < 0 || !isRetryableModelError(chatErr) || modelRetries >= maxRetries {
 				break
 			}
+			delay := modelRetryDelay(modelRetries+1, chatErr)
+			if modelRetryWaited+delay > modelRetryWaitBudget {
+				break
+			}
 			modelRetries++
-			delay := modelRetryDelay(modelRetries, chatErr)
+			modelRetryWaited += delay
 			fields := map[string]any{
 				"flow_session_id": req.FlowSessionID,
 				"flow_turn_id":    req.FlowTurnID,
@@ -1002,6 +1007,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				"error":       chatErr.Error(),
 				"error_class": "provider_error",
 			}
+			addProviderErrorFields(retryFields, chatErr)
 			t.emitAgentEvent(ctx, req, round, types.EventAgentModelRetry, retryFields)
 			if retryErr := sleepModelRetry(ctx, delay); retryErr != nil {
 				chatErr = retryErr
@@ -2760,7 +2766,8 @@ func isRetryableModelError(err error) bool {
 const (
 	modelRetryBaseDelay       = 200 * time.Millisecond
 	modelRetryMaxDelay        = 8 * time.Second
-	modelRetryAfterCap        = 30 * time.Second
+	modelRetryAfterCap        = 2 * time.Minute
+	modelRetryWaitBudget      = 4 * time.Minute
 	modelRetryJitterPermille  = 200 // ±20%
 	modelRetryMaxBackoffShift = 6
 )
@@ -2798,6 +2805,18 @@ func addProviderErrorFields(fields map[string]any, err error) {
 	fields["error_kind"] = string(providerErr.Kind)
 	fields["status_code"] = providerErr.StatusCode
 	fields["retry_after_ms"] = providerErr.RetryAfter.Milliseconds()
+	if providerErr.RetryForbidden {
+		fields["retry_forbidden"] = true
+	}
+	if providerErr.DisplayMessage != "" {
+		fields["display_message"] = providerErr.DisplayMessage
+	}
+	if providerErr.DisplayTip != "" {
+		fields["display_tip"] = providerErr.DisplayTip
+	}
+	if len(providerErr.Actions) > 0 {
+		fields["actions"] = strings.Join(providerErr.Actions, ",")
+	}
 }
 
 func sleepModelRetry(ctx context.Context, delay time.Duration) error {
