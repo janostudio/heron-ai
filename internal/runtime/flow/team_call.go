@@ -119,14 +119,6 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			}
 		}
 	}
-	if err := r.acquireTeamSlot(ctx, session.ID, spec.TeamID, seq); err != nil {
-		return types.TeamCallOutcome{
-			Status: "failed",
-			Error:  err.Error(),
-		}, nil
-	}
-	defer r.clearTeamBusySeq(session.ID, spec.TeamID, seq)
-
 	// A dispatched Team reads the records its binding declares, selected from
 	// the session history. Passing none made `inputs.flow_records` a promise the
 	// dispatch path never kept: every command call that templated a record
@@ -153,6 +145,28 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// dispatch; the store keeps saying "work in flight" for everyone else.
 	records = promoteDispatchRecords(records, callerOutputRecord(defs, spec.CallerTeam), dispatchSince)
 	input := teamCallInputText(spec.Item)
+	// The slot covers the callee's round only. It is taken right before the
+	// round and released right after: the settle wait below waits for the
+	// callee to conclude with another round, and that round needs this same
+	// slot — holding it while waiting deadlocks the call against itself.
+	// Waiting for the caller's record happens before the slot is taken so a
+	// dispatch that is only waiting does not block the Team either.
+	if err := r.acquireTeamSlot(ctx, session.ID, spec.TeamID, seq); err != nil {
+		return types.TeamCallOutcome{
+			Status: "failed",
+			Error:  err.Error(),
+		}, nil
+	}
+	slotHeld := true
+	releaseSlot := func() {
+		if !slotHeld {
+			return
+		}
+		slotHeld = false
+		r.clearTeamBusySeq(session.ID, spec.TeamID, seq)
+	}
+	defer releaseSlot()
+
 	// The call runs as its own Flow turn: the Team's events, budget and
 	// recovery stay attributable, and the caller's turn is not extended by the
 	// callee's duration.
@@ -182,6 +196,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			dispatchParams:     spec.DispatchParams,
 		},
 		teamCallInput(input, spec.DispatchParams), records, dispatchSince, nil)
+	releaseSlot()
 	if runErr != nil {
 		return types.TeamCallOutcome{Status: "failed", Error: runErr.Error()}, nil
 	}
