@@ -1864,7 +1864,11 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .cs-took { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .cs-summary { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   max-width: 60ch; }
-.cs-body { margin: 4px 0 var(--s3) 12px; padding-left: 12px; border-left: 2px solid var(--bg-sunken); }
+/* A call body taller than this scrolls inside its own box: one expanded call
+   with a long thought would otherwise push its row header — the only way back
+   to folded — tens of thousands of pixels above the viewport. */
+.cs-body { margin: 4px 0 var(--s3) 12px; padding-left: 12px; border-left: 2px solid var(--bg-sunken);
+  padding-right: 4px; max-height: min(70vh, 640px); overflow-y: auto; overscroll-behavior: contain; }
 .cs-body .tool-group { margin: 6px 0; }
 .cs-result-block { margin: 8px 0 4px; }
 .cs-result-title { font-size: var(--fs-xs); color: var(--text-4); margin-bottom: 2px; }

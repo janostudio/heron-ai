@@ -1561,6 +1561,7 @@ function fillCallBody(body, group, call, turnPages, answerText, events) {
     });
     clear(body);
     paintCallBody(body, fetched, call, answerText);
+    if (body._keepScroll) { body.scrollTop = body._keepScroll; }
   }).catch(function (error) {
     clear(body);
     body.appendChild(el("div", { class: "cs-empty" },
@@ -1597,18 +1598,16 @@ function interjectionRow(item) {
 }
 
 /* The stream shows every call in the order they started. While the block has
- * no answer yet, a row opens when its call is running (its process is
- * arriving) or when it is the last call. Once the answer is on screen the
- * reader is looking at the answer, not the process: a running call keeps its
- * running state on the row but no longer holds its body open, and only a row
- * the reader opened by hand stays open across repaints. */
+ * no answer yet, only a row whose call is still running holds its body open:
+ * the process arriving is what the reader is here for. A row whose call is
+ * over stays folded whether or not the answer is on screen, and only a row the
+ * reader opened by hand stays open across repaints. */
 function callStream(group, turnPages, calls, answerText, events, options) {
   var settings = options || {};
   var openIDs = settings.open || {};
+  var scrolls = settings.scrolls || {};
   var wrap = el("div", { class: "cs-stream" });
   var counters = {};
-  var lastPosition = calls.length - 1;
-  var anyRunning = calls.some(function (call) { return call.status === "running"; });
   var interjections = (settings.interjections || []).slice().sort(function (a, b) {
     return a.seq - b.seq;
   });
@@ -1624,7 +1623,7 @@ function callStream(group, turnPages, calls, answerText, events, options) {
     }
   }
 
-  calls.forEach(function (call, position) {
+  calls.forEach(function (call) {
     flushInterjections(call.seq);
     var label = callLabel(call);
     counters[label] = (counters[label] || 0) + 1;
@@ -1639,10 +1638,16 @@ function callStream(group, turnPages, calls, answerText, events, options) {
       el("span", { class: "cs-summary" },
         call.status === "failed" ? (call.error || "\u5931\u8d25") : (call.result || "")));
     var body = el("div", { class: "cs-body" });
+    /* A long call body scrolls inside its own box (.cs-body in app.css); the
+     * place the reader scrolled to is kept per call so the repaint the stream
+     * triggers on every chunk does not send them back to the top. */
+    body.addEventListener("scroll", function () {
+      if (body.scrollHeight <= body.clientHeight) { return; }
+      scrolls[call.id] = body.scrollTop;
+    });
     var node = el("details", { class: "cs-node", "data-call": call.id }, row, body);
     node.open = Boolean(openIDs[call.id]) ||
-      (settings.autoOpen !== false &&
-        (call.status === "running" || (!anyRunning && position === lastPosition)));
+      (settings.autoOpen !== false && call.status === "running");
     var manual = false;
     /* A programmatic `open = true` still fires an asynchronous toggle event;
      * only a click or key on the summary is the reader asking to keep this row
@@ -1705,6 +1710,7 @@ function renderBlock(group, turnPages) {
   });
 
   var opened = {};
+  var scrolls = {};
   var hadAnswer = false;
   var painted = null;
   var entry = { section: section, callIDs: {}, paint: paint };
@@ -1720,7 +1726,7 @@ function renderBlock(group, turnPages) {
     /* The answer is the result: whatever the process rows were showing while
      * it ran, they all close when the result lands. Manual opens after that
      * still persist across repaints. */
-    if (split.answer && !hadAnswer) { opened = {}; }
+    if (split.answer && !hadAnswer) { opened = {}; scrolls = {}; }
     hadAnswer = Boolean(split.answer);
 
     var ownIDs = {};
@@ -1761,11 +1767,21 @@ function renderBlock(group, turnPages) {
       streamSlot.appendChild(callStream(current, turnPages, calls, answerText, events, {
         interjections: interjections,
         open: opened,
+        scrolls: scrolls,
         autoOpen: !split.answer,
         onToggle: function (callID, isOpen) {
-          if (isOpen) { opened[callID] = true; } else { delete opened[callID]; }
+          if (isOpen) { opened[callID] = true; } else { delete opened[callID]; delete scrolls[callID]; }
         }
       }));
+      /* The rows only have a scroll box once they are in the document; the
+       * reader's place inside an open call body is put back here. */
+      Array.prototype.forEach.call(streamSlot.querySelectorAll(".cs-node"), function (node) {
+        var body = node.querySelector(".cs-body");
+        var top = scrolls[node.getAttribute("data-call")];
+        if (!body || !top) { return; }
+        body._keepScroll = top;
+        body.scrollTop = top;
+      });
     } else {
       /* A record with no call to read (written before call_turn_id existed) is
        * still a transcript: draw its turns the old way rather than nothing. */

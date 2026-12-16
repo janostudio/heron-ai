@@ -81,6 +81,9 @@ const files = {
   // One frame: the first turn of a conversation that had none. Used to prove the
   // "new conversation" hint leaves when the turn it was waiting for arrives.
   streamFirstTurn: await readFile(path.join(fixtures, "stream-first-turn.txt"), "utf8"),
+  // One more thought for the long call body of fs_formats_demo: the repaint it
+  // triggers must keep the reader's place inside that body.
+  streamFormatsLong: await readFile(path.join(fixtures, "stream-formats-long.txt"), "utf8"),
 };
 
 /* emptyRecord is what GET /record answers for a session opened from the UI and
@@ -156,6 +159,9 @@ let streamServed = false;
 /* Streaming is per-page, not global: a test that enables the stream must not
  * leave later cases reading frames meant for the live conversation. */
 const STREAM_FRAME_DELAY_MS = 120;
+/* A case that has to scroll inside a call body before the next streamed event
+   lands raises this so the frame cannot arrive while it is still setting up. */
+let streamStartDelayMs = 0;
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -183,12 +189,16 @@ const server = createServer(async (req, res) => {
     const subscribedID = subscribed;
     const streamText = subscribedID === "fs_open_turn" ? files.streamOpenTurn
       : subscribedID === "fs_live_call" ? files.streamLiveCall
+      : subscribedID === "fs_formats_demo" ? files.streamFormatsLong
       : files.stream;
     // Honour Last-Event-ID like the real endpoint: a subscriber that resumes
     // must not get frames it already has, otherwise the page would render the
     // same turn twice and no frontend fix could ever prove itself here.
     const last = parseInt(req.headers["last-event-id"] || "0", 10) || 0;
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    if (streamStartDelayMs) {
+      await new Promise((resolve) => setTimeout(resolve, streamStartDelayMs));
+    }
     const frames = streamText.split("\n\n")
       .filter((frame) => frame.trim())
       .filter((frame) => {
@@ -847,12 +857,23 @@ function apiRouter(options = {}) {
       record.recallable_turn_id = "ft_recall_one";
       return record;
     };
+    // The same question with its answer taken away: every call is over, the
+    // turn ended between the question and the result. Derived from the folded
+    // fixture so the row set stays the one the page already knows.
+    const noAnswerRecord = () => {
+      const record = JSON.parse(JSON.stringify(files.teamSessionsFolded));
+      record.session = Object.assign({}, record.session, { id: "fs_no_answer_done", status: "running" });
+      record.events = record.events.filter((event) =>
+        !(event.type === "session.turn.ended" && (event.payload || {}).reply));
+      return record;
+    };
 
     if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
       const id = url.pathname.split("/")[3];
       // A session created from the UI has nothing in it yet: one created event,
       // zero counters. That is the shape the page has to announce.
       const record = id === "fs_team_tree_folded" ? files.teamSessionsFolded
+        : id === "fs_no_answer_done" ? noAnswerRecord()
         : id === "fs_team_tree" ? files.teamSessions
         : id === "fs_multi_agent" ? files.multi
         : id === "fs_created_from_ui" ? emptyRecord(id)
@@ -1726,6 +1747,23 @@ await run("record: a folded question draws its calls and loads a body on demand"
     !(await page.locator(".wf-missing .wf-label").allTextContents()).some((label) => label === "team worker"),
     (await page.locator(".wf-missing .wf-label").allTextContents()).slice(0, 6).join(" | "));
 
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a block whose calls are all over, with no answer yet ---------- */
+await run("record: finished calls stay folded when the block has no answer", async () => {
+  // The turn ended with a hand-off and every call is done, but the answer has
+  // not landed yet. The rows are something to open, not something to scroll
+  // past: none of them holds its body open on its own.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_no_answer_done`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+
+  checkEqual("没有答复时已完成的调用行也收起", await page.locator(".chat .cs-node[open]").count(), 0);
+  await page.locator(".chat .cs-node > summary").first().click();
+  await page.waitForSelector(".chat .cs-node[open]", { timeout: 5000 });
+  checkEqual("点开后仍能看这一行的过程", await page.locator(".chat .cs-node[open]").count(), 1);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -3070,6 +3108,58 @@ await run("record: code, JSON and diffs render by kind", async () => {
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
+});
+
+/* ---------- a long call body scrolls inside its own box ---------- */
+await run("record: a long call body is capped and keeps its scroll across repaints", async () => {
+  // One call's body can run to tens of thousands of pixels; capped to the
+  // viewport it scrolls in place, and the repaint the stream causes leaves the
+  // reader where they were instead of back at the top of the thought.
+  streamStartDelayMs = 800;
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_formats_demo`);
+    await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+
+    await page.locator(".chat .cs-node > summary").first().click();
+    await page.waitForSelector(".chat .cs-node[open] .cs-body", { timeout: 5000 });
+    await page.locator(".chat .cs-node[open] .tool-group")
+      .evaluateAll((nodes) => nodes.forEach((node) => { node.open = true; }));
+    await page.locator(".chat .cs-node[open] .tool")
+      .evaluateAll((nodes) => nodes.forEach((node) => { node.open = true; }));
+
+    const capped = await page.evaluate(() => {
+      const body = document.querySelector(".chat .cs-node[open] .cs-body");
+      const limit = Math.min(window.innerHeight * 0.7, 640);
+      return {
+        client: Math.round(body.clientHeight), scroll: Math.round(body.scrollHeight),
+        limit: Math.round(limit), overflow: getComputedStyle(body).overflowY,
+      };
+    });
+    check("展开的调用体限高在视口内", capped.client <= capped.limit + 1, JSON.stringify(capped));
+    check("超出高度的内容在框内滚动",
+      capped.scroll > capped.client && capped.overflow === "auto", JSON.stringify(capped));
+
+    await page.evaluate(() => {
+      const body = document.querySelector(".chat .cs-node[open] .cs-body");
+      body.scrollTop = 300;
+    });
+    const scrolled = await page.evaluate(() =>
+      Math.round(document.querySelector(".chat .cs-node[open] .cs-body").scrollTop));
+    check("可以滚到框内中段", scrolled >= 250, String(scrolled));
+
+    await page.waitForFunction(() => {
+      const body = document.querySelector(".chat .cs-node[open] .cs-body");
+      return Boolean(body) && body.innerText.includes("流式到达");
+    }, null, { timeout: 8000 });
+    const kept = await page.evaluate(() =>
+      Math.round(document.querySelector(".chat .cs-node[open] .cs-body").scrollTop));
+    check("流式重绘后停在原处", kept >= 250, String(kept));
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
+  }
 });
 
 /* ---------- sidebar: three states, not two ---------- */
