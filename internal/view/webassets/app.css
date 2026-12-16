@@ -546,6 +546,12 @@ body { overflow: hidden; }
  * #record-body (see .record-view below). */
 .app { position: relative; flex: 1; min-width: 0; max-width: 1180px; margin: 0 auto; padding: 24px 20px 200px;
   height: 100vh; overflow-y: auto; display: flex; flex-direction: column; }
+/* First paint: index.html puts one loading line inside #app, before any module
+   has run. #app is a column flexbox, so that line landed in the top-left corner
+   and read as a stray label rather than "the page is coming". :only-child names
+   exactly that state — every real page starts with a header — so the rule can
+   never reach loaded content. */
+.app > .muted:only-child { margin: auto; text-align: center; }
 .app.record-view { overflow: hidden; padding-bottom: 14px; }
 .app.record-view > .top,
 .app.record-view > .modes,

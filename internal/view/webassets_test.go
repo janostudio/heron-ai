@@ -149,6 +149,30 @@ func TestModeSwitcherCarriesOnlyTabs(t *testing.T) {
 		"no style may be left behind for the removed line")
 }
 
+// TestFirstPaintPlaceholderIsCentered pins the one line index.html ships inside
+// #app before any module has run. #app is a column flexbox with no centring of
+// its own, so that line sat in the top-left corner and read as a stray label
+// instead of "the page is coming". The rule is scoped to :only-child because
+// every loaded page starts with a header: the placeholder is the only state
+// where the loading line is the pane's sole child.
+func TestFirstPaintPlaceholderIsCentered(t *testing.T) {
+	page, err := webAssets.ReadFile("webassets/index.html")
+	require.NoError(t, err)
+	require.Contains(t, string(page), `<main id="app" class="app"><p class="muted">`,
+		"the placeholder is the muted line #app carries before the script runs")
+
+	style, err := webAssets.ReadFile("webassets/app.css")
+	require.NoError(t, err)
+	rule := strings.Index(string(style), ".app > .muted:only-child {")
+	require.GreaterOrEqual(t, rule, 0,
+		"the first-paint placeholder needs a centring rule of its own")
+	body := string(style)[rule:]
+	require.Contains(t, body[:strings.Index(body, "}")], "margin: auto",
+		"auto margins are what centre the line in the column flexbox top to bottom")
+	require.Contains(t, body[:strings.Index(body, "}")], "text-align: center",
+		"and the line is centred across the pane, not just pushed down")
+}
+
 // TestMessageLinksAreClickable pins what the reply renderer owes a reader: a URL
 // the model wrote has to be clickable. Models paste links bare and wrap them in
 // bold, and both used to reach the page as plain text, so a PR link had to be
