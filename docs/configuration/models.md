@@ -77,6 +77,7 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
 | `supportsTopK` | boolean | 是否允许发送 top-k |
 | `supportsRepetitionPenalty` | boolean | 是否允许发送重复惩罚 |
 | `supportsStructuredOutput` | boolean | 是否声明支持结构化输出 |
+| `supportsStrictTools` | boolean | 工具定义是否携带 `strict: true`；缺省尝试，服务端拒收 schema 时自动降级 |
 | `fallback` | string[] | 有序备选模型名列表；本模型失败时按顺序切换 |
 | `cooldown_seconds` | integer | 失败后作为被动备选被跳过的秒数；缺省 600 |
 
@@ -86,8 +87,11 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
 ## 模型故障转移（fallback）
 
 当模型因可重试错误（限流 429 / 服务端 5xx / 超时 / 网络故障）失败时，
-引擎会按 `fallback` 声明的顺序切换备选模型。认证错误（401/403）和参数
-错误（400）不会触发切换。
+引擎会按 `fallback` 声明的顺序切换备选模型。认证错误（401/403）、参数
+错误（400）与额度/账单耗尽（`insufficient_quota` 等）不会重试，也不会触发切换；
+错误体带 `retry_policy.retry: false` 时同样视为不可重试。
+429 的 `retry_after` / `Retry-After` 会作为该模型共享的限流窗口，窗口内同模型的
+其他调用等待窗口结束再发请求，不再各自撞一次限流。
 
 ```json
 {

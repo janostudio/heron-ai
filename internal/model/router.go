@@ -21,9 +21,11 @@ type ProviderRouter struct {
 	profiles     map[string]types.ModelProfile
 	providers    map[string]types.ModelProvider
 
-	mu       sync.Mutex
-	cooldown map[string]time.Time // modelName -> cooldown deadline
-	now      func() time.Time     // injectable clock for tests
+	mu              sync.Mutex
+	cooldown        map[string]time.Time // modelName -> cooldown deadline
+	throttle        map[string]time.Time // modelName -> no new request before (shared rate-limit window)
+	throttleWaiters map[string]int       // modelName -> callers queued on the throttle window
+	now             func() time.Time     // injectable clock for tests
 }
 
 func NewProviderRouter(defaultModel string, profiles []types.ModelProfile) (*ProviderRouter, error) {
@@ -32,11 +34,13 @@ func NewProviderRouter(defaultModel string, profiles []types.ModelProfile) (*Pro
 
 func NewProviderRouterWithClock(defaultModel string, profiles []types.ModelProfile, now func() time.Time) (*ProviderRouter, error) {
 	router := &ProviderRouter{
-		defaultModel: strings.TrimSpace(defaultModel),
-		profiles:     make(map[string]types.ModelProfile, len(profiles)),
-		providers:    make(map[string]types.ModelProvider, len(profiles)),
-		cooldown:     make(map[string]time.Time),
-		now:          now,
+		defaultModel:    strings.TrimSpace(defaultModel),
+		profiles:        make(map[string]types.ModelProfile, len(profiles)),
+		providers:       make(map[string]types.ModelProvider, len(profiles)),
+		cooldown:        make(map[string]time.Time),
+		throttle:        make(map[string]time.Time),
+		throttleWaiters: make(map[string]int),
+		now:             now,
 	}
 	if router.now == nil {
 		router.now = time.Now
@@ -104,6 +108,9 @@ func (r *ProviderRouter) ChatStream(ctx context.Context, messages []types.Messag
 			lastErr = err
 			continue
 		}
+		if err := r.waitThrottle(ctx, modelName); err != nil {
+			return nil, err
+		}
 		ch, err := provider.ChatStream(ctx, messages, tools, effective)
 		if err == nil {
 			return ch, nil
@@ -117,6 +124,7 @@ func (r *ProviderRouter) ChatStream(ctx context.Context, messages []types.Messag
 		}
 		var pe *types.ProviderError
 		if errors.As(err, &pe) && pe.Retryable() {
+			r.noteThrottle(modelName, pe.RetryAfter)
 			r.markCooling(modelName, r.cooldownSeconds(modelName))
 			if next := nextModel(chain, modelName); next != "" {
 				logFallback(ctx, modelName, pe, next)
@@ -164,6 +172,9 @@ func (r *ProviderRouter) chatWithFallback(ctx context.Context, messages []types.
 			lastErr = err
 			continue
 		}
+		if err := r.waitThrottle(ctx, modelName); err != nil {
+			return nil, err
+		}
 		resp, err := provider.Chat(ctx, messages, tools, effective)
 		if err == nil {
 			return resp, nil
@@ -177,6 +188,7 @@ func (r *ProviderRouter) chatWithFallback(ctx context.Context, messages []types.
 		}
 		var pe *types.ProviderError
 		if errors.As(err, &pe) && pe.Retryable() {
+			r.noteThrottle(modelName, pe.RetryAfter)
 			r.markCooling(modelName, r.cooldownSeconds(modelName))
 			if next := nextModel(chain, modelName); next != "" {
 				logFallback(ctx, modelName, pe, next)
@@ -239,6 +251,60 @@ func (r *ProviderRouter) markCooling(modelName string, seconds int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cooldown[modelName] = r.now().Add(time.Duration(seconds) * time.Second)
+}
+
+// modelThrottleCap bounds how long one rate-limit window may hold callers; a
+// bogus retry_after must not park every request on the model.
+const modelThrottleCap = 2 * time.Minute
+
+// noteThrottle opens (or extends) the shared rate-limit window for modelName.
+// Callers waiting on the same model wait out the window instead of each sending
+// the request the provider just rejected, which is what turns one 429 into a
+// burst of them when several Teams share a model.
+func (r *ProviderRouter) noteThrottle(modelName string, window time.Duration) {
+	if window <= 0 {
+		return
+	}
+	if window > modelThrottleCap {
+		window = modelThrottleCap
+	}
+	deadline := r.now().Add(window)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if deadline.After(r.throttle[modelName]) {
+		r.throttle[modelName] = deadline
+		r.throttleWaiters[modelName] = 0
+	}
+}
+
+// waitThrottle blocks until the shared window for modelName has passed. Callers
+// are spread a little so a model does not receive the whole queue at once.
+func (r *ProviderRouter) waitThrottle(ctx context.Context, modelName string) error {
+	for {
+		r.mu.Lock()
+		until := r.throttle[modelName]
+		if until.IsZero() || !until.After(r.now()) {
+			delete(r.throttle, modelName)
+			delete(r.throttleWaiters, modelName)
+			r.mu.Unlock()
+			return nil
+		}
+		slot := r.throttleWaiters[modelName]
+		r.throttleWaiters[modelName] = slot + 1
+		r.mu.Unlock()
+
+		wait := until.Sub(r.now()) + time.Duration(slot%4)*250*time.Millisecond
+		if wait <= 0 {
+			continue
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // inCooldown reports whether modelName is currently cooling. Expired entries

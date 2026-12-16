@@ -177,8 +177,11 @@ func TestProviderErrorCodeIsAuthoritative(t *testing.T) {
 	}
 
 	quota := ClassifyProviderErrorWithCode(http.StatusBadRequest, "", "insufficient_quota", []byte("no credit"))
-	if quota.Kind != KindRateLimit {
-		t.Fatalf("quota exhaustion must classify as rate limit, got %s", quota.Kind)
+	if quota.Kind != KindQuota {
+		t.Fatalf("quota exhaustion must classify as quota, got %s", quota.Kind)
+	}
+	if quota.Retryable() {
+		t.Fatal("quota exhaustion must not be retried")
 	}
 
 	unsupported := ClassifyProviderErrorWithCode(http.StatusBadRequest, "", "unsupported_parameter", []byte("bad arg"))
@@ -219,5 +222,43 @@ func TestClassifyProviderErrorRetriesTransientGatewayUnavailable(t *testing.T) {
 	bad := ClassifyProviderErrorWithCode(400, "invalid_request_error", "", []byte(`{"message":"unknown parameter"}`))
 	if bad.Kind != KindBadRequest || bad.Retryable() {
 		t.Fatalf("kind = %s retryable = %v, want bad_request and not retryable", bad.Kind, bad.Retryable())
+	}
+}
+
+func TestProviderErrorHonorsGatewayRetryPolicyAndDisplayHints(t *testing.T) {
+	body := `{"code":14003,"msg":"too many requests","retry_policy":{"retry":false,"retry_after":12},"displayMsg":{"zh":"模型繁忙，请稍后重试","en":"Model busy"},"displayTips":{"zh":"稍后再试"},"actions":["RETRY","SWITCH_MODEL"]}`
+	pe := ClassifyProviderErrorWithCode(429, "", "14003", []byte(body))
+	if !pe.RetryForbidden {
+		t.Fatalf("RetryForbidden = false, want true")
+	}
+	if pe.Retryable() {
+		t.Fatalf("Retryable() = true with retry_policy.retry=false")
+	}
+	if pe.RetryAfter != 12*time.Second {
+		t.Fatalf("RetryAfter = %s, want 12s from retry_policy.retry_after", pe.RetryAfter)
+	}
+	if pe.DisplayMessage != "模型繁忙，请稍后重试" {
+		t.Fatalf("DisplayMessage = %q", pe.DisplayMessage)
+	}
+	if pe.DisplayTip != "稍后再试" {
+		t.Fatalf("DisplayTip = %q", pe.DisplayTip)
+	}
+	if len(pe.Actions) != 2 || pe.Actions[0] != "RETRY" || pe.Actions[1] != "SWITCH_MODEL" {
+		t.Fatalf("Actions = %v", pe.Actions)
+	}
+}
+
+func TestProviderErrorQuotaIsNotRetryableRateLimit(t *testing.T) {
+	pe := ClassifyProviderErrorWithCode(429, "insufficient_quota", "insufficient_quota", []byte(`{"error":{"message":"quota exceeded","type":"insufficient_quota"}}`))
+	if pe.Kind != KindQuota {
+		t.Fatalf("Kind = %q, want quota", pe.Kind)
+	}
+	if pe.Retryable() {
+		t.Fatalf("a quota error must not be retried")
+	}
+
+	byType := classifyProviderError(429, "billing_hard_limit_reached", []byte("{}"))
+	if byType.Kind != KindQuota {
+		t.Fatalf("Kind = %q, want quota for billing_hard_limit_reached", byType.Kind)
 	}
 }

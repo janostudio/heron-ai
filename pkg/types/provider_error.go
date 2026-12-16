@@ -1,8 +1,10 @@
 package types
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ type ProviderErrorKind string
 
 const (
 	KindRateLimit   ProviderErrorKind = "rate_limit"   // 429 / quota / billing / rate_limit_exceeded
+	KindQuota       ProviderErrorKind = "quota"        // 额度或账单耗尽，等待不会恢复
 	KindServerError ProviderErrorKind = "server_error" // 5xx / 529 overloaded
 	KindTimeout     ProviderErrorKind = "timeout"      // connect/read timeout, stream stall
 	KindNetwork     ProviderErrorKind = "network"      // DNS / connection refused / EOF / reset
@@ -34,6 +37,17 @@ type ProviderError struct {
 	// response header (429 and some 503s). Zero means the header was absent or
 	// unusable, and the caller falls back to its own backoff.
 	RetryAfter time.Duration
+	// RetryForbidden is set when the provider's error body carries
+	// retry_policy.retry=false: retrying such a request is pointless whatever
+	// the status code says.
+	RetryForbidden bool
+	// DisplayMessage / DisplayTip are the gateway's user-facing texts
+	// (displayMsg / displayTips, localized). They are for showing to a person;
+	// Message keeps the raw body that logs and diagnostics rely on.
+	DisplayMessage string
+	DisplayTip     string
+	// Actions are the gateway's suggested next steps (e.g. RETRY, SWITCH_MODEL).
+	Actions []string
 }
 
 func (e *ProviderError) Error() string {
@@ -78,6 +92,9 @@ func ParseRetryAfter(value string) time.Duration {
 
 // Retryable reports whether the error is worth switching to a fallback model.
 func (e *ProviderError) Retryable() bool {
+	if e == nil || e.RetryForbidden {
+		return false
+	}
 	switch e.Kind {
 	case KindRateLimit, KindServerError, KindTimeout, KindNetwork:
 		return true
@@ -114,10 +131,111 @@ func ClassifyProviderErrorWithCode(statusCode int, errorType, errorCode string, 
 		kind = KindServerError
 	}
 	providerErr := &ProviderError{Kind: kind, StatusCode: statusCode, Code: strings.TrimSpace(errorCode), Message: message}
+	applyProviderHints(providerErr, body)
 	if providerErr.RetryAfter == 0 {
 		providerErr.RetryAfter = retryAfterFromBody(message)
 	}
 	return providerErr
+}
+
+// applyProviderHints reads the gateway's retry policy and user-facing texts out
+// of an error body. A body that is not JSON leaves the fields untouched: the
+// raw Message stays the authoritative diagnostic text.
+func applyProviderHints(pe *ProviderError, body []byte) {
+	var root map[string]any
+	if json.Unmarshal(body, &root) != nil {
+		return
+	}
+	pe.DisplayMessage = localizedText(root["displayMsg"])
+	if pe.DisplayMessage == "" {
+		if msg, ok := root["msg"].(string); ok {
+			pe.DisplayMessage = strings.TrimSpace(msg)
+		}
+	}
+	pe.DisplayTip = localizedText(root["displayTips"])
+	pe.Actions = stringList(root["actions"])
+	if policy, ok := root["retry_policy"].(map[string]any); ok {
+		if forbidsRetry(policy["retry"]) {
+			pe.RetryForbidden = true
+		}
+		if after := retryPolicyDelay(policy["retry_after"]); after > pe.RetryAfter {
+			pe.RetryAfter = after
+		}
+	}
+}
+
+// localizedText picks the preferred locale from a displayMsg / displayTips map.
+func localizedText(value any) string {
+	entries, ok := value.(map[string]any)
+	if !ok {
+		return ""
+	}
+	for _, key := range []string{"zh", "zh-CN", "zh-Hans", "zh-hant", "zh-Hant", "en"} {
+		if text, ok := entries[key].(string); ok && strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
+	}
+	keys := make([]string, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if text, ok := entries[key].(string); ok && strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
+	}
+	return ""
+}
+
+func stringList(value any) []string {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+			out = append(out, strings.TrimSpace(text))
+		}
+	}
+	return out
+}
+
+// forbidsRetry reads retry_policy.retry: only an explicit no forbids the retry.
+func forbidsRetry(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return !typed
+	case string:
+		return strings.EqualFold(strings.TrimSpace(typed), "false")
+	default:
+		return false
+	}
+}
+
+// retryPolicyDelay converts retry_policy.retry_after (seconds or HTTP-date) to
+// a duration.
+func retryPolicyDelay(value any) time.Duration {
+	switch typed := value.(type) {
+	case float64:
+		if typed > 0 {
+			return time.Duration(typed * float64(time.Second))
+		}
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return 0
+		}
+		if seconds, err := strconv.ParseFloat(trimmed, 64); err == nil {
+			if seconds > 0 {
+				return time.Duration(seconds * float64(time.Second))
+			}
+			return 0
+		}
+		return ParseRetryAfter(trimmed)
+	}
+	return 0
 }
 
 // transientUnavailable reports whether the body says the failure is temporary.
@@ -199,7 +317,9 @@ func classifyProviderError(statusCode int, errorType string, body []byte) *Provi
 func classifyKind(statusCode int, errorType, errorCode string) ProviderErrorKind {
 	// error.code is the machine-readable form; prefer it when present.
 	switch strings.ToLower(strings.TrimSpace(errorCode)) {
-	case "insufficient_quota", "billing_hard_limit_reached", "rate_limit_exceeded":
+	case "insufficient_quota", "billing_hard_limit_reached", "quota_exceeded", "quota_exhausted":
+		return KindQuota
+	case "rate_limit_exceeded":
 		return KindRateLimit
 	case "model_not_found", "invalid_model", "context_length_exceeded":
 		return KindBadRequest
@@ -208,7 +328,9 @@ func classifyKind(statusCode int, errorType, errorCode string) ProviderErrorKind
 	}
 	lower := strings.ToLower(strings.TrimSpace(errorType))
 	switch lower {
-	case "rate_limit_error", "rate_limit_exceeded", "rate_limited", "rate limit", "insufficient_quota", "quota_exceeded", "billing_error":
+	case "insufficient_quota", "quota_exceeded", "billing_error", "billing_hard_limit_reached":
+		return KindQuota
+	case "rate_limit_error", "rate_limit_exceeded", "rate_limited", "rate limit":
 		return KindRateLimit
 	case "overloaded_error", "overloaded", "server_error", "internal_error", "api_error", "service_unavailable":
 		return KindServerError

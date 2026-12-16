@@ -1449,6 +1449,7 @@ body.turn-interrupted .live-pill { color: var(--warn); }
 .step-target { font-family: var(--mono); color: var(--text); }
 .step .when { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-3); }
 .step-state { color: var(--text-3); }
+.retry-step .step-kind { color: var(--warn); }
 .tool.running .state { color: var(--warn); }
 .took-slot { color: var(--text-3); }
 

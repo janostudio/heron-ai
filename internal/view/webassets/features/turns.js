@@ -814,6 +814,61 @@ export function modelReply(payload) {
   return { body: text, raw: "" };
 }
 
+/* A model call that was rate-limited and is waiting to retry. Without this row
+ * the turn looks frozen for the length of the backoff. */
+export function modelRetryRow(payload, event) {
+  var title = payload.display_message || "\u6a21\u578b\u7e41\u5fd9";
+  var delay = Math.round((payload.delay_ms || 0) / 1000);
+  var attempt = payload.attempt || 0;
+  var text = title;
+  if (delay > 0) { text += "\uff0c" + delay + " \u79d2\u540e\u91cd\u8bd5"; }
+  if (attempt > 0) { text += "\uff08\u7b2c " + attempt + " \u6b21\uff09"; }
+  return el("div", { class: "step retry-step", title: payload.display_tip || payload.error || "" },
+    el("span", { class: "step-kind" }, "\u91cd\u8bd5"),
+    el("span", { class: "step-target" }, text),
+    stamp(event && event.created_at));
+}
+
+/* Gateway errors often carry localized text for people (displayMsg /
+ * displayTips). Prefer that over the raw JSON body; fall back to the raw error
+ * when the body has none. */
+export function friendlyErrorText(error) {
+  var text = String(error || "");
+  var start = text.indexOf("{");
+  if (start >= 0) {
+    var body = null;
+    var tail = text.slice(start);
+    try { body = JSON.parse(tail); } catch (error) { /* try the trimmed form below */ }
+    if (!body) {
+      var end = tail.lastIndexOf("}");
+      if (end > 0) {
+        try { body = JSON.parse(tail.slice(0, end + 1)); } catch (error) { /* keep raw text */ }
+      }
+    }
+    if (body) {
+      var message = localizedText(body.displayMsg) || (typeof body.msg === "string" ? body.msg.trim() : "");
+      var tip = localizedText(body.displayTips);
+      if (message) { return tip ? message + "\uff08" + tip + "\uff09" : message; }
+    }
+  }
+  return text;
+}
+
+function localizedText(map) {
+  if (!map || typeof map !== "object") { return ""; }
+  var order = ["zh", "zh-CN", "zh-Hans", "zh-hant", "zh-Hant", "en"];
+  for (var i = 0; i < order.length; i++) {
+    var value = map[order[i]];
+    if (typeof value === "string" && value.trim()) { return value.trim(); }
+  }
+  var keys = Object.keys(map);
+  for (var j = 0; j < keys.length; j++) {
+    var item = map[keys[j]];
+    if (typeof item === "string" && item.trim()) { return item.trim(); }
+  }
+  return "";
+}
+
 /* The reasoning behind an answer — the messages that thought aloud and the
  * tools they called — reads as one block once the turn is over: what a reader
  * wants first is the conclusion, and the process is one click away instead of
@@ -2040,6 +2095,11 @@ export function renderTurn(turn, pageTurn, options) {
       }));
       return;
     }
+    if (event.type === "session.agent.model_retry") {
+      run.segment();
+      box.appendChild(modelRetryRow(payload, event));
+      return;
+    }
     if (event.type === "session.agent.model_response") {
       var view = modelReply(payload);
       var thought = reasoningText(payload);
@@ -2156,7 +2216,7 @@ export function renderTurn(turn, pageTurn, options) {
       "\u6700\u9891\u7e41\u7684\u8fb9\uff1a" + (turn.limit.top_pairs || []).join("\u3001") + "\n" +
       "\u6700\u8fd1\uff1a" + (turn.limit.recent || []).join(" \u2192 ")));
   } else if (turn.error && turn.stopReason !== "cancelled") {
-    box.appendChild(el("div", { class: "error-box" }, turn.error));
+    box.appendChild(el("div", { class: "error-box" }, friendlyErrorText(turn.error)));
   } else if (turn.reply && turn.reply.trim() !== lastText.trim() && !settings.hideReply) {
     // The turn's reply is often the last model response restated. Rendering
     // both would show the same paragraph twice with no hint why.

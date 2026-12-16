@@ -62,6 +62,8 @@ var defaultModelClient = &http.Client{
 // provider asked instead of its own (shorter) backoff.
 func classifyRejection(statusCode int, errorType, errorCode string, body []byte, header http.Header) *types.ProviderError {
 	providerErr := types.ClassifyProviderErrorWithCode(statusCode, errorType, errorCode, body)
-	providerErr.RetryAfter = types.ParseRetryAfter(header.Get("Retry-After"))
+	if after := types.ParseRetryAfter(header.Get("Retry-After")); after > providerErr.RetryAfter {
+		providerErr.RetryAfter = after
+	}
 	return providerErr
 }
