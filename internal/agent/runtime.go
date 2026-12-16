@@ -823,7 +823,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			maxRetries = 2
 		}
 		for {
-			requestMessages := contextManager.Messages()
+			requestMessages := repairToolCallPairing(contextManager.Messages())
 			// The note rides at the tail of the request, above nothing that has to
 			// stay stable: the system prefix and the history above it are what the
 			// provider caches, and neither changes when a rule triggers.

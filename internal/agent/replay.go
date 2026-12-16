@@ -95,10 +95,10 @@ func (t *TurnLoop) replayAgentContext(ctx context.Context, req types.AgentReques
 }
 
 // interruptedToolResult answers a tool call whose turn was cut off before the
-// tool returned: the process was restarted while the call was running, so the
-// event log holds the model response and the tool_call.started but never a
-// completed/failed pair.
-const interruptedToolResult = "the tool call was interrupted before it returned a result (process restarted while it ran); it may or may not have taken effect — check the current state before running it again"
+// tool returned: the wait for approval was abandoned, or the process restarted
+// while the call was running, so the recorded conversation holds the model
+// response but never a matching tool result.
+const interruptedToolResult = "the tool call did not return a result (the previous turn was interrupted, e.g. an approval wait was abandoned or the process restarted); it may or may not have taken effect — check the current state before running it again"
 
 // repairToolCallPairing makes the replayed conversation one a strict provider
 // accepts: every assistant tool_call has a tool message answering it, and no

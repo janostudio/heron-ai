@@ -223,6 +223,10 @@ func (t *TurnLoop) continueTranscript(ctx context.Context, req types.AgentReques
 	if systemChanged {
 		out = replaceSystemPrompt(out, rendered)
 	}
+	// A previous turn that waited for approval saved its context without the
+	// pending tool result; if that approval was never resumed, the next turn
+	// would send an assistant tool_call the provider rejects as unmatched.
+	out = repairToolCallPairing(out)
 	if previous.LastTurnID != "" && previous.LastTurnID == req.AgentTurnID {
 		// A retry of the turn that last wrote this transcript: its input is
 		// already in history.
