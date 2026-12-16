@@ -602,6 +602,43 @@ func TestRuntimeBlocksNormalInputUntilInterruptedExecutionIsRecovered(t *testing
 	require.ErrorContains(t, err, "unfinished execution")
 }
 
+// A FlowTurn started by a wake-up records no TeamID, so retry has nothing to
+// re-run and coordinate is the only action left: it goes back to the entry
+// Team named by the Flow instead of to a Team the turn never recorded.
+func TestRuntimeRecoveryCoordinateAcceptsInterruptedFlowTurnWithoutTeam(t *testing.T) {
+	fileStore := storage.NewFileStore(t.TempDir())
+	sessionWriter := storage.NewJSONLSessionWriter(fileStore)
+	runtime := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, sessionWriter, nil)
+
+	session := seedMailboxSession(t, runtime, "fs-interrupted-coordinate", types.SessionRunning)
+	require.NoError(t, appendTestEvent(sessionWriter, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowTurnStarted,
+			FlowSessionID: session.ID,
+			FlowTurnID:    "ft-bare",
+		},
+		Payload: map[string]any{"input": ""},
+	}))
+
+	status, err := runtime.RecoveryStatus(context.Background(), session.ID)
+	require.NoError(t, err)
+	require.Len(t, status.Interrupted, 1)
+	require.Equal(t, "flow_turn", status.Interrupted[0].Kind)
+	require.Empty(t, status.Interrupted[0].TeamID)
+
+	_, err = runtime.Recover(context.Background(), session.ID, types.RecoveryRequest{
+		Action:       types.RecoveryCoordinate,
+		TargetTurnID: "ft-bare",
+	})
+	require.NoError(t, err)
+
+	var final types.RecoveryStatus
+	require.Eventually(t, func() bool {
+		final, err = runtime.RecoveryStatus(context.Background(), session.ID)
+		return err == nil && len(final.Interrupted) == 0 && final.Session.Status == types.SessionIdle
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
 func TestRuntimeRecoveryRetryRequiresExplicitSideEffectPermission(t *testing.T) {
 	fileStore := storage.NewFileStore(t.TempDir())
 	sessionWriter := storage.NewJSONLSessionWriter(fileStore)

@@ -676,7 +676,12 @@ func recoveryInput(req types.RecoveryRequest, target types.InterruptedExecution)
 	if strings.TrimSpace(req.Reason) != "" {
 		return req.Reason
 	}
-	return target.Input
+	if strings.TrimSpace(target.Input) != "" {
+		return target.Input
+	}
+	// A turn started by a wake-up has no text of its own, and a Team given an
+	// empty input has nothing to answer: say what happened instead.
+	return "The previous execution was interrupted before it finished; continue the task from the current state."
 }
 
 func recoverySummary(items []types.InterruptedExecution) string {

@@ -792,9 +792,9 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		}
 		return types.FlowTurnResult{Session: session, Error: target.RetryReason}, nil
 	case types.RecoveryCoordinate:
-		if target.TeamID == "" {
-			return types.FlowTurnResult{}, fmt.Errorf("interrupted %s cannot coordinate because no Team was recorded", target.Kind)
-		}
+		// The entry team comes from the Flow, not from the interrupted turn: a
+		// FlowTurn started by a wake-up carries no TeamID, and refusing it here
+		// left that kind of interruption with no recovery action that works.
 		// Snapshot once here so the entry team this activation names and the
 		// tree the turn resolves against come from the same generation.
 		defs := r.definitions.Snapshot()
