@@ -103,6 +103,22 @@ func (r *Runtime) Topology(ctx context.Context, sessionID string) (types.FlowTop
 		topology.Teams = append(topology.Teams, team)
 	}
 
+	if sessionID != "" {
+		// The event fold only knows a Team_session row up to its last written
+		// update; a background round executing in this process is live even
+		// before any event refresh. Overlay live Teams so the board reads the
+		// same running state as the session itself.
+		liveTeams := r.liveTeamsFor(sessionID)
+		for index := range topology.Teams {
+			if !liveTeams[topology.Teams[index].Name] {
+				continue
+			}
+			topology.Teams[index].Status = topologyStatusRunning
+			if topology.Teams[index].RunningInstances == 0 {
+				topology.Teams[index].RunningInstances = 1
+			}
+		}
+	}
 	return topology, nil
 }
 

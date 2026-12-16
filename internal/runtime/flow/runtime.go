@@ -684,12 +684,16 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	if err != nil {
 		return types.RecoveryStatus{}, err
 	}
-	/* A turn this process is running is not an interruption: its started event
-	 * has no completion yet simply because it has not finished. Without this,
-	 * the moment after a recovery was accepted the session reported itself as
-	 * interrupted again — the new turn's own start looked like a second leftover
-	 * — and the page kept offering "继续" over a turn that was running fine. */
-	if running := r.sessionTurnRunning(sessionID); running {
+	/* A turn or background Team this process is running is not an
+	 * interruption: its started event has no completion yet simply because it
+	 * has not finished. Without this, the moment after a recovery was accepted
+	 * the session reported itself as interrupted again — the new turn's own
+	 * start looked like a second leftover — and the page kept offering "继续"
+	 * over a turn that was running fine. */
+	if running := r.SessionBusy(ctx, sessionID); running {
+		if session.Status == types.SessionIdle || session.Status == types.SessionCreated {
+			session.Status = types.SessionRunning
+		}
 		return types.RecoveryStatus{Session: session, Running: true}, nil
 	}
 	replay, err := r.sessions.Replay(ctx, sessionID)
@@ -2757,6 +2761,34 @@ func replyPayloadField(reply string, intermediate bool) string {
 // sees an empty stream during the whole hand-over and closes early.
 func (r *Runtime) HasPendingTeamWork(ctx context.Context, sessionID string) bool {
 	return r.hasPendingTeamCall(ctx, sessionID)
+}
+
+// hasPendingTeamWork reports whether any pending Team task is still out.
+// SessionBusy is the single answer for "is anything executing for this
+// session": a live flow turn, a background Team round, detached session work,
+// or a queued/running durable Tool task (an async TeamRun included). Status,
+// recovery, record and the session list all read it instead of folding their
+// own version from events.
+func (r *Runtime) SessionBusy(ctx context.Context, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	if r.sessionTurnRunning(sessionID) {
+		return true
+	}
+	if len(r.liveTeamsFor(sessionID)) > 0 {
+		return true
+	}
+	if r.hasLiveSessionWork(sessionID) {
+		return true
+	}
+	return r.hasPendingToolTask(ctx, sessionID)
+}
+
+func (r *Runtime) hasLiveSessionWork(sessionID string) bool {
+	r.cancelMu.Lock()
+	defer r.cancelMu.Unlock()
+	return len(r.sessionWork[sessionID]) > 0
 }
 
 // hasPendingTeamCall reports whether this session still has a Team call running.
