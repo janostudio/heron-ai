@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -43,10 +44,52 @@ func NormalizeParameters(schema map[string]any, params map[string]any) (map[stri
 			delete(normalized, alias)
 		}
 	}
+	for name, definition := range schema {
+		property, ok := definition.(map[string]any)
+		if !ok {
+			continue
+		}
+		value, exists := normalized[name]
+		if !exists {
+			continue
+		}
+		if decoded, ok := decodeContainerString(value, property); ok {
+			normalized[name] = decoded
+		}
+	}
 	if err := ValidateParameters(schema, normalized); err != nil {
 		return nil, err
 	}
 	return normalized, nil
+}
+
+// decodeContainerString restores a JSON-encoded string for a property the
+// schema declares as an object or array. Some models emit nested container
+// arguments as JSON text instead of a value; the string is exactly what the
+// model meant, so decoding it here lets the schema judge the shape instead of
+// rejecting the call for a wrapper the caller can see through.
+func decodeContainerString(value any, property map[string]any) (any, bool) {
+	text, ok := value.(string)
+	if !ok {
+		return nil, false
+	}
+	expected, _ := property["type"].(string)
+	switch expected {
+	case "object":
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(text), &decoded); err != nil || decoded == nil {
+			return nil, false
+		}
+		return decoded, true
+	case "array":
+		var decoded []any
+		if err := json.Unmarshal([]byte(text), &decoded); err != nil || decoded == nil {
+			return nil, false
+		}
+		return decoded, true
+	default:
+		return nil, false
+	}
 }
 
 // ValidateParameters validates the small JSON-like parameter contract exposed

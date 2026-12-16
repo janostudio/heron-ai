@@ -234,3 +234,34 @@ func TestValidateParameters(t *testing.T) {
 		require.NoError(t, ValidateParameters(schema, map[string]any{"file": "x"}))
 	})
 }
+
+func TestNormalizeParametersDecodesJSONContainerStrings(t *testing.T) {
+	schema := map[string]any{
+		"params": map[string]any{"type": "object"},
+		"tags":   map[string]any{"type": "array"},
+		"name":   map[string]any{"type": "string"},
+	}
+	normalized, err := NormalizeParameters(schema, map[string]any{
+		"params": `{"repo":"repo-a","task":"t-1"}`,
+		"tags":   `["a","b"]`,
+		"name":   `{"kept":"as text"}`,
+	})
+	require.NoError(t, err)
+
+	params, ok := normalized["params"].(map[string]any)
+	require.True(t, ok, "an object parameter given as JSON text must be decoded: %#v", normalized["params"])
+	require.Equal(t, "repo-a", params["repo"])
+	require.Equal(t, "t-1", params["task"])
+
+	tags, ok := normalized["tags"].([]any)
+	require.True(t, ok, "an array parameter given as JSON text must be decoded: %#v", normalized["tags"])
+	require.Equal(t, []any{"a", "b"}, tags)
+
+	require.Equal(t, `{"kept":"as text"}`, normalized["name"], "a string property keeps its text")
+
+	_, err = NormalizeParameters(map[string]any{"params": map[string]any{"type": "object"}}, map[string]any{"params": "not json"})
+	require.ErrorContains(t, err, `parameter "params" must be an object`)
+
+	_, err = NormalizeParameters(map[string]any{"tags": map[string]any{"type": "array"}}, map[string]any{"tags": "{}"})
+	require.ErrorContains(t, err, `parameter "tags" must be an array`)
+}
