@@ -420,3 +420,65 @@ func TestTurnLoop_CollectUndeclaredIsFiltered(t *testing.T) {
 	require.NoError(t, listErr)
 	assert.Empty(t, tasks, "undeclared Collect must not touch the task store")
 }
+
+// A TeamRun handle is delivered by the runtime's completion callback, not by
+// Collect: it must return the current status immediately instead of blocking
+// the caller's turn for minutes.
+func TestCollectTool_TeamRunHandleReturnsPendingImmediately(t *testing.T) {
+	fixture, collect := newCollectFixture(t)
+	task := types.ToolTask{
+		ID:            "team-task-running",
+		FlowSessionID: "fs-1",
+		ToolName:      TeamRunToolName,
+		Status:        types.ToolTaskRunning,
+	}
+	require.NoError(t, fixture.taskStore.Save(context.Background(), task))
+
+	started := time.Now()
+	result, err := collect.Execute(context.Background(), map[string]any{
+		"handles": []any{task.ID},
+	})
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), time.Second, "a Team handle must not block Collect")
+	assert.True(t, result.Success)
+	assert.Equal(t, true, result.Metadata["pending"])
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Content), &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, task.ID, entries[0]["task_id"])
+	assert.Equal(t, "running", entries[0]["status"])
+	assert.Equal(t, true, entries[0]["pending"])
+	assert.Contains(t, entries[0]["note"], "automatically")
+}
+
+// Spawn children still wait, but only for the bounded wait_ms budget: a slow
+// child yields a pending entry instead of holding the turn for 15 minutes.
+func TestCollectTool_WaitMsBoundsSpawnWait(t *testing.T) {
+	fixture, collect := newCollectFixture(t)
+	release := make(chan struct{})
+	fixture.runner.result = func(call spawnRunnerCall) (*types.AgentResult, error) {
+		<-release
+		return &types.AgentResult{Status: types.TurnCompleted, Reply: "late child"}, nil
+	}
+	taskID := asyncSpawnOne(t, fixture, "slow")
+
+	started := time.Now()
+	result, err := collect.Execute(context.Background(), map[string]any{
+		"handles": []any{taskID},
+		"wait_ms": 40,
+	})
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), time.Second, "Collect must respect the wait_ms budget")
+	assert.True(t, result.Success)
+	assert.Equal(t, true, result.Metadata["pending"])
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Content), &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, true, entries[0]["pending"])
+	assert.Contains(t, entries[0]["note"], "still running")
+
+	close(release)
+	fixture.waitForTask(t, taskID)
+}

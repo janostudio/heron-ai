@@ -438,3 +438,43 @@ func TestResumeForToolResultKeepsRecordsPublishedAfterDispatch(t *testing.T) {
 	require.NotContains(t, seen, "StaleReply",
 		"派发之前的记录仍要挡在外面，否则上一轮的结论会当成本轮事实")
 }
+
+// A model-issued Collect call that only returned a pending status must not
+// suppress the runtime's later delivery of the real result.
+func TestResumeForToolResultDeliversAfterPendingCollect(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	session := seedMailboxSession(t, rt, "fs-pending-collect", types.SessionIdle)
+	id := callerTranscriptID(session.ID, "default", "coordinator")
+	require.NoError(t, transcripts.Save(context.Background(), types.AgentTranscript{
+		ID:            id,
+		FlowSessionID: session.ID,
+		TeamID:        "default",
+		CallID:        "coordinator",
+		Messages: []types.Message{
+			{Role: "system", Content: "sys"},
+			{Role: "user", Content: "查主分支"},
+			{Role: "assistant", ToolCalls: []types.ToolCall{{
+				ID: "c1", Name: "Collect", Arguments: map[string]any{"handles": []any{"task-pending"}},
+			}}},
+			{Role: "tool", ToolCallID: "c1", Content: `[{"handle":"task-pending","pending":true}]` + "\nMetadata: {\"handles\":1,\"pending\":true}"},
+		},
+	}))
+
+	err := rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+		TaskID:     "task-pending",
+		TeamID:     "owner",
+		CallerTeam: "default",
+		CallID:     "coordinator",
+		Status:     "done",
+		Reply:      "master",
+	})
+	require.NoError(t, err)
+	stored, loadErr := transcripts.Load(context.Background(), id)
+	require.NoError(t, loadErr)
+	require.Len(t, stored.Messages, 6, "a pending Collect response must not count as the delivered result")
+}
