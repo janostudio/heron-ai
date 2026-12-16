@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,7 +34,9 @@ func NewCollectTool(runner *AsyncToolExecutor) *CollectTool {
 func (t *CollectTool) Name() string { return "Collect" }
 
 func (t *CollectTool) Description() string {
-	return "Block until spawned children from asynchronous Spawn calls (wait=false) finish and return their results, aligned with the given handles. Failed children are reported per handle."
+	return "Collect results of spawned children from asynchronous Spawn calls (wait=false, deliver=parent). " +
+		"Team calls run in the background too, but their results are delivered automatically as a tool result: do not call Collect to wait for a Team. " +
+		"Pending entries are returned instead of blocking when handles are still running; wait_ms bounds how long to wait (default 5s, max 30s). Failed children are reported per handle."
 }
 
 func (t *CollectTool) NeedsApproval() bool { return false }
@@ -44,12 +47,21 @@ func (t *CollectTool) Execution() types.ToolExecutionSpec {
 	return types.ToolExecutionSpec{Class: types.ToolSerial}
 }
 
+const (
+	defaultCollectWait = 5 * time.Second
+	maxCollectWait     = 30 * time.Second
+)
+
 func (t *CollectTool) Parameters() map[string]any {
 	return map[string]any{
 		"handles": map[string]any{
 			"type":        "array",
 			"items":       map[string]any{"type": "string"},
 			"description": "Handles (task ids) returned by asynchronous Spawn calls",
+		},
+		"wait_ms": map[string]any{
+			"type":        "integer",
+			"description": "How long to wait for still-running handles, in milliseconds (default 5000, max 30000). Use 0 to return pending entries immediately. Team handles never wait: their results arrive automatically.",
 		},
 	}
 }
@@ -87,12 +99,15 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 			return collectError(fmt.Sprintf("Collect handle %d must be a task id string or an object with task_id", i)), nil
 		}
 	}
+	wait := collectWaitFromParams(params)
+	deadline := time.Now().Add(wait)
 
 	entries := make([]map[string]any, len(handles))
 	resolved := 0
+	pending := 0
 	interrupted := ""
 	for i, handle := range handles {
-		task, err := t.waitTerminal(ctx, handle)
+		task, err := t.runner.Load(ctx, handle)
 		if err != nil {
 			entries[i] = map[string]any{"handle": handle, "error": err.Error()}
 			if ctx.Err() != nil {
@@ -100,25 +115,124 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 			}
 			continue
 		}
-		resolved++
-		entries[i] = collectEntry(handle, task)
+		if task == nil {
+			entries[i] = map[string]any{"handle": handle, "error": "task not found"}
+			continue
+		}
+		if task.ToolName == TeamRunToolName {
+			// A Team result is delivered by the runtime's completion callback
+			// as a tool result; waiting here would duplicate it and block the
+			// caller's turn for minutes.
+			entries[i] = teamPendingEntry(handle, task)
+			pending++
+			continue
+		}
+		if toolTaskTerminal(task.Status) {
+			resolved++
+			entries[i] = collectEntry(handle, task)
+			continue
+		}
+		remaining := time.Until(deadline)
+		if remaining > 0 {
+			waited, waitErr := t.waitTerminalBounded(ctx, handle, remaining)
+			if waitErr != nil {
+				entries[i] = map[string]any{"handle": handle, "error": waitErr.Error()}
+				if ctx.Err() != nil {
+					interrupted = ctx.Err().Error()
+				}
+				continue
+			}
+			task = waited
+			if toolTaskTerminal(task.Status) {
+				resolved++
+				entries[i] = collectEntry(handle, task)
+				continue
+			}
+		}
+		entries[i] = pendingChildEntry(handle, task)
+		pending++
 	}
 	content, _ := json.Marshal(entries)
+	errorsCount := len(handles) - resolved - pending
+	completed := resolved + pending
 	result := &types.ToolResult{
-		Success: resolved == len(handles),
+		Success: errorsCount == 0,
 		Content: string(content),
 		Metadata: map[string]any{
 			"handles":  len(handles),
 			"resolved": resolved,
+			"pending":  pending > 0,
 		},
 	}
-	if resolved < len(handles) {
-		result.Error = fmt.Sprintf("%d of %d handles could not be resolved", len(handles)-resolved, len(handles))
+	if completed < len(handles) {
+		result.Error = fmt.Sprintf("%d of %d handles could not be resolved", len(handles)-completed, len(handles))
 		if interrupted != "" {
 			result.Error += ": " + interrupted
 		}
 	}
 	return result, nil
+}
+
+func collectWaitFromParams(params map[string]any) time.Duration {
+	wait := defaultCollectWait
+	if raw, ok := params["wait_ms"]; ok {
+		var ms int64
+		switch value := raw.(type) {
+		case int:
+			ms = int64(value)
+		case int64:
+			ms = value
+		case float64:
+			ms = int64(value)
+		}
+		if ms < 0 {
+			ms = 0
+		}
+		wait = time.Duration(ms) * time.Millisecond
+	}
+	if wait > maxCollectWait {
+		wait = maxCollectWait
+	}
+	return wait
+}
+
+func teamPendingEntry(handle string, task *types.ToolTask) map[string]any {
+	return map[string]any{
+		"handle":  handle,
+		"task_id": task.ID,
+		"status":  string(task.Status),
+		"pending": true,
+		"note":    "this team is managed by the runtime; its result is delivered automatically as a tool result — end the turn and wait for it instead of calling Collect",
+	}
+}
+
+func pendingChildEntry(handle string, task *types.ToolTask) map[string]any {
+	return map[string]any{
+		"handle":  handle,
+		"task_id": task.ID,
+		"status":  string(task.Status),
+		"pending": true,
+		"note":    "child is still running; call Collect again later with wait_ms to wait, or continue other work",
+	}
+}
+
+// waitTerminalBounded waits at most wait for the task to finish. It returns
+// the latest task snapshot when the wait expires without a terminal status.
+func (t *CollectTool) waitTerminalBounded(ctx context.Context, id string, wait time.Duration) (*types.ToolTask, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	task, err := t.waitTerminal(waitCtx, id)
+	if err == nil {
+		return task, nil
+	}
+	if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	latest, loadErr := t.runner.Load(ctx, id)
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	return latest, nil
 }
 
 // waitTerminal returns the task once it reaches a terminal status. It first

@@ -3429,9 +3429,10 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Collect": {
 			Name: "Collect", Type: "object",
-			Description: "Block until spawned children from asynchronous Spawn calls (wait=false) finish and return their results, aligned with the given handles. Failed children are reported per handle.",
+			Description: "Collect results of spawned children from asynchronous Spawn calls (wait=false). Team results are delivered automatically as a tool result — do not call Collect to wait for a Team. Running handles return pending entries instead of blocking; wait_ms bounds the wait (default 5000, max 30000). Failed children are reported per handle.",
 			Properties: map[string]types.JSONProperty{
-				"handles": {Type: "array", Description: "Handles (task ids) returned by asynchronous Spawn calls"},
+				"handles": {Type: "array", Description: "Handles (task ids) returned by asynchronous Spawn calls; not for Team tasks"},
+				"wait_ms": {Type: "integer", Description: "Maximum milliseconds to wait for running Spawn children (default 5000, max 30000); 0 returns pending states immediately. Team handles never wait."},
 			},
 			Required: []string{"handles"},
 		},

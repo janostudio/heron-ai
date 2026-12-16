@@ -222,23 +222,46 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 }
 
 // transcriptHasToolResult reports whether this Task already has its Collect
-// pair in the conversation, i.e. whether the answer was already delivered.
+// pair delivered into the conversation. A model-issued Collect call that only
+// returned a pending status is not a delivery: the runtime still has to
+// append the real result when the task finishes.
 func transcriptHasToolResult(transcript *types.AgentTranscript, taskID string) bool {
 	if transcript == nil || taskID == "" {
 		return false
 	}
-	for _, message := range transcript.Messages {
+	for index, message := range transcript.Messages {
 		for _, call := range message.ToolCalls {
 			if call.Name != "Collect" {
 				continue
 			}
 			handles, _ := call.Arguments["handles"].([]any)
+			matched := false
 			for _, handle := range handles {
 				if handle == taskID {
-					return true
+					matched = true
+					break
 				}
 			}
+			if !matched {
+				continue
+			}
+			if collectCallIsPendingResult(transcript.Messages[index+1:], call.ID) {
+				continue
+			}
+			return true
 		}
+	}
+	return false
+}
+
+// collectCallIsPendingResult reports whether the tool message paired with the
+// Collect call is a pending status response rather than a delivered result.
+func collectCallIsPendingResult(messages []types.Message, callID string) bool {
+	for _, message := range messages {
+		if message.Role != "tool" || message.ToolCallID != callID {
+			continue
+		}
+		return strings.Contains(message.Content, `"pending":true`)
 	}
 	return false
 }
