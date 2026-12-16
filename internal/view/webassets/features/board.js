@@ -44,6 +44,24 @@ export function applyRunEvent(event) {
   var type = event.type || "";
   var payload = event.payload || {};
 
+  // Team turn events are the live execution witness; a Team session row may
+  // be missing from a folded page, so the board has to update from them too.
+  if (type === "session.team_turn.started" || type === "session.team_turn.ended") {
+    var turnTeam = payload.team_turn || {};
+    var turnTeamName = event.team_id || turnTeam.team_id || "";
+    if (!turnTeamName) { return; }
+    var turnKey = event.team_session_id || turnTeam.team_session_id || ("turn:" + turnTeamName);
+    var turnEntry = upsertRunEntry("teams", turnKey, turnTeamName, "");
+    if (type === "session.team_turn.started") {
+      turnEntry.status = "running";
+      turnEntry.startedAt = turnTeam.started_at || event.created_at || "";
+    } else {
+      turnEntry.status = "idle";
+      turnEntry.endedAt = event.created_at || "";
+    }
+    return;
+  }
+
   // Matched on the middle segment, not on a prefix: every event type lives
   // under the `session.` namespace now, so a prefix test for "team_session."
   // never fires and the board renders empty.

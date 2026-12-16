@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,13 @@ type sessionRow struct {
 // It shares the /api/sessions path with HandleRun (which creates a session):
 // the method decides. Splitting the path would give the page a different base
 // from the machine API for no benefit.
+// sessionBusyRuntime is the optional runtime capability behind every session
+// running check. A handler built on a runtime without it keeps the old
+// event-fold answer.
+type sessionBusyRuntime interface {
+	SessionBusy(ctx context.Context, sessionID string) bool
+}
+
 func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 	if h.files == nil {
 		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
@@ -70,6 +78,10 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The on-disk fold only sees what was written to the event log; a Team
+	// running in this process is live before its next event lands. Ask the
+	// runtime so every row uses the same running state as the session itself.
+	busy, _ := h.runtime.(sessionBusyRuntime)
 	rows := make([]sessionRow, 0, len(sessions))
 	for _, session := range sessions {
 		state := session.State
@@ -79,6 +91,9 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 		// the row does not flicker while a turn is being dispatched.
 		if state == sessionlist.StateRunning && session.UpdatedAt.Before(processStartedAt) {
 			state = sessionlist.StateDone
+		}
+		if busy != nil && state != sessionlist.StateWaiting && busy.SessionBusy(r.Context(), session.ID) {
+			state = sessionlist.StateRunning
 		}
 		rows = append(rows, sessionRow{
 			ID:        session.ID,
@@ -393,6 +408,15 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	response := buildRecordResponse(facts, afterSeq, limit)
 	if pageOptions.TurnsLimit > 0 {
 		response = buildRecordPageResponse(facts, pageOptions)
+	}
+	// The record's session line is folded from events; ask the runtime for the
+	// live answer so an idle-looking snapshot does not hide a running Team.
+	if h.runtime != nil {
+		if session, statusErr := h.runtime.Status(r.Context(), sessionID); statusErr == nil && session.Status != "" {
+			if view, ok := response["session"].(map[string]any); ok {
+				view["status"] = string(session.Status)
+			}
+		}
 	}
 	writeJSON(w, response)
 }

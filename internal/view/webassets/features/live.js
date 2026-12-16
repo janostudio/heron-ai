@@ -117,6 +117,8 @@ export var sessionStream = null;
  * and each render re-primes that count — so the answer has to outlive the
  * render, not just correct it once. */
 export var runningCache = {};
+export var runtimeBusy = {};
+export var openTeamTurns = {};
 export var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026";
 
 /* The stop button and the running hint follow the turn, not the composer's
@@ -154,6 +156,37 @@ export function turnsOpenIn(events) {
   return Object.keys(openTurnIds(events)).length > 0;
 }
 
+/* Background Team rounds run outside a user FlowTurn: a dispatched Team starts
+ * its own team_turn.started and ends it later, without a session.turn.started.
+ * Counting those open turns is what lets the composer and the page agree that
+ * a Team is still executing. */
+export function teamTurnKey(event) {
+  if (!event) { return ""; }
+  if (event.team_turn_id) { return event.team_turn_id; }
+  if (event.flow_turn_id) { return event.flow_turn_id + ":" + (event.team_id || ""); }
+  return "";
+}
+
+export function openTeamTurnIds(events) {
+  var open = {};
+  (events || []).forEach(function (event) {
+    if (!event || !event.type) { return; }
+    var key = teamTurnKey(event);
+    if (!key) { return; }
+    if (event.type === "session.team_turn.started") { open[key] = true; return; }
+    if (event.type === "session.team_turn.ended") { delete open[key]; }
+  });
+  return open;
+}
+
+export function teamTurnsOpen() {
+  return Object.keys(openTeamTurns).length > 0;
+}
+
+export function clearOpenTeamTurns() {
+  openTeamTurns = {};
+}
+
 /* Marks whatever is still painted as running as stopped, without touching the
  * rest of the transcript. */
 export function settleStoppedTurns() {
@@ -166,6 +199,8 @@ export function settleStoppedTurns() {
     node.classList.remove("cs-running");
     node.removeAttribute("data-started");
   });
+  openTeamTurns = {};
+  if (activeSessionID) { runtimeBusy[activeSessionID] = false; }
   setActiveTurns(0);
   clearSendPending();
   syncTurnChrome();
@@ -208,8 +243,13 @@ export function clearSendPending() {
 export function syncTurnChrome() {
   /* A stale fold must not outvote the runtime: if it says nothing is running,
    * nothing is, whatever the record still holds open. */
-  if (activeSessionID && runningCache[activeSessionID] === false) { setActiveTurns(0); }
-  var active = activeTurns > 0 || pendingSend;
+  if (activeSessionID && runningCache[activeSessionID] === false) {
+    setActiveTurns(0);
+    openTeamTurns = {};
+    runtimeBusy[activeSessionID] = false;
+  }
+  var active = activeTurns > 0 || pendingSend || teamTurnsOpen() ||
+    (activeSessionID && runtimeBusy[activeSessionID] === true);
   document.body.classList.toggle("turn-active", active);
   // The hint shares the status line with attachment and send errors, so only
   // clear the text this function wrote.
@@ -256,12 +296,12 @@ export function attachSessionStream(body) {
   document.body.classList.remove("turn-active");
   // A turn that was already running when the page loaded will not emit
   // another started event — its started is in the record — so the counter is
-  // primed from the record. A terminal session status still wins in the other
-  // direction: it means the session is over, whatever the fold holds open
-  // (Cancel, for one, returns before the terminal event is written).
+  // primed from the record. Only terminal statuses mean the session is over:
+  // idle is also written while a dispatched Team still runs in the background.
   var sessionOver = sessionStatus === "completed" || sessionStatus === "failed" ||
-    sessionStatus === "cancelled" || sessionStatus === "idle";
+    sessionStatus === "cancelled";
   var openIds = Object.keys(openTurnIds(currentRecord.events || []));
+  openTeamTurns = sessionOver ? {} : openTeamTurnIds(currentRecord.events || []);
   if (!sessionOver) { openIds.forEach(function () { markTurnActive(1); }); }
   var lastSeq = Math.max(currentRecord.latest_seq || 0, lastSeqOf(currentRecord));
   var stopped = false;
@@ -281,10 +321,14 @@ export function attachSessionStream(body) {
     if (settled[id]) { return; }
     settled[id] = true;
     markTurnActive(-1);
+    if (activeTurns <= 0 && !teamTurnsOpen() && activeSessionID) {
+      runtimeBusy[activeSessionID] = false;
+    }
+    syncTurnChrome();
     // The list is not refetched for this, so the row's state has to settle
     // here: a session that finished keeping its "running" badge is the state
     // the reader complains about, and the stream is the only source that knows.
-    applyRowState(sessionID, "done");
+    applyRowState(sessionID, activeTurns > 0 || teamTurnsOpen() ? "running" : "done");
   }
 
   function onEvent(event) {
@@ -355,6 +399,29 @@ export function attachSessionStream(body) {
     if (event.type === "session.turn.started") {
       setRecallEpoch(recallEpoch + 1);
       markRecallable("");
+    }
+
+    /* A background Team turn has no session.turn.started of its own: it is
+     * the "running" witness while its caller looks idle. Track it explicitly
+     * so the composer offers stop and the row stays running. */
+    if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended") {
+      var teamKey = teamTurnKey(event);
+      if (teamKey) {
+        if (event.type === "session.team_turn.started") {
+          openTeamTurns[teamKey] = true;
+          if (activeSessionID) {
+            runningCache[activeSessionID] = true;
+            runtimeBusy[activeSessionID] = true;
+          }
+          if (sessionID) { applyRowState(sessionID, "running"); }
+        } else {
+          delete openTeamTurns[teamKey];
+          if (activeTurns <= 0 && !teamTurnsOpen() && activeSessionID) {
+            runtimeBusy[activeSessionID] = false;
+          }
+        }
+        syncTurnChrome();
+      }
     }
 
     var id = event.flow_turn_id;

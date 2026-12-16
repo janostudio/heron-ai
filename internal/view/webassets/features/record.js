@@ -9,7 +9,7 @@ import { chatAtBottom, recordPane, scrollRecordToBottom, setRecordView } from ".
 import { apiFetch } from "../core/api.js";
 import { renderRaw, renderRunners, renderTree, renderWaterfall, resetRunState } from "./board.js";
 import { focusComposer, renderComposer } from "./composer.js";
-import { HISTORY_PAGE_TURNS, attachSessionStream, lastSeqOf, oldestSeqOf, runningCache, stopSessionStream, syncTurnChrome } from "./live.js";
+import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, runningCache, runtimeBusy, stopSessionStream, syncTurnChrome } from "./live.js";
 import { openPreviewBrowser } from "./preview.js";
 import { currentSessionID, fail } from "../core/router.js";
 import { syncSidebarTitle } from "./sidebar.js";
@@ -585,7 +585,11 @@ export function checkInterrupted(sessionID) {
     .then(function (response) { return response.ok ? response.json() : null; })
     .then(function (status) {
       var interrupted = (status && status.interrupted) || [];
-      if (status && typeof status.running === "boolean") { runningCache[sessionID] = status.running; }
+      if (status && typeof status.running === "boolean") {
+        runningCache[sessionID] = status.running;
+        runtimeBusy[sessionID] = status.running;
+        if (status.running) { syncTurnChrome(); }
+      }
       interruptedCache[sessionID] = interrupted.length ? interrupted : null;
       /* The record folds every started turn without a terminal as "running", and a
        * process that was killed mid-turn leaves exactly that behind — forever, since
@@ -622,14 +626,10 @@ export function interruptedHint(interrupted) {
 /* Used when the runtime says no turn is running: the fold can only say "started,
  * no terminal", which after a crash stays true forever. */
 export function clearStaleTurnState() {
+  clearOpenTeamTurns();
   if (!document.querySelector(".composer")) { return; }
   setActiveTurns(0);
-  document.body.classList.remove("turn-active");
-  var status = document.querySelector(".composer-status");
-  if (status && status.dataset.turnHint) {
-    status.textContent = "";
-    delete status.dataset.turnHint;
-  }
+  syncTurnChrome();
 }
 
 export function applyInterruptedState() {
