@@ -309,3 +309,76 @@ func TestRunTeamRecordSinceKeepsUpstreamRecordsOfSameTask(t *testing.T) {
 	require.Len(t, records, 1)
 	require.Equal(t, "desk-reply-upstream", records[0].RecordID)
 }
+
+// A blocked task continued by a new user message opens a new turn window, but
+// the upstream records of the same task_key were produced before it. They stay
+// readable; a record from another task stays bounded by the window.
+func TestRunTeamSameTaskKeyRecordsSurviveANewTurnWindow(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	worker := &recordCapturingTeam{}
+	rt := newTestRuntime(dispatchRecordDefinitions(), worker,
+		storage.NewJSONLSessionWriter(files), storage.NewJSONLEvidenceStore(files))
+
+	session := types.FlowSession{
+		ID:        "fs_dispatch_same_task",
+		FlowID:    "dispatch-records",
+		Status:    types.SessionIdle,
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+	}
+	writeFlowSession(t, rt, session)
+
+	for _, teamSession := range []types.TeamSession{
+		{
+			ID: "fs_dispatch_same_task:coding:1", FlowSessionID: session.ID, TeamID: "coding",
+			Lifecycle: types.TeamLifecycleIsolated, TaskKey: "repo-a-143",
+		},
+		{
+			ID: "fs_dispatch_same_task:coding:2", FlowSessionID: session.ID, TeamID: "coding",
+			Lifecycle: types.TeamLifecycleIsolated, TaskKey: "other-task",
+		},
+	} {
+		require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+			EventHeader: types.EventHeader{Type: types.EventTeamSessionCreated, FlowSessionID: session.ID},
+			Payload:     map[string]any{"team_session": teamSession},
+		}))
+	}
+
+	base := time.Now().UTC().Add(-time.Hour)
+	for _, record := range []types.SharedRecord{
+		{
+			RecordID: "same-task", Name: "DeskReply", Scope: types.RecordScopeFlow,
+			Status: types.RecordActive, Revision: 1, Summary: "upstream", CreatedAt: base,
+			Producer: types.ProducerRef{
+				TeamSessionID: "fs_dispatch_same_task:coding:1",
+				TaskContextID: "fs_dispatch_same_task:coding:1",
+			},
+		},
+		{
+			RecordID: "other-task", Name: "DeskReply", Scope: types.RecordScopeFlow,
+			Status: types.RecordActive, Revision: 1, Summary: "other", CreatedAt: base,
+			Producer: types.ProducerRef{
+				TeamSessionID: "fs_dispatch_same_task:coding:2",
+				TaskContextID: "fs_dispatch_same_task:coding:2",
+			},
+		},
+	} {
+		require.NoError(t, rt.evidence.Publish(ctx, session.ID, record))
+	}
+
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "desk",
+		TeamID:        "worker",
+		TaskKey:       "repo-a-143",
+		DispatchedAt:  base.Add(20 * time.Minute),
+		RecordSince:   base.Add(15 * time.Minute),
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs_dispatch_same_task:desk", CallID: "call-1"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, outcome.Error)
+
+	records := worker.lastRecords()
+	require.Len(t, records, 1)
+	require.Equal(t, "same-task", records[0].RecordID, "the same-task record survives the new turn window")
+}

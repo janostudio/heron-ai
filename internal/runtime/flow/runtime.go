@@ -1838,7 +1838,7 @@ func (r *Runtime) executeTeamTurn(
 		return execution, err
 	}
 
-	teamRecords := selectFlowRecordsForBinding(records, binding, scopeSince, teamSession.TaskContextID, flowTurn.ID)
+	teamRecords := selectFlowRecordsForBinding(records, binding, scopeSince, teamSession.TaskContextID, flowTurn.ID, sameTaskSessionsFromContext(ctx))
 	// Record the hand-off before the Team runs: the consumer is what a display
 	// layer needs to draw "B → A" without repeating B's content. Writing it here
 	// (not in the Team) keeps the edge a Flow fact — the Team only knows it
@@ -3248,7 +3248,44 @@ func selectFlowRecords(records []types.SharedRecord, spec types.InputSpec, since
 	return selectFlowRecordsInContext(records, spec, since, "", "", "")
 }
 
+// selectFlowRecordsInContext selects the records a call input names out of the
+// session history.
 func selectFlowRecordsInContext(records []types.SharedRecord, spec types.InputSpec, since time.Time, taskContextID, consumerTeam, flowTurnID string) []types.SharedRecord {
+	return selectFlowRecordsInContextWithTask(records, spec, since, taskContextID, consumerTeam, flowTurnID, nil)
+}
+
+type sameTaskSessionsKey struct{}
+
+// withSameTaskSessions carries the team sessions of the same business task
+// (same task_key) into a dispatched Team's record selection. A blocked task
+// continued by a new user message needs the upstream records produced before
+// that message; those records belong to the same task chain.
+func withSameTaskSessions(ctx context.Context, ids map[string]struct{}) context.Context {
+	if len(ids) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, sameTaskSessionsKey{}, ids)
+}
+
+func sameTaskSessionsFromContext(ctx context.Context) map[string]struct{} {
+	if ctx == nil {
+		return nil
+	}
+	ids, _ := ctx.Value(sameTaskSessionsKey{}).(map[string]struct{})
+	return ids
+}
+
+// sameTaskRecord reports a flow-scope record produced by an instance of the
+// same business task (same task_key).
+func sameTaskRecord(record types.SharedRecord, sameTaskSessions map[string]struct{}) bool {
+	if record.Scope != types.RecordScopeFlow || len(sameTaskSessions) == 0 {
+		return false
+	}
+	_, ok := sameTaskSessions[record.Producer.TeamSessionID]
+	return ok
+}
+
+func selectFlowRecordsInContextWithTask(records []types.SharedRecord, spec types.InputSpec, since time.Time, taskContextID, consumerTeam, flowTurnID string, sameTaskSessions map[string]struct{}) []types.SharedRecord {
 	if spec.FlowRecords == nil && spec.Records == nil {
 		return nil
 	}
@@ -3298,7 +3335,11 @@ func selectFlowRecordsInContext(records []types.SharedRecord, spec types.InputSp
 		}
 		// 记录跨轮留存：上一轮问题产生的结论不能被当成本轮已确认的事实。
 		// 只取本轮会话窗口内的记录，避免 owner 把旧结论直接当答案（s13）。
-		if !since.IsZero() && !record.CreatedAt.IsZero() && record.CreatedAt.Before(since) {
+		// 同一业务任务（同 task_key）的实例产出的 flow 记录例外：任务被
+		// 阻塞后由新一轮用户消息续跑时，上游 Team 的产物早于本轮窗口，仍是
+		// 本任务链的输入。
+		if !sameTaskRecord(record, sameTaskSessions) &&
+			!since.IsZero() && !record.CreatedAt.IsZero() && record.CreatedAt.Before(since) {
 			continue
 		}
 		// Tasks are isolated by context: a record produced inside one task
@@ -3319,8 +3360,8 @@ func selectFlowRecordsInContext(records []types.SharedRecord, spec types.InputSp
 	return selected
 }
 
-func selectFlowRecordsForBinding(records []types.SharedRecord, binding types.FlowTeamBinding, since time.Time, taskContextID, flowTurnID string) []types.SharedRecord {
-	return selectFlowRecordsInContext(records, binding.Inputs, since, taskContextID, binding.ID, flowTurnID)
+func selectFlowRecordsForBinding(records []types.SharedRecord, binding types.FlowTeamBinding, since time.Time, taskContextID, flowTurnID string, sameTaskSessions map[string]struct{}) []types.SharedRecord {
+	return selectFlowRecordsInContextWithTask(records, binding.Inputs, since, taskContextID, binding.ID, flowTurnID, sameTaskSessions)
 }
 
 func recordIDs(records []types.SharedRecord) []string {

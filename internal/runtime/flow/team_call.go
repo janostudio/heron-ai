@@ -185,7 +185,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		Origin:        turnOriginTool,
 		StartedAt:     now,
 	}
-	execution, runErr := r.executeTeamTurn(ctx, defs, session, flowTurn,
+	execution, runErr := r.executeTeamTurn(withSameTaskSessions(ctx, plan.taskSessions), defs, session, flowTurn,
 		activation{
 			teamID:             spec.TeamID,
 			callerTeam:         spec.CallerTeam,
@@ -640,6 +640,7 @@ type taskDispatch struct {
 	created       bool
 	depth         int
 	taskContextID string
+	taskSessions  map[string]struct{}
 	authorization *types.AuthorizationGrant
 }
 
@@ -694,8 +695,12 @@ func (r *Runtime) resolveTaskDispatch(
 	}
 	dispatcherDepth := 0
 	dispatcherContext := ""
+	taskSessions := make(map[string]struct{})
 	var match *types.TeamSession
 	for _, session := range latest {
+		if session.TaskKey == taskKey && session.IsIsolated() {
+			taskSessions[session.ID] = struct{}{}
+		}
 		if session.TeamID != teamID || !session.IsIsolated() {
 			continue
 		}
@@ -733,6 +738,7 @@ func (r *Runtime) resolveTaskDispatch(
 			// dispatched by a shared instance roots a new one (set later
 			// from its own id).
 			taskContextID: dispatcherContext,
+			taskSessions:  taskSessions,
 		}, nil
 	}
 	plan := taskDispatch{
@@ -741,6 +747,7 @@ func (r *Runtime) resolveTaskDispatch(
 		reopenCount:   match.ReopenCount,
 		depth:         match.TaskDepth,
 		taskContextID: match.TaskContextID,
+		taskSessions:  taskSessions,
 		authorization: match.Authorization,
 	}
 	if match.Status == types.SessionClosed {
