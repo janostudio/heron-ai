@@ -44,6 +44,14 @@ func TestBuiltinTemplatesTellModelToBatchIndependentCalls(t *testing.T) {
 	require.Contains(t, GetTemplate("state-management"), "read them together in the same")
 }
 
+// A response with no tool call is the Agent's final answer and goes straight
+// into the structured parser; without this, a model that wants to report
+// progress answers with prose and fails the turn on JSON parsing.
+func TestOutputFormatTemplateExplainsTextEndsTurn(t *testing.T) {
+	require.Contains(t, GetTemplate("output-format"), "without a tool call ends the turn")
+	require.Contains(t, GetTemplate("output-format"), "Never send a prose-only progress update")
+}
+
 func TestBuildSystemPromptWithPersonaAndSystemContext(t *testing.T) {
 	r := NewPromptRenderer(nil)
 	prompt := r.BuildSystemPrompt(types.AgentConfig{

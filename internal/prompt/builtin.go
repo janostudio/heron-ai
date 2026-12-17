@@ -502,7 +502,8 @@ const outputFormatTemplate = `## Output Format
 Your output must follow the specified structured format.
 - Ensure all required fields are present
 - Follow the schema exactly
-- If you cannot provide a value, use an appropriate default or null`
+- If you cannot provide a value, use an appropriate default or null
+- A response without a tool call ends the turn and is parsed as the JSON object. Never send a prose-only progress update as your final text: if more work is needed, call a tool; otherwise return the JSON object.`
 
 func structuredOutputContract(schema *types.StructuredOutput) string {
 	if schema == nil {
