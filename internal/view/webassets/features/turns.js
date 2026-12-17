@@ -343,11 +343,19 @@ export function markAskAnswered() {
   syncAskComposer(false);
 }
 
+/* The page's own summary of each turn, keyed by the turn that roots the block
+ * it belongs to. A block is painted from it as well as from the events: a
+ * folded turn sends no process events, so what its calls ran is only in here. */
+function turnPagesOf(record) {
+  var pages = {};
+  ((record && record.turns) || []).forEach(function (turn) { pages[turn.id] = turn; });
+  return pages;
+}
+
 export function renderChat(record) {
   var wrap = el("div", { class: "chat" });
   var turns = groupByTurn(record.events || []);
-  var turnPages = {};
-  (record.turns || []).forEach(function (pageTurn) { turnPages[pageTurn.id] = pageTurn; });
+  var turnPages = turnPagesOf(record);
   fillTurnUsage(turns, record.turn_usage);
   // A turn the record still has open is drawn as a live one and handed to the
   // stream, so the events that follow it are appended instead of dropped.
@@ -1871,9 +1879,14 @@ function renderBlock(group, turnPages) {
       }
     } else {
       /* A record with no call to read (written before call_turn_id existed) is
-       * still a transcript: draw its turns the old way rather than nothing. */
+       * still a transcript: draw its turns the old way rather than nothing.
+       * The reply stays out: the answer and the progress lines above it are
+       * this block's reading of the same words. */
       turns.forEach(function (turn) {
-        streamSlot.appendChild(renderTurn(turn, (turnPages || {})[turn.id], { hideInput: true }));
+        streamSlot.appendChild(renderTurn(turn, (turnPages || {})[turn.id], {
+          hideInput: true,
+          hideReply: true
+        }));
       });
     }
 
@@ -1923,6 +1936,7 @@ function refreshBlocks() {
   var events = (currentRecord && currentRecord.events) || [];
   var nodes = (currentRecord && (currentRecord.turn_parents || currentRecord.nodes)) || [];
   var groups = questionGroups(groupByTurn(events), nodes);
+  var turnPages = turnPagesOf(currentRecord);
   var byRoot = {};
   groups.forEach(function (group) { byRoot[group.root] = group; });
   var changed = false;
@@ -1947,11 +1961,11 @@ function refreshBlocks() {
   });
   groups.forEach(function (group) {
     if (blocks[group.root]) { return; }
-    var calls = deriveCalls(group);
+    var calls = callsOfGroup(group, turnPages[group.root], events);
     if (calls.length && calls.every(function (call) { return claimed[call.id]; })) { return; }
     var first = group.turns[0] || {};
     if (!calls.length && !first.input) { return; }
-    var section = renderBlock(group, {});
+    var section = renderBlock(group, turnPages);
     var host = document.querySelector(".chat");
     if (host) {
       host.appendChild(section);

@@ -78,6 +78,12 @@ const files = {
   // process arrives on the stream, not in the record.
   liveCall: JSON.parse(await readFile(path.join(fixtures, "record-live-call.json"), "utf8")),
   streamLiveCall: await readFile(path.join(fixtures, "stream-live-call.txt"), "utf8"),
+  // A turn opened while it had no call summary yet: the live stream draws the
+  // row from its events, and the page returned after a refresh carries the
+  // folded summary of the same turn.
+  liveRefresh: JSON.parse(await readFile(path.join(fixtures, "record-live-refresh.json"), "utf8")),
+  liveRefreshFolded: JSON.parse(await readFile(path.join(fixtures, "record-live-refresh-folded.json"), "utf8")),
+  streamLiveRefresh: await readFile(path.join(fixtures, "stream-live-refresh.txt"), "utf8"),
   // One frame: the first turn of a conversation that had none. Used to prove the
   // "new conversation" hint leaves when the turn it was waiting for arrives.
   streamFirstTurn: await readFile(path.join(fixtures, "stream-first-turn.txt"), "utf8"),
@@ -189,6 +195,7 @@ const server = createServer(async (req, res) => {
     const subscribedID = subscribed;
     const streamText = subscribedID === "fs_open_turn" ? files.streamOpenTurn
       : subscribedID === "fs_live_call" ? files.streamLiveCall
+      : subscribedID === "fs_live_refresh" ? files.streamLiveRefresh
       : subscribedID === "fs_formats_demo" ? files.streamFormatsLong
       : files.stream;
     // Honour Last-Event-ID like the real endpoint: a subscriber that resumes
@@ -918,7 +925,9 @@ function apiRouter(options = {}) {
       return record;
     };
 
-    const recordFor = (id) => id === "fs_team_tree_folded" ? files.teamSessionsFolded
+    const recordFor = (id) => id === "fs_live_refresh"
+        ? (state.liveRefreshReads ? files.liveRefreshFolded : files.liveRefresh)
+        : id === "fs_team_tree_folded" ? files.teamSessionsFolded
         : id === "fs_no_answer_done" ? noAnswerRecord()
         : id === "fs_team_tree" ? files.teamSessions
         : id === "fs_multi_agent" ? files.multi
@@ -969,6 +978,11 @@ function apiRouter(options = {}) {
       // A session created from the UI has nothing in it yet: one created event,
       // zero counters. That is the shape the page has to announce.
       const record = recordFor(id);
+      // The first read is the page it opened with (no call summary yet); every
+      // read after it is the folded page a refresh gets back.
+      if (id === "fs_live_refresh" && !url.searchParams.get("after_seq")) {
+        state.liveRefreshReads = (state.liveRefreshReads || 0) + 1;
+      }
       /* Honour after_seq the way the server does: it returns what was appended
        * after that point, not the whole record again. Returning everything here
        * would make a deletion look like an append, and a page that only ever
@@ -2686,6 +2700,37 @@ await run("live: a streamed call's process lands in that call's row", async () =
   check("打开后流里的思考落在这一行里",
     placed.open && placed.body.includes("先确认白名单报错的量级"), JSON.stringify(placed));
   checkEqual("没有浮在调用行外的实时块", placed.outside, 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a refresh while the turn is live keeps its call rows ---------- */
+await run("live: a refreshed record keeps the call rows and one answer", async () => {
+  // The page opened with a turn whose call summary was still empty; the stream
+  // then filled it (thinking, one tool, the reply). A tab switch re-reads the
+  // session and gets the folded page, whose summary carries the call the
+  // events no longer do. Both readings have to paint the same block: the call
+  // row and one answer, never a second reply labelled as the turn's own.
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  await page.goto(`${base}/s/fs_live_refresh`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
+  await page.waitForFunction(
+    () => document.querySelectorAll(".chat .ut-answer").length === 1,
+    null,
+    { timeout: 8000 },
+  );
+
+  await page.click('.seg button[data-mode="overview"]');
+  await page.waitForSelector('.seg button[data-mode="overview"][aria-selected="true"]', { timeout: 5000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(900);
+
+  checkEqual("刷新后调用行还在", await page.locator(".chat .cs-node").count(), 1);
+  checkEqual("答复只出现一次", await page.locator(".chat .ut-answer").count(), 1);
+  checkEqual("不再多出一份回合答复", await page.locator(".chat .turn").count(), 0);
+  const answer = await page.locator(".chat .ut-answer").innerText();
+  check("答复仍是同一条", answer.includes("结论：这次失败来自旧缓存。"), answer);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
