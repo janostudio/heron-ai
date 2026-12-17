@@ -549,9 +549,6 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	}
 	toolExecutor.SetMCPDispatcher(mcpAdapter)
 	turnLoop.SetMCPTools(mcpAdapter)
-	if err := taskRunner.Recover(ctx); err != nil {
-		return nil, err
-	}
 	if _, err := agent.RecoverCheckpoints(ctx, checkpointStore, taskStore); err != nil {
 		return nil, err
 	}
@@ -698,6 +695,13 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		if len(replay) > 0 {
 			go replayTerminalTasks(replay, onTaskDone)
 		}
+	}
+	// Recover starts queued tasks right away and marks interrupted ones failed:
+	// running it before the wiring above sends a recovered TeamRun to a Team
+	// tool without its runner, which ends the task as "Team tool is not
+	// configured" instead of doing the work.
+	if err := taskRunner.Recover(ctx); err != nil {
+		return nil, err
 	}
 
 	return &RuntimeBundle{
