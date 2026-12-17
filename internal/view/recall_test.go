@@ -59,7 +59,7 @@ func TestRecordResponseHidesRecalledTurn(t *testing.T) {
 		FlowTurns:     turnFacts(userTurn("ft_a", true), userTurn("ft_b", true)),
 	}
 
-	response := buildRecordResponse(facts, 0, 0)
+	response := buildRecordResponse(facts, 0, 0, false)
 	assert.Equal(t, []string{
 		types.EventFlowTurnStarted, types.EventFlowTurnEnded,
 	}, eventTypes(response))
@@ -78,7 +78,7 @@ func TestRecallableTurnRequiresAFinishedLatestTurn(t *testing.T) {
 		Events:        []storage.SessionEvent{recordEvent(1, types.EventFlowTurnStarted, "ft_run", map[string]any{"input": "还在跑"})},
 		FlowTurns:     turnFacts(running),
 	}
-	response := buildRecordResponse(facts, 0, 0)
+	response := buildRecordResponse(facts, 0, 0, false)
 	assert.Equal(t, "", response["recallable_turn_id"])
 }
 
@@ -97,7 +97,7 @@ func TestRecallableTurnSkipsTurnsTheSummaryCarries(t *testing.T) {
 		Events:        events,
 		FlowTurns:     turnFacts(userTurn("ft_a", true)),
 	}
-	response := buildRecordResponse(facts, 0, 0)
+	response := buildRecordResponse(facts, 0, 0, false)
 	assert.Equal(t, "", response["recallable_turn_id"])
 }
 
@@ -110,5 +110,5 @@ func TestRecallableTurnIgnoresDispatchTurns(t *testing.T) {
 		Events:        []storage.SessionEvent{recordEvent(1, types.EventFlowTurnEnded, "ft_exec", nil)},
 		FlowTurns:     turnFacts(userTurn("ft_a", true), dispatch),
 	}
-	require.Equal(t, "ft_a", buildRecordResponse(facts, 0, 0)["recallable_turn_id"])
+	require.Equal(t, "ft_a", buildRecordResponse(facts, 0, 0, false)["recallable_turn_id"])
 }

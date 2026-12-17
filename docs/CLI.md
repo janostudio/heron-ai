@@ -269,11 +269,12 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/` | Web UI (static assets, served from the same process) |
 | GET | `/api/health` | Readiness plus `pending_wakeups` and `sessions_loaded` |
 | GET | `/metrics` | Process counters in Prometheus text (turns, wake-ups); needs the same bearer token as the rest of the API |
-| GET | `/api/sessions` | Session index |
+| GET | `/api/sessions` | Session index: active conversations plus `archived_count` (`?archived=1` lists only the archived ones, `?include_archived=1` returns both) |
 | POST | `/api/sessions` | Start a new session: runs a first turn, or opens an empty conversation when the body carries no input |
 | PATCH | `/api/sessions/{id}` | Edit one session attribute: `{"title": "..."}` renames it, `{"archived": true\|false}` archives or restores it |
 | POST | `/api/sessions/{id}/turns` | Send a turn: answers **202** and the turn reports on the event stream; `?wait=1` waits for the turn and answers with its result |
-| GET | `/api/sessions/{id}/record` | Paged session records (`?after_seq=`, `?limit=`) — the Web UI reads this |
+| GET | `/api/sessions/{id}/record` | Paged session records (`?after_seq=`, `?limit=`) — the Web UI reads this. The execution tree is left out; `turn_parents` and `call_agents` carry what the transcript groups by (`?with_tree=1` includes the tree) |
+| GET | `/api/sessions/{id}/nodes` | The session's execution tree, for the tree view |
 | GET | `/api/sessions/{id}/turns/{turn_id}/events` | All events of one turn |
 | GET | `/api/sessions/{id}/trace` | One session's span tree |
 | GET | `/api/sessions/{id}/topology` | The Flow's Teams and their execution state in this session |

@@ -153,18 +153,27 @@ export function indexSessions(events) {
 
 /* questionGroups splits turns into one group per question.
  *
- * The parent link comes from the server's node projection: a flow turn node's
- * parent is the turn that caused it (a dispatch, a resume), so walking up ends
- * at the turn the user asked. A turn whose cause is not known is its own
+ * The parent link comes from the server's turn links: either the record's
+ * `turn_parents` map or the node projection it replaces, where a flow turn
+ * node's parent is the turn that caused it (a dispatch, a resume). Walking up
+ * ends at the turn the user asked. A turn whose cause is not known is its own
  * group, which is what an older record without causes falls back to. */
-export function questionGroups(turns, nodes) {
+export function questionGroups(turns, turnParentsOrNodes) {
   var causes = {};
   var turnIDs = {};
   turns.forEach(function (turn) { turnIDs[turn.id] = true; });
-  (nodes || []).forEach(function (node) {
-    if (node.kind !== "flow_turn") { return; }
-    if (node.parent && turnIDs[node.parent]) { causes[node.id] = node.parent; }
-  });
+  function link(child, parent) {
+    if (child && parent && turnIDs[parent]) { causes[child] = parent; }
+  }
+  if (Array.isArray(turnParentsOrNodes)) {
+    (turnParentsOrNodes || []).forEach(function (node) {
+      if (node.kind !== "flow_turn") { return; }
+      link(node.id, node.parent);
+    });
+  } else {
+    var parents = turnParentsOrNodes || {};
+    Object.keys(parents).forEach(function (id) { link(id, parents[id]); });
+  }
 
   function rootOf(id) {
     var seen = {};

@@ -2785,6 +2785,49 @@ func (r *Runtime) SessionBusy(ctx context.Context, sessionID string) bool {
 	return r.hasPendingToolTask(ctx, sessionID)
 }
 
+// BusySessions answers SessionBusy for many sessions at once. The durable
+// task store is read once for the whole set: SessionBusy reads it per call,
+// which makes a list of N sessions cost N scans of the task directory.
+func (r *Runtime) BusySessions(ctx context.Context, sessionIDs []string) map[string]bool {
+	out := make(map[string]bool, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out
+	}
+	pending := r.pendingToolTaskSessions(ctx)
+	for _, sessionID := range sessionIDs {
+		if sessionID == "" {
+			continue
+		}
+		if r.sessionTurnRunning(sessionID) || len(r.liveTeamsFor(sessionID)) > 0 ||
+			r.hasLiveSessionWork(sessionID) || pending[sessionID] {
+			out[sessionID] = true
+		}
+	}
+	return out
+}
+
+// pendingToolTaskSessions is the session set of every queued or running Tool
+// task, read from the store once.
+func (r *Runtime) pendingToolTaskSessions(ctx context.Context) map[string]bool {
+	out := make(map[string]bool)
+	if r.tasks == nil {
+		return out
+	}
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return out
+	}
+	for _, task := range tasks {
+		if task.FlowSessionID == "" {
+			continue
+		}
+		if task.Status == types.ToolTaskQueued || task.Status == types.ToolTaskRunning {
+			out[task.FlowSessionID] = true
+		}
+	}
+	return out
+}
+
 func (r *Runtime) hasLiveSessionWork(sessionID string) bool {
 	r.cancelMu.Lock()
 	defer r.cancelMu.Unlock()

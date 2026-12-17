@@ -61,11 +61,23 @@ type sessionRow struct {
 // It shares the /api/sessions path with HandleRun (which creates a session):
 // the method decides. Splitting the path would give the page a different base
 // from the machine API for no benefit.
+//
+// The default answer carries the active conversations and the count of
+// archived ones; the archived rows are read when someone opens that section
+// (`?archived=1`), since the archive is a place conversations go when nothing
+// is waiting on them. `?include_archived=1` keeps the whole index in one
+// response.
 // sessionBusyRuntime is the optional runtime capability behind every session
 // running check. A handler built on a runtime without it keeps the old
 // event-fold answer.
 type sessionBusyRuntime interface {
 	SessionBusy(ctx context.Context, sessionID string) bool
+}
+
+// sessionBusySetRuntime answers the running question for a whole list in one
+// pass, so a list of N sessions does not read the durable task store N times.
+type sessionBusySetRuntime interface {
+	BusySessions(ctx context.Context, sessionIDs []string) map[string]bool
 }
 
 func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
@@ -78,12 +90,47 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+
+	query := r.URL.Query()
+	archivedOnly := query.Get("archived") == "1"
+	includeArchived := archivedOnly || query.Get("include_archived") == "1"
+
+	archivedCount := 0
+	visible := make([]sessionlist.Session, 0, len(sessions))
+	busyIDs := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		if session.Archived {
+			archivedCount++
+		}
+		switch {
+		case archivedOnly:
+			if !session.Archived {
+				continue
+			}
+		case includeArchived:
+		default:
+			if session.Archived {
+				continue
+			}
+		}
+		visible = append(visible, session)
+		if !session.Archived {
+			busyIDs = append(busyIDs, session.ID)
+		}
+	}
+
 	// The on-disk fold only sees what was written to the event log; a Team
 	// running in this process is live before its next event lands. Ask the
 	// runtime so every row uses the same running state as the session itself.
+	// An archived conversation is never written to again, so its state stays
+	// the one the index recorded and it is left out of the busy question.
 	busy, _ := h.runtime.(sessionBusyRuntime)
-	rows := make([]sessionRow, 0, len(sessions))
-	for _, session := range sessions {
+	var busySet map[string]bool
+	if batch, ok := h.runtime.(sessionBusySetRuntime); ok {
+		busySet = batch.BusySessions(r.Context(), busyIDs)
+	}
+	rows := make([]sessionRow, 0, len(visible))
+	for _, session := range visible {
 		state := session.State
 		// A turn interrupted by a restart never emits its terminal event, so the
 		// stream alone says "running" forever. Only this process can say whether
@@ -92,8 +139,17 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 		if state == sessionlist.StateRunning && session.UpdatedAt.Before(processStartedAt) {
 			state = sessionlist.StateDone
 		}
-		if busy != nil && state != sessionlist.StateWaiting && busy.SessionBusy(r.Context(), session.ID) {
-			state = sessionlist.StateRunning
+		if !session.Archived && state != sessionlist.StateWaiting {
+			var running bool
+			switch {
+			case busySet != nil:
+				running = busySet[session.ID]
+			case busy != nil:
+				running = busy.SessionBusy(r.Context(), session.ID)
+			}
+			if running {
+				state = sessionlist.StateRunning
+			}
 		}
 		rows = append(rows, sessionRow{
 			ID:        session.ID,
@@ -108,7 +164,7 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			LatestSeq: session.LatestSeq,
 		})
 	}
-	writeJSON(w, map[string]any{"sessions": rows})
+	writeJSON(w, map[string]any{"sessions": rows, "archived_count": archivedCount})
 }
 
 // sessionIDPattern is the shape the engine mints for a FlowSession id. It is
@@ -357,12 +413,13 @@ type factsView struct {
 // into a multi-megabyte response. The page shows the cut honestly.
 const maxPayloadBytes = 256 * 1024
 
-// HandleRecord returns everything the page needs for one session: the merged
-// timeline, the execution tree, and the derived counts.
+// HandleRecord returns what the page needs for one session: the merged
+// timeline, the derived counts, and the links the transcript groups by.
 //
-// It is deliberately one endpoint. History, tree and KPIs describe the same
-// events; splitting them would make the page fetch three times and stitch the
-// results back together by seq.
+// The execution tree is not part of it: the tree view is its only reader and
+// it is an order of magnitude larger than the timeline page, so it is fetched
+// on its own (GET /api/sessions/{id}/nodes) when that view is opened.
+// `?with_tree=1` includes it for a caller that wants both in one response.
 func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	if strings.TrimSpace(sessionID) == "" {
@@ -390,6 +447,7 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	pageOptions.AfterSeq = afterSeq
 	pageOptions.Limit = limit
+	withTree := r.URL.Query().Get("with_tree") == "1"
 
 	facts, err := h.sessionFacts(r.Context(), sessionID)
 	if err != nil {
@@ -405,9 +463,9 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response := buildRecordResponse(facts, afterSeq, limit)
+	response := buildRecordResponse(facts, afterSeq, limit, withTree)
 	if pageOptions.TurnsLimit > 0 {
-		response = buildRecordPageResponse(facts, pageOptions)
+		response = buildRecordPageResponse(facts, pageOptions, withTree)
 	}
 	// The record's session line is folded from events; ask the runtime for the
 	// live answer so an idle-looking snapshot does not hide a running Team.
@@ -419,6 +477,45 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, response)
+}
+
+// HandleSessionNodes returns the session's execution tree.
+//
+// Only the tree view reads it: the transcript groups turns by `turn_parents`
+// and labels calls by `call_agents`, both of which travel with the record.
+func (h *Handler) HandleSessionNodes(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if strings.TrimSpace(sessionID) == "" {
+		http.Error(w, "session id is required", http.StatusBadRequest)
+		return
+	}
+	if h.sessions == nil || h.files == nil {
+		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	facts, err := h.sessionFacts(r.Context(), sessionID)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(facts.Events) == 0 {
+		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+		return
+	}
+	causes, userTurns, origins := turnTreeMaps(facts)
+	latest := int64(0)
+	if n := len(facts.Events); n > 0 {
+		latest = facts.Events[n-1].Seq
+	}
+	writeJSON(w, map[string]any{
+		"session_id": facts.FlowSessionID,
+		"nodes":      projectSessionNodes(facts, causes, userTurns, origins),
+		"latest_seq": latest,
+	})
 }
 
 // HandleTurnEvents returns the events of one user-visible turn, whole.
@@ -524,7 +621,7 @@ func (h *Handler) HandleTrace(w http.ResponseWriter, r *http.Request) {
 
 // buildRecordResponse turns observations into the page's shape. Split out so a
 // test can assert the projection without an HTTP round trip.
-func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) map[string]any {
+func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int, withTree bool) map[string]any {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -548,7 +645,7 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 		events = append(events, projectEvent(event))
 	}
 
-	response := sessionScopedView(facts, recalled)
+	response := sessionScopedView(facts, recalled, withTree)
 	response["events"] = events
 	response["truncated"] = truncated
 	response["after_seq"] = afterSeq
@@ -557,9 +654,9 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int) ma
 
 // buildRecordPageResponse is the turn-paged record: the same session-scoped
 // facts, carrying only the turns that fit the page.
-func buildRecordPageResponse(facts *eval.SessionFacts, opts recordPageOptions) map[string]any {
+func buildRecordPageResponse(facts *eval.SessionFacts, opts recordPageOptions, withTree bool) map[string]any {
 	recalled := agent.RecalledTurnIDs(facts.Events)
-	response := sessionScopedView(facts, recalled)
+	response := sessionScopedView(facts, recalled, withTree)
 	for key, value := range buildTurnPageView(facts, opts, recalled) {
 		response[key] = value
 	}
@@ -567,77 +664,39 @@ func buildRecordPageResponse(facts *eval.SessionFacts, opts recordPageOptions) m
 	return response
 }
 
+// callAgentView is one team call and the agent that ran it.
+type callAgentView struct {
+	Team  string `json:"team"`
+	Call  string `json:"call"`
+	Agent string `json:"agent"`
+}
+
 // sessionScopedView is what the record says about the session itself: header,
-// tree, KPIs, and the states a reader can act on.
+// KPIs, the links the transcript groups and labels by, and the states a reader
+// can act on.
 //
-// None of it is paginated. A page that dropped the tree would make the
-// waterfall and the raw view describe turns the reader cannot see, and the
-// KPIs are derived from the whole timeline in any case.
-func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool) map[string]any {
+// None of it is paginated. The KPIs are derived from the whole timeline in any
+// case, and the transcript's turn grouping has to cover the turns a page loads
+// later. The execution tree is the one piece left out unless the caller asked
+// for it (withTree): it is drawn by the tree view only.
+func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool, withTree bool) map[string]any {
 	// A dispatched Team runs as its own FlowTurn, so the tree would otherwise
 	// show one user question as several sibling turns. CausedBy reattaches them.
-	causes := make(map[string]string, len(facts.FlowTurns))
-	userTurns := make(map[string]bool, len(facts.FlowTurns))
-	origins := make(map[string]string, len(facts.FlowTurns))
-	for _, turn := range facts.FlowTurns {
-		if turn.CausedBy != "" {
-			causes[turn.FlowTurnID] = turn.CausedBy
-		}
-		userTurns[turn.FlowTurnID] = isUserTurn(turn)
-		origins[turn.FlowTurnID] = turn.Origin
-	}
-
-	nodes := make([]nodeView, 0, 32)
-	sessions := indexTeamSessions(facts.Events)
-	if facts.Graph != nil {
-		for _, node := range facts.Graph.NodesOfKind(eval.NodeFlowSession) {
-			nodes = append(nodes, projectNode(node))
-		}
-		for _, node := range facts.Graph.NodesOfKind(eval.NodeFlowTurn) {
-			view := projectNode(node)
-			view.UserTurn = userTurns[node.ID]
-			view.Origin = origins[node.ID]
-			if cause, ok := causes[node.ID]; ok {
-				view.Parent = cause
-			}
-			nodes = append(nodes, view)
-		}
-		// The Team session is a level of the tree, not an implementation detail:
-		// it is what a reader names ("the second analyze instance") and what the
-		// turn events point at. It hangs off the Flow session (lifetime), and the
-		// dispatch edge says which session started it.
-		for _, node := range facts.Graph.NodesOfKind(eval.NodeTeamSession) {
-			view := projectNode(node)
-			if info := sessions[node.ID]; info != nil {
-				view.Instance = info.Instance
-				view.TaskKey = info.TaskKey
-				view.Lifecycle = info.Lifecycle
-				view.DispatchCount = info.DispatchCount
-				view.DispatchedBy = info.DispatchedBy
-				view.DispatchedByCall = info.DispatchedByCall
-			}
-			nodes = append(nodes, view)
-		}
-		for _, node := range facts.Graph.NodesOfKind(eval.NodeTeamTurn) {
-			nodes = append(nodes, projectNode(node))
-		}
-		for _, node := range facts.Graph.NodesOfKind(eval.NodeCallTurn) {
-			nodes = append(nodes, projectNode(node))
-		}
-		for _, node := range facts.Graph.NodesOfKind(eval.NodeAgentSession) {
-			nodes = append(nodes, projectNode(node))
-		}
-	}
+	causes, userTurns, origins := turnTreeMaps(facts)
 
 	latest := int64(0)
 	if n := len(facts.Events); n > 0 {
 		latest = facts.Events[n-1].Seq
 	}
-	return map[string]any{
-		"session":    sessionView(facts, recalled),
-		"nodes":      nodes,
-		"facts":      projectFacts(facts),
-		"latest_seq": latest,
+	view := map[string]any{
+		"session": sessionView(facts, recalled),
+		// Causes travel on their own because the transcript groups turns by
+		// them: a page that ships only its newest turns still has to put a
+		// dispatch under the question that asked for it.
+		"turn_parents": causes,
+		"call_agents":  callAgents(facts),
+		"facts":        projectFacts(facts),
+		"latest_seq":   latest,
 		// A session can stop for a person in two ways: a question and an
 		// approval. Neither is derivable from the projected events without
 		// knowing where the request hides, so the projection answers both once
@@ -650,6 +709,102 @@ func sessionScopedView(facts *eval.SessionFacts, recalled map[string]bool) map[s
 		// implementations of it would drift into a button that always fails.
 		"recallable_turn_id": recallableTurnID(facts, recalled),
 	}
+	if withTree {
+		view["nodes"] = projectSessionNodes(facts, causes, userTurns, origins)
+	}
+	return view
+}
+
+// turnTreeMaps are the per-turn facts the tree and the transcript grouping
+// both read from the observer's FlowTurns.
+func turnTreeMaps(facts *eval.SessionFacts) (causes map[string]string, userTurns map[string]bool, origins map[string]string) {
+	causes = make(map[string]string, len(facts.FlowTurns))
+	userTurns = make(map[string]bool, len(facts.FlowTurns))
+	origins = make(map[string]string, len(facts.FlowTurns))
+	for _, turn := range facts.FlowTurns {
+		if turn.CausedBy != "" {
+			causes[turn.FlowTurnID] = turn.CausedBy
+		}
+		userTurns[turn.FlowTurnID] = isUserTurn(turn)
+		origins[turn.FlowTurnID] = turn.Origin
+	}
+	return causes, userTurns, origins
+}
+
+// projectSessionNodes builds the execution tree the tree view draws.
+func projectSessionNodes(facts *eval.SessionFacts, causes map[string]string, userTurns map[string]bool, origins map[string]string) []nodeView {
+	nodes := make([]nodeView, 0, 32)
+	if facts.Graph == nil {
+		return nodes
+	}
+	sessions := indexTeamSessions(facts.Events)
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeFlowSession) {
+		nodes = append(nodes, projectNode(node))
+	}
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeFlowTurn) {
+		view := projectNode(node)
+		view.UserTurn = userTurns[node.ID]
+		view.Origin = origins[node.ID]
+		if cause, ok := causes[node.ID]; ok {
+			view.Parent = cause
+		}
+		nodes = append(nodes, view)
+	}
+	// The Team session is a level of the tree, not an implementation detail:
+	// it is what a reader names ("the second analyze instance") and what the
+	// turn events point at. It hangs off the Flow session (lifetime), and the
+	// dispatch edge says which session started it.
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeTeamSession) {
+		view := projectNode(node)
+		if info := sessions[node.ID]; info != nil {
+			view.Instance = info.Instance
+			view.TaskKey = info.TaskKey
+			view.Lifecycle = info.Lifecycle
+			view.DispatchCount = info.DispatchCount
+			view.DispatchedBy = info.DispatchedBy
+			view.DispatchedByCall = info.DispatchedByCall
+		}
+		nodes = append(nodes, view)
+	}
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeTeamTurn) {
+		nodes = append(nodes, projectNode(node))
+	}
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeCallTurn) {
+		nodes = append(nodes, projectNode(node))
+	}
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeAgentSession) {
+		nodes = append(nodes, projectNode(node))
+	}
+	return nodes
+}
+
+// callAgents lists which agent ran each team call in this session: the label
+// the transcript signs a message with. Only the three ids travel here; the
+// tree that also carries timing and status is fetched on its own.
+func callAgents(facts *eval.SessionFacts) []callAgentView {
+	out := make([]callAgentView, 0, 8)
+	if facts.Graph == nil {
+		return out
+	}
+	seen := make(map[string]bool, 8)
+	collect := func(node *eval.Node) {
+		if node.TeamID == "" || node.CallID == "" || node.AgentID == "" {
+			return
+		}
+		key := node.TeamID + "\x00" + node.CallID
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, callAgentView{Team: node.TeamID, Call: node.CallID, Agent: node.AgentID})
+	}
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeCallTurn) {
+		collect(node)
+	}
+	for _, node := range facts.Graph.NodesOfKind(eval.NodeAgentSession) {
+		collect(node)
+	}
+	return out
 }
 
 // recallableTurnID is the user turn a recall would accept right now, or "".

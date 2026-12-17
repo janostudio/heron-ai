@@ -173,7 +173,16 @@ func (w *JSONLSessionWriter) Subscribe(ctx context.Context, sessionID string, af
 		w.mu.Unlock()
 		return nil, ErrNotFound
 	}
-	ch := make(chan SessionEvent, len(replay.Events)+64)
+	// Only the events this subscriber will actually receive need buffer space:
+	// sizing the channel by the whole transcript made every idle follower of a
+	// long session hold a buffer proportional to its entire history.
+	ahead := 0
+	for _, event := range replay.Events {
+		if event.Seq > afterSeq {
+			ahead++
+		}
+	}
+	ch := make(chan SessionEvent, ahead+64)
 	w.nextSubID++
 	subID := w.nextSubID
 	if w.subs[sessionID] == nil {

@@ -180,7 +180,7 @@ func TestSessionScopedViewCarriesTheTeamSessionLevel(t *testing.T) {
 		FlowTurns:     []eval.FlowTurnFact{{FlowTurnID: "ft_user", Origin: "user", Input: "do the task"}},
 	}
 
-	response := sessionScopedView(facts, nil)
+	response := sessionScopedView(facts, nil, true)
 	nodes := response["nodes"].([]nodeView)
 
 	byID := make(map[string]nodeView, len(nodes))
@@ -235,7 +235,7 @@ func TestFoldedTurnStillCarriesItsTeamSessions(t *testing.T) {
 
 	response := buildRecordPageResponse(facts, recordPageOptions{
 		TurnsLimit: 1, MaxEvents: 1, MaxBytes: 1,
-	})
+	}, false)
 	turns := response["turns"].([]turnPageView)
 	require.Len(t, turns, 1)
 	require.True(t, turns[0].Folded, "the budget forces the turn to fold")

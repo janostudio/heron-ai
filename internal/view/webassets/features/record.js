@@ -62,6 +62,34 @@ export function fetchRecordPage(sessionID, query) {
   });
 }
 
+/* The execution tree is the one part of a record that the transcript never
+ * draws: it is fetched when the tree view is opened instead of riding along
+ * with every record page. */
+export function fetchSessionNodes(sessionID) {
+  return apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/nodes").then(function (response) {
+    if (!response.ok) { throw new Error("HTTP " + response.status); }
+    return response.json();
+  });
+}
+
+/* One request per session while a tree fetch is in flight: opening the view
+ * and the record refresh that follows a tab click both ask for it. */
+var nodesFetch = null;
+
+function loadNodes(sessionID) {
+  if (nodesFetch && nodesFetch.sessionID === sessionID) { return nodesFetch.promise; }
+  var entry = { sessionID: sessionID, promise: null };
+  entry.promise = fetchSessionNodes(sessionID).then(function (payload) {
+    if (nodesFetch === entry) { nodesFetch = null; }
+    return payload;
+  }, function (error) {
+    if (nodesFetch === entry) { nodesFetch = null; }
+    throw error;
+  });
+  nodesFetch = entry;
+  return entry.promise;
+}
+
 /* Per session, not per response: a refresh returns only the newest page and
  * replaces the record it was drawn from, so the cursor has to outlive it. */
 export var historyWindows = {};
@@ -147,7 +175,7 @@ export function applyRecordDelta(sessionID, delta, after) {
   if (!delta || typeof delta.latest_seq !== "number") { return false; }
   var before = typeof after === "number" ? after : (currentRecord.latest_seq || 0);
   mergeRecordEvents(delta);
-  ["session", "nodes", "facts", "pending_input", "pending_approval", "recallable_turn_id"]
+  ["session", "nodes", "facts", "turn_parents", "call_agents", "pending_input", "pending_approval", "recallable_turn_id"]
     .forEach(function (key) {
       if (Object.prototype.hasOwnProperty.call(delta, key)) { currentRecord[key] = delta[key]; }
     });
@@ -155,6 +183,12 @@ export function applyRecordDelta(sessionID, delta, after) {
     currentRecord.latest_seq = lastSeqOfEvents(currentRecord.events, before);
   } else {
     currentRecord.latest_seq = delta.latest_seq;
+  }
+  if (currentRecord.latest_seq !== before) {
+    /* New events mean the tree the reader pulled no longer describes the
+     * session: its next open fetches it again. */
+    currentRecord.nodes = null;
+    indexCallAgents(currentRecord, topologyState);
   }
   return currentRecord.latest_seq !== before;
 }
@@ -269,6 +303,12 @@ export function applyRecord(record) {
   // The answer can belong to a session the user has already left.
   var open = recordSessionID(currentRecord);
   if (open && recordSessionID(record) !== open) { return; }
+  /* The tree is fetched by its view, not by the record: a refresh of the same
+   * snapshot keeps what the reader already pulled for this session. */
+  var keepNodes = Boolean(currentRecord && currentRecord.nodes && !record.nodes &&
+    recordSessionID(currentRecord) === recordSessionID(record) &&
+    (currentRecord.latest_seq || 0) === (record.latest_seq || 0) &&
+    lastSeqOf(currentRecord) === lastSeqOf(record));
   /* The snapshot comes from disk and can lag the stream by a moment. Events
    * already on the page beyond it are newer than anything the server could
    * return, so they are kept rather than dropped. lastSeqOf is the fallback
@@ -297,6 +337,8 @@ export function applyRecord(record) {
     };
   }
   record.turns = mergeTurnPages(currentRecord && currentRecord.turns, record.turns);
+
+  if (keepNodes) { record.nodes = currentRecord.nodes; }
 
   setCurrentRecord(record);
   indexCallAgents(record, topologyState);
@@ -1011,7 +1053,7 @@ export function showMode(body, mode) {
     return;
   }
   if (mode === "tree") {
-    body.appendChild(renderTree(currentRecord));
+    renderTreeInto(body, currentRecord);
     return;
   }
   if (mode === "raw") {
@@ -1029,6 +1071,34 @@ export function historyWindowNote() {
   return el("div", { class: "history-note muted" },
     "\u5f53\u524d\u663e\u793a\u6700\u8fd1 " + HISTORY_PAGE_TURNS +
     " \u4e2a\u56de\u5408\u3002\u5728\u5bf9\u8bdd\u89c6\u56fe\u5411\u4e0a\u6eda\u52a8\u53ef\u52a0\u8f7d\u66f4\u65e9\u7684\u56de\u5408\u3002");
+}
+
+/* The tree view is the only reader of the execution graph, which the record
+ * page leaves out. Opening the view fetches it once and keeps it on the record
+ * for the next repaint of the same session. */
+function renderTreeInto(body, record) {
+  if (!record) { return; }
+  if (record.nodes) {
+    body.appendChild(renderTree(record));
+    return;
+  }
+  var sessionID = recordSessionID(record);
+  var slot = el("div", { class: "tree-slot" });
+  slot.appendChild(el("div", { class: "history-note muted" }, "\u52a0\u8f7d\u6267\u884c\u6811\u2026"));
+  body.appendChild(slot);
+  loadNodes(sessionID).then(function (payload) {
+    if (!currentRecord || recordSessionID(currentRecord) !== sessionID) { return; }
+    currentRecord.nodes = payload.nodes || [];
+    if (currentMode !== "tree" || !slot.isConnected) { return; }
+    clear(slot);
+    slot.appendChild(renderTree(currentRecord));
+  }).catch(function (error) {
+    if (error && error.unauthorized) { return; }
+    if (!slot.isConnected) { return; }
+    clear(slot);
+    slot.appendChild(el("div", { class: "error-box" },
+      "\u8bfb\u53d6\u6267\u884c\u6811\u5931\u8d25\uff1a" + ((error && error.message) || String(error))));
+  });
 }
 
 /* ---------- kpi ---------- */
