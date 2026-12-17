@@ -7,6 +7,7 @@
 
 const { spawnSync } = require('child_process');
 const { resolveBinary, platformPackageName } = require('../lib/resolve-binary');
+const PACKAGE_NAME = require('../package.json').name;
 
 const resolved = resolveBinary();
 
@@ -19,7 +20,7 @@ if (!resolved.supported) {
 if (!resolved.binaryPath) {
   console.error(`Missing heron binary for ${resolved.platformKey}.`);
   console.error(`Expected npm platform package: ${platformPackageName(resolved.platformKey)}`);
-  console.error('Reinstall with: npm install -g @qinghuangniao/heron-ai@latest');
+  console.error(`Reinstall with: npm install -g ${PACKAGE_NAME}@latest`);
   console.error('If you installed with --no-optional, drop that flag so the platform package is installed.');
   process.exit(1);
 }

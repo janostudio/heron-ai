@@ -13,13 +13,14 @@
 //
 // 用法：
 //   node npm/make-platform-packages.js --dist dist --out npm-dist --version 0.0.38
+//   node npm/make-platform-packages.js --dist dist --out npm-dist-alt --version 0.0.38 --package-name other-name
 
 const fs = require("fs");
 const path = require("path");
 
-const PACKAGE_NAME = "@qinghuangniao/heron-ai";
 const REPO = "janostudio/heron-ai";
 const NPM_DIR = __dirname;
+const DEFAULT_PACKAGE_NAME = JSON.parse(fs.readFileSync(path.join(NPM_DIR, "package.json"), "utf8")).name;
 
 const PLATFORMS = [
   { key: "linux-x64", os: "linux", cpu: "x64", binary: "heron-linux-amd64" },
@@ -30,12 +31,13 @@ const PLATFORMS = [
 ];
 
 function parseArgs(argv) {
-  const args = { dist: path.resolve(NPM_DIR, "..", "dist"), out: path.resolve(NPM_DIR, "..", "npm-dist"), version: null };
+  const args = { dist: path.resolve(NPM_DIR, "..", "dist"), out: path.resolve(NPM_DIR, "..", "npm-dist"), version: null, packageName: DEFAULT_PACKAGE_NAME };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === "--dist") args.dist = path.resolve(argv[++i]);
     else if (flag === "--out") args.out = path.resolve(argv[++i]);
     else if (flag === "--version") args.version = argv[++i];
+    else if (flag === "--package-name") args.packageName = argv[++i];
     else throw new Error(`Unknown argument: ${flag}`);
   }
   return args;
@@ -69,16 +71,17 @@ function copyTree(source, target) {
 
 // buildMainPackage 复制主包模板并注入版本与实际存在的平台包依赖。
 // optionalDependencies 用 npm: 别名指向同一包名的预发布版本，安装时落到
-// node_modules/@qinghuangniao/heron-ai-<platform>。
-function buildMainPackage(outDir, version) {
+// node_modules/<包名>-<platform>。
+function buildMainPackage(outDir, version, packageName) {
   const pkgDir = path.join(outDir, "main");
   fs.mkdirSync(pkgDir, { recursive: true });
 
   const pkg = JSON.parse(fs.readFileSync(path.join(NPM_DIR, "package.json"), "utf8"));
+  pkg.name = packageName;
   pkg.version = version;
   pkg.optionalDependencies = {};
   for (const platform of PLATFORMS) {
-    pkg.optionalDependencies[`${PACKAGE_NAME}-${platform.key}`] = `npm:${PACKAGE_NAME}@${version}-${platform.key}`;
+    pkg.optionalDependencies[`${packageName}-${platform.key}`] = `npm:${packageName}@${version}-${platform.key}`;
   }
   writeJSON(path.join(pkgDir, "package.json"), pkg);
 
@@ -102,7 +105,7 @@ function buildMainPackage(outDir, version) {
   return pkgDir;
 }
 
-function buildPlatformPackage(outDir, version, platform, distDir) {
+function buildPlatformPackage(outDir, version, platform, distDir, packageName) {
   const source = path.join(distDir, platform.binary);
   if (!fs.existsSync(source)) {
     throw new Error(`Missing platform binary for ${platform.key}: ${source}`);
@@ -114,7 +117,7 @@ function buildPlatformPackage(outDir, version, platform, distDir) {
   fs.chmodSync(binaryPath, 0o755);
 
   writeJSON(path.join(pkgDir, "package.json"), {
-    name: PACKAGE_NAME,
+    name: packageName,
     version: `${version}-${platform.key}`,
     description: `Heron AI engine binary for ${platform.key}`,
     os: [platform.os],
@@ -130,17 +133,18 @@ function buildPlatformPackage(outDir, version, platform, distDir) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const version = readVersion(args.version);
+  const packageName = args.packageName;
 
   fs.rmSync(args.out, { recursive: true, force: true });
   fs.mkdirSync(args.out, { recursive: true });
 
-  const platformDirs = PLATFORMS.map((platform) => buildPlatformPackage(args.out, version, platform, args.dist));
-  const mainDir = buildMainPackage(args.out, version);
+  const platformDirs = PLATFORMS.map((platform) => buildPlatformPackage(args.out, version, platform, args.dist, packageName));
+  const mainDir = buildMainPackage(args.out, version, packageName);
 
   for (const dir of platformDirs) {
     console.log(`[make-platform-packages] ${path.basename(dir)}`);
   }
-  console.log(`[make-platform-packages] main (${version}) -> ${mainDir}`);
+  console.log(`[make-platform-packages] ${packageName} (${version}) -> ${mainDir}`);
 }
 
 main();

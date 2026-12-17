@@ -5,10 +5,12 @@
 // 解析顺序：
 //   1. 主包 bin/ 下的同名二进制。本地构建（scripts/heron-dev.sh build ai）
 //      直接把产物覆盖在这里，优先保证开发时用的是未发布版本。
-//   2. npm 平台包 @qinghuangniao/heron-ai-<platform>。发布时每个平台的二进制
+//   2. npm 平台包 <包名>-<platform>。发布时每个平台的二进制
 //      打成独立包，安装时 npm 按平台包的 os/cpu 字段只拉当前平台那一份，
 //      走 registry（国内可用镜像），不依赖 GitHub Releases 的连通性。
 //   3. 都没有时返回 binaryPath=null，由调用方决定报错或回退下载。
+//
+// 包名取自安装到本地的 package.json：同一份脚本会被打进不同包名的主包。
 
 const fs = require("fs");
 const path = require("path");
@@ -21,7 +23,7 @@ const PLATFORMS = {
   "win32-x64": "heron-windows-amd64.exe",
 };
 
-const PLATFORM_PACKAGE_PREFIX = "@qinghuangniao/heron-ai-";
+const PLATFORM_PACKAGE_PREFIX = `${require("../package.json").name}-`;
 
 function currentPlatformKey() {
   return `${process.platform}-${process.arch}`;
