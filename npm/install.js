@@ -11,6 +11,7 @@ const { execSync } = require('child_process');
 const { resolveBinary } = require('./lib/resolve-binary');
 
 const VERSION = 'v' + require('./package.json').version;
+const PACKAGE_NAME = require('./package.json').name;
 const REPO = 'janostudio/heron-ai';
 const MAX_RETRIES = 3;
 
@@ -84,7 +85,7 @@ function install() {
 
   if (!downloadWithRetry(url, dest, MAX_RETRIES)) {
     console.error('\nManual installation:');
-    console.error(`  Install the platform package: npm install -g @qinghuangniao/heron-ai@${VERSION.slice(1)}`);
+    console.error(`  Install the platform package: npm install -g ${PACKAGE_NAME}@${VERSION.slice(1)}`);
     console.error(`  Or download from: https://github.com/${REPO}/releases`);
     console.error(`  Place binary at: ${dest}`);
     process.exit(1);
