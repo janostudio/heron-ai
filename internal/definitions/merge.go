@@ -263,7 +263,7 @@ func defaultAgentBase() map[string]any {
 		"tools": map[string]any{
 			"builtin": []any{"Read", "Grep", "Glob", "TodoWrite", "TodoRead"},
 		},
-		"loop": map[string]any{"max_rounds": 14, "tool_execution": "sequential"},
+		"loop": map[string]any{"max_rounds": 14},
 	}
 }
 

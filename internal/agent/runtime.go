@@ -2664,7 +2664,7 @@ func toolFailureEventFields(result *types.ToolResult, fallback string) map[strin
 }
 
 func parallelToolsEnabled(agent types.AgentConfig) bool {
-	return agent.Loop.ToolExecution == "parallel_safe"
+	return strings.TrimSpace(agent.Loop.ToolExecution) != "sequential"
 }
 
 // contextLimitPhrases covers how providers word "the prompt is too large".

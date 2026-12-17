@@ -48,6 +48,11 @@ func validateAgentPolicy(agent types.AgentConfig) error {
 			"loop.max_parallel_tools is removed (agent %q): concurrency is set once in settings.json as runtime.max_parallel",
 			agent.Name)
 	}
+	if value := strings.TrimSpace(agent.Loop.ToolExecution); value != "" && value != "sequential" {
+		return fmt.Errorf(
+			"loop.tool_execution=%q is not supported (agent %q): read-only tool batches run in parallel by default; remove tool_execution, or set it to sequential to force one-at-a-time execution",
+			value, agent.Name)
+	}
 	if err := rejectRemovedStuckFields(agent); err != nil {
 		return err
 	}
