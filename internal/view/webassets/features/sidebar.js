@@ -4,6 +4,7 @@ import { clear, el, icon, text } from "../core/dom.js";
 import { relativeTime, tokenCount } from "../core/format.js";
 import { app, shell, sidebar } from "../core/refs.js";
 import { activeSessionID } from "../core/state.js";
+import { onSessionRuntimeChange, sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { setRecordView } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { focusComposer } from "./composer.js";
@@ -27,7 +28,9 @@ export var sessionIndex = {};
 export function rememberSessions(list) {
   sessionIndex = {};
   (list || []).forEach(function (session) {
-    if (session && session.id) { sessionIndex[session.id] = session; }
+    if (!session || !session.id) { return; }
+    sessionIndex[session.id] = session;
+    setSessionRuntime(session.id, session.state || "done");
   });
 }
 
@@ -230,7 +233,7 @@ export function sourceLabel(source) {
 
 export function sessionRow(session, activeID) {
   var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
-  var state = session.state || "done";
+  var state = sessionRuntime(session.id) || session.state || "done";
   var meta = el("div", { class: "meta" },
     session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at));
   if (session.source) {
@@ -382,6 +385,10 @@ export function placeRow(session) {
  * drop the search term and reorder rows under the reader's cursor, so the row
  * is updated where it stands. */
 export function applyRowState(sessionID, state) {
+  setSessionRuntime(sessionID, state);
+}
+
+function paintRowState(sessionID, state) {
   var session = sessionIndex[sessionID];
   if (session) { session.state = state; }
   // Something is running: keep watching the list until nothing is.
@@ -404,6 +411,8 @@ export function applyRowState(sessionID, state) {
     badge.parentNode.removeChild(badge);
   }
 }
+
+onSessionRuntimeChange(function (sessionID, state) { paintRowState(sessionID, state); });
 
 /* A conversation that is running somewhere else still has to show it here:
  * the row is the only place a reader can watch work they are not looking at.
@@ -526,7 +535,7 @@ export function pollRowStates() {
         var known = sessionIndex[row.id];
         var state = row.state || "done";
         // Only the change matters: rows that did not move keep their DOM.
-        if (!known || known.state !== state) { applyRowState(row.id, state); }
+        setSessionRuntime(row.id, state);
         if (known && row.latest_seq && row.latest_seq > (known.latest_seq || 0)) {
           known.latest_seq = row.latest_seq;
         }
@@ -602,7 +611,10 @@ export function loadArchivedRows(container, keyword) {
       var list = payload.sessions || [];
       archivedLoaded = true;
       archivedTotal = list.length;
-      list.forEach(function (session) { sessionIndex[session.id] = session; });
+      list.forEach(function (session) {
+        sessionIndex[session.id] = session;
+        setSessionRuntime(session.id, session.state || "done");
+      });
       clear(container);
       list.forEach(function (session) {
         container.appendChild(sessionRow(session, currentSessionID()));

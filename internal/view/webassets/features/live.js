@@ -6,10 +6,11 @@ import { activeSessionID, activeTurns, askSlot, currentRecord, recallEpoch, setA
 import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
-import { applyInterruptedState, bumpHeaderStat, reloadRecord } from "./record.js";
-import { applyRowState, ensureSessionRow, noteSessionSeq, refreshSidebar, rememberSession } from "./sidebar.js";
+import { bumpHeaderStat, currentInterrupted, interruptedHint, reloadRecord } from "./record.js";
+import { applyRowState, ensureSessionRow, noteSessionSeq, refreshSidebar, rememberSession, scheduleQuickPoll } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, syncRecallable } from "./turns.js";
 import { app } from "../core/refs.js";
+import { onSessionRuntimeChange, sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 
 /* ---------- live run ---------- */
 /* Sending a turn used to mean staring at a disabled button for minutes: the
@@ -110,14 +111,6 @@ export var sessionStream = null;
 /* A turn is active from its started event to its terminal one. The stop
  * button follows this rather than the composer's sending state: a message
  * that was accepted but whose turn is still running must keep 停止 available. */
-/* What the runtime last said about "is anything running here", keyed by
- * session. The event fold cannot answer it: a turn whose process died keeps its
- * started event and never gets a terminal one, so the fold calls it running
- * forever. Rendering happens more than once (tab switches, stream reconnects),
- * and each render re-primes that count — so the answer has to outlive the
- * render, not just correct it once. */
-export var runningCache = {};
-export var runtimeBusy = {};
 export var openTeamTurns = {};
 export var RUNNING_HINT = "\u6b63\u5728\u6267\u884c\u2026";
 
@@ -200,9 +193,8 @@ export function settleStoppedTurns() {
     node.removeAttribute("data-started");
   });
   openTeamTurns = {};
-  if (activeSessionID) { runtimeBusy[activeSessionID] = false; }
   setActiveTurns(0);
-  clearSendPending();
+  if (activeSessionID) { setSessionRuntime(activeSessionID, "done"); }
   syncTurnChrome();
 }
 
@@ -210,47 +202,28 @@ export function markTurnActive(delta) {
   setActiveTurns(Math.max(0, activeTurns + delta));
   /* The turn's own event has arrived, so the page no longer has to stand in
      for it. */
-  if (delta > 0) { clearSendPending(); }
+  if (delta > 0 && activeSessionID) { setSessionRuntime(activeSessionID, "running"); }
   syncTurnChrome();
 }
-
-/* Paints the running state onto the chrome.
- *
- * Split out from markTurnActive because of the render order: the record view
- * renders the transcript (and subscribes the stream) before the composer
- * exists, so the first markTurnActive has no status line to write to. The
- * composer render calls this again. */
-/* A send is accepted before the turn it starts has an event: between the 202
- * and the first streamed frame the page would show no button at all, then swap
- * send for stop — the row flickered twice per message. Treating the accepted
- * send as "running" keeps one state until the turn's own event takes over. */
-export var pendingSend = false;
-export var pendingSendTimer = 0;
 
 export function markSendPending() {
-  pendingSend = true;
-  window.clearTimeout(pendingSendTimer);
-  pendingSendTimer = window.setTimeout(function () { pendingSend = false; syncTurnChrome(); }, 15000);
+  if (activeSessionID) { setSessionRuntime(activeSessionID, "running"); }
   syncTurnChrome();
 }
 
-export function clearSendPending() {
-  if (!pendingSend) { return; }
-  pendingSend = false;
-  window.clearTimeout(pendingSendTimer);
-}
-
+/* Paints sessionRuntime(activeSessionID) onto the page chrome: the classes the
+ * stylesheet switches on, the status pill text and the composer status line. */
 export function syncTurnChrome() {
-  /* A stale fold must not outvote the runtime: if it says nothing is running,
-   * nothing is, whatever the record still holds open. */
-  if (activeSessionID && runningCache[activeSessionID] === false) {
-    setActiveTurns(0);
-    openTeamTurns = {};
-    runtimeBusy[activeSessionID] = false;
-  }
-  var active = activeTurns > 0 || pendingSend || teamTurnsOpen() ||
-    (activeSessionID && runtimeBusy[activeSessionID] === true);
+  var state = activeSessionID ? (sessionRuntime(activeSessionID) || "done") : "done";
+  var active = state === "running";
   document.body.classList.toggle("turn-active", active);
+  document.body.classList.toggle("turn-waiting", state === "waiting");
+  document.body.classList.toggle("turn-interrupted", state === "interrupted");
+  var pill = document.querySelector(".live-pill");
+  if (pill) {
+    pill.textContent = state === "interrupted" ? "\u5df2\u4e2d\u65ad"
+      : state === "waiting" ? "\u7b49\u5f85\u786e\u8ba4" : "\u6267\u884c\u4e2d";
+  }
   // The hint shares the status line with attachment and send errors, so only
   // clear the text this function wrote.
   var status = document.querySelector(".composer-status");
@@ -258,12 +231,26 @@ export function syncTurnChrome() {
   if (active) {
     status.textContent = RUNNING_HINT;
     status.dataset.turnHint = "1";
+  } else if (state === "waiting") {
+    status.textContent = "\u7b49\u5f85\u786e\u8ba4\u2026";
+    status.dataset.turnHint = "1";
+  } else if (state === "interrupted") {
+    var interrupted = currentInterrupted();
+    status.textContent = interrupted ? interruptedHint(interrupted) : "\u6267\u884c\u88ab\u4e2d\u65ad";
+    status.dataset.turnHint = "1";
   } else if (status.dataset.turnHint) {
     status.textContent = "";
     delete status.dataset.turnHint;
   }
-  applyInterruptedState();
 }
+
+/* A runtime state written by any source (list poll, recovery answer, stream
+ * event) repaints the chrome when it belongs to the session on screen. */
+onSessionRuntimeChange(function (sessionID) {
+  if (!sessionID || sessionID !== activeSessionID) { return; }
+  syncTurnChrome();
+  refreshRunView();
+});
 
 export function stopSessionStream() {
   if (sessionStream) { sessionStream.stop(); sessionStream = null; }
@@ -280,8 +267,7 @@ export function attachSessionStream(body) {
     sessionStatus = sessionID.status || "";
     sessionID = sessionID.id;
   }
-  var container = body.querySelector(".chat");
-  if (!sessionID || !container) { return; }
+  if (!sessionID) { return; }
 
   // Opening a conversation puts it in the watch set: when the reader moves on,
   // this one keeps a stream of its own so its row stays honest.
@@ -293,7 +279,6 @@ export function attachSessionStream(body) {
   // this reset, switching views back and forth would stack counts and leave
   // the stop button on after the turn ended.
   setActiveTurns(0);
-  document.body.classList.remove("turn-active");
   // A turn that was already running when the page loaded will not emit
   // another started event — its started is in the record — so the counter is
   // primed from the record. Only terminal statuses mean the session is over:
@@ -302,7 +287,11 @@ export function attachSessionStream(body) {
     sessionStatus === "cancelled";
   var openIds = Object.keys(openTurnIds(currentRecord.events || []));
   openTeamTurns = sessionOver ? {} : openTeamTurnIds(currentRecord.events || []);
-  if (!sessionOver) { openIds.forEach(function () { markTurnActive(1); }); }
+  if (!sessionOver) {
+    openIds.forEach(function () { markTurnActive(1); });
+    if (openIds.length > 0 || teamTurnsOpen()) { setSessionRuntime(sessionID, "running"); }
+  }
+  syncTurnChrome();
   var lastSeq = Math.max(currentRecord.latest_seq || 0, lastSeqOf(currentRecord));
   noteSessionSeq(sessionID, lastSeq);
   var stopped = false;
@@ -318,18 +307,23 @@ export function attachSessionStream(body) {
 
   var settled = {};
   function isTerminalTurn(type) { return isTurnEndType(type); }
-  function settleTurn(id) {
+  function settleTurn(id, event) {
     if (settled[id]) { return; }
     settled[id] = true;
     markTurnActive(-1);
-    if (activeTurns <= 0 && !teamTurnsOpen() && activeSessionID) {
-      runtimeBusy[activeSessionID] = false;
+    if (activeTurns > 0 || teamTurnsOpen()) {
+      setSessionRuntime(sessionID, "running");
+    } else {
+      // Awaiting a permission answer is a state of its own; awaiting the
+      // engine's own tool work keeps it running. Everything else is at rest,
+      // and a question waiting for a person is confirmed by the server answer.
+      var awaiting = String(((event && event.payload) || {}).awaiting || "");
+      if (awaiting === "tool") { setSessionRuntime(sessionID, "running"); }
+      else if (awaiting === "approval") { setSessionRuntime(sessionID, "waiting"); }
+      else { setSessionRuntime(sessionID, "done"); }
     }
     syncTurnChrome();
-    // The list is not refetched for this, so the row's state has to settle
-    // here: a session that finished keeping its "running" badge is the state
-    // the reader complains about, and the stream is the only source that knows.
-    applyRowState(sessionID, activeTurns > 0 || teamTurnsOpen() ? "running" : "done");
+    scheduleQuickPoll();
   }
 
   function onEvent(event) {
@@ -413,15 +407,12 @@ export function attachSessionStream(body) {
       if (teamKey) {
         if (event.type === "session.team_turn.started") {
           openTeamTurns[teamKey] = true;
-          if (activeSessionID) {
-            runningCache[activeSessionID] = true;
-            runtimeBusy[activeSessionID] = true;
-          }
-          if (sessionID) { applyRowState(sessionID, "running"); }
+          setSessionRuntime(sessionID, "running");
         } else {
           delete openTeamTurns[teamKey];
-          if (activeTurns <= 0 && !teamTurnsOpen() && activeSessionID) {
-            runtimeBusy[activeSessionID] = false;
+          if (activeTurns <= 0 && !teamTurnsOpen()) {
+            setSessionRuntime(sessionID, "done");
+            scheduleQuickPoll();
           }
         }
         syncTurnChrome();
@@ -436,13 +427,12 @@ export function attachSessionStream(body) {
     /* Every block repaints from the record on streamed events, so the turn
      * itself needs nothing here but the page chrome that follows it. */
     if (event.type === "session.turn.started" && !known[id]) {
-      if (activeSessionID) { runningCache[activeSessionID] = true; }
       markTurnActive(1);
       ensureSessionRow(sessionID);
       applyRowState(sessionID, "running");
     }
     if (isTerminalTurn(event.type)) {
-      settleTurn(id);
+      settleTurn(id, event);
       syncRecallable(sessionID, lastSeq);
     } else {
       applyRunEvent(event);

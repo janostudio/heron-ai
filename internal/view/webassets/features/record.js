@@ -9,7 +9,8 @@ import { chatAtBottom, recordPane, scrollRecordToBottom, setRecordView } from ".
 import { apiFetch } from "../core/api.js";
 import { renderRaw, renderRunners, renderTree, renderWaterfall, resetRunState } from "./board.js";
 import { focusComposer, renderComposer } from "./composer.js";
-import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, runningCache, runtimeBusy, stopSessionStream, syncTurnChrome } from "./live.js";
+import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, syncTurnChrome } from "./live.js";
+import { sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { openPreviewBrowser } from "./preview.js";
 import { currentSessionID, fail } from "../core/router.js";
 import { syncSidebarTitle } from "./sidebar.js";
@@ -617,30 +618,24 @@ export var interruptedCache = {};
  * re-applies the cached answer instead of re-asking. */
 export function checkInterrupted(sessionID) {
   if (!sessionID) { return; }
-  var cached = interruptedCache[sessionID];
-  if (cached === null) { return; }
-  if (cached) {
-    applyInterruptedState();
-    return;
-  }
   apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery")
     .then(function (response) { return response.ok ? response.json() : null; })
     .then(function (status) {
       var interrupted = (status && status.interrupted) || [];
-      if (status && typeof status.running === "boolean") {
-        runningCache[sessionID] = status.running;
-        runtimeBusy[sessionID] = status.running;
-        if (status.running) { syncTurnChrome(); }
-      }
       interruptedCache[sessionID] = interrupted.length ? interrupted : null;
-      /* The record folds every started turn without a terminal as "running", and a
-       * process that was killed mid-turn leaves exactly that behind — forever, since
-       * no later event closes it. The runtime knows whether anything is actually
-       * running, so an explicit "no" clears the stale stop button whether or not
-       * there is also something to recover: a session can be both "nothing running"
-       * and "the last turn never finished". */
-      if (status && status.running === false) { clearStaleTurnState(); }
-      if (interrupted.length) { applyInterruptedState(); }
+      if (status && typeof status.running === "boolean") {
+        if (status.running) {
+          setSessionRuntime(sessionID, "running");
+        } else if (interrupted.length) {
+          setSessionRuntime(sessionID, "interrupted");
+        } else if (sessionRuntime(sessionID) === "running") {
+          if (sessionID === activeSessionID) { clearStaleTurnState(); }
+          else { setSessionRuntime(sessionID, "done"); }
+        }
+      } else if (interrupted.length) {
+        setSessionRuntime(sessionID, "interrupted");
+      }
+      if (sessionID === activeSessionID) { syncTurnChrome(); }
     })
     .catch(function () { interruptedCache[sessionID] = null; });
 }
@@ -669,23 +664,13 @@ export function interruptedHint(interrupted) {
  * no terminal", which after a crash stays true forever. */
 export function clearStaleTurnState() {
   clearOpenTeamTurns();
-  if (!document.querySelector(".composer")) { return; }
   setActiveTurns(0);
-  syncTurnChrome();
+  if (activeSessionID) { setSessionRuntime(activeSessionID, "done"); }
+  if (document.querySelector(".composer")) { syncTurnChrome(); }
 }
 
 export function applyInterruptedState() {
-  var interrupted = currentInterrupted();
-  var on = !!interrupted;
-  document.body.classList.toggle("turn-interrupted", on);
-  var pill = document.querySelector(".live-pill");
-  if (pill) { pill.textContent = on ? "\u5df2\u4e2d\u65ad" : "\u6267\u884c\u4e2d"; }
-  if (!on) { return; }
-  var status = document.querySelector(".composer-status");
-  if (status) {
-    status.textContent = interruptedHint(interrupted);
-    status.dataset.turnHint = "1";
-  }
+  syncTurnChrome();
 }
 
 /* "Undo the turn and send again" is only a way out when the turn can actually
@@ -755,9 +740,8 @@ export function requestResume(sessionID, interrupted, onError) {
      * dropped the transcript's scroll position; refresh the record in place and
      * keep the reader where they were. */
     interruptedCache[sessionID] = null;
-    document.body.classList.remove("turn-interrupted");
-    var pill = document.querySelector(".live-pill");
-    if (pill) { pill.textContent = "\u6267\u884c\u4e2d"; }
+    setSessionRuntime(sessionID, "running");
+    syncTurnChrome();
     refreshRecord(sessionID);
   }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
 }
@@ -1028,7 +1012,6 @@ export function selectMode(mode) {
 export function showMode(body, mode) {
   if (!body || !currentRecord) { return; }
   setCurrentMode(mode);
-  stopSessionStream();
   clear(body);
   /* Every view but the transcript draws the turns that are loaded. Saying so
    * keeps a waterfall of the last ten turns from reading like a session that
@@ -1036,28 +1019,36 @@ export function showMode(body, mode) {
   if (mode !== "chat" && (currentRecord.history || {}).hasMoreBefore) {
     body.appendChild(historyWindowNote());
   }
+  // The session stream belongs to the session, not to one view: keeping it
+  // attached on every tab is what lets the run board and the page chrome keep
+  // following the same events the transcript would have received.
   if (mode === "overview") {
     // The strip is navigation, not a statistic, but it is about the session as
     // a whole: it sat above every view before, taking height from the
     // transcript on all of them. Here it sits next to the numbers it indexes.
     body.appendChild(timeline(currentRecord));
     body.appendChild(kpiStrip(currentRecord));
+    attachSessionStream(body);
     return;
   }
   if (mode === "run") {
     body.appendChild(renderRunners());
+    attachSessionStream(body);
     return;
   }
   if (mode === "waterfall") {
     body.appendChild(renderWaterfall(currentRecord));
+    attachSessionStream(body);
     return;
   }
   if (mode === "tree") {
     renderTreeInto(body, currentRecord);
+    attachSessionStream(body);
     return;
   }
   if (mode === "raw") {
     body.appendChild(renderRaw(currentRecord));
+    attachSessionStream(body);
     return;
   }
   body.appendChild(renderChat(currentRecord));
