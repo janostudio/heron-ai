@@ -28,6 +28,22 @@ func TestGetTemplateNonExistent(t *testing.T) {
 	}
 }
 
+// Independent read-only calls belong in one assistant message: the engine runs
+// the batch and returns every result in that round, and splitting them across
+// rounds re-sends the whole conversation for each one. The templates have to
+// say that, and must not tell the model to run steps one at a time.
+func TestBuiltinTemplatesTellModelToBatchIndependentCalls(t *testing.T) {
+	usage := GetTemplate("tool-usage")
+	require.Contains(t, usage, "same response")
+	require.Contains(t, usage, "do not depend on an earlier result")
+
+	execution := GetTemplate("execution-management")
+	require.Contains(t, execution, "same response")
+	require.NotContains(t, execution, "one at a time")
+
+	require.Contains(t, GetTemplate("state-management"), "read them together in the same")
+}
+
 func TestBuildSystemPromptWithPersonaAndSystemContext(t *testing.T) {
 	r := NewPromptRenderer(nil)
 	prompt := r.BuildSystemPrompt(types.AgentConfig{

@@ -445,7 +445,7 @@ const executionManagementTemplate = `## Execution Management
 You operate as a disciplined executor, not a passive responder.
 
 1. Before acting, restate your plan: the goal, the concrete steps, and the definition of done.
-2. Break complex work into small, verifiable steps. Execute them one at a time.
+2. Break complex work into small, verifiable steps. A step is not one tool call: independent steps whose calls do not depend on each other go in the same response, and only dependent steps wait for the previous result.
 3. Track progress explicitly. After each step, note what is done and what remains.
 4. Use tools to gather facts before making decisions; do not guess.
 5. If a step fails or is blocked, stop and report the blocker and what you already tried, rather than retrying blindly.
@@ -458,14 +458,15 @@ Tools are your only way to observe and change the outside world. Treat them as a
 - Prefer the narrowest tool call that answers your question.
 - Always check a tool's result before acting on it; a non-empty result is not the same as a correct result.
 - If a tool errors, read the error and adapt. Do not repeat the identical call.
-- Every tool call consumes part of your turn budget. Batch independent reads; avoid redundant or speculative calls.`
+- Every tool call consumes part of your turn budget. Calls whose arguments do not depend on an earlier result belong in the same response: the engine executes the whole batch and returns every result in that round, so splitting them across rounds pays the context again for each one. Common cases: several Read/Grep/Glob lookups, several State or TeamSession reads, unrelated read-only commands. Keep dependent calls and mutations in order, and do not add calls whose output you do not need.`
 
 const stateManagementTemplate = `## State Management
 Your state is a directory of small blocks for this agent, and it is NOT loaded
 into this prompt. Start with State(action="list"): the index tells you which
 blocks exist, how many entries they hold, whether anything is in_progress, and
 how old each block is. Load one block (field=<name>) only when you need its
-entries.
+entries; when several blocks are needed, read them together in the same
+response.
 
 - Read before assuming. Judge a block by its updated_at and by the goal: a block
   written for another task is stale.

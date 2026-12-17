@@ -29,7 +29,8 @@ Your cross-session state is a directory, not part of this prompt: ` +
 Call the State tool with action="list" (no field) to read the index: which
 blocks exist, how many entries each has, whether anything is in_progress, and
 how old each block is. Load one block (field=<name>) only when you need its
-entries.
+entries; when several blocks are needed, read them together in the same
+response.
 
 - State is a memory, not the result of the current task. Verify before reusing it.
 - Judge a block by its updated_at and by the goal: a block written for another
