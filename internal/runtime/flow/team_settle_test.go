@@ -42,6 +42,62 @@ func TestLastTeamReplyPicksCalleeConclusion(t *testing.T) {
 		"要取被调用方最新的结论，而不是它早期的派发回执")
 }
 
+// 被调用方的结论写在自己的 team turn 结束事件里（team_result.reply）。
+// flow turn 的结束事件是调用方那一轮的，TeamID 为空，其 reply 不能当成
+// 被调用方的结论——拿它当基线会让等待永远等不到"新结论"。
+func TestLastTeamReplyReadsCalleeTeamTurnConclusion(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-team-reply", types.SessionIdle)
+	ctx := context.Background()
+
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowTurnEnded,
+			FlowSessionID: session.ID,
+			FlowTurnID:    "ft-caller",
+		},
+		Payload: map[string]any{"reply": "调用方转述：正在核实"},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: session.ID,
+			FlowTurnID:    "ft-callee",
+			TeamID:        "owner",
+			TeamTurnID:    "tt-callee",
+		},
+		Payload: map[string]any{"team_result": types.TeamTurnResult{Reply: "主分支是 main"}},
+	}))
+
+	reply, ok := rt.lastTeamReply(ctx, session.ID, "owner")
+	require.True(t, ok)
+	require.Equal(t, "主分支是 main", reply)
+}
+
+// team_result 经过 JSONL 往返后是 map，读法要一样。
+func TestLastTeamReplyReadsCalleeConclusionAfterJSONRoundTrip(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-team-reply-map", types.SessionIdle)
+	ctx := context.Background()
+
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: session.ID,
+			FlowTurnID:    "ft-callee",
+			TeamID:        "owner",
+			TeamTurnID:    "tt-callee",
+		},
+		Payload: map[string]any{"team_result": map[string]any{"reply": "结论在 JSON 往返之后仍可读"}},
+	}))
+
+	reply, ok := rt.lastTeamReply(ctx, session.ID, "owner")
+	require.True(t, ok)
+	require.Equal(t, "结论在 JSON 往返之后仍可读", reply)
+}
+
 // 被调用方把活交给下一层后，调用方要等它收口，拿到的必须是它最终的结论。
 func TestAwaitTeamSettlementReturnsAfterPendingClears(t *testing.T) {
 	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
@@ -153,6 +209,61 @@ func TestAwaitTeamSettlementWaitsForConclusionNotReceipt(t *testing.T) {
 	require.NotNil(t, outcome)
 	require.Equal(t, "主分支是 main", outcome.Reply,
 		"要等结论落地，不能把派发回执当成答复")
+}
+
+// 真实会话里的收口事件是 team turn 自己的结束事件：pending 清空后，被调用方
+// 的下一轮写出 team_result.reply，等待必须在这时收口，而不是只认 flow turn。
+func TestAwaitTeamSettlementSettlesOnCalleeTeamTurnConclusion(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	store := &memoryTaskStore{tasks: []types.ToolTask{{
+		ID:            "t1",
+		FlowSessionID: "fs-settle-team",
+		ToolName:      types.ToolNameTeamRun,
+		Status:        types.ToolTaskRunning,
+		Arguments:     map[string]any{"caller_team": "owner"},
+	}}}
+	rt.SetTaskStore(store)
+	session := seedMailboxSession(t, rt, "fs-settle-team", types.SessionIdle)
+	ctx := context.Background()
+
+	// 收口前，被调用方最后一句还是派发回执。
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: session.ID,
+			FlowTurnID:    "ft-receipt",
+			TeamID:        "owner",
+			TeamTurnID:    "tt-receipt",
+		},
+		Payload: map[string]any{"team_result": types.TeamTurnResult{Reply: "正在核实，结果回流后给结论"}},
+	}))
+
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		store.mu.Lock()
+		store.tasks[0].Status = types.ToolTaskCompleted
+		store.mu.Unlock()
+		time.Sleep(200 * time.Millisecond)
+		_ = rt.appendSessionEvent(context.Background(), session.ID, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type:          types.EventTeamTurnEnded,
+				FlowSessionID: session.ID,
+				FlowTurnID:    "ft-final",
+				TeamID:        "owner",
+				TeamTurnID:    "tt-final",
+			},
+			Payload: map[string]any{"team_result": types.TeamTurnResult{Reply: "主分支是 main"}},
+		})
+	}()
+
+	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	outcome := rt.awaitTeamSettlement(waitCtx, session.ID, "owner")
+
+	require.NotNil(t, outcome, "收口后必须拿到结论")
+	require.Equal(t, "done", outcome.Status)
+	require.Equal(t, "主分支是 main", outcome.Reply)
 }
 
 // 中间回合没有答案，就不该对外发布正文。
