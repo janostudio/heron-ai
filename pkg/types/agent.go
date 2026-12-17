@@ -199,7 +199,7 @@ func (c ToolConfig) HasBuiltin(name string) bool {
 
 type LoopConfig struct {
 	MaxRounds     int         `yaml:"max_rounds" json:"max_rounds"`
-	ToolExecution string      `yaml:"tool_execution,omitempty" json:"tool_execution,omitempty"` // sequential | parallel_safe
+	ToolExecution string      `yaml:"tool_execution,omitempty" json:"tool_execution,omitempty"` // sequential forces one-at-a-time; empty runs read-only batches in parallel
 	AsyncTools    []string    `yaml:"async_tools,omitempty" json:"async_tools,omitempty"`
 	Stuck         StuckConfig `yaml:"stuck,omitempty" json:"stuck,omitempty"`
 	// MaxModelRetries bounds retries for transient provider failures. Context

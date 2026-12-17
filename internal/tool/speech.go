@@ -254,42 +254,39 @@ func (t *SpeechTool) write(audio []byte, params map[string]any) (string, error) 
 			fmt.Sprintf("speech-%s.%s", time.Now().Format("20060102-150405"), t.formatParam(params))))
 	}
 
-	final, err := t.uniquePath(relPath)
-	if err != nil {
-		return "", err
-	}
-	absPath, relResolved, err := t.workspace.ResolvePathForTool(final)
-	if err != nil {
-		return "", fmt.Errorf("output_path %s: %w", final, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-		return "", fmt.Errorf("创建目录失败：%w", err)
-	}
-	if err := os.WriteFile(absPath, audio, 0o644); err != nil {
-		return "", fmt.Errorf("写入音频失败：%w", err)
-	}
-	return relResolved, nil
-}
-
-func (t *SpeechTool) uniquePath(relPath string) (string, error) {
-	absPath, _, err := t.workspace.ResolvePathForTool(relPath)
-	if err != nil {
-		return "", fmt.Errorf("output_path %s: %w", relPath, err)
-	}
-	if _, statErr := os.Stat(absPath); os.IsNotExist(statErr) {
-		return relPath, nil
-	}
 	extension := filepath.Ext(relPath)
 	stem := strings.TrimSuffix(relPath, extension)
-	for index := 2; index < 100; index++ {
-		candidate := fmt.Sprintf("%s-%d%s", stem, index, extension)
-		candidateAbs, _, err := t.workspace.ResolvePathForTool(candidate)
+	for index := 1; index < 100; index++ {
+		candidate := relPath
+		if index > 1 {
+			candidate = fmt.Sprintf("%s-%d%s", stem, index, extension)
+		}
+		absPath, relResolved, err := t.workspace.ResolvePathForTool(candidate)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("output_path %s: %w", candidate, err)
 		}
-		if _, statErr := os.Stat(candidateAbs); os.IsNotExist(statErr) {
-			return candidate, nil
+		if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+			return "", fmt.Errorf("创建目录失败：%w", err)
 		}
+		// O_EXCL reserves the name atomically: concurrent writes that picked the
+		// same candidate get EEXIST and move to the next suffix instead of
+		// overwriting each other's file.
+		file, err := os.OpenFile(absPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return "", fmt.Errorf("写入音频失败：%w", err)
+		}
+		_, writeErr := file.Write(audio)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return "", fmt.Errorf("写入音频失败：%w", writeErr)
+		}
+		if closeErr != nil {
+			return "", fmt.Errorf("写入音频失败：%w", closeErr)
+		}
+		return relResolved, nil
 	}
 	return "", fmt.Errorf("无法为 %s 找到可用的文件名", relPath)
 }

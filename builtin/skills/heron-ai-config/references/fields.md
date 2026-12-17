@@ -251,7 +251,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 档 | 字段 | 默认 | 含义 |
 |---|---|---|---|
 | 选 | `max_rounds` | 未写时用 `runtime.max_agent_rounds`（200） | 单次执行最大模型轮次，唯一轮次上限 |
-| 选 | `tool_execution` | `sequential` | `sequential` / `parallel_safe` |
+| 选 | `tool_execution` | 默认并行 | 同批只读工具并发执行；写 `sequential` 强制逐条执行，一般不需要写 |
 | 选 | `async_tools` | 空 | 允许创建持久异步任务的工具 |
 | 选 | `stuck.max_same_tool_calls` | 5 | 同参数工具调用连续重复几轮判停 |
 | 选 | `stuck.max_no_progress_rounds` | 10 | 连续几轮没有新证据判停（重复返回旧内容不计进展） |

@@ -3,11 +3,13 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -215,4 +217,50 @@ func TestSpeechToolTimesOutRatherThanHanging(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Success)
 	require.Contains(t, result.Error, "没有返回", "the client's own timeout reads like a timeout, not a transport error")
+}
+
+// Concurrent calls that resolve to the same output name must each keep their
+// own file: the reservation is atomic, so one writer moves to the next suffix
+// instead of replacing what another writer just created.
+func TestSpeechToolConcurrentWritesNeverOverwriteEachOther(t *testing.T) {
+	root := t.TempDir()
+	executor := NewSpeechTool(newTestWorkspace(t, root), types.SpeechToolConfig{
+		Enabled: true, BaseURL: "https://api.example.com/v1", Model: "tts-test",
+		Format: "mp3", TimeoutMS: 5000,
+	})
+	require.NotNil(t, executor)
+
+	const writers = 8
+	paths := make([]string, writers)
+	errs := make(chan error, writers)
+	var wg sync.WaitGroup
+	for index := 0; index < writers; index++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			rel, err := executor.write([]byte(fmt.Sprintf("audio-%d", index)), map[string]any{
+				"output_path": "out/line.mp3",
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			paths[index] = rel
+		}(index)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	seen := map[string]bool{}
+	for _, rel := range paths {
+		require.NotEmpty(t, rel)
+		require.False(t, seen[rel], "two concurrent writes resolved to %s", rel)
+		seen[rel] = true
+		saved, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		require.NoError(t, err)
+		require.Contains(t, string(saved), "audio-")
+	}
 }
