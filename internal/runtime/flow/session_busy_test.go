@@ -65,3 +65,40 @@ func TestSessionBusyCountsExecutingTeamRound(t *testing.T) {
 	rt.clearTeamBusySeq("fs-busy-round", "coding", 1)
 	require.False(t, rt.SessionBusy(ctx, "fs-busy-round"))
 }
+
+type countingTaskStore struct {
+	memoryTaskStore
+	listCalls int
+}
+
+func (s *countingTaskStore) List(ctx context.Context) ([]types.ToolTask, error) {
+	s.listCalls++
+	return s.memoryTaskStore.List(ctx)
+}
+
+// The session list asks about every row at once: one pass over the task store
+// has to answer for all of them rather than one scan per session.
+func TestBusySessionsAnswersWholeListInOneScan(t *testing.T) {
+	ctx := context.Background()
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), &fakeTeamRuntime{}, writer, nil)
+	tasks := &countingTaskStore{memoryTaskStore: memoryTaskStore{tasks: []types.ToolTask{
+		{ID: "task-team", FlowSessionID: "fs-busy", ToolName: types.ToolNameTeamRun, Status: types.ToolTaskRunning},
+		{ID: "task-done", FlowSessionID: "fs-idle", ToolName: types.ToolNameTeamRun, Status: types.ToolTaskCompleted},
+	}}}
+	rt.SetTaskStore(tasks)
+	for _, id := range []string{"fs-busy", "fs-idle"} {
+		writeFlowSession(t, rt, types.FlowSession{
+			ID:        id,
+			FlowID:    "test-flow",
+			Status:    types.SessionIdle,
+			CreatedAt: time.Now().UTC().Add(-time.Minute),
+		})
+	}
+
+	busy := rt.BusySessions(ctx, []string{"fs-busy", "fs-idle", "fs-unknown"})
+	require.True(t, busy["fs-busy"])
+	require.False(t, busy["fs-idle"])
+	require.False(t, busy["fs-unknown"])
+	require.Equal(t, 1, tasks.listCalls, "the whole list is answered by one task scan")
+}

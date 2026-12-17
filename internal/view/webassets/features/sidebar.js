@@ -353,6 +353,7 @@ export function setArchived(session, archived) {
       // Archiving ends a conversation's work: it neither needs a stream nor
       // deserves one of the six slots.
       if (archived) { forgetSession(session.id); }
+      archivedTotal = Math.max(0, archivedTotal + (archived ? 1 : -1));
       placeRow(session);
       updateArchiveCount();
     })
@@ -526,6 +527,9 @@ export function pollRowStates() {
         var state = row.state || "done";
         // Only the change matters: rows that did not move keep their DOM.
         if (!known || known.state !== state) { applyRowState(row.id, state); }
+        if (known && row.latest_seq && row.latest_seq > (known.latest_seq || 0)) {
+          known.latest_seq = row.latest_seq;
+        }
         if (state === "running") { running = true; }
       });
       if (running) { scheduleRowPoll(); }
@@ -563,16 +567,66 @@ export function ensureSessionRow(sessionID) {
   placeRow(session);
 }
 
+/* Archived conversations are read when their section is opened: the polled
+ * list carries the active ones and the count of the rest. */
+export var archivedLoaded = false;
+export var archivedLoading = false;
+export var archivedTotal = 0;
+
 export function updateArchiveCount() {
   if (!sidebarArchive || !sidebarArchiveRows || !sidebarArchiveCount) { return; }
-  var count = sidebarArchiveRows.querySelectorAll(".row").length;
-  sidebarArchiveCount.textContent = String(count);
-  sidebarArchive.classList.toggle("hidden", count === 0);
-  if (count === 0) {
+  sidebarArchiveCount.textContent = String(archivedTotal);
+  sidebarArchive.classList.toggle("hidden", archivedTotal === 0);
+  if (archivedTotal === 0) {
     sidebarArchiveRows.classList.add("hidden");
     var toggle = sidebarArchive.querySelector(".archive-toggle");
     if (toggle) { toggle.setAttribute("aria-expanded", "false"); }
   }
+}
+
+/* loadArchivedRows fills the archive section the first time it is opened: the
+ * rows arrive with the count in the list, their content does not. */
+export function loadArchivedRows(container, keyword) {
+  if (!container || archivedLoading) { return; }
+  if (archivedLoaded) { applySidebarFilter(container, keyword); return; }
+  archivedLoading = true;
+  apiFetch("/api/sessions?archived=1")
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    })
+    .then(function (payload) {
+      // The rail was rebuilt while this was in flight: the rows belong to a
+      // container that is gone, and the new list starts from "not loaded".
+      if (!container.isConnected) { return; }
+      var list = payload.sessions || [];
+      archivedLoaded = true;
+      archivedTotal = list.length;
+      list.forEach(function (session) { sessionIndex[session.id] = session; });
+      clear(container);
+      list.forEach(function (session) {
+        container.appendChild(sessionRow(session, currentSessionID()));
+      });
+      applySidebarFilter(container, keyword);
+      updateArchiveCount();
+    })
+    .catch(function (error) {
+      if (error && error.unauthorized) { return; }
+      if (!container.isConnected) { return; }
+      clear(container);
+      container.appendChild(el("div", { class: "empty" },
+        "\u8bfb\u53d6\u5df2\u5f52\u6863\u5931\u8d25\uff1a" + error.message));
+    })
+    .then(function () { archivedLoading = false; });
+}
+
+/* noteSessionSeq keeps the sidebar's cursor for a session current while the
+ * reader is in it: a watch stream opened from a stale cursor replays every
+ * event since the list was fetched. */
+export function noteSessionSeq(id, seq) {
+  if (!id || !seq) { return; }
+  var known = sessionIndex[id];
+  if (known && seq > (known.latest_seq || 0)) { known.latest_seq = seq; }
 }
 
 export function applySidebarFilter(rows, keyword) {
@@ -702,6 +756,8 @@ export function renderSidebar(activeID) {
 
   /* Built off to the side and swapped in one go: clearing first left the rail
      blank for a frame every time the list was rebuilt from the server. */
+  archivedLoaded = false;
+  archivedLoading = false;
   var staging = el("div");
   var search = el("input", {
     class: "side-search",
@@ -749,6 +805,7 @@ export function renderSidebar(activeID) {
     var open = archiveRows.classList.contains("hidden");
     archiveRows.classList.toggle("hidden", !open);
     archiveToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) { loadArchivedRows(archiveRows, sidebarSearch); }
   });
   updateSidebarFoot();
 
@@ -765,6 +822,9 @@ export function renderSidebar(activeID) {
     })
     .then(function (payload) {
       var sessions = payload.sessions || [];
+      var inlineArchived = 0;
+      sessions.forEach(function (session) { if (session.archived) { inlineArchived += 1; } });
+      archivedTotal = typeof payload.archived_count === "number" ? payload.archived_count : inlineArchived;
       rememberSessions(sessions);
       sidebarReady = true;
       /* The composer was rendered before the list arrived, so it could not
@@ -772,7 +832,7 @@ export function renderSidebar(activeID) {
       if (currentSessionID() && isMetaSession(currentSessionID())) {
         syncAskComposer(!!document.querySelector(".ask-card"));
       }
-      if (sessions.length === 0) {
+      if (sessions.length === 0 && archivedTotal === 0) {
         /* A workspace with no conversations gets the meta one for free: it is
          * the room a reader can always ask in, and creating it here means the
          * next load shows it in the list. It does not navigate — the welcome
@@ -791,9 +851,17 @@ export function renderSidebar(activeID) {
        * the numbers it was drawn from. The list is the answer; it replaces. */
       clear(rows);
       clear(archiveRows);
+      var inlineRows = 0;
       sessions.forEach(function (session) {
-        (session.archived ? archiveRows : rows).appendChild(sessionRow(session, activeID));
+        if (session.archived) {
+          archiveRows.appendChild(sessionRow(session, activeID));
+          inlineRows += 1;
+          return;
+        }
+        rows.appendChild(sessionRow(session, activeID));
       });
+      // A server that sends the archived rows inline needs no second fetch.
+      if (inlineRows > 0) { archivedLoaded = true; }
       applySidebarFilter(rows, sidebarSearch);
       applySidebarFilter(archiveRows, sidebarSearch);
       updateArchiveCount();

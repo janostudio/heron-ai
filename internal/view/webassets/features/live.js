@@ -7,7 +7,7 @@ import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
 import { applyInterruptedState, bumpHeaderStat, reloadRecord } from "./record.js";
-import { applyRowState, ensureSessionRow, refreshSidebar, rememberSession } from "./sidebar.js";
+import { applyRowState, ensureSessionRow, noteSessionSeq, refreshSidebar, rememberSession } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, syncRecallable } from "./turns.js";
 import { app } from "../core/refs.js";
 
@@ -304,6 +304,7 @@ export function attachSessionStream(body) {
   openTeamTurns = sessionOver ? {} : openTeamTurnIds(currentRecord.events || []);
   if (!sessionOver) { openIds.forEach(function () { markTurnActive(1); }); }
   var lastSeq = Math.max(currentRecord.latest_seq || 0, lastSeqOf(currentRecord));
+  noteSessionSeq(sessionID, lastSeq);
   var stopped = false;
   var stopFn = null;
   var retry = 1000;
@@ -346,7 +347,10 @@ export function attachSessionStream(body) {
     } else if (event.type === "session.tool_call.started") {
       bumpHeaderStat("tools", 1);
     }
-    if (typeof event.seq === "number" && event.seq > lastSeq) { lastSeq = event.seq; }
+    if (typeof event.seq === "number" && event.seq > lastSeq) {
+      lastSeq = event.seq;
+      noteSessionSeq(sessionID, lastSeq);
+    }
     /* Keep the loaded record in step: switching mode re-renders from it, and
      * resuming the stream uses its last seq. */
     if (currentRecord) { (currentRecord.events = currentRecord.events || []).push(event); }

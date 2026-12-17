@@ -403,7 +403,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "" };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, archivedRequests: 0, nodesRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set() };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -426,6 +426,9 @@ function apiRouter(options = {}) {
     }
     if (url.pathname === "/api/sessions" && request.method() === "GET") {
       state.listRequests += 1;
+      const wantsArchived = url.searchParams.get("archived") === "1";
+      const includeArchived = wantsArchived || url.searchParams.get("include_archived") === "1";
+      if (wantsArchived) { state.archivedRequests += 1; }
       // The rail is rebuilt empty and then filled from this answer. A test that
       // wants to see what happens in between holds the first answer back for a
       // moment, which is the only way to interleave the list with the stream.
@@ -454,7 +457,21 @@ function apiRouter(options = {}) {
           updated_at: "2026-11-10T00:00:00Z",
         });
       }
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ sessions }) });
+      const isArchived = (session) => Boolean(session.archived) || state.archivedIds.has(session.id);
+      const archived = sessions.filter(isArchived).map((session) => ({ ...session, archived: true }));
+      if (wantsArchived) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ sessions: archived, archived_count: archived.length }),
+        });
+      }
+      const rows = includeArchived ? [...sessions.filter((session) => !isArchived(session)), ...archived] : sessions.filter((session) => !isArchived(session));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ sessions: rows, archived_count: archived.length }),
+      });
     }
     if (url.pathname === "/api/sessions" && request.method() === "POST") {
       const body = request.postData();
@@ -490,6 +507,7 @@ function apiRouter(options = {}) {
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ updated: true }) });
       }
       state.archiveCalls.push({ session_id: patchID, archived: !!body.archived });
+      if (body.archived) { state.archivedIds.add(patchID); } else { state.archivedIds.delete(patchID); }
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -900,11 +918,7 @@ function apiRouter(options = {}) {
       return record;
     };
 
-    if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
-      const id = url.pathname.split("/")[3];
-      // A session created from the UI has nothing in it yet: one created event,
-      // zero counters. That is the shape the page has to announce.
-      const record = id === "fs_team_tree_folded" ? files.teamSessionsFolded
+    const recordFor = (id) => id === "fs_team_tree_folded" ? files.teamSessionsFolded
         : id === "fs_no_answer_done" ? noAnswerRecord()
         : id === "fs_team_tree" ? files.teamSessions
         : id === "fs_multi_agent" ? files.multi
@@ -931,6 +945,30 @@ function apiRouter(options = {}) {
 
         : id === "fs_links" ? files.links
         : files.single;
+
+    // The execution tree is its own endpoint in the server: the record page
+    // leaves it out and the tree view asks for it when it is opened.
+    const nodesMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/nodes$/);
+    if (nodesMatch && request.method() === "GET") {
+      const id = decodeURIComponent(nodesMatch[1]);
+      const record = recordFor(id);
+      state.nodesRequests += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          session_id: id,
+          nodes: record.nodes || [],
+          latest_seq: record.latest_seq || 0,
+        }),
+      });
+    }
+
+    if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
+      const id = url.pathname.split("/")[3];
+      // A session created from the UI has nothing in it yet: one created event,
+      // zero counters. That is the shape the page has to announce.
+      const record = recordFor(id);
       /* Honour after_seq the way the server does: it returns what was appended
        * after that point, not the whole record again. Returning everything here
        * would make a deletion look like an append, and a page that only ever
@@ -938,23 +976,26 @@ function apiRouter(options = {}) {
        * see — which is exactly the bug this suite is supposed to catch. */
       const afterSeq = Number(url.searchParams.get("after_seq") || 0);
       if (id === "fs_recall_calls") { state.recordRequests.push(url.search || "(no query)"); }
+      /* The real record does not carry the tree; a fixture that has one is
+       * answering like an older server, unless a test asks for the split shape. */
+      const responseRecord = options.stripNodes ? Object.assign({}, record, { nodes: undefined }) : record;
       if (afterSeq > 0) {
-        const appended = (record.events || []).filter((event) => (event.seq || 0) > afterSeq);
+        const appended = (responseRecord.events || []).filter((event) => (event.seq || 0) > afterSeq);
         /* The turn the stream just delivered is the latest user turn, so what
          * the server would take back moved to it. That derivation lives in the
          * store; the mock states its result. */
-        const recallable = state.recallableAfter || record.recallable_turn_id;
+        const recallable = state.recallableAfter || responseRecord.recallable_turn_id;
         return route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify(Object.assign({}, record, {
+          body: JSON.stringify(Object.assign({}, responseRecord, {
             recallable_turn_id: recallable,
             events: appended,
-            page: Object.assign({}, record.page || {}, { latest_seq: afterSeq }),
+            page: Object.assign({}, responseRecord.page || {}, { latest_seq: afterSeq }),
           })),
         });
       }
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(record) });
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(responseRecord) });
     }
     const recallPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/recall$/);
     if (recallPath && request.method() === "POST") {
@@ -1259,9 +1300,11 @@ await run("sidebar: archiving hides a session until it is restored", async () =>
   checkEqual("主列表不再显示它", await main().count(), 0);
   checkEqual("归档区计数", (await page.locator(".archive-count").innerText()).trim(), "1");
   check("归档区入口出现", await page.locator(".side-archive").isVisible());
+  checkEqual("未展开归档区时不拉归档列表", state.archivedRequests, 0);
 
   await page.click(".archive-toggle");
   await page.waitForTimeout(150);
+  checkEqual("展开时按需拉取归档会话", state.archivedRequests, 1);
   check("展开后能看到它", await page.locator('.archive-rows .row[data-id="fs_ask"]').isVisible());
 
   await page.locator('.archive-rows .row[data-id="fs_ask"] .row-archive').click();
@@ -1818,7 +1861,7 @@ await run("record: one request holds the newest page", async () => {
 });
 
 /* ---------- 5b2. a conversation longer than one history page ---------- */
-await run("record: older turns load by scrolling, not all at once", async () => {
+await run("record: older turns load on demand, not all at once", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`, { waitUntil: "domcontentloaded" });
 
@@ -1835,16 +1878,22 @@ await run("record: older turns load by scrolling, not all at once", async () => 
   check("加载条说明还能更早", bar.includes("加载更早"), bar);
 
   const pane = page.locator("#record-body");
+  // Scrolling to the top alone does not fetch: a conversation that chased the
+  // reader's scroll would keep pulling pages nobody asked for.
+  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.waitForTimeout(300);
+  checkEqual("滚到顶部不自动翻页", await page.locator(".chat .cs-node").count(), 10);
+
   for (let step = 0; step < 6; step += 1) {
     if ((await page.locator(".load-older").count()) === 0) { break; }
     const before = await page.locator(".chat .cs-node").count();
-    await pane.evaluate((node) => { node.scrollTop = 0; });
+    await page.locator(".load-older").click();
     await page.waitForFunction(
       (expected) => document.querySelectorAll(".chat .cs-node").length > expected,
       before, { timeout: 8000 });
   }
   const loadedTurns = await page.locator(".chat .cs-node").count();
-  check("滚到顶部后补上剩余回合", loadedTurns === 60,
+  check("点加载条后补上剩余回合", loadedTurns === 60,
     `loaded=${loadedTurns} requests=${state.recordRequests.join(" | ")}`);
   checkEqual("补完后不再有加载条", await page.locator(".load-older").count(), 0);
   const scrolled = await pane.evaluate((node) => node.scrollTop);
@@ -1859,8 +1908,7 @@ await run("record: a tab switch keeps the turns loaded above it", async () => {
   await page.goto(`${base}/s/fs_long`);
   await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
 
-  const pane = page.locator("#record-body");
-  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.locator(".load-older").click();
   await page.waitForFunction(() => document.querySelectorAll(".chat .cs-node").length > 10, null,
     { timeout: 8000 });
   const walkedBack = await page.locator(".chat .cs-node").count();
@@ -1885,9 +1933,9 @@ await run("record: switching back restores the reader's place", async () => {
   await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
 
   const pane = page.locator("#record-body");
-  // Scrolling to the top is what asks for an older page; the assertion below
-  // needs more than one page on screen, or "restored" and "reloaded" look alike.
-  await pane.evaluate((node) => { node.scrollTop = 0; });
+  // Loading an older page is what the assertion below needs: more than one page
+  // on screen is what makes "restored" and "reloaded" distinguishable.
+  await page.locator(".load-older").click();
   await page.waitForFunction(() => document.querySelectorAll(".chat .cs-node").length > 10, null,
     { timeout: 8000 });
   const walkedBack = await page.locator(".chat .cs-node").count();
@@ -1987,16 +2035,22 @@ await run("record: switching tabs returns to the transcript's place", async () =
 });
 
 /* ---------- 5b4. record: a turn the server folded ---------- */
-await run("record: a folded turn brings its own process", async () => {
+await run("record: a folded turn brings its process when opened", async () => {
   // A record written before the call summary existed: its folded turn has no
   // calls to draw, so the block falls back to the turn renderer, which fetches
-  // the process on its own.
+  // the process when the reader opens it.
   const { context, page, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_folded`);
   await page.waitForSelector(".chat .turn", { state: "attached", timeout: 5000 });
 
+  // A page of turns does not pull the whole process of a folded turn on open.
+  await page.waitForTimeout(300);
+  checkEqual("折叠回合默认不带出过程", await page.locator(".chat .turn .tool").count(), 0);
+  checkEqual("留下展开入口", await page.locator(".turn-expand").count(), 1);
+
+  await page.locator(".turn-expand summary").click();
   await page.waitForSelector(".chat .turn .tool-group", { state: "attached", timeout: 8000 });
-  check("折叠的回合自动带出过程",
+  check("展开后带出过程",
     await page.locator(".chat .turn .tool").count() >= 1,
     String(await page.locator(".chat .turn .tool").count()));
   checkEqual("带出之后不再留入口", await page.locator(".turn-expand").count(), 0);
@@ -2012,8 +2066,7 @@ await run("record: a failed older page keeps the rest", async () => {
 
   checkEqual("已取到的回合仍然渲染", await page.locator(".chat .cs-node").count(), 1);
 
-  const pane = page.locator("#record-body");
-  await pane.evaluate((node) => { node.scrollTop = 0; });
+  await page.locator(".load-older").click();
   await page.waitForSelector(".refresh-note", { timeout: 8000 });
   const notice = await page.locator(".refresh-note").innerText();
   check("提示写明取更早的回合失败", notice.includes("读取更早的回合失败"), notice);
@@ -3993,6 +4046,24 @@ await run("tree: node detail aggregates the node", async () => {
   check("详情给出事件条数", metrics.includes("事件"), metrics.replace(/\n/g, " "));
   check("详情仍列出节点事件",
     (await page.locator("#node-detail table.raw tbody tr").count()) >= 1);
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- tree on demand: the record page does not ship the execution tree ---------- */
+await run("tree: the execution tree is fetched when its view is opened", async () => {
+  const { context, page, state, errors } = await newPage(browser, { stripNodes: true });
+  await page.goto(`${base}/s/fs_team_tree`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+  await page.waitForTimeout(200);
+  checkEqual("打开对话不拉执行树", state.nodesRequests, 0);
+
+  await page.click('.seg button[data-mode="tree"]');
+  await page.waitForSelector(".tnode[data-node]", { timeout: 5000 });
+  checkEqual("切到结构视图才拉执行树", state.nodesRequests, 1);
+  check("结构视图仍画出节点", (await page.locator(".tnode").count()) >= 1,
+    String(await page.locator(".tnode").count()));
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();

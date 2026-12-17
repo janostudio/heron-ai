@@ -102,7 +102,8 @@ func TestRecordNestsExecutionTurnsUnderTheirUserTurn(t *testing.T) {
 		},
 	}
 
-	nodes := buildRecordResponse(facts, 0, 0)["nodes"].([]nodeView)
+	response := buildRecordResponse(facts, 0, 0, true)
+	nodes := response["nodes"].([]nodeView)
 	byID := make(map[string]nodeView, len(nodes))
 	for _, node := range nodes {
 		byID[node.ID] = node
@@ -112,6 +113,12 @@ func TestRecordNestsExecutionTurnsUnderTheirUserTurn(t *testing.T) {
 	require.Equal(t, "ft_user", byID["ft_exec"].Parent)
 	require.False(t, byID["ft_exec"].UserTurn)
 	require.Equal(t, "tool", byID["ft_exec"].Origin)
+
+	// The same link travels without the tree, so the transcript can group its
+	// turns without downloading the node projection.
+	light := buildRecordResponse(facts, 0, 0, false)
+	require.NotContains(t, light, "nodes")
+	require.Equal(t, map[string]string{"ft_exec": "ft_user"}, light["turn_parents"])
 }
 
 func TestSessionListReturnsIndex(t *testing.T) {
@@ -148,11 +155,13 @@ func TestRecordReturnsTimelineTreeAndFacts(t *testing.T) {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 		} `json:"session"`
-		Events   []eventView `json:"events"`
-		Nodes    []nodeView  `json:"nodes"`
-		Facts    factsView   `json:"facts"`
-		Latest   int64       `json:"latest_seq"`
-		Truncate int         `json:"truncated"`
+		Events      []eventView       `json:"events"`
+		Nodes       []nodeView        `json:"nodes"`
+		TurnParents map[string]string `json:"turn_parents"`
+		CallAgents  []callAgentView   `json:"call_agents"`
+		Facts       factsView         `json:"facts"`
+		Latest      int64             `json:"latest_seq"`
+		Truncate    int               `json:"truncated"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 
@@ -169,12 +178,50 @@ func TestRecordReturnsTimelineTreeAndFacts(t *testing.T) {
 	// fixture only carries flow-layer events, so they stay zero here; the
 	// session.tool_call.* events below are what the page renders.
 
+	// The tree is not part of the default record: the transcript never draws
+	// it, and it is an order of magnitude bigger than the timeline.
+	require.Empty(t, payload.Nodes, "the default record does not ship the tree")
+	require.NotNil(t, payload.TurnParents)
+
+	treeRequest := httptest.NewRequest(http.MethodGet, "/api/sessions/"+sessionID+"/record?with_tree=1", nil)
+	treeRecorder := httptest.NewRecorder()
+	mux.ServeHTTP(treeRecorder, treeRequest)
+	require.Equal(t, http.StatusOK, treeRecorder.Code)
+	require.NoError(t, json.Unmarshal(treeRecorder.Body.Bytes(), &payload))
 	kinds := make(map[string]bool)
 	for _, node := range payload.Nodes {
 		kinds[node.Kind] = true
 	}
 	require.True(t, kinds["flow_session"], "the tree must include the session root")
 	require.True(t, kinds["flow_turn"], "the tree must include the turn")
+}
+
+// The tree the tree and waterfall views draw is served on its own, so a
+// transcript does not download a graph it never shows.
+func TestSessionNodesEndpointReturnsTree(t *testing.T) {
+	handler, sessionID := newWebFixture(t)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{id}/nodes", handler.HandleSessionNodes)
+	request := httptest.NewRequest(http.MethodGet, "/api/sessions/"+sessionID+"/nodes", nil)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var payload struct {
+		SessionID string     `json:"session_id"`
+		Nodes     []nodeView `json:"nodes"`
+		Latest    int64      `json:"latest_seq"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.Equal(t, sessionID, payload.SessionID)
+	require.Equal(t, int64(6), payload.Latest)
+	kinds := make(map[string]bool)
+	for _, node := range payload.Nodes {
+		kinds[node.Kind] = true
+	}
+	require.True(t, kinds["flow_session"])
+	require.True(t, kinds["flow_turn"])
 }
 
 func TestRecordPaginatesByAfterSeq(t *testing.T) {
@@ -595,7 +642,7 @@ func TestTurnPageGroupsExecutionTurnsUnderTheirQuestion(t *testing.T) {
 
 	response := buildRecordPageResponse(facts, recordPageOptions{
 		TurnsLimit: 1, MaxEvents: defaultTurnEvents, MaxBytes: defaultTurnBytes,
-	})
+	}, false)
 	turns := response["turns"].([]turnPageView)
 	require.Len(t, turns, 1)
 	require.Equal(t, "ft_user", turns[0].ID, "the page counts the question, not the execution turn it started")

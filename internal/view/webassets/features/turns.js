@@ -361,10 +361,10 @@ export function renderChat(record) {
 
   /* Older turns are not in memory: a walk back asks the server for the page
    * that ends before the oldest turn already on screen. The bar sits at the
-   * top and loads that page as soon as it comes into view. */
+   * top and the reader clicks it; loading it on sight turned a short look at a
+   * conversation into several record requests. */
   var loadingOlder = false;
   var older = null;
-  var observer = null;
 
   function historyState() {
     return (currentRecord && currentRecord.history) || record.history || {};
@@ -376,27 +376,11 @@ export function renderChat(record) {
 
   function paintOlderBar() {
     if (older) { older.remove(); older = null; }
-    if (!hasOlder()) {
-      if (observer) { observer.disconnect(); observer = null; }
-      return;
-    }
+    if (!hasOlder()) { return; }
     older = el("button", { type: "button", class: "load-older" },
       "\u52a0\u8f7d\u66f4\u65e9\u7684 " + HISTORY_PAGE_TURNS + " \u4e2a\u56de\u5408");
     older.addEventListener("click", loadOlder);
     wrap.insertBefore(older, wrap.firstChild);
-    watchOlderBar();
-  }
-
-  /* Observing the bar rather than listening to scroll: the pane this lives in
-   * changes with the layout (chat, record, narrow), and an intersection is
-   * the same question in all of them. */
-  function watchOlderBar() {
-    if (typeof IntersectionObserver !== "function") { return; }
-    if (observer) { observer.disconnect(); }
-    observer = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) { if (entry.isIntersecting) { loadOlder(); } });
-    }, { rootMargin: "200px 0px 0px 0px" });
-    observer.observe(older);
   }
 
   function loadOlder() {
@@ -422,7 +406,7 @@ export function renderChat(record) {
         var fragment = document.createDocumentFragment();
         /* An older page is drawn the same way the newest one is: the page a
          * reader scrolls back to must not switch back to the flat list. */
-        questionGroups(olderTurns, (currentRecord && currentRecord.nodes) || []).forEach(function (group) {
+        questionGroups(olderTurns, (currentRecord && (currentRecord.turn_parents || currentRecord.nodes)) || []).forEach(function (group) {
           fragment.appendChild(renderQuestion(group, olderPages));
         });
         wrap.insertBefore(fragment, wrap.firstChild);
@@ -445,7 +429,7 @@ export function renderChat(record) {
   /* One block per question, with the Team sessions that answered it inside.
    * The turns themselves are unchanged: they are drawn by the same renderer as
    * before, one level in, behind a fold that is closed by default. */
-  var groups = questionGroups(turns, record.nodes || []);
+  var groups = questionGroups(turns, record.turn_parents || record.nodes || []);
   var rendered = {};
   groups.forEach(function (group) {
     group.turns.forEach(function (turn) { rendered[turn.id] = true; });
@@ -459,13 +443,6 @@ export function renderChat(record) {
     if (rendered[turn.id]) { return; }
     wrap.appendChild(renderTurn(turn, turnPages[turn.id]));
     dropEmptyHint();
-  });
-  /* A folded turn is the record keeping its response small, not a question to
-     the reader: the process is one request away, so fetch it as the page
-     renders. The control stays until that request lands, and stays put if it
-     fails. */
-  Array.prototype.forEach.call(wrap.querySelectorAll(".turn-expand"), function (bar) {
-    if (bar.expandNow) { bar.expandNow(); }
   });
   /* The slot is not part of the transcript. A card placed after the last turn
    * moves as the conversation grows — the same question would appear at a
@@ -737,9 +714,9 @@ export function attachmentChips(items) {
  * agent says who spoke — so the label always carries both, even when the two
  * names coincide. Dropping the team in that case left the message signed with
  * one word that named neither layer. */
-/* team + call name → the agent that runs it. Built from the record's nodes
- * and the configured topology: the first says what ran, the second also knows
- * the calls that were configured but never started. */
+/* team + call name → the agent that runs it. Built from the record's call
+ * agents and the configured topology: the first says what ran, the second also
+ * knows the calls that were configured but never started. */
 export var callAgents = {};
 
 export function indexCallAgents(record, topology) {
@@ -748,6 +725,9 @@ export function indexCallAgents(record, topology) {
     if (!team || !call || !agent) { return; }
     callAgents[team + "\u0000" + call] = agent;
   }
+  ((record && record.call_agents) || []).forEach(function (item) {
+    put(item.team, item.call, item.agent);
+  });
   ((record && record.nodes) || []).forEach(function (node) {
     if (node.kind === "call_turn" || node.kind === "agent_session") {
       put(node.team_id, node.call_id, node.agent_id);
@@ -1107,9 +1087,8 @@ export function syncRecallable(sessionID, afterSeq) {
 /* A turn the record folded arrives as its question and its answer, plus the
  * count of what the server left out. The control that brings the process back
  * is the same fold the live renderer closes at the end of a turn — same shape,
- * same place — and the record's folding is a size decision, not a question for
- * the reader, so the process is fetched as soon as the page renders. The
- * control stays as the fallback when that request fails. */
+ * same place — and the process is fetched when the reader opens it: a page of
+ * turns does not pull the whole process of every folded turn it shows. */
 export function turnExpandBar(box, turn, pageTurn) {
   var label = "\u5c55\u5f00\u8fd9\u4e00\u8f6e\u7684\u8fc7\u7a0b\uff08" + pageTurn.folded_events + " \u6761\u4e8b\u4ef6\uff09";
   var summary = el("summary", null, label);
@@ -1144,7 +1123,6 @@ export function turnExpandBar(box, turn, pageTurn) {
   }
 
   details.addEventListener("toggle", function () { if (details.open) { load(); } });
-  details.expandNow = load;
   return details;
 }
 
@@ -1943,7 +1921,7 @@ export function refreshLiveGroups() {
 
 function refreshBlocks() {
   var events = (currentRecord && currentRecord.events) || [];
-  var nodes = (currentRecord && currentRecord.nodes) || [];
+  var nodes = (currentRecord && (currentRecord.turn_parents || currentRecord.nodes)) || [];
   var groups = questionGroups(groupByTurn(events), nodes);
   var byRoot = {};
   groups.forEach(function (group) { byRoot[group.root] = group; });

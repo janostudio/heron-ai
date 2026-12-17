@@ -346,6 +346,9 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	// derived counts. Reading history must not touch live turn state, so it
 	// serves from the file store rather than through the runtime.
 	mux.HandleFunc("GET /api/sessions/{id}/record", handler.HandleRecord)
+	// The execution tree the tree and waterfall views draw. It is left out of
+	// the record page so a transcript does not download a graph it never shows.
+	mux.HandleFunc("GET /api/sessions/{id}/nodes", handler.HandleSessionNodes)
 	// One turn's events, whole: the record page sends a long turn folded and
 	// this is where its process comes from.
 	mux.HandleFunc("GET /api/sessions/{id}/turns/{turn_id}/events", handler.HandleTurnEvents)

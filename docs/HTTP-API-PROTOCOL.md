@@ -14,7 +14,7 @@
 
 | 用途 | 端点 | 形态 |
 |---|---|---|
-| 会话列表 | `GET /api/sessions` | 一次性 JSON，全量返回，无分页 |
+| 会话列表 | `GET /api/sessions` | 一次性 JSON；默认只返回未归档会话与 `archived_count`，归档按需 `?archived=1` |
 | 历史记录 | `GET /api/sessions/{id}/record?after_seq=&limit=` | 一次性 JSON，游标分页（默认 500） |
 | 过程事件 | `GET /api/sessions/{id}/stream?follow=1` | SSE，带 `Last-Event-ID` 续传 |
 | 提交一轮（异步） | `POST /api/sessions/{id}/turns` | **202 受理**，回合在后台执行，事件走会话流 |
