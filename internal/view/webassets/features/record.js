@@ -132,7 +132,9 @@ export function mergeRecordEvents(page) {
   });
   merged.sort(function (a, b) { return a.seq - b.seq; });
   currentRecord.events = merged;
-  currentRecord.turns = mergeTurnPages(currentRecord.turns, page.turns);
+  /* The older page is the previous copy here: the turns already on screen are
+   * the newer reading of any turn both pages name. */
+  currentRecord.turns = mergeTurnPages(page.turns, currentRecord.turns);
 }
 
 export function fetchRecord(sessionID) {
@@ -213,16 +215,33 @@ export function drainRecordDelta(sessionID, afterSeq) {
 
 /* mergeTurnPages keeps the boundary data of turns loaded from earlier pages:
  * a refresh returns only the newest page, and a turn without its boundary
- * data loses the count of what it left folded. */
+ * data loses the count of what it left folded.
+ *
+ * The incoming page is the newer reading of every turn it covers — a turn
+ * opened while its process was empty carries no call summary, the page
+ * returned after a refresh does — so its fields win, while an empty field
+ * never erases what the previous copy already knew. */
 export function mergeTurnPages(previous, incoming) {
-  var seen = {};
-  var merged = [];
-  (previous || []).concat(incoming || []).forEach(function (turn) {
-    if (!turn || !turn.id || seen[turn.id]) { return; }
-    seen[turn.id] = true;
-    merged.push(turn);
-  });
-  return merged;
+  var byID = {};
+  var order = [];
+  function put(turn) {
+    if (!turn || !turn.id) { return; }
+    var existing = byID[turn.id];
+    if (!existing) {
+      byID[turn.id] = Object.assign({}, turn);
+      order.push(turn.id);
+      return;
+    }
+    Object.keys(turn).forEach(function (key) {
+      var value = turn[key];
+      if (value === undefined || value === null) { return; }
+      if (Array.isArray(value) && !value.length) { return; }
+      existing[key] = value;
+    });
+  }
+  (previous || []).forEach(put);
+  (incoming || []).forEach(put);
+  return order.map(function (id) { return byID[id]; });
 }
 
 /* One folded turn's process, whole. The endpoint pages too, and a turn longer

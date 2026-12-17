@@ -1,0 +1,17 @@
+id: 2
+data: {"seq": 2, "type": "session.agent_turn.started", "flow_turn_id": "ft_refresh", "team_turn_id": "tt_refresh", "call_turn_id": "tt_refresh:reply", "team_id": "frontdesk", "team_session_id": "fs_live_refresh:frontdesk", "created_at": "2026-11-05T02:00:01.000Z", "payload": {"call": {"id": "reply", "type": "agent", "agent": "replier"}}}
+
+id: 3
+data: {"seq": 3, "type": "session.agent.model_response", "flow_turn_id": "ft_refresh", "team_turn_id": "tt_refresh", "call_turn_id": "tt_refresh:reply", "team_id": "frontdesk", "created_at": "2026-11-05T02:00:03.000Z", "payload": {"round": 0, "reasoning": "先确认报错来自哪一层，再看工具输出。", "reply": ""}}
+
+id: 4
+data: {"seq": 4, "type": "session.tool_call.started", "flow_turn_id": "ft_refresh", "team_turn_id": "tt_refresh", "call_turn_id": "tt_refresh:reply", "team_id": "frontdesk", "created_at": "2026-11-05T02:00:04.000Z", "payload": {"tool_call_id": "c1", "tool_name": "Bash", "arguments": {"command": "echo probe"}}}
+
+id: 5
+data: {"seq": 5, "type": "session.tool_call.completed", "flow_turn_id": "ft_refresh", "team_turn_id": "tt_refresh", "call_turn_id": "tt_refresh:reply", "team_id": "frontdesk", "created_at": "2026-11-05T02:00:05.000Z", "payload": {"tool_call_id": "c1", "tool_name": "Bash", "round": 0, "content": "probe", "exit_code": 0}}
+
+id: 6
+data: {"seq": 6, "type": "session.agent.model_response", "flow_turn_id": "ft_refresh", "team_turn_id": "tt_refresh", "call_turn_id": "tt_refresh:reply", "team_id": "frontdesk", "created_at": "2026-11-05T02:00:08.000Z", "payload": {"round": 1, "reasoning": "", "reply": "结论：这次失败来自旧缓存。"}}
+
+id: 7
+data: {"seq": 7, "type": "session.turn.ended", "flow_turn_id": "ft_refresh", "team_turn_id": "", "call_turn_id": "", "team_id": "", "created_at": "2026-11-05T02:00:09.000Z", "payload": {"origin": "user", "reply": "结论：这次失败来自旧缓存。", "intermediate": false, "stop_reason": "end_turn", "awaiting": "user", "turn": {"id": "ft_refresh", "started_at": "2026-11-05T02:00:01.000Z", "finished_at": "2026-11-05T02:00:09.000Z"}}}
