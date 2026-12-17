@@ -4487,6 +4487,30 @@ await run("mobile: the config page has a way back and every field is 16px", asyn
   await context.close();
 });
 
+/* ---------- one runtime state shared by the sidebar, header and composer ---------- */
+await run("runtime state: waiting reads the same in the row, the header and the composer", async () => {
+  const { context, page, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 } });
+  await page.goto(`${base}/s/fs_ask`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.row[data-id="fs_ask"]');
+    return Boolean(row) && row.getAttribute("data-state") === "waiting";
+  }, null, { timeout: 5000 });
+
+  const row = page.locator('.row[data-id="fs_ask"]');
+  checkEqual("侧边栏一行标着等待确认", await row.getAttribute("data-state"), "waiting");
+  const pill = page.locator(".live-pill");
+  check("顶栏状态同样标着等待确认",
+    await pill.isVisible() && (await pill.innerText()).includes("等待确认"),
+    `${await pill.isVisible()} / ${await pill.innerText()}`);
+  const status = page.locator(".composer-status");
+  check("输入框状态也是等待确认",
+    (await status.innerText()).includes("等待确认"), await status.innerText());
+  check("等待确认时不显示停止按钮", await page.locator(".composer-stop").isVisible() === false);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 await browser.close();
 server.close();
 

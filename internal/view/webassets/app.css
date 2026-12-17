@@ -868,13 +868,16 @@ body { overflow: hidden; }
 .pop-label { color: var(--text-3); }
 .stats-pop b { font-size: var(--fs-sm); font-weight: 600; color: var(--text);
   text-align: right; font-variant-numeric: tabular-nums; }
-/* A live indicator is a property of the stream, not of a redraw: the class is on
-   <body> and only the stream sets it.
+/* A live indicator is a property of the session's runtime state, not of a
+   redraw: the class is on <body> and follows the shared runtime store.
    Scoped to .live-pill: a running turn carries `turn live`, and the bare `.live`
    selector matched it as well — display:inline-flex turned the whole turn into a
    row a third of the column wide. */
 .live-pill { display: none; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--accent); }
-body.turn-active .live-pill { display: inline-flex; }
+body.turn-active .live-pill,
+body.turn-waiting .live-pill,
+body.turn-interrupted .live-pill { display: inline-flex; }
+body.turn-waiting .live-pill { color: var(--warn, var(--text-2)); }
 .live-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 /* A phone header keeps the two numbers and drops their labels: "输入 / 输出" plus a

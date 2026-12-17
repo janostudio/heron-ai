@@ -3,7 +3,8 @@
 import { clear, el } from "../core/dom.js";
 import { clock, elapsed, eventSummary, nodeSpanDuration, shortId, statusDot, tokenCount } from "../core/format.js";
 import { copyText } from "../core/render.js";
-import { currentMode, currentRecord, topologyState } from "../core/state.js";
+import { activeSessionID, currentMode, currentRecord, topologyState } from "../core/state.js";
+import { sessionRuntime } from "../core/runtime.js";
 import { speakerLabel } from "./turns.js";
 
 /* ---------- run board ---------- */
@@ -154,13 +155,26 @@ export function avatar(name, delay) {
  * is executing right now. An older server without the endpoint degrades to
  * the event view, which shows only what has already run. */
 export function runnerItems() {
+  // Several isolated instances of one Team share its name: a live entry wins
+  // over a finished one, or an idle instance that happens to come last in the
+  // fold would hide the instance that is still executing.
   var liveTeams = {};
-  runState.teams.forEach(function (team) { liveTeams[team.name] = team; });
+  var liveRunningTeams = {};
+  runState.teams.forEach(function (team) {
+    liveTeams[team.name] = team;
+    if (team.status === "running") { liveRunningTeams[team.name] = team; }
+  });
+  Object.keys(liveRunningTeams).forEach(function (name) { liveTeams[name] = liveRunningTeams[name]; });
+
   var liveCalls = {};
+  var liveRunningCalls = {};
   runState.agents.forEach(function (agent) {
     if (!agent.team || !agent.call) { return; }
-    liveCalls[agent.team + "\u0000" + agent.call] = agent;
+    var key = agent.team + "\u0000" + agent.call;
+    liveCalls[key] = agent;
+    if (agent.status === "running") { liveRunningCalls[key] = agent; }
   });
+  Object.keys(liveRunningCalls).forEach(function (key) { liveCalls[key] = liveRunningCalls[key]; });
 
   var visible = visibleTopologyTeams();
   if (!visible.length) {
@@ -173,6 +187,23 @@ export function runnerItems() {
     var live = liveTeams[team.name];
     var status = team.status || "never";
     if (live && live.status === "running") { status = "running"; }
+    // Call status is the merged one (topology + live fold), so the node's
+    // "运行中：…" list and its instance count cannot come from a stale snapshot.
+    var calls = (team.calls || []).map(function (call) {
+      var liveCall = liveCalls[team.name + "\u0000" + call.name];
+      var callStatus = (team.call_status && team.call_status[call.name]) || "never";
+      if (liveCall && liveCall.status === "running") { callStatus = "running"; }
+      return {
+        name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus,
+        dependsOn: call.depends_on || [], responsibility: call.responsibility || ""
+      };
+    });
+    var runningCalls = calls.filter(function (call) {
+      return call.status === "running";
+    }).map(function (call) { return call.name; });
+    var liveInstances = runState.teams.filter(function (entry) {
+      return entry.name === team.name && entry.status === "running";
+    }).length;
     teams.push({
       key: "cfg:" + team.name,
       name: team.name,
@@ -182,26 +213,11 @@ export function runnerItems() {
       canActivate: team.can_activate || [],
       entry: !!team.entry,
       instances: team.instances || 0,
-      runningInstances: team.running_instances || 0,
-      // Type and agent travel with the call: a team is not a list of agents,
-      // and the outline has to be able to say what it is made of.
-      calls: (team.calls || []).map(function (call) {
-        var liveCall = liveCalls[team.name + "\u0000" + call.name];
-        var callStatus = (team.call_status && team.call_status[call.name]) || "never";
-        if (liveCall && liveCall.status === "running") { callStatus = "running"; }
-        return {
-          name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus,
-          dependsOn: call.depends_on || [], responsibility: call.responsibility || ""
-        };
-      }),
-      runningCalls: (team.calls || []).filter(function (call) {
-        return (team.call_status && team.call_status[call.name]) === "running";
-      }).map(function (call) { return call.name; })
+      runningInstances: Math.max(team.running_instances || 0, liveInstances),
+      calls: calls,
+      runningCalls: runningCalls
     });
-    (team.calls || []).forEach(function (call) {
-      var liveCall = liveCalls[team.name + "\u0000" + call.name];
-      var callStatus = (team.call_status && team.call_status[call.name]) || "never";
-      if (liveCall && liveCall.status === "running") { callStatus = "running"; }
+    calls.forEach(function (call) {
       agents.push({
         key: "cfg:" + team.name + ":" + call.name,
         // The Call is the row; the agent it runs is a secondary label, shown
@@ -210,7 +226,7 @@ export function runnerItems() {
         call: call.name,
         callType: call.type,
         teamSessionKey: "cfg:" + team.name,
-        status: callStatus
+        status: call.status
       });
     });
   });
@@ -370,14 +386,19 @@ export function compositionLabel(calls) {
 }
 
 /* Status and legend, on one line: what is running, and what the shapes mean. */
-export function runToolbar(items, runningTeams, runningInstances) {
+export function runToolbar(items, runningTeams, runningInstances, sessionState) {
   var bar = el("div", { class: "run-toolbar" });
   var busy = runningTeams.length > 0;
-  bar.appendChild(el("span", { class: "run-status" + (busy ? " live" : "") },
+  // With no Team executing, the session may still be waiting on a person or
+  // finishing work outside a Team turn; say what the rest of the page says.
+  var idleText = sessionState === "waiting" ? "等待确认"
+    : sessionState === "running" ? "执行中" : "空闲";
+  var live = busy || sessionState === "running";
+  bar.appendChild(el("span", { class: "run-status" + (live ? " live" : "") },
     busy
       ? "运行中 " + runningTeams.length + " 个 team" + (runningInstances > runningTeams.length
           ? " · " + runningInstances + " 个实例" : "")
-      : "空闲"));
+      : idleText));
 
   var kinds = {};
   (items.teams || []).forEach(function (team) {
@@ -558,7 +579,8 @@ export function renderRunners() {
   }, 0);
   if (!runningInstances) { runningInstances = runningTeams.length; }
 
-  wrap.appendChild(runToolbar(items, runningTeams, runningInstances));
+  wrap.appendChild(runToolbar(items, runningTeams, runningInstances,
+    activeSessionID ? sessionRuntime(activeSessionID) : ""));
 
   if (!items.teams.length) {
     wrap.appendChild(el("div", { class: "empty" },
