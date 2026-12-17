@@ -558,6 +558,12 @@ func (r *Runtime) hasPendingTeamCallFrom(ctx context.Context, sessionID, callerT
 // is what tells "a new conclusion landed" even when the text repeats the
 // previous one: a callee that answers in the same words twice would otherwise
 // look like it never answered at all.
+//
+// The conclusion is the team turn's own event (session.team_turn.ended, carried
+// under team_result.reply). session.turn.ended is the flow turn's event and
+// belongs to the team that drove that turn, so reading it matched the caller's
+// reply and never saw the callee conclude; records written before the team
+// turn event existed are still read when they name the Team.
 func (r *Runtime) lastTeamReplyEvent(ctx context.Context, sessionID, teamID string) (string, int64, bool) {
 	events, err := r.replayFlowEvents(ctx, sessionID)
 	if err != nil {
@@ -566,13 +572,26 @@ func (r *Runtime) lastTeamReplyEvent(ctx context.Context, sessionID, teamID stri
 	reply := ""
 	seq := int64(0)
 	for _, event := range events {
-		if event.Type != types.EventFlowTurnEnded {
+		text := ""
+		switch event.Type {
+		case types.EventTeamTurnEnded:
+			if event.TeamID != teamID {
+				continue
+			}
+			if value, ok := mailboxResultReply(event.Payload); ok {
+				text = value
+			} else {
+				text = payloadString(event.Payload, "reply")
+			}
+		case types.EventFlowTurnEnded:
+			if event.TeamID == "" || event.TeamID != teamID {
+				continue
+			}
+			text = payloadString(event.Payload, "reply")
+		default:
 			continue
 		}
-		if event.TeamID != "" && event.TeamID != teamID {
-			continue
-		}
-		if text := payloadString(event.Payload, "reply"); strings.TrimSpace(text) != "" {
+		if strings.TrimSpace(text) != "" {
 			reply = text
 			seq = event.Seq
 		}
