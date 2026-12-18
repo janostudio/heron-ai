@@ -701,3 +701,24 @@ func TestBashToolScopeEnvBeatsConfiguredEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "agent-a", result.Content)
 }
+
+func TestBashToolCwd(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o755))
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"command": "pwd",
+		"cwd":     "sub",
+	})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Contains(t, result.Content, filepath.Join(dir, "sub"))
+
+	result, err = tool.Execute(context.Background(), map[string]any{
+		"command": "pwd",
+		"cwd":     "..",
+	})
+	require.NoError(t, err)
+	assert.False(t, result.Success)
+}

@@ -260,3 +260,17 @@ func TestDefaultExcludedDirOnlyAtBuildLocations(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceRunWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "sub"), 0o755))
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	result, err := service.Run(context.Background(), CommandRequest{Command: "pwd", Dir: "sub"})
+	require.NoError(t, err)
+	require.Contains(t, result.Stdout, filepath.Join(root, "sub"))
+
+	_, err = service.Run(context.Background(), CommandRequest{Command: "pwd", Dir: ".."})
+	require.Error(t, err)
+}
