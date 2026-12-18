@@ -1993,6 +1993,10 @@ type ModelsConfig struct {
 	// when neither the Agent nor the model profile sets one. Absent keeps the
 	// built-in default.
 	DefaultMaxOutputTokens int `json:"default_max_output_tokens,omitempty"`
+	// DefaultReasoningEffort overrides the effort a reasoning model uses when
+	// neither the Agent nor the model profile names one. Absent keeps the
+	// built-in default.
+	DefaultReasoningEffort string `json:"default_reasoning_effort,omitempty"`
 	// Providers declares the connection settings shared by models that name it
 	// through provider_ref, and optionally the catalog to discover models from.
 	Providers []types.ProviderTemplate `json:"providers,omitempty"`
@@ -2025,6 +2029,7 @@ func loadModelsConfig() (*ModelsConfig, error) {
 		return nil, err
 	}
 	model.SetDefaultMaxOutputTokens(config.DefaultMaxOutputTokens)
+	model.SetDefaultReasoningEffort(config.DefaultReasoningEffort)
 	return &config, nil
 }
 

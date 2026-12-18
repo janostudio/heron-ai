@@ -21,6 +21,13 @@
 
 `model` 是**默认模型**：没有在 AGENT.md 里声明 model 的 agent 用它。
 
+顶层还有两个引擎级默认（跟 `model` 同级）：
+
+| 顶层字段 | 默认 | 说明 |
+|---|---|---|
+| `default_max_output_tokens` | `32000` | 未在 Agent 或模型 profile 写 `max_output_tokens` 时的单次输出上限；模型自己的 `maxOutputTokens` 更小时取更小值 |
+| `default_reasoning_effort` | `medium` | 未写 `reasoning.effort` 时的推理档位；只对声明了 `supportsReasoning` / `onlyReasoning` 且 `reasoning_efforts` 接受该档位的模型生效 |
+
 ## models[] 的字段
 
 最小配置只用到五个，其余按需：
@@ -33,11 +40,11 @@
 | `base_url` / `api_key` | 是 | 端点与凭据；`api_key` 支持 `${ENV_VAR}`；用 `provider_ref` 时可省 |
 | `provider_ref` | 否 | 继承 `providers[]` 模板的 `base_url` / `api_key` / `protocol` / `headers`；逐字段继承，profile 赢 |
 | `maxInputTokens` | **建议写** | 上下文容量。`context.max_input_tokens` 不写时就用它当容量；缺了预算与压缩线算不出来 |
-| `maxOutputTokens` | 否 | 单次输出上限 |
+| `maxOutputTokens` | 否 | 模型自身的单次输出上限；未显式配置时引擎默认取它与 `default_max_output_tokens` 的较小值 |
 | `stream` | 否 | 网关只接受流式调用时开；引擎会把 SSE 聚合成一条响应 |
 | `temperature` / `top_p` / `top_k` / `repetition_penalty` | 否 | **不写就不发给网关**，不是"用默认值" |
 | `supportsToolCall` / `supportsStructuredOutput` / `supportsTemperature` / `supportsTopP` / `supportsTopK` / `supportsRepetitionPenalty` / `supportsImages` / `supportsAudio` / `supportsVideo` / `supportsDocuments` / `supportsReasoning` | 否 | 能力标记；显式 `false` 让引擎不去发、不去用 |
-| `reasoning` / `onlyReasoning` / `reasoning_efforts` | 否 | 推理档位；`reasoning_efforts` 空 = 未声明，选择器给一档通用值 |
+| `reasoning` / `onlyReasoning` / `reasoning_efforts` | 否 | 推理档位；`reasoning_efforts` 空 = 未声明，选择器给一档通用值；不写 `reasoning.effort` 时用顶层 `default_reasoning_effort`（默认 `medium`） |
 | `fallback` | 否 | 可重试错误（限流 / 5xx / 超时 / 网络）时按顺序换下一个模型。日志里对应 `model fallback triggered` 与 `all fallback models exhausted`；没配 fallback（链上只有一个模型）时只记 `model call failed`，不再说「fallback 耗尽」 |
 | `cooldown_seconds` | 否 | 失败模型被当作被动 fallback 跳过多久，默认 600 |
 | `headers` / `models_url` | 否 | 网关自定义请求头 / 发现端点（见下一节） |

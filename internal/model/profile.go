@@ -44,6 +44,14 @@ func MergeProfileDefaults(profile types.ModelProfile, override types.ModelConfig
 	if result.Reasoning == nil {
 		result.Reasoning = profile.Reasoning
 	}
+	if !namesReasoning(result.Reasoning) && acceptsDefaultReasoningEffort(profile) {
+		reasoning := types.ReasoningConfig{}
+		if result.Reasoning != nil {
+			reasoning = *result.Reasoning
+		}
+		reasoning.Effort = configuredReasoningEffort
+		result.Reasoning = &reasoning
+	}
 	if result.OutputTokenLimit() == nil {
 		value := profile.MaxOutputTokens
 		if value <= 0 {
@@ -77,6 +85,57 @@ func SetDefaultMaxOutputTokens(limit int) {
 
 // DefaultMaxOutputTokens reports the engine-wide output cap in effect.
 func DefaultMaxOutputTokens() int { return defaultOutputTokens }
+
+// defaultReasoningEffort is the effort a reasoning model uses when neither the
+// Agent nor the model profile names one. It is sent only to models that declare
+// reasoning support and accept the level, so a model without reasoning never
+// receives it. models.json's default_reasoning_effort replaces it at load time.
+const defaultReasoningEffort = "medium"
+
+var configuredReasoningEffort = defaultReasoningEffort
+
+// SetDefaultReasoningEffort overrides the default reasoning effort. An empty
+// value keeps the built-in default.
+func SetDefaultReasoningEffort(effort string) {
+	if strings.TrimSpace(effort) != "" {
+		configuredReasoningEffort = strings.TrimSpace(effort)
+	}
+}
+
+// DefaultReasoningEffort reports the reasoning effort used when a call names none.
+func DefaultReasoningEffort() string { return configuredReasoningEffort }
+
+// namesReasoning reports whether the config says anything about how hard to
+// reason: an explicit effort, or an explicit request to turn reasoning off.
+func namesReasoning(cfg *types.ReasoningConfig) bool {
+	if cfg == nil {
+		return false
+	}
+	if strings.TrimSpace(cfg.Effort) != "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Type)) {
+	case "none", "off", "disabled":
+		return true
+	}
+	return false
+}
+
+// acceptsDefaultReasoningEffort reports whether the model reasons and accepts
+// the configured default level.
+func acceptsDefaultReasoningEffort(profile types.ModelProfile) bool {
+	if configuredReasoningEffort == "" {
+		return false
+	}
+	supports := profile.OnlyReasoning || (profile.SupportsReasoning != nil && *profile.SupportsReasoning)
+	if !supports {
+		return false
+	}
+	if len(profile.ReasoningEfforts) == 0 {
+		return true
+	}
+	return reasoningEffortDeclared(profile, configuredReasoningEffort)
+}
 
 func modelName(profile types.ModelProfile) string {
 	if strings.TrimSpace(profile.Name) != "" {

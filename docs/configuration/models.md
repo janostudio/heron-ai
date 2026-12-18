@@ -41,6 +41,7 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
 |-------|------|-------------|
 | `model` | string | 默认模型，必须匹配某个模型的 `name`（`id` 不参与匹配；`name` 缺省时由 router 在加载后回填，但默认模型的选择发生在这之前） |
 | `default_max_output_tokens` | integer | 引擎级单次输出上限（默认 `32000`）：Agent 与模型 profile 都没显式配置 `max_output_tokens` 时生效，模型自身的 `maxOutputTokens` 更小时以更小者为准 |
+| `default_reasoning_effort` | string | 引擎级默认推理档位（默认 `medium`）：Agent 与模型 profile 都没写 `reasoning.effort` 时使用；只对声明 `supportsReasoning`/`onlyReasoning` 且 `reasoning_efforts` 接受该档位的模型生效 |
 | `models` | array | 可用模型 profile 列表 |
 
 ### Model Entry

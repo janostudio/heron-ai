@@ -66,6 +66,52 @@ func TestMergeProfileDefaults_DefaultOutputCapConfigurable(t *testing.T) {
 	assert.Equal(t, 12000, *effective.MaxOutputTokens)
 }
 
+func TestMergeProfileDefaults_DefaultReasoningEffort(t *testing.T) {
+	reasoningModel := types.ModelProfile{
+		Name:             "reasoner",
+		OnlyReasoning:    true,
+		ReasoningEfforts: []string{"low", "medium", "high"},
+	}
+	effective := MergeProfileDefaults(reasoningModel, types.ModelConfig{})
+	require.NotNil(t, effective.Reasoning)
+	assert.Equal(t, defaultReasoningEffort, effective.Reasoning.Effort)
+
+	declared := MergeProfileDefaults(types.ModelProfile{
+		Name:             "declared",
+		OnlyReasoning:    true,
+		Reasoning:        &types.ReasoningConfig{Effort: "high"},
+		ReasoningEfforts: []string{"low", "medium", "high"},
+	}, types.ModelConfig{})
+	require.NotNil(t, declared.Reasoning)
+	assert.Equal(t, "high", declared.Reasoning.Effort, "a declared effort is left alone")
+
+	unsupported := MergeProfileDefaults(types.ModelProfile{Name: "unknown"}, types.ModelConfig{})
+	assert.Nil(t, unsupported.Reasoning, "a model that never declared reasoning support is left alone")
+
+	notDeclared := MergeProfileDefaults(types.ModelProfile{
+		Name:             "narrow",
+		OnlyReasoning:    true,
+		ReasoningEfforts: []string{"high"},
+	}, types.ModelConfig{})
+	assert.Nil(t, notDeclared.Reasoning, "a model that does not accept the default level is left alone")
+
+	off := MergeProfileDefaults(reasoningModel, types.ModelConfig{Reasoning: &types.ReasoningConfig{Type: "none"}})
+	require.NotNil(t, off.Reasoning)
+	assert.Equal(t, "", off.Reasoning.Effort, "an explicit request to turn reasoning off is kept")
+}
+
+func TestMergeProfileDefaults_DefaultReasoningEffortConfigurable(t *testing.T) {
+	t.Cleanup(func() { SetDefaultReasoningEffort(defaultReasoningEffort) })
+	SetDefaultReasoningEffort("low")
+	effective := MergeProfileDefaults(types.ModelProfile{
+		Name:             "reasoner",
+		OnlyReasoning:    true,
+		ReasoningEfforts: []string{"low", "medium", "high"},
+	}, types.ModelConfig{})
+	require.NotNil(t, effective.Reasoning)
+	assert.Equal(t, "low", effective.Reasoning.Effort)
+}
+
 func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 	var request map[string]any
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
