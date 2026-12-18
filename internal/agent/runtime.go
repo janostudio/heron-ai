@@ -857,7 +857,6 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				stats.PrefixCommonMessages, stats.FirstDiffIndex = compareRequestPrefix(previousRequestMessages, requestMessages)
 			}
 			previousRequestMessages = requestMessages
-			contextManager.MarkRequestEmitted()
 			requestStatIndex := len(requestStats)
 			requestStats = append(requestStats, stats)
 			observedCompactions = contextManager.CompactionCount()
@@ -865,6 +864,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			callStarted := time.Now()
 			resp, chatErr = t.model.Chat(ctx, requestMessages, roundToolSchemas, modelConfig)
 			callDuration = time.Since(callStarted)
+			contextManager.MarkRequestEmitted()
 			// The answer may arrive after the user cancelled — a fast model can
 			// finish before the cancel reaches it. Nothing from that response may
 			// be recorded: the model_response event is replayed into the next
