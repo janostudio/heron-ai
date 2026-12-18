@@ -44,6 +44,74 @@ func TestMergeProfileDefaults_AgentOverridesModel(t *testing.T) {
 	assert.Equal(t, 8192, *effective.MaxOutputTokens)
 }
 
+func TestMergeProfileDefaults_UniformOutputCap(t *testing.T) {
+	wide := MergeProfileDefaults(types.ModelProfile{Name: "wide", MaxOutputTokens: 128000}, types.ModelConfig{})
+	require.NotNil(t, wide.MaxOutputTokens)
+	assert.Equal(t, defaultMaxOutputTokens, *wide.MaxOutputTokens, "a wider model cap does not raise the engine default")
+
+	narrow := MergeProfileDefaults(types.ModelProfile{Name: "narrow", MaxOutputTokens: 8000}, types.ModelConfig{})
+	require.NotNil(t, narrow.MaxOutputTokens)
+	assert.Equal(t, 8000, *narrow.MaxOutputTokens, "a narrower model cap stays below the engine default")
+
+	undeclared := MergeProfileDefaults(types.ModelProfile{Name: "undeclared"}, types.ModelConfig{})
+	require.NotNil(t, undeclared.MaxOutputTokens)
+	assert.Equal(t, defaultMaxOutputTokens, *undeclared.MaxOutputTokens)
+}
+
+func TestMergeProfileDefaults_DefaultOutputCapConfigurable(t *testing.T) {
+	t.Cleanup(func() { SetDefaultMaxOutputTokens(defaultMaxOutputTokens) })
+	SetDefaultMaxOutputTokens(12000)
+	effective := MergeProfileDefaults(types.ModelProfile{Name: "m", MaxOutputTokens: 128000}, types.ModelConfig{})
+	require.NotNil(t, effective.MaxOutputTokens)
+	assert.Equal(t, 12000, *effective.MaxOutputTokens)
+}
+
+func TestMergeProfileDefaults_DefaultReasoningEffort(t *testing.T) {
+	reasoningModel := types.ModelProfile{
+		Name:             "reasoner",
+		OnlyReasoning:    true,
+		ReasoningEfforts: []string{"low", "medium", "high"},
+	}
+	effective := MergeProfileDefaults(reasoningModel, types.ModelConfig{})
+	require.NotNil(t, effective.Reasoning)
+	assert.Equal(t, defaultReasoningEffort, effective.Reasoning.Effort)
+
+	declared := MergeProfileDefaults(types.ModelProfile{
+		Name:             "declared",
+		OnlyReasoning:    true,
+		Reasoning:        &types.ReasoningConfig{Effort: "high"},
+		ReasoningEfforts: []string{"low", "medium", "high"},
+	}, types.ModelConfig{})
+	require.NotNil(t, declared.Reasoning)
+	assert.Equal(t, "high", declared.Reasoning.Effort, "a declared effort is left alone")
+
+	unsupported := MergeProfileDefaults(types.ModelProfile{Name: "unknown"}, types.ModelConfig{})
+	assert.Nil(t, unsupported.Reasoning, "a model that never declared reasoning support is left alone")
+
+	notDeclared := MergeProfileDefaults(types.ModelProfile{
+		Name:             "narrow",
+		OnlyReasoning:    true,
+		ReasoningEfforts: []string{"high"},
+	}, types.ModelConfig{})
+	assert.Nil(t, notDeclared.Reasoning, "a model that does not accept the default level is left alone")
+
+	off := MergeProfileDefaults(reasoningModel, types.ModelConfig{Reasoning: &types.ReasoningConfig{Type: "none"}})
+	require.NotNil(t, off.Reasoning)
+	assert.Equal(t, "", off.Reasoning.Effort, "an explicit request to turn reasoning off is kept")
+}
+
+func TestMergeProfileDefaults_DefaultReasoningEffortConfigurable(t *testing.T) {
+	t.Cleanup(func() { SetDefaultReasoningEffort(defaultReasoningEffort) })
+	SetDefaultReasoningEffort("low")
+	effective := MergeProfileDefaults(types.ModelProfile{
+		Name:             "reasoner",
+		OnlyReasoning:    true,
+		ReasoningEfforts: []string{"low", "medium", "high"},
+	}, types.ModelConfig{})
+	require.NotNil(t, effective.Reasoning)
+	assert.Equal(t, "low", effective.Reasoning.Effort)
+}
+
 func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 	var request map[string]any
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -65,7 +133,7 @@ func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 
 	temperature := 0.7
 	topP := 0.8
-	maxOutput := 64000
+	maxOutput := 16384
 	profile := types.ModelProfile{
 		ID:                  "gpt-4o-mini",
 		Name:                "gpt-4o-mini",
@@ -86,7 +154,7 @@ func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 	}, nil, types.ModelConfig{Model: profile.Name})
 	require.NoError(t, err)
 	assert.Equal(t, "ok", response.Text)
-	assert.Equal(t, float64(64000), request["max_completion_tokens"])
+	assert.Equal(t, float64(16384), request["max_completion_tokens"])
 	assert.Equal(t, 0.7, request["temperature"])
 	assert.Equal(t, 0.8, request["top_p"])
 	assert.NotContains(t, request, "max_tokens")

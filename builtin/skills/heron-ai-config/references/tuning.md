@@ -38,6 +38,15 @@
 
 **判断顺序**：先看 `session.context.compacted` 出现次数 → 再看窗口是否被覆盖 → 最后才调 `max_tool_output_chars`。
 
+## 1.5 推理档位与输出上限
+
+引擎已有一组统一默认，**没有症状不要写**：
+
+| 键 | 默认 | 什么时候改 | 代价 |
+|---|---|---|---|
+| `reasoning.effort`（Agent 或模型 profile） | `medium`（`models.json` 顶层 `default_reasoning_effort`） | 需要更深推理 → `high`；要更快 → `low` | 推理 token 与回复共用输出上限且按输出计费；档位越高越慢 |
+| `max_output_tokens`（Agent）/ `default_max_output_tokens`（`models.json` 顶层） | `32000`（不高于模型自己的 `maxOutputTokens`） | 出现 `finish_reason=length` 或答案被截断 | 设太小会在 thinking 阶段就耗尽预算，返回空回复 |
+
 ## 2. 判停
 
 | 键 | 默认 | 什么时候改 | 代价 |
