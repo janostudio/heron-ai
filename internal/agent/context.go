@@ -53,7 +53,11 @@ type MessageContextManager struct {
 	tools         []types.JSONSchema
 	compactions   int
 	microcompacts int
-	compactHook   func(summary string, droppedCount int)
+	// emitted is how many leading active messages have already gone out in a
+	// request. Rewriting one of them changes bytes the provider has cached, so
+	// microcompaction only touches the messages after this boundary.
+	emitted     int
+	compactHook func(summary string, droppedCount int)
 }
 
 func NewContextManager(config types.ContextConfig) *MessageContextManager {
@@ -160,6 +164,27 @@ func (m *MessageContextManager) AddMessageContext(ctx context.Context, message t
 	return hardErr
 }
 
+// MarkRequestEmitted records that every message currently in the active
+// context has been sent to the provider. Later microcompaction must not rewrite
+// them: the request is only a cache hit while its prefix is byte for byte what
+// was already sent.
+func (m *MessageContextManager) MarkRequestEmitted() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.emitted = len(m.active)
+}
+
+// MarkEmittedCount declares that the next count messages appended are history
+// the provider has already seen — a prior turn's transcript being loaded back.
+// Their bytes stay untouched too, for the same reason.
+func (m *MessageContextManager) MarkEmittedCount(count int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if count > m.emitted {
+		m.emitted = count
+	}
+}
+
 func (m *MessageContextManager) Messages() []types.Message {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -184,6 +209,7 @@ func (m *MessageContextManager) RestoreActive(messages []types.Message) error {
 		}
 		m.active = append(m.active, message)
 	}
+	m.emitted = len(m.active)
 	if m.exceedsHardLimitLocked() {
 		return fmt.Errorf("%w: estimated %d tokens", ErrContextLimit, m.estimateMessagesLocked())
 	}
@@ -265,6 +291,7 @@ func (m *MessageContextManager) Reset() error {
 	defer m.mu.Unlock()
 	m.canonical = nil
 	m.active = nil
+	m.emitted = 0
 	return nil
 }
 
@@ -411,7 +438,7 @@ func (m *MessageContextManager) compactLocked(ctx context.Context, force ...bool
 	}
 
 	system, anchor, existingSummary, groups := splitContextLayers(m.active)
-	groups = microcompactGroups(groups, len(groups)-types.DefaultRecentMessageGroups, &m.microcompacts)
+	groups = microcompactGroups(groups, len(groups)-types.DefaultRecentMessageGroups, 0, 0, &m.microcompacts)
 	prefix := cloneMessages(system)
 	prefix = append(prefix, anchor...)
 	target := m.targetLimitTokens()
@@ -541,6 +568,9 @@ func (m *MessageContextManager) compactLocked(ctx context.Context, force ...bool
 
 	m.active = candidate
 	m.compactions++
+	// Compaction rewrites the context, so the cached prefix is gone either way:
+	// masking starts over from the rebuilt messages.
+	m.emitted = 0
 	if m.exceedsHardLimitLocked() {
 		return contextSummaryOf(candidate), len(dropped), fmt.Errorf("%w after compaction: estimated %d tokens", ErrContextLimit, m.estimateMessagesLocked())
 	}
@@ -553,7 +583,12 @@ func (m *MessageContextManager) applyMicrocompactLocked() {
 	if before <= 0 {
 		return
 	}
-	compactedGroups := microcompactGroups(groups, before, &m.microcompacts)
+	masked := 0
+	for _, group := range groups {
+		masked += len(group)
+	}
+	offset := len(m.active) - masked
+	compactedGroups := microcompactGroups(groups, before, offset, m.emitted, &m.microcompacts)
 	if m.microcompacts == 0 {
 		return
 	}
@@ -570,18 +605,22 @@ func (m *MessageContextManager) applyMicrocompactLocked() {
 	m.active = candidate
 }
 
-func microcompactGroups(groups [][]types.Message, before int, count *int) [][]types.Message {
+// microcompactGroups masks the tool results of the groups before the recent
+// window. offset is the active-context index of groups[0][0] and emitted is the
+// count of messages already sent: anything below that boundary keeps its bytes,
+// so a request stays a cacheable prefix of the one before it.
+func microcompactGroups(groups [][]types.Message, before, offset, emitted int, count *int) [][]types.Message {
 	if before <= 0 {
 		return groups
 	}
 	result := make([][]types.Message, len(groups))
+	position := offset
 	for i, group := range groups {
 		result[i] = cloneMessages(group)
-		if i >= before {
-			continue
-		}
 		for j, message := range result[i] {
-			if message.Role != "tool" {
+			index := position
+			position++
+			if i >= before || index < emitted || message.Role != "tool" {
 				continue
 			}
 			original := message.Content

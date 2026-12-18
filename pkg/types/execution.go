@@ -254,6 +254,14 @@ type ModelRequestStats struct {
 	// which makes an empty or looping reply impossible to tell apart after
 	// the fact.
 	FinishReason string `json:"finish_reason,omitempty"`
+	// PrefixCommonMessages is how many leading messages of this request are
+	// byte-identical to what the provider has already received — the previous
+	// round's request, or for a turn's first round the transcript it continues.
+	// A prefix cache can only match that far. FirstDiffIndex is the index of the
+	// first message that differs, or -1 when the request only appends. They
+	// locate a prefix break without persisting prompt text or a hash list.
+	PrefixCommonMessages int `json:"prefix_common_messages"`
+	FirstDiffIndex       int `json:"first_diff_index"`
 }
 
 // CallExecutorProvider executes exactly one V1 call type.
