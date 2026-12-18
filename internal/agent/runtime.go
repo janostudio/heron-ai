@@ -673,6 +673,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			}
 		}
 	} else {
+		contextManager.MarkEmittedCount(len(messages))
 		for _, message := range messages {
 			if addErr := contextManager.AddMessageContext(ctx, message); addErr != nil {
 				t.emitErrorHook(ctx, agent, req, 0, addErr)
@@ -702,6 +703,14 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	ctx = types.WithModelSession(ctx, req.FlowSessionID)
 
 	seenEvidence := make(map[string]struct{})
+	// previousRequestMessages is what the provider has already received: the
+	// saved context of the previous turn, then each round of this one. The
+	// first request of a turn is compared against it so a prefix break across
+	// turns shows up in the stats too.
+	var previousRequestMessages []types.Message
+	if transcript != nil && len(transcript.Messages) > 0 {
+		previousRequestMessages = cloneMessages(transcript.Messages)
+	}
 	finalNudgeSent := false
 	// How many rounds before the ceiling the model is asked to wrap up: at
 	// most 10, and at most the last quarter of a smaller budget.
@@ -837,14 +846,20 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				requestMessages = append(append([]types.Message(nil), requestMessages...), *statusMessage)
 			}
 			contextStats := contextManager.Stats()
-			requestStatIndex := len(requestStats)
-			requestStats = append(requestStats, buildModelRequestStats(
+			stats := buildModelRequestStats(
 				round,
 				requestMessages,
 				roundToolSchemas,
 				contextStats.EstimatedTokens,
 				contextManager.CompactionCount() > observedCompactions || contextRecovered,
-			))
+			)
+			if len(previousRequestMessages) > 0 {
+				stats.PrefixCommonMessages, stats.FirstDiffIndex = compareRequestPrefix(previousRequestMessages, requestMessages)
+			}
+			previousRequestMessages = requestMessages
+			contextManager.MarkRequestEmitted()
+			requestStatIndex := len(requestStats)
+			requestStats = append(requestStats, stats)
 			observedCompactions = contextManager.CompactionCount()
 
 			callStarted := time.Now()
