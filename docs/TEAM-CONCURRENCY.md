@@ -175,7 +175,10 @@ if reasons, noneSucceeded := failedTeamCalls(result.TeamResults); noneSucceeded 
 - 入口不能 `isolated` —— 没有派发者，没人给它建实例
 - 每个 `isolated` team 必须 `inputs.user_message: true` —— 否则派发的任务文本会被丢掉
 
-`isolated` 的实例不会自动关闭，未关闭的实例计入 `runtime.max_active_team_sessions`。
+`isolated` 的实例默认不会自动关闭，未关闭的实例计入 `runtime.max_active_team_sessions`。
+例外是由人用 `@` 起的实例：回合到达终态（completed/failed/cancelled）时会自动软关闭，
+用同一 `task_key` 继续会重开同一个实例；Team 工具派发的实例仍需调用方显式
+`TeamSession(action=close)`。
 默认值是 8，而本配置有 10 个 `isolated` team，一次完整任务链路就可能超限
 （`session already has 8 active task instances`）。因此 `.agents/settings.json` 把它设为 32。
 
