@@ -209,6 +209,7 @@ func (t *BashTool) Description() string {
 	return "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
 		"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
 		"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
+		"- Pass cwd (relative to the workspace root) instead of prefixing every command with `cd <dir> &&`.\n" +
 		"- A non-zero exit code is a failed call even when stdout has text: read the exit code and stderr before retrying, and do not repeat an identical failing command.\n" +
 		"- A refusal from permissions or a guard is final: do not retry the same effect through another command or tool.\n" +
 		"- Never run commands that wait for input or open an editor."
@@ -221,6 +222,11 @@ func (t *BashTool) Parameters() map[string]any {
 	return map[string]any{
 		"command": map[string]any{"type": "string", "description": "Shell command to execute", "required": true},
 		"stdin":   map[string]any{"type": "string", "description": "Optional standard input"},
+		"cwd": map[string]any{
+			"type":        "string",
+			"description": "Working directory relative to the workspace root; defaults to the workspace root",
+			"aliases":     []string{"workdir", "dir"},
+		},
 		"timeout_ms": map[string]any{
 			"type":        "integer",
 			"description": "Optional timeout in milliseconds (default 600000 = 10 minutes; a command always has a deadline)",
@@ -260,6 +266,7 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.T
 		Command:        command,
 		Stdin:          stringParam(params, "stdin"),
 		Shell:          "/bin/bash",
+		Dir:            stringParam(params, "cwd"),
 		Kind:           "bash",
 		MaxOutputBytes: intParam(params, "max_output_bytes"),
 		// Who is calling is the one thing a shell cannot find out for itself.

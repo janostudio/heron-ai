@@ -411,7 +411,20 @@ func (s *sshWorkspace) Run(ctx context.Context, req CommandRequest) (CommandResu
 
 	// The remote command is executed with the workspace root as cwd so that
 	// relative paths resolve exactly as they would for the local backend.
-	runCmd := fmt.Sprintf("cd %s && %s -c %s", shellQuote(s.root), shellQuote(shell), shellQuote(command))
+	workdir := s.root
+	if dir := strings.TrimSpace(req.Dir); dir != "" {
+		candidate := dir
+		if !path.IsAbs(candidate) {
+			candidate = path.Join(s.root, candidate)
+		}
+		candidate = path.Clean(candidate)
+		rootClean := path.Clean(s.root)
+		if candidate != rootClean && !strings.HasPrefix(candidate, rootClean+"/") {
+			return CommandResult{}, fmt.Errorf("%w: %s", ErrPathOutsideWorkspace, dir)
+		}
+		workdir = candidate
+	}
+	runCmd := fmt.Sprintf("cd %s && %s -c %s", shellQuote(workdir), shellQuote(shell), shellQuote(command))
 
 	// A goroutine that closes the session when ctx is done, which causes the
 	// blocking Run() to return; exit code is then inferred from the context.

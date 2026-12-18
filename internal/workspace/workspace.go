@@ -514,9 +514,13 @@ type CommandRequest struct {
 	// over both Env and the workspace's configured env. It carries facts the
 	// engine knows and the process cannot derive — the session and turn a tool
 	// call belongs to — so a configured env must not be able to shadow them.
-	ExtraEnv       map[string]string
-	Stdin          string
-	Shell          string
+	ExtraEnv map[string]string
+	Stdin    string
+	Shell    string
+	// Dir is the command's working directory, relative to the workspace root.
+	// Empty runs in the root, which is what callers that never set it already
+	// get; a value that leaves the workspace is refused.
+	Dir            string
 	Kind           string
 	MaxOutputBytes int
 }
@@ -565,6 +569,17 @@ func (s *localWorkspace) Run(ctx context.Context, req CommandRequest) (CommandRe
 	// blocking for as long as that grandchild lives.
 	cmd.WaitDelay = commandWaitDelay
 	cmd.Dir = s.root
+	if dir := strings.TrimSpace(req.Dir); dir != "" {
+		resolved, _, err := s.resolve(dir)
+		if err != nil {
+			return CommandResult{}, err
+		}
+		info, statErr := os.Stat(resolved)
+		if statErr != nil || !info.IsDir() {
+			return CommandResult{}, fmt.Errorf("cwd %q is not a directory", dir)
+		}
+		cmd.Dir = resolved
+	}
 	// 子进程环境 = 调用方给定的 env（非空则以它为底，保持既有语义）或进程
 	// 环境，再叠加注入的全局 env（后者覆盖同名）。无注入且无 req.Env 时结果
 	// 等于 os.Environ()，与 exec 的默认继承一致。
