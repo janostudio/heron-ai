@@ -192,6 +192,15 @@ func (r *Runtime) teamBusy(sessionID, teamID string) bool {
 	return r.busyTeams[teamKey{sessionID: sessionID, teamID: teamID}]
 }
 
+// instanceBusy reports whether one isolated instance is executing in this
+// session. A message for that instance waits for it; another instance of the
+// same Team running does not hold it back.
+func (r *Runtime) instanceBusy(sessionID, teamID string, seq int) bool {
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
+	return r.busyTeams[teamKey{sessionID: sessionID, teamID: teamID, seq: seq}]
+}
+
 // teamExecuting reports whether any instance of a Team is executing in one
 // session, isolated ones included. A message for that Team has to wait for it
 // rather than start a second round on top of it.

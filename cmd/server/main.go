@@ -368,6 +368,9 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	mux.HandleFunc("POST /api/sessions/{id}/approvals", handler.HandleApproval)
 	mux.HandleFunc("POST /api/sessions/{id}/cancel", handler.HandleCancel)
 	mux.HandleFunc("POST /api/sessions/{id}/recall", handler.HandleRecall)
+	// A person closes an isolated instance they started: it keeps its transcript
+	// and records, and stops counting toward the session's open-instance limit.
+	mux.HandleFunc("POST /api/sessions/{id}/tasks/{task_key}/close", handler.HandleCloseTask)
 	// The settings the page shows behind its config entry: limits, the log
 	// destination, tool switches, model ids and the Flow graph. Credentials and
 	// environment values are not part of the answer. PATCH edits the fields the
@@ -500,7 +503,7 @@ func runPrompt(flowPath, sessionID, prompt string, o cliOverrides) {
 	}
 
 	promptTarget, _, _ := flowtarget.Cut(prompt)
-	result, err := executeFlowTurn(ctx, bundle.Flow, bundle.Definitions.Flow.ID, sessionID, prompt, promptTarget)
+	result, err := executeFlowTurn(ctx, bundle.Flow, bundle.Definitions.Flow.ID, sessionID, prompt, promptTarget, "", false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error running FlowTurn: %v\n", err)
 		shutdownAndExit(bundle, 1)
@@ -1428,7 +1431,12 @@ func flowTeamNames(defs *types.Definitions) []string {
 		return nil
 	}
 	names := make([]string, 0, len(defs.Flow.Teams))
-	for name := range defs.Flow.Teams {
+	for name, binding := range defs.Flow.Teams {
+		// The terminal has no way to hand an isolated Team a task_key yet, and
+		// offering the name anyway leads to a refusal the reader cannot act on.
+		if binding.EffectiveLifecycle().IsIsolated() {
+			continue
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)

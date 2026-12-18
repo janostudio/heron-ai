@@ -93,28 +93,11 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		plan = resolved
 		seq = plan.sessionSeq
 		if plan.created {
-			limits := defs.Limits.WithDefaults()
-			active, countErr := r.activeTaskCount(ctx, session.ID)
-			if countErr != nil {
+			if limitErr := r.checkTaskLimits(ctx, session.ID, plan, defs.Limits.WithDefaults(),
+				"close finished tasks with TeamSession(action=close) before dispatching more"); limitErr != nil {
 				return types.TeamCallOutcome{
 					Status: "failed",
-					Error:  fmt.Sprintf("count active task instances: %v", countErr),
-				}, nil
-			}
-			if active >= limits.MaxActiveTeamSessions {
-				return types.TeamCallOutcome{
-					Status: "failed",
-					Error: fmt.Sprintf(
-						"session already has %d active task instances (limit %d); close finished tasks with TeamSession(action=close) before dispatching more",
-						active, limits.MaxActiveTeamSessions),
-				}, nil
-			}
-			if plan.depth > limits.MaxTaskContextDepth {
-				return types.TeamCallOutcome{
-					Status: "failed",
-					Error: fmt.Sprintf(
-						"task nesting depth %d exceeds the limit %d; hand the work back to the parent task instead of nesting further",
-						plan.depth, limits.MaxTaskContextDepth),
+					Error:  limitErr.Error(),
 				}, nil
 			}
 		}
@@ -774,6 +757,86 @@ func (r *Runtime) resolveTaskDispatch(
 		plan.reopenCount = match.ReopenCount + 1
 	}
 	return plan, nil
+}
+
+// resolveUserDispatch is resolveTaskDispatch for a message a person sent: the
+// Flow session itself is the dispatcher, which is what makes an instance a
+// person started theirs to continue and to close.
+func (r *Runtime) resolveUserDispatch(ctx context.Context, sessionID, teamID, taskKey string) (taskDispatch, error) {
+	return r.resolveTaskDispatch(ctx, sessionID, teamID, taskKey, &types.TeamSessionRef{TeamSessionID: sessionID})
+}
+
+// instanceSeqOf returns the ordinal of the instance taskKey already owns under
+// teamID in this session. 0 means no such instance: a task_key nobody has run yet
+// is a new instance, whose busy key is still free.
+func (r *Runtime) instanceSeqOf(ctx context.Context, sessionID, teamID, taskKey string) int {
+	if strings.TrimSpace(taskKey) == "" {
+		return 0
+	}
+	instances, err := r.loadTeamInstances(ctx, sessionID)
+	if err != nil {
+		return 0
+	}
+	for _, instance := range instances[teamID] {
+		if instance.IsIsolated() && instance.TaskKey == taskKey {
+			return instance.SessionSeq
+		}
+	}
+	return 0
+}
+
+// userActivation builds the activation for a message a person sent at target.
+// A shared target is one activation of the Team; an isolated one is the
+// instance its task_key names, resolved here so the instance's identity — seq,
+// task context, dispatcher — is settled once instead of on each path that runs
+// or queues the message.
+func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey string, force bool) (activation, error) {
+	if !r.isolatedBinding(target) {
+		return activation{teamID: target, force: force}, nil
+	}
+	plan, err := r.resolveUserDispatch(ctx, sessionID, target, taskKey)
+	if err != nil {
+		return activation{}, err
+	}
+	if plan.created {
+		defs := r.definitions.Snapshot()
+		if limitErr := r.checkTaskLimits(ctx, sessionID, plan, defs.Limits.WithDefaults(),
+			"close a finished task before starting another"); limitErr != nil {
+			return activation{}, limitErr
+		}
+	}
+	return activation{
+		teamID:        target,
+		force:         force,
+		sessionSeq:    plan.sessionSeq,
+		taskKey:       taskKey,
+		taskContextID: plan.taskContextID,
+		taskDepth:     plan.depth,
+		authorization: plan.authorization,
+		dispatchedBy:  &types.TeamSessionRef{TeamSessionID: sessionID},
+		dispatchCount: plan.dispatchCount,
+		reopenCount:   plan.reopenCount,
+		reopened:      plan.reopened,
+	}, nil
+}
+
+// checkTaskLimits enforces the per-session ceilings on a new instance. hint says
+// what to do about the active-instance ceiling: the Team tool closes tasks with
+// TeamSession(action=close), which a person cannot call.
+func (r *Runtime) checkTaskLimits(ctx context.Context, sessionID string, plan taskDispatch, limits types.RuntimeLimits, hint string) error {
+	active, err := r.activeTaskCount(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("count active task instances: %v", err)
+	}
+	if active >= limits.MaxActiveTeamSessions {
+		return fmt.Errorf("session already has %d active task instances (limit %d); %s",
+			active, limits.MaxActiveTeamSessions, hint)
+	}
+	if plan.depth > limits.MaxTaskContextDepth {
+		return fmt.Errorf("task nesting depth %d exceeds the limit %d; hand the work back to the parent task instead of nesting further",
+			plan.depth, limits.MaxTaskContextDepth)
+	}
+	return nil
 }
 
 // no-tool-call failure rule must not treat the same way.

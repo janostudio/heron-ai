@@ -336,7 +336,7 @@ func (r *Runtime) Start(ctx context.Context, req types.StartFlowRequest) (types.
 	if createErr != nil {
 		return types.FlowTurnResult{}, createErr
 	}
-	return r.runTurnWithContext(ctx, session, req.Input, blocks, "")
+	return r.runTurnWithContext(ctx, session, req.Input, blocks, "", "")
 }
 
 // CreateSession opens a session with no turn in it.
@@ -566,7 +566,7 @@ func (r *Runtime) ResumeWithContext(ctx context.Context, sessionID, input string
 		}}, turnOriginResume, time.Time{}, nil, nil)
 	}
 	if !ok {
-		return r.runTurnWithContext(ctx, session, input, persistedBlocks, "")
+		return r.runTurnWithContext(ctx, session, input, persistedBlocks, "", "")
 	}
 	return r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, input, persistedBlocks, []activation{{
 		teamID:             pending.TeamID,
@@ -987,7 +987,7 @@ func (r *Runtime) Status(ctx context.Context, sessionID string) (types.FlowSessi
 // runTurnWithActivationsAndContext, which is where the snapshot is taken, so
 // the tree is read exactly once per turn and every routing decision inside
 // that turn comes from the same generation.
-func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock, target string) (types.FlowTurnResult, error) {
+func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock, target, taskKey string) (types.FlowTurnResult, error) {
 	defs := r.definitions.Snapshot()
 	if strings.TrimSpace(target) == "" {
 		return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{
@@ -999,9 +999,11 @@ func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSess
 	// in an earlier one; the caller already answered that question against the
 	// session's records before the turn started, so re-asking it here would refuse
 	// exactly the case "@name" exists for: continue from this step.
-	return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{
-		{teamID: target, force: true},
-	})
+	work, err := r.userActivation(ctx, session.ID, target, taskKey, true)
+	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{work})
 }
 
 func (r *Runtime) runTurnWithActivations(
@@ -2069,6 +2071,16 @@ func (r *Runtime) executeTeamTurn(
 		return execution, err
 	}
 	teamSession.Status = sessionStatusForTurn(teamResult.Turn.StopReason, teamResult.Turn.Awaiting)
+	if teamSession.IsIsolated() && teamSession.DispatchedBy != nil &&
+		teamSession.DispatchedBy.TeamSessionID == session.ID && terminalSessionStatus(teamSession.Status) {
+		// A person's instance is not closed by a Team tool call: nobody can call
+		// TeamSession(action=close) for it, and an open instance counts toward
+		// the session ceiling forever. Finishing the round is what closes it;
+		// dispatching the same task_key again reopens the same instance.
+		closedAt := now
+		teamSession.Status = types.SessionClosed
+		teamSession.ClosedAt = &closedAt
+	}
 	teamSession.UpdatedAt = now
 	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
@@ -2682,6 +2694,16 @@ func sessionStatusForTurn(reason types.TurnStopReason, awaiting types.TurnAwaiti
 	}
 }
 
+// terminalSessionStatus reports whether a TeamSession status means its round
+// is over, as opposed to still running or parked waiting for someone.
+func terminalSessionStatus(status types.SessionStatus) bool {
+	switch status {
+	case types.SessionCompleted, types.SessionFailed, types.SessionCancelled:
+		return true
+	}
+	return false
+}
+
 // loaded" wants the answer for the definitions in force right now.
 func (r *Runtime) validateDependencies(flowID string) error {
 	defs := r.definitions.Snapshot()
@@ -3125,9 +3147,46 @@ func (r *Runtime) teamTurnBusy(sessionID, teamID string) bool {
 	return teams[teamID] > 0
 }
 
+// instanceTurnReservationKey names one isolated instance's reservation. The
+// separator cannot appear in a binding name, so an instance reservation never
+// collides with the Team-wide reservation a shared turn takes; the task_key is
+// the identity, because a brand-new instance has no ordinal until it runs.
+func instanceTurnReservationKey(teamID, taskKey string) string {
+	return fmt.Sprintf("%s\x00%s", teamID, taskKey)
+}
+
 // reserveTeamTurn claims a Team's slot for a queued turn the drain is about to
 // start, closing the window before the turn registers itself as live.
 func (r *Runtime) reserveTeamTurn(sessionID, teamID string) {
+	r.reserveTurn(sessionID, teamID)
+}
+
+// releaseTeamTurn releases the reservation taken by reserveTeamTurn.
+func (r *Runtime) releaseTeamTurn(sessionID, teamID string) {
+	r.releaseTurn(sessionID, teamID)
+}
+
+// reserveInstanceTurn is reserveTeamTurn for one isolated instance: the drain
+// holds the slot the turn is about to take, and only the messages for that
+// instance have to wait for it.
+func (r *Runtime) reserveInstanceTurn(sessionID, teamID, taskKey string) {
+	r.reserveTurn(sessionID, instanceTurnReservationKey(teamID, taskKey))
+}
+
+// releaseInstanceTurn releases the reservation taken by reserveInstanceTurn.
+func (r *Runtime) releaseInstanceTurn(sessionID, teamID, taskKey string) {
+	r.releaseTurn(sessionID, instanceTurnReservationKey(teamID, taskKey))
+}
+
+// instanceTurnReserved reports whether a drained turn was claimed for this
+// instance and has not registered itself live yet.
+func (r *Runtime) instanceTurnReserved(sessionID, teamID, taskKey string) bool {
+	r.turnMu.Lock()
+	defer r.turnMu.Unlock()
+	return r.reservedTurns[sessionID][instanceTurnReservationKey(teamID, taskKey)] > 0
+}
+
+func (r *Runtime) reserveTurn(sessionID, key string) {
 	r.turnMu.Lock()
 	defer r.turnMu.Unlock()
 	if r.reservedTurns == nil {
@@ -3136,20 +3195,19 @@ func (r *Runtime) reserveTeamTurn(sessionID, teamID string) {
 	if r.reservedTurns[sessionID] == nil {
 		r.reservedTurns[sessionID] = make(map[string]int)
 	}
-	r.reservedTurns[sessionID][teamID]++
+	r.reservedTurns[sessionID][key]++
 }
 
-// releaseTeamTurn releases the reservation taken by reserveTeamTurn.
-func (r *Runtime) releaseTeamTurn(sessionID, teamID string) {
+func (r *Runtime) releaseTurn(sessionID, key string) {
 	r.turnMu.Lock()
 	defer r.turnMu.Unlock()
 	slots := r.reservedTurns[sessionID]
 	if slots == nil {
 		return
 	}
-	slots[teamID]--
-	if slots[teamID] <= 0 {
-		delete(slots, teamID)
+	slots[key]--
+	if slots[key] <= 0 {
+		delete(slots, key)
 	}
 	if len(slots) == 0 {
 		delete(r.reservedTurns, sessionID)

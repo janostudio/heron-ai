@@ -93,6 +93,12 @@ func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSessio
 	if len(in.Blocks) > 0 {
 		payload["context_blocks"] = in.Blocks
 	}
+	// The task identity travels with the message: a queued message that named an
+	// isolated instance has to reach that same instance, and the mailbox copy is
+	// the only record of which one it named.
+	if key := strings.TrimSpace(in.TaskKey); key != "" {
+		payload["task_key"] = key
+	}
 	msg, err := r.enqueueMessage(ctx, session, types.FlowTurn{},
 		types.MailboxAddress{TeamID: target},
 		mailboxKindUser,
@@ -147,6 +153,7 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 		blocks := contextBlocksOf(claimed.Payload)
 		defs := r.definitions.Snapshot()
 		target, _ := claimed.Payload["target_team"].(string)
+		taskKey := payloadString(claimed.Payload, "task_key")
 		// An aimed message carries force for the same reason the immediate path
 		// does: the in-turn dependency gate only sees what finished inside this
 		// turn, while "@name" is asking to continue from a step that a previous
@@ -170,21 +177,45 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 			}
 			continue
 		}
-		// Reserve the Team's slot before handing the turn to its goroutine:
-		// the next iteration must see the Team as busy, or a second message
-		// for it would start a second turn at the same time.
-		r.reserveTeamTurn(sessionID, target)
-		go func(defs *types.Definitions, session types.FlowSession, target string, aimed bool, input string, blocks []types.ContextBlock) {
-			defer r.releaseTeamTurn(sessionID, target)
+		work, activationErr := r.userActivation(ctx, session.ID, target, taskKey, aimed)
+		if activationErr != nil {
+			// The message cannot run: the instance it names is gone or the
+			// session is at its ceiling. Retire it with the reason on it instead
+			// of retrying forever and blocking the messages behind it.
+			if _, deadErr := r.markMessageDead(ctx, session, claimed, activationErr.Error()); deadErr != nil {
+				logging.Error("retire undeliverable queued input", map[string]any{
+					"flow_session_id": sessionID,
+					"message_id":      claimed.MessageID,
+					"error":           deadErr.Error(),
+				})
+			}
+			continue
+		}
+		// Reserve the slot before handing the turn to its goroutine: the next
+		// iteration must see the target as busy, or a second message for it
+		// would start a second turn at the same time. An isolated instance
+		// reserves its own slot, so a sibling instance is not held back by it.
+		isolated := work.sessionSeq > 0
+		if isolated {
+			r.reserveInstanceTurn(sessionID, target, work.taskKey)
+		} else {
+			r.reserveTeamTurn(sessionID, target)
+		}
+		go func(defs *types.Definitions, session types.FlowSession, target string, work activation, isolated bool, input string, blocks []types.ContextBlock) {
+			if isolated {
+				defer r.releaseInstanceTurn(sessionID, target, work.taskKey)
+			} else {
+				defer r.releaseTeamTurn(sessionID, target)
+			}
 			if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
-				[]activation{{teamID: target, force: aimed}},
+				[]activation{work},
 				turnOriginUser, time.Now().UTC(), nil, nil); err != nil {
 				logging.Error("run queued user input", map[string]any{
 					"flow_session_id": session.ID,
 					"error":           err.Error(),
 				})
 			}
-		}(defs, session, target, aimed, input, blocks)
+		}(defs, session, target, work, isolated, input, blocks)
 	}
 }
 
@@ -254,13 +285,21 @@ func (r *Runtime) pendingUserInput(ctx context.Context, sessionID string) (types
 		if target == "" {
 			target = entry
 		}
+		taskKey := payloadString(msg.Payload, "task_key")
 		// A Team's own backlog stays in order: once one message for it has to
-		// wait, later ones for the same Team wait as well.
-		if blocked[target] {
+		// wait, later ones for the same Team wait as well. An isolated message is
+		// ordered by its own instance, so the backlog key names it.
+		queueKey := target
+		if taskKey != "" {
+			queueKey = target + "-" + taskKey
+		}
+		if blocked[queueKey] {
 			continue
 		}
-		if waiting[target] || r.targetBusy(sessionID, target) {
-			blocked[target] = true
+		// A waiting Team or a busy instance holds the message back; an isolated
+		// message is only held by its own instance.
+		if waiting[target] || r.targetBusyFor(ctx, sessionID, target, taskKey) {
+			blocked[queueKey] = true
 			continue
 		}
 		return msg, session, true

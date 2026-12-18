@@ -204,35 +204,59 @@ export function renderComposer(sessionID) {
   /* Team names are fetched once and kept: the Flow does not change while the
    * composer is open, and a request per keystroke would be a lot of chatter for
    * a list that is almost always the same. */
-  var teamNames = null;
-  var teamNamesRequest = null;
+  var teamBindings = null;
+  var teamBindingsRequest = null;
+  var teamInstancesRequest = null;
 
-  function loadTeamNames() {
-    if (teamNames) { return Promise.resolve(teamNames); }
-    if (teamNamesRequest) { return teamNamesRequest; }
-    teamNamesRequest = apiFetch("/api/config")
+  /* The choices "@" accepts are the Flow bindings plus the isolated instances
+   * this session already owns. The bindings are cached: the Flow does not change
+   * while the composer is open, and a request per keystroke would be chatter for
+   * almost the same list. */
+  function loadTeamBindings() {
+    if (teamBindings) { return Promise.resolve(teamBindings); }
+    if (teamBindingsRequest) { return teamBindingsRequest; }
+    teamBindingsRequest = apiFetch("/api/config")
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (config) {
         /* A non-2xx answer is not the same as "this Flow binds no Teams":
            caching the empty list is what left the hints dead until reload. */
-        if (!config) { teamNamesRequest = null; return []; }
-        /* The names "@" accepts are the Flow's binding names, which live under
-         * flow.teams — config.teams lists Team definitions, whose ids are a
-         * different word for the same thing and not what the runtime resolves.
-         * A binding with lifecycle isolated is dispatched as a task by its
-         * caller (Team tool with a task_key), and routing an "@name" message at
-         * it fails, so only routable bindings belong in this list. */
+        if (!config) { teamBindingsRequest = null; return []; }
         var bindings = (config.flow || {}).teams || [];
-        teamNames = bindings.filter(function (team) {
-          return team && team.name && team.lifecycle !== "isolated";
-        }).map(function (team) { return team.name; });
-        return teamNames;
+        teamBindings = bindings.filter(function (team) {
+          return team && team.name;
+        }).map(function (team) {
+          return { name: team.name, lifecycle: team.lifecycle || "" };
+        });
+        return teamBindings;
       })
       .catch(function () {
-        teamNamesRequest = null;
+        teamBindingsRequest = null;
         return [];
       });
-    return teamNamesRequest;
+    return teamBindingsRequest;
+  }
+
+  /* Instances the person started in this session, read from the topology the
+   * board draws from. A missing or older topology simply offers none. */
+  function loadTeamInstances() {
+    if (teamInstancesRequest) { return teamInstancesRequest; }
+    teamInstancesRequest = apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/topology")
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (topology) {
+        var out = [];
+        ((topology && topology.teams) || []).forEach(function (team) {
+          (team.instance_list || []).forEach(function (instance) {
+            if (!instance.task_key || !instance.is_mine) { return; }
+            out.push({ name: team.name, taskKey: instance.task_key });
+          });
+        });
+        return out;
+      })
+      .catch(function () {
+        teamInstancesRequest = null;
+        return [];
+      });
+    return teamInstancesRequest;
   }
 
   /* The @-token under the caret, anywhere in the box.
@@ -251,32 +275,62 @@ export function renderComposer(sessionID) {
     return { start: caret - match[2].length - 1, end: caret, prefix: match[2] };
   }
 
+  /* What the last candidate click aimed at, so the send can carry the task
+   * identity the "@name" text cannot: a new instance and an existing one read
+   * the same word in the box. */
+  var pickedTarget = null;
+
   function refreshTargets() {
     var token = targetToken();
     if (!token) { targetHints.hidden = true; clear(targetHints); return; }
-    loadTeamNames().then(function (names) {
-      var now = targetToken();
-      /* The person kept typing while the list was being fetched: what is about
-       * to be drawn belongs to a token that no longer sits at the caret. */
-      if (!now || now.start !== token.start || now.end !== token.end) { return; }
-      var matches = names.filter(function (name) { return name.indexOf(now.prefix) === 0; });
-      clear(targetHints);
-      targetHints.hidden = matches.length === 0;
-      matches.forEach(function (name) {
-        var pick = el("button", { type: "button", class: "composer-target" }, "@" + name);
-        pick.addEventListener("click", function () {
-          /* Replace the token where it stands, not the whole box: the text
-             around it is the message the reader already wrote. */
-          var at = targetToken() || token;
-          var value = input.value;
-          var caret = at.start + name.length + 2;
-          input.value = value.slice(0, at.start) + "@" + name + " " + value.slice(at.end);
-          targetHints.hidden = true;
-          autosize();
-          input.focus();
-          input.setSelectionRange(caret, caret);
+    loadTeamBindings().then(function (bindings) {
+      loadTeamInstances().then(function (instances) {
+        var now = targetToken();
+        /* The person kept typing while the list was being fetched: what is about
+         * to be drawn belongs to a token that no longer sits at the caret. */
+        if (!now || now.start !== token.start || now.end !== token.end) { return; }
+        var picks = [];
+        bindings.forEach(function (binding) {
+          if (binding.name.indexOf(now.prefix) !== 0) { return; }
+          if (binding.lifecycle === "isolated") {
+            picks.push({ name: binding.name, label: "@" + binding.name + " · 新建", newInstance: true });
+          } else {
+            picks.push({ name: binding.name, label: "@" + binding.name });
+          }
         });
-        targetHints.appendChild(pick);
+        instances.forEach(function (instance) {
+          if (instance.name.indexOf(now.prefix) !== 0) { return; }
+          picks.push({ name: instance.name, label: "@" + instance.name + " · " + instance.taskKey, taskKey: instance.taskKey });
+        });
+        clear(targetHints);
+        targetHints.hidden = picks.length === 0;
+        picks.forEach(function (choice) {
+          var attrs = { type: "button", class: "composer-target" };
+          if (choice.taskKey) {
+            attrs["data-task-key"] = choice.taskKey;
+          } else if (choice.newInstance) {
+            attrs["data-new-instance"] = "1";
+          }
+          var pick = el("button", attrs, choice.label);
+          pick.addEventListener("click", function () {
+            /* Replace the token where it stands, not the whole box: the text
+               around it is the message the reader already wrote. */
+            var at = targetToken() || token;
+            var value = input.value;
+            var caret = at.start + choice.name.length + 2;
+            input.value = value.slice(0, at.start) + "@" + choice.name + " " + value.slice(at.end);
+            pickedTarget = {
+              team: choice.name,
+              taskKey: choice.taskKey || "",
+              newInstance: !choice.taskKey && choice.newInstance === true
+            };
+            targetHints.hidden = true;
+            autosize();
+            input.focus();
+            input.setSelectionRange(caret, caret);
+          });
+          targetHints.appendChild(pick);
+        });
       });
     });
   }
@@ -301,6 +355,15 @@ export function renderComposer(sessionID) {
      * reader typed is what the transcript shows — no "@meta " prefix to read
      * past, and a leftover "@lead" cannot address anyone else. */
     if (isMetaSession(sessionID)) { payload.team = "meta"; }
+    var sentTarget = pickedTarget;
+    if (pickedTarget && value.indexOf("@" + pickedTarget.team) >= 0) {
+      payload.team = pickedTarget.team;
+      if (pickedTarget.taskKey) { payload.task_key = pickedTarget.taskKey; }
+      if (pickedTarget.newInstance) { payload.new_instance = true; }
+    }
+    // The pick belongs to this send only: a message typed by hand afterwards
+    // must not inherit the instance or the new-instance flag.
+    pickedTarget = null;
     if (pending.length) { payload.attachments = pending.slice(); }
 
     var token = ++runToken;
@@ -356,6 +419,9 @@ export function renderComposer(sessionID) {
           hint = "\u5df2\u6392\u961f\uff1a\u5f53\u524d\u8f6e\u7ed3\u675f\u540e\u6267\u884c\u3002";
         }
         setBusy(false, hint);
+        // A new turn may have created an instance, so the next "@" re-reads
+        // which ones exist instead of offering the list from before it ran.
+        teamInstancesRequest = null;
         // Accepted but not yet running: keep the stop button where it is until
         // this turn's own event lands.
         if (!document.body.classList.contains("turn-active")) { markSendPending(); }
@@ -377,6 +443,9 @@ export function renderComposer(sessionID) {
         input.value = typed;
         autosize();
         pending = sentAttachments;
+        // The text goes back into the box, so the aim it carried has to go back
+        // with it: a retry of the same send must still reach the same instance.
+        pickedTarget = sentTarget;
         refreshChips();
         /* The refusal is a state, not a bad request: the message will land
          * once the unfinished turn is dealt with, so name the two ways to

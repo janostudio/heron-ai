@@ -88,6 +88,11 @@ type jsonRPCTurnParams struct {
 	// Team names the Flow binding this turn should start at. Empty keeps the
 	// historical entry-Team behaviour.
 	Team string `json:"team,omitempty"`
+	// TaskKey names the isolated instance this message continues; NewInstance
+	// asks for a new one. Empty task_key without new_instance is an error on an
+	// isolated target.
+	TaskKey     string `json:"task_key,omitempty"`
+	NewInstance bool   `json:"new_instance,omitempty"`
 }
 
 type jsonRPCTurnResult struct {
@@ -291,7 +296,7 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 	}
 
 	pump := s.startTurnPump(ctx, params.SessionID)
-	result, err := executeFlowTurn(ctx, s.runtime, s.flowID, params.SessionID, params.Input, params.Team)
+	result, err := executeFlowTurn(ctx, s.runtime, s.flowID, params.SessionID, params.Input, params.Team, params.TaskKey, params.NewInstance)
 	if pump == nil && s.sessions != nil && params.SessionID == "" && result.Session.ID != "" {
 		// A brand-new session has no id until Start returns, so there was no
 		// subscription window to stream from: replay the turn's events as one
@@ -533,6 +538,8 @@ func executeFlowTurn(
 	sessionID string,
 	input string,
 	team string,
+	taskKey string,
+	newInstance bool,
 ) (types.FlowTurnResult, error) {
 	if sessionID == "" && strings.TrimSpace(team) == "" {
 		return runtime.Start(ctx, types.StartFlowRequest{
@@ -559,7 +566,9 @@ func executeFlowTurn(
 		// Resume is not used here on purpose: it replays whatever was interrupted
 		// or falls back to the entry Team, and a message that names a Team is
 		// asking for that Team.
-		return targeted.HandleUserInput(ctx, sessionID, types.UserInput{Text: input, Team: team})
+		return targeted.HandleUserInput(ctx, sessionID, types.UserInput{
+			Text: input, Team: team, TaskKey: taskKey, NewInstance: newInstance,
+		})
 	}
 
 	session, err := runtime.Status(ctx, sessionID)

@@ -265,6 +265,41 @@ func (h *Handler) setSessionArchived(w http.ResponseWriter, r *http.Request, id 
 // the next turn's model call no longer contains it. What it does not do is undo
 // side effects — files written, state saved and messages already delivered stay
 // as they are.
+// HandleCloseTask serves POST /api/sessions/{id}/tasks/{task_key}/close: a
+// person soft-closes an isolated instance of their own session. The caller
+// instance is the session itself, which is who dispatched it, so an instance a
+// Team tool dispatched is not found here.
+func (h *Handler) HandleCloseTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	closer, ok := h.runtime.(types.TaskCloser)
+	if !ok {
+		http.Error(w, "this runtime cannot close a task", http.StatusNotImplemented)
+		return
+	}
+	sessionID := strings.TrimSpace(r.PathValue("id"))
+	if !sessionIDPattern.MatchString(sessionID) {
+		http.Error(w, "invalid session id", http.StatusBadRequest)
+		return
+	}
+	taskKey := strings.TrimSpace(r.PathValue("task_key"))
+	if taskKey == "" {
+		http.Error(w, "task_key is required", http.StatusBadRequest)
+		return
+	}
+	task, err := closer.CloseTask(r.Context(), types.TaskCatalogSpec{
+		FlowSessionID:       sessionID,
+		CallerTeamSessionID: sessionID,
+	}, taskKey)
+	if err != nil {
+		writeRuntimeError(w, about("task", taskKey, err))
+		return
+	}
+	writeJSON(w, task)
+}
+
 func (h *Handler) HandleRecall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
