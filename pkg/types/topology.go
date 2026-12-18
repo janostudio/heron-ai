@@ -53,6 +53,24 @@ type TopologyTeam struct {
 	// tasks at once, and a board that shows only "running" would hide that.
 	Instances        int `json:"instances,omitempty"`
 	RunningInstances int `json:"running_instances,omitempty"`
+
+	// InstanceList names each instance behind the counts, so a client can offer
+	// one to continue instead of only saying how many there are. Instances stays
+	// a count because an older board reads it as one.
+	InstanceList []TopologyInstance `json:"instance_list,omitempty"`
+}
+
+// TopologyInstance is one Team instance of a session, identified by the task_key
+// a message has to name to continue it.
+type TopologyInstance struct {
+	TaskKey       string        `json:"task_key,omitempty"`
+	Instance      string        `json:"instance"`
+	Status        SessionStatus `json:"status"`
+	DispatchedBy  string        `json:"dispatched_by,omitempty"`
+	DispatchCount int           `json:"dispatch_count,omitempty"`
+	// IsMine reports whether the person in this session dispatched it, which is
+	// what decides whether they may continue it at all.
+	IsMine bool `json:"is_mine,omitempty"`
 }
 
 // TopologyCall is one execution item of a Team.

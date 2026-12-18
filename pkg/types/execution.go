@@ -625,6 +625,14 @@ type UserInput struct {
 	Text   string
 	Blocks []ContextBlock
 	Team   string
+	// TaskKey names the isolated instance the message continues, or the key a
+	// new instance is created under. Empty on a shared target, which ignores it.
+	TaskKey string
+	// NewInstance asks for a new isolated instance of Team. A message for an
+	// isolated target carries either TaskKey or NewInstance, never neither:
+	// the two are different runs of the same Team and only the second one is
+	// a continuation of an existing task.
+	NewInstance bool
 }
 
 // TargetedFlowRuntime is implemented by a runtime that can start a turn at a

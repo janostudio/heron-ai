@@ -203,6 +203,11 @@ type flowInputRequest struct {
 	// Team names the Flow binding this turn should start at. Empty keeps the
 	// entry Team, which is what every client did before targets existed.
 	Team string `json:"team,omitempty"`
+	// TaskKey names the isolated instance this message continues. Required for
+	// an isolated target that is not starting a new instance.
+	TaskKey string `json:"task_key,omitempty"`
+	// NewInstance asks for a new isolated instance of Team.
+	NewInstance bool `json:"new_instance,omitempty"`
 	// Source labels where an empty session came from ("meta" for the one
 	// conversation with meta). It is written into the session record, because
 	// the page has to find that conversation again from any browser — a mark in
@@ -300,7 +305,7 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		req.Input = contentBlockText(blocks)
 	}
 	var result types.FlowTurnResult
-	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team}
+	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey, NewInstance: req.NewInstance}
 	switch {
 	case h.aimsAtTeam(in):
 		// A targeted message needs a session to be aimed inside. Creating one
@@ -376,7 +381,7 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Input) == "" {
 		req.Input = contentBlockText(blocks)
 	}
-	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team}
+	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey, NewInstance: req.NewInstance}
 	if wait {
 		result, err := h.runInput(r.Context(), sessionID, in)
 		if err != nil {

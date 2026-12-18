@@ -56,6 +56,10 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
+	in, err = r.prepareUserTarget(target, in)
+	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
 	// A turn of this process is running for this Team: this is the queueing
 	// case, and it has to be decided before the recovery check. That check reads
 	// the event log, where "running right now" and "died mid-flight" look
@@ -65,7 +69,7 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	//
 	// Only the Team the message is aimed at makes it wait: another Team's turn
 	// is work in parallel, not something this message has to sit behind.
-	if r.targetBusy(sessionID, target) {
+	if r.targetBusyFor(ctx, sessionID, target, in.TaskKey) {
 		// Queued, not judged. The mailbox exists for messages that arrive while a
 		// turn is running, and whether this Team's dependency will have produced by
 		// the time the message is served is a fact about the future: asking now
@@ -84,7 +88,7 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	return r.runTurnWithContext(ctx, session, deliveryText(in), persisted, target)
+	return r.runTurnWithContext(ctx, session, deliveryText(in), persisted, target, in.TaskKey)
 }
 
 func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in types.UserInput) (types.FlowTurnResult, error) {
@@ -97,10 +101,14 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
+	in, err = r.prepareUserTarget(target, in)
+	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
 	// Only the Team this message belongs to makes it wait. A message for another
 	// Team starts its own turn in parallel; the default target (entry Team) is
 	// routed exactly as it is when nothing is running.
-	busy := r.targetBusy(sessionID, target)
+	busy := r.targetBusyFor(ctx, sessionID, target, in.TaskKey)
 	if !busy {
 		if err := r.checkNewTurnAllowed(ctx, session, target); err != nil {
 			return types.FlowTurnResult{}, err
@@ -131,7 +139,11 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	// the person is talking to, and its next model round reads the message.
 	// Another Team's turn has no inbox for this target, so the message stays
 	// queued and runs as its own turn once this Team is free.
-	if r.teamTurnRunning(sessionID, target) {
+	// Steering injects into the Agent loop that is running now, and that inbox
+	// belongs to a Team rather than to one of its instances: an isolated
+	// message has to wait for its own instance and be read from the mailbox,
+	// which keeps its task_key.
+	if !r.isolatedBinding(target) && r.teamTurnRunning(sessionID, target) {
 		if r.steerUserInputFor(sessionID, target, message, blocks) {
 			queued.Steered = true
 			queued.Reply = userInputSteeredReply
@@ -143,6 +155,53 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	// was skipped because the Team looked busy.
 	go r.drainQueuedInput(context.Background(), sessionID)
 	return queued, nil
+}
+
+// isolatedBinding reports whether the bound Team named target runs one instance
+// per task, which is what makes a message name an instance instead of a Team.
+func (r *Runtime) isolatedBinding(target string) bool {
+	defs := r.definitions.Snapshot()
+	if defs == nil {
+		return false
+	}
+	binding, ok := defs.Flow.Teams[target]
+	return ok && binding.EffectiveLifecycle().IsIsolated()
+}
+
+// prepareUserTarget settles which isolated instance a message addresses before
+// anything decides whether to run or queue it. A person starting one gets the
+// generated task_key immediately: the key has to exist on every path that stores
+// or activates the message, and generating it after the queueing branch would
+// leave the queued copy without one.
+func (r *Runtime) prepareUserTarget(target string, in types.UserInput) (types.UserInput, error) {
+	if !r.isolatedBinding(target) {
+		in.TaskKey = ""
+		in.NewInstance = false
+		return in, nil
+	}
+	in.TaskKey = strings.TrimSpace(in.TaskKey)
+	if in.TaskKey == "" {
+		if !in.NewInstance {
+			return in, fmt.Errorf(
+				"team %q uses lifecycle isolated; name a task_key to continue one of its instances, or start a new one",
+				target)
+		}
+		in.TaskKey = "user-" + newID("task")
+	}
+	return in, nil
+}
+
+// targetBusyFor reports whether a message aimed at target has to wait. An
+// isolated message waits for its own instance only: another instance of the same
+// Team running is a different execution, not a reason to hold it back.
+func (r *Runtime) targetBusyFor(ctx context.Context, sessionID, target, taskKey string) bool {
+	if !r.isolatedBinding(target) {
+		return r.targetBusy(sessionID, target)
+	}
+	if seq := r.instanceSeqOf(ctx, sessionID, target, taskKey); seq > 0 && r.instanceBusy(sessionID, target, seq) {
+		return true
+	}
+	return r.instanceTurnReserved(sessionID, target, taskKey)
 }
 
 // resolveTargetName maps the requested name onto a Flow-local binding.

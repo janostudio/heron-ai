@@ -84,6 +84,18 @@ func (r *Runtime) Topology(ctx context.Context, sessionID string) (types.FlowTop
 			team.RunningInstances++
 			team.Status = topologyStatusRunning
 		}
+		if sessionID != "" {
+			for _, instance := range instances {
+				team.InstanceList = append(team.InstanceList, types.TopologyInstance{
+					TaskKey:       instance.TaskKey,
+					Instance:      instance.ID,
+					Status:        instance.Status,
+					DispatchedBy:  dispatchedByID(instance),
+					DispatchCount: instance.DispatchCount,
+					IsMine:        dispatchedByID(instance) == sessionID,
+				})
+			}
+		}
 		for _, agentSession := range agentSessions {
 			if teamBindingOf(agentSession.TeamSessionID) != name || agentSession.CallID == "" {
 				continue
@@ -136,6 +148,15 @@ func topologyStatusOf(status types.SessionStatus) string {
 		return topologyStatusRunning
 	}
 	return topologyStatusIdle
+}
+
+// dispatchedByID reads the TeamSessionID of the instance that dispatched this
+// one, empty when it was reached without a dispatcher (the entry Team, say).
+func dispatchedByID(instance types.TeamSession) string {
+	if instance.DispatchedBy == nil {
+		return ""
+	}
+	return instance.DispatchedBy.TeamSessionID
 }
 
 // teamBindingOf reads the Flow-local Team name out of a TeamSessionID, which

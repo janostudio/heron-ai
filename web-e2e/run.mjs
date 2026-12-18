@@ -2515,7 +2515,7 @@ await run("layout: switching views lands at the view start", async () => {
 /* ---------- stop button follows the turn, not the status field ---------- */
 /* ---------- composer: naming a Team with @ ---------- */
 await run("composer: @ names a Team after the message is written", async () => {
-  const { context, page, errors } = await newPage(browser, {});
+  const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_single_agent`);
   await page.waitForSelector(".composer-input", { timeout: 5000 });
   const input = page.locator(".composer-input");
@@ -2525,18 +2525,48 @@ await run("composer: @ names a Team after the message is written", async () => {
   // as soon as the message was typed — the Team could not be named after it.
   await input.fill("先看这个问题 @");
   await page.waitForSelector(".composer-target", { timeout: 3000 });
-  // The fixture's fixer binding is lifecycle isolated: the runtime refuses a
-  // route activation for it, so the picker must not offer the name at all.
-  checkEqual("正文之后输入 @ 只给出可派发的 Team", await page.locator(".composer-target").count(), 1);
-  checkEqual("列出的可派发 Team 名字", await page.locator(".composer-target").first().innerText(), "@desk");
+  // Both kinds of Team are offered: the shared one to talk to, the isolated one
+  // as a template for a new instance.
+  checkEqual("正文之后输入 @ 列出 shared 与 isolated 模板", await page.locator(".composer-target").count(), 2);
+  checkEqual("shared Team 排在前面", await page.locator(".composer-target").first().innerText(), "@desk");
+  checkEqual("只有 isolated 绑定带新建标记",
+    await page.locator(".composer-target[data-new-instance]").count(), 1);
 
   await page.locator(".composer-target").first().click();
   checkEqual("只替换 @ 处的词，正文保留", await input.inputValue(), "先看这个问题 @desk ");
   checkEqual("选中后提示收起", await page.locator(".composer-targets").isHidden(), true);
 
+  // An isolated binding is a template for a new instance: the name is the same
+  // word in the box, and the send has to carry the task identity the text
+  // cannot express.
   await input.fill("先看这个问题 @f");
-  await page.waitForTimeout(400);
-  checkEqual("按名字也匹配不到 isolated 的 Team", await page.locator(".composer-target").count(), 0);
+  await page.waitForSelector(".composer-target", { timeout: 3000 });
+  checkEqual("按名字匹配到 isolated 模板", await page.locator(".composer-target").count(), 1);
+  checkEqual("isolated 模板写明新建",
+    await page.locator(".composer-target").first().innerText(), "@fixer · 新建");
+  await page.locator(".composer-target[data-new-instance]").first().click();
+  checkEqual("选模板只替换 @ 处的词", await input.inputValue(), "先看这个问题 @fixer ");
+  await input.press("Enter");
+  await page.waitForTimeout(300);
+  check("选模板发送带 new_instance",
+    state.sent && state.sent.body && state.sent.body.new_instance === true,
+    JSON.stringify(state.sent && state.sent.body));
+  checkEqual("选模板发送带 team", state.sent && state.sent.body && state.sent.body.team, "fixer");
+
+  // The pick belongs to the send it was made for: typing the next message by
+  // hand must not keep the previous task identity or the new-instance flag.
+  await page.waitForTimeout(300);
+  state.sent = null;
+  await input.fill("又问一句");
+  await input.press("Enter");
+  await page.waitForTimeout(300);
+  check("手打的下一条不带 task_key",
+    state.sent && state.sent.body && !state.sent.body.task_key,
+    JSON.stringify(state.sent && state.sent.body));
+  check("手打的下一条不带 new_instance",
+    state.sent && state.sent.body && !state.sent.body.new_instance,
+    JSON.stringify(state.sent && state.sent.body));
+  checkEqual("手打的下一条不带 team", state.sent && state.sent.body && (state.sent.body.team || ""), "");
   check("提示条收起", await page.locator(".composer-targets").isHidden(), true);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
