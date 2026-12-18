@@ -733,6 +733,14 @@ func (p *OpenAIProvider) convertContent(ctx context.Context, msg types.Message) 
 				parts = append(parts, openAIContentPart{Type: "text", Text: inlined})
 				continue
 			}
+			// A kind=file attachment is neither text to inline nor a document
+			// one; sending it as a file block gets the whole request rejected
+			// by gateways that do not implement that content type, so the model
+			// is told where the bytes are instead.
+			if kind == "file" {
+				parts = append(parts, openAIContentPart{Type: "text", Text: storedFileNotice(part.Media)})
+				continue
+			}
 			if !capabilityEnabled(p.profile.SupportsDocuments, false) {
 				return nil, unsupportedAttachment(part.Media, modelName(p.profile))
 			}
@@ -832,6 +840,30 @@ func inlineDocumentText(attachment *types.MediaAttachment, payload mediaPayload,
 	}
 	return fmt.Sprintf("<document name=%q mime=%q>\n%s\n</document>",
 		name, attachment.MIMEType, string(payload.Data)), true, nil
+}
+
+// storedFileNotice names a stored attachment the model cannot receive as a file
+// block: where it lives and how to reach it. Read/Grep/Glob are denied on
+// .agents/data, so Bash is the only route to the bytes.
+func storedFileNotice(attachment *types.MediaAttachment) string {
+	name := attachment.Name
+	if name == "" {
+		name = "attachment"
+	}
+	mime := attachment.MIMEType
+	if mime == "" {
+		mime = "unknown"
+	}
+	location := attachment.StorageRef
+	if location == "" {
+		location = "unknown"
+	}
+	return fmt.Sprintf(
+		"<attachment name=%q mime=%q bytes=%d>\n"+
+			"this attachment cannot be sent as a file block; it is stored at %q. "+
+			"Read/Grep/Glob are denied on that path: read it with Bash (e.g. unzip -l / unzip -p).\n"+
+			"</attachment>",
+		name, mime, attachment.SizeBytes, location)
 }
 
 // unsupportedAttachment names the type and the model: "not supported" without

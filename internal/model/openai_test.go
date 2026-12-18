@@ -248,6 +248,91 @@ func TestOpenAIConvertContentKeepsBinaryDocumentAsFile(t *testing.T) {
 	require.Equal(t, "brief.pdf", parts[0].File.Filename)
 }
 
+// A zip that has been stored has kind=file: not text to inline, and the file
+// block is answered 400 by some gateways, which rejects the whole request. A
+// kind=file attachment therefore travels as a text block naming where the bytes
+// are on disk and how to read them, instead of a block that may be refused.
+func TestOpenAIConvertContentFileKindFallsBackToText(t *testing.T) {
+	yes := true
+	provider := NewOpenAIProviderWithProfile("key", "http://127.0.0.1:1", "model", types.ModelProfile{
+		ID: "model", Name: "model", Protocol: "openai_chat", SupportsDocuments: &yes,
+	})
+	msg := types.Message{Role: "user", Parts: []types.ContentPart{
+		{Type: "text", Text: "看下这个skill"},
+		{Type: "file", Media: &types.MediaAttachment{
+			Kind: "file", Name: "wecom-ax-ctl-1.0.6.zip", MIMEType: "application/zip",
+			SizeBytes: 4342, SourceType: "stored",
+			StorageRef: ".agents/data/uploads/b373b5513ae938550091512fcd74253d121fe948783f1bf86aa17c85fb0c6e02",
+			DataBase64: base64.StdEncoding.EncodeToString([]byte("PK\x03\x04")),
+		}},
+	}}
+
+	out, err := provider.convertContent(context.Background(), msg)
+	require.NoError(t, err)
+	parts, ok := out.([]openAIContentPart)
+	require.True(t, ok)
+	require.Len(t, parts, 2)
+	require.Equal(t, "text", parts[1].Type)
+	require.Nil(t, parts[1].File)
+	require.Contains(t, parts[1].Text, "wecom-ax-ctl-1.0.6.zip")
+	require.Contains(t, parts[1].Text, "application/zip")
+	require.Contains(t, parts[1].Text, "4342")
+	require.Contains(t, parts[1].Text, ".agents/data/uploads/b373b551")
+	require.Contains(t, parts[1].Text, "Bash")
+}
+
+type stubMediaResolver struct{ data []byte }
+
+func (r stubMediaResolver) ResolveMedia(_ context.Context, _ types.MediaAttachment) ([]byte, error) {
+	return r.data, nil
+}
+
+// The transcript keeps the file part an earlier turn sent, and replaying it
+// restores its Media through types.ContentPart. A later turn of the same
+// conversation must take the same fallback, or the attachment keeps poisoning
+// every request.
+func TestOpenAIConvertContentReplayedFilePartFallsBackToText(t *testing.T) {
+	var part types.ContentPart
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"file","file":{
+		"filename":"wecom-ax-ctl-1.0.6.zip","mime_type":"application/zip","size_bytes":4342,
+		"source_type":"stored",
+		"storage_ref":".agents/data/uploads/b373b5513ae938550091512fcd74253d121fe948783f1bf86aa17c85fb0c6e02"}}`), &part))
+
+	yes := true
+	provider := NewOpenAIProviderWithProfile("key", "http://127.0.0.1:1", "model", types.ModelProfile{
+		ID: "model", Name: "model", Protocol: "openai_chat", SupportsDocuments: &yes,
+	})
+	provider.SetMediaResolver(stubMediaResolver{data: []byte("PK\x03\x04")})
+
+	out, err := provider.convertContent(context.Background(), types.Message{
+		Role: "user", Parts: []types.ContentPart{part},
+	})
+	require.NoError(t, err)
+	plain, ok := out.(string)
+	require.True(t, ok, "a lone text part is a string")
+	require.Contains(t, plain, "wecom-ax-ctl-1.0.6.zip")
+	require.Contains(t, plain, "Bash")
+}
+
+// A file attachment that arrived without a name or a stored path still gets an
+// answer the model can act on, rather than an empty block.
+func TestOpenAIConvertContentFileKindNoticeDefaults(t *testing.T) {
+	provider := NewOpenAIProvider("key", "http://127.0.0.1:1", "model")
+	out, err := provider.convertContent(context.Background(), types.Message{
+		Role: "user", Parts: []types.ContentPart{{
+			Type: "file", Media: &types.MediaAttachment{
+				Kind: "file", SourceType: "base64",
+				DataBase64: base64.StdEncoding.EncodeToString([]byte("PK\x03\x04")),
+			},
+		}},
+	})
+	require.NoError(t, err)
+	notice, ok := out.(string)
+	require.True(t, ok, "a lone text part is a string")
+	require.Contains(t, notice, "attachment")
+	require.Contains(t, notice, "unknown")
+}
+
 // The inline budget follows the model: an 8k-window model cannot take the file a
 // 200k one can, and over the budget is an error rather than a silent downgrade to
 // a file block the gateway may reject without saying why.
