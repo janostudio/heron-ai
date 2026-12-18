@@ -49,13 +49,34 @@ func MergeProfileDefaults(profile types.ModelProfile, override types.ModelConfig
 		if value <= 0 {
 			value = profile.MaxTokens
 		}
-		if value > 0 {
-			result.MaxOutputTokens = &value
+		if value <= 0 || value > defaultOutputTokens {
+			value = defaultOutputTokens
 		}
+		result.MaxOutputTokens = &value
 	}
 
 	return result
 }
+
+// defaultMaxOutputTokens is the engine-wide output cap applied to every model
+// whose own cap is wider, so the default does not differ per model. Reasoning
+// tokens share this budget with the visible reply: a cap sized for prose alone
+// can end a turn before any answer appears. models.json's
+// default_max_output_tokens replaces it at load time.
+const defaultMaxOutputTokens = 32000
+
+var defaultOutputTokens = defaultMaxOutputTokens
+
+// SetDefaultMaxOutputTokens overrides the engine-wide output cap with the value
+// models.json declares. A non-positive value keeps the built-in default.
+func SetDefaultMaxOutputTokens(limit int) {
+	if limit > 0 {
+		defaultOutputTokens = limit
+	}
+}
+
+// DefaultMaxOutputTokens reports the engine-wide output cap in effect.
+func DefaultMaxOutputTokens() int { return defaultOutputTokens }
 
 func modelName(profile types.ModelProfile) string {
 	if strings.TrimSpace(profile.Name) != "" {

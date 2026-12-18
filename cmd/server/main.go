@@ -1989,6 +1989,10 @@ func buildProvider(ctx context.Context, flowPath, modelOverride string, capture 
 
 type ModelsConfig struct {
 	Model string `json:"model"`
+	// DefaultMaxOutputTokens overrides the engine-wide cap a model call carries
+	// when neither the Agent nor the model profile sets one. Absent keeps the
+	// built-in default.
+	DefaultMaxOutputTokens int `json:"default_max_output_tokens,omitempty"`
 	// Providers declares the connection settings shared by models that name it
 	// through provider_ref, and optionally the catalog to discover models from.
 	Providers []types.ProviderTemplate `json:"providers,omitempty"`
@@ -2020,6 +2024,7 @@ func loadModelsConfig() (*ModelsConfig, error) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return nil, err
 	}
+	model.SetDefaultMaxOutputTokens(config.DefaultMaxOutputTokens)
 	return &config, nil
 }
 

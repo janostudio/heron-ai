@@ -1683,15 +1683,9 @@ export function modelOriginsOf(config) {
  * the same model answers differently at low and high, and until now the page
  * only let a reader pick the model. The empty value names no explicit effort:
  * the model's own default applies; the other options write
- * model.reasoning.effort. */
-export var EFFORT_LABELS = {
-  "": "\u6a21\u578b\u9ed8\u8ba4",
-  minimal: "\u6781\u5c0f",
-  low: "\u4f4e",
-  medium: "\u4e2d",
-  high: "\u9ad8",
-  off: "\u5173\u95ed"
-};
+ * model.reasoning.effort. Levels are shown by the names the model declares
+ * rather than translated, so `low` and `high` read the same here and in
+ * models.json. */
 
 /* Which efforts exist is a property of the model, not of this page: a model
  * that reasons in three levels does not have a fourth, and an opus-class model
@@ -1711,12 +1705,12 @@ export function effortOptionsFor(profile) {
   }
   var declared = (profile && profile.reasoning_efforts) || [];
   var values = declared.length ? declared.slice() : ["low", "medium", "high"];
-  var options = [{ value: "", label: EFFORT_LABELS[""] }];
+  var options = [{ value: "", label: "\u6a21\u578b\u9ed8\u8ba4" }];
   values.forEach(function (value) {
-    options.push({ value: value, label: EFFORT_LABELS[value] || value });
+    options.push({ value: value, label: value });
   });
   if (!(profile && profile.onlyReasoning)) {
-    options.push({ value: "off", label: EFFORT_LABELS.off });
+    options.push({ value: "off", label: "off" });
   }
   return { options: options, disabled: false, hint: "" };
 }

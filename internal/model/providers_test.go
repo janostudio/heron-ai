@@ -44,6 +44,28 @@ func TestMergeProfileDefaults_AgentOverridesModel(t *testing.T) {
 	assert.Equal(t, 8192, *effective.MaxOutputTokens)
 }
 
+func TestMergeProfileDefaults_UniformOutputCap(t *testing.T) {
+	wide := MergeProfileDefaults(types.ModelProfile{Name: "wide", MaxOutputTokens: 128000}, types.ModelConfig{})
+	require.NotNil(t, wide.MaxOutputTokens)
+	assert.Equal(t, defaultMaxOutputTokens, *wide.MaxOutputTokens, "a wider model cap does not raise the engine default")
+
+	narrow := MergeProfileDefaults(types.ModelProfile{Name: "narrow", MaxOutputTokens: 8000}, types.ModelConfig{})
+	require.NotNil(t, narrow.MaxOutputTokens)
+	assert.Equal(t, 8000, *narrow.MaxOutputTokens, "a narrower model cap stays below the engine default")
+
+	undeclared := MergeProfileDefaults(types.ModelProfile{Name: "undeclared"}, types.ModelConfig{})
+	require.NotNil(t, undeclared.MaxOutputTokens)
+	assert.Equal(t, defaultMaxOutputTokens, *undeclared.MaxOutputTokens)
+}
+
+func TestMergeProfileDefaults_DefaultOutputCapConfigurable(t *testing.T) {
+	t.Cleanup(func() { SetDefaultMaxOutputTokens(defaultMaxOutputTokens) })
+	SetDefaultMaxOutputTokens(12000)
+	effective := MergeProfileDefaults(types.ModelProfile{Name: "m", MaxOutputTokens: 128000}, types.ModelConfig{})
+	require.NotNil(t, effective.MaxOutputTokens)
+	assert.Equal(t, 12000, *effective.MaxOutputTokens)
+}
+
 func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 	var request map[string]any
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -65,7 +87,7 @@ func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 
 	temperature := 0.7
 	topP := 0.8
-	maxOutput := 64000
+	maxOutput := 16384
 	profile := types.ModelProfile{
 		ID:                  "gpt-4o-mini",
 		Name:                "gpt-4o-mini",
@@ -86,7 +108,7 @@ func TestOpenAIProvider_UsesModelDefaults(t *testing.T) {
 	}, nil, types.ModelConfig{Model: profile.Name})
 	require.NoError(t, err)
 	assert.Equal(t, "ok", response.Text)
-	assert.Equal(t, float64(64000), request["max_completion_tokens"])
+	assert.Equal(t, float64(16384), request["max_completion_tokens"])
 	assert.Equal(t, 0.7, request["temperature"])
 	assert.Equal(t, 0.8, request["top_p"])
 	assert.NotContains(t, request, "max_tokens")
