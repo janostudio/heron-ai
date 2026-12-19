@@ -280,18 +280,13 @@ type ModelProfile struct {
 	// picker should offer them. Empty means "not declared": callers fall back to a
 	// generic set instead of refusing to configure anything, because most models
 	// in the wild never announce this.
-	ReasoningEfforts []string `json:"reasoning_efforts,omitempty" yaml:"reasoning_efforts,omitempty"`
-	SupportsToolCall *bool    `json:"supportsToolCall,omitempty"`
-	// SupportsStrictTools controls the function-level strict flag on tool
-	// definitions. Nil means "try it": gateways that support strict use it and
-	// a schema rejection falls back to non-strict. False skips the failed
-	// request for providers known not to accept strict.
-	SupportsStrictTools       *bool `json:"supportsStrictTools,omitempty"`
-	SupportsTemperature       *bool `json:"supportsTemperature,omitempty"`
-	SupportsTopP              *bool `json:"supportsTopP,omitempty"`
-	SupportsTopK              *bool `json:"supportsTopK,omitempty"`
-	SupportsRepetitionPenalty *bool `json:"supportsRepetitionPenalty,omitempty"`
-	SupportsStructuredOutput  *bool `json:"supportsStructuredOutput,omitempty"`
+	ReasoningEfforts          []string `json:"reasoning_efforts,omitempty" yaml:"reasoning_efforts,omitempty"`
+	SupportsToolCall          *bool    `json:"supportsToolCall,omitempty"`
+	SupportsTemperature       *bool    `json:"supportsTemperature,omitempty"`
+	SupportsTopP              *bool    `json:"supportsTopP,omitempty"`
+	SupportsTopK              *bool    `json:"supportsTopK,omitempty"`
+	SupportsRepetitionPenalty *bool    `json:"supportsRepetitionPenalty,omitempty"`
+	SupportsStructuredOutput  *bool    `json:"supportsStructuredOutput,omitempty"`
 
 	// Fallback is an ordered list of alternative model names to try when this
 	// model fails with a retryable error (rate limit, 5xx, timeout, network).

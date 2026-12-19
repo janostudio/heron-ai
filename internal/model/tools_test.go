@@ -19,7 +19,7 @@ func TestConvertOpenAIToolsOmitsAnyType(t *testing.T) {
 			"key":     {Type: "string"},
 			"deliver": {Type: "string", Enum: []string{"parent", "downstream"}},
 		},
-	}}, false)
+	}})
 	require.Len(t, tools, 1)
 	params := tools[0].Function.Parameters
 	properties, ok := params["properties"].(map[string]any)
@@ -37,32 +37,6 @@ func TestConvertOpenAIToolsOmitsAnyType(t *testing.T) {
 	deliver, ok := properties["deliver"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, []string{"parent", "downstream"}, deliver["enum"])
-}
-
-func TestConvertToolsCarryStrictFlag(t *testing.T) {
-	openai := convertOpenAITools([]types.JSONSchema{{Name: "Team", Type: "object"}}, true)
-	require.Len(t, openai, 1)
-	assert.True(t, openai[0].Function.Strict)
-	data, err := json.Marshal(openai[0])
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"strict":true`)
-
-	openaiOff := convertOpenAITools([]types.JSONSchema{{Name: "Team", Type: "object"}}, false)
-	data, err = json.Marshal(openaiOff[0])
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), `"strict"`)
-
-	responses := convertResponsesTools([]types.JSONSchema{{Name: "Team", Type: "object"}}, true)
-	require.Len(t, responses, 1)
-	assert.True(t, responses[0].Strict)
-	data, err = json.Marshal(responses[0])
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"strict":true`)
-
-	responsesOff := convertResponsesTools([]types.JSONSchema{{Name: "Team", Type: "object"}}, false)
-	data, err = json.Marshal(responsesOff[0])
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), `"strict"`)
 }
 
 func TestConvertAnthropicToolsOmitsAnyType(t *testing.T) {

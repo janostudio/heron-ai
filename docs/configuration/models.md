@@ -79,7 +79,6 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
 | `supportsTopK` | boolean | 是否允许发送 top-k |
 | `supportsRepetitionPenalty` | boolean | 是否允许发送重复惩罚 |
 | `supportsStructuredOutput` | boolean | 是否声明支持结构化输出 |
-| `supportsStrictTools` | boolean | 工具定义是否携带 `strict: true`；缺省尝试，服务端拒收 schema 时自动降级 |
 | `fallback` | string[] | 有序备选模型名列表；本模型失败时按顺序切换 |
 | `cooldown_seconds` | integer | 失败后作为被动备选被跳过的秒数；缺省 600 |
 

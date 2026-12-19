@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync/atomic"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -34,9 +33,6 @@ type ResponsesProvider struct {
 	// conversation refuses the request when the id is absent, and a caller
 	// without a session must still be served.
 	fallbackSession string
-	// strictToolsDisabled is set once a provider rejects strict tool schemas so
-	// later calls skip a request that would fail again.
-	strictToolsDisabled atomic.Bool
 }
 
 // NewResponsesProvider builds a provider without a profile: every capability is
@@ -111,9 +107,6 @@ type responsesTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
-	// Strict asks the provider to constrain the arguments to Parameters; false
-	// is omitted so providers that do not know the field see no change.
-	Strict bool `json:"strict,omitempty"`
 }
 
 type responsesResponse struct {
@@ -197,19 +190,6 @@ func (p *ResponsesProvider) Chat(ctx context.Context, messages []types.Message, 
 
 	var wire responsesResponse
 	if err := p.post(ctx, effective, req, &wire); err != nil {
-		// strict mode needs a schema provider-side validation accepts; its
-		// rejection is a schema complaint, not a failure of the call, so retry
-		// once in best-effort mode and stop sending the flag to this provider.
-		if hasStrictResponsesTools(req) && isStrictSchemaRejection(err) {
-			p.strictToolsDisabled.Store(true)
-			req = withoutStrictResponsesTools(req)
-			wire = responsesResponse{}
-			if retryErr := p.post(ctx, effective, req, &wire); retryErr == nil {
-				return withModel(convertResponsesResponse(wire), modelName), nil
-			} else {
-				err = retryErr
-			}
-		}
 		return nil, fmt.Errorf("openai responses: %w", err)
 	}
 	return withModel(convertResponsesResponse(wire), modelName), nil
@@ -240,12 +220,11 @@ func (p *ResponsesProvider) buildRequest(
 		return responsesRequest{}, err
 	}
 
-	strict := profileAllowsStrictTools(p.profile) && !p.strictToolsDisabled.Load()
 	req := responsesRequest{
 		Model:        modelName,
 		Input:        input,
 		Instructions: instructions,
-		Tools:        convertResponsesTools(tools, strict),
+		Tools:        convertResponsesTools(tools),
 	}
 	if effective.MaxOutputTokens != nil && *effective.MaxOutputTokens > 0 {
 		req.MaxOutputTokens = effective.MaxOutputTokens
@@ -391,7 +370,7 @@ func (p *ResponsesProvider) convertContent(ctx context.Context, msg types.Messag
 	return content, nil
 }
 
-func convertResponsesTools(tools []types.JSONSchema, strict bool) []responsesTool {
+func convertResponsesTools(tools []types.JSONSchema) []responsesTool {
 	if len(tools) == 0 {
 		return nil
 	}
@@ -412,36 +391,9 @@ func convertResponsesTools(tools []types.JSONSchema, strict bool) []responsesToo
 			Name:        tool.Name,
 			Description: tool.Description,
 			Parameters:  parameters,
-			Strict:      strict,
 		})
 	}
 	return out
-}
-
-// hasStrictResponsesTools reports whether any tool in the request asks for
-// strict mode.
-func hasStrictResponsesTools(req responsesRequest) bool {
-	for _, tool := range req.Tools {
-		if tool.Strict {
-			return true
-		}
-	}
-	return false
-}
-
-// withoutStrictResponsesTools clears strict on every tool so a provider that
-// refuses the schema can still serve the request in best-effort mode.
-func withoutStrictResponsesTools(req responsesRequest) responsesRequest {
-	if len(req.Tools) == 0 {
-		return req
-	}
-	tools := make([]responsesTool, len(req.Tools))
-	copy(tools, req.Tools)
-	for i := range tools {
-		tools[i].Strict = false
-	}
-	req.Tools = tools
-	return req
 }
 
 func (p *ResponsesProvider) post(ctx context.Context, effective types.ModelConfig, req responsesRequest, output *responsesResponse) error {
