@@ -29,6 +29,8 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | loopback without token | 服务端不要求 token 时**不**弹登录框（回环默认模式） |
 | new session | 列表页有新建入口、表单默认收起、提交后请求体为 `{input}`、跳到 `/s/<新 id>` 并渲染出该会话 |
 | sidebar: layout, collapse, config | 品牌独占一行、新建与搜索同排、标题两行截断带 tooltip、收起/展开按钮、底部「全局配置」入口与配置页（settings 全部段落 + 定义资产、默认值标记、权限枚举、编辑后 PATCH 只带改动的字段、无凭据） |
+| sidebar: workspace stream pushes row changes without polling | 连接工作区状态流后，行状态与计数由 `snapshot`/`update` 原地更新，连接期间不再轮询状态接口 |
+| sidebar: a hidden tab stops polling and asks again when visible | 页面隐藏时停止状态轮询、不拉列表；回到前台补问一次 |
 | record: single agent | 发送者标签（单 Team 会话不重复 Team 名）、正文取 `reply` 而非信封、原始输出折叠默认收起、每条消息时间、回合计时只在末尾出现一次、工具行状态与输出、单个来源不单独折叠 |
 | record: one request holds the newest page | 一次请求拿到最新的一页回合（`limit_turns`），不再按 `after_seq` 串行拉全量 |
 | record: older turns load by scrolling | 首屏只渲染最新一页回合；滚到顶部按 `before` 取更早的一页，插入后视口不跳，取完不再有加载条 |

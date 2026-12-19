@@ -271,6 +271,8 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/metrics` | Process counters in Prometheus text (turns, wake-ups); needs the same bearer token as the rest of the API |
 | GET | `/api/sessions` | Session index: active conversations plus `archived_count` (`?archived=1` lists only the archived ones, `?include_archived=1` returns both) |
 | POST | `/api/sessions` | Start a new session: runs a first turn, or opens an empty conversation when the body carries no input |
+| GET | `/api/sessions/states` | Compact state poll for a drawn list: `id`, `state`, `latest_seq`, counters and `archived_count` (no titles) |
+| GET | `/api/sessions/stream` | Workspace SSE: a `snapshot` of active rows on connect, then `update` frames carrying only rows that changed |
 | PATCH | `/api/sessions/{id}` | Edit one session attribute: `{"title": "..."}` renames it, `{"archived": true\|false}` archives or restores it |
 | POST | `/api/sessions/{id}/turns` | Send a turn: answers **202** and the turn reports on the event stream; `?wait=1` waits for the turn and answers with its result |
 | GET | `/api/sessions/{id}/record` | Paged session records (`?after_seq=`, `?limit=`) — the Web UI reads this. The execution tree is left out; `turn_parents` and `call_agents` carry what the transcript groups by (`?with_tree=1` includes the tree) |

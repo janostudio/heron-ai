@@ -97,7 +97,6 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 
 	archivedCount := 0
 	visible := make([]sessionlist.Session, 0, len(sessions))
-	busyIDs := make([]string, 0, len(sessions))
 	for _, session := range sessions {
 		if session.Archived {
 			archivedCount++
@@ -114,6 +113,18 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		visible = append(visible, session)
+	}
+	rows := h.sessionRows(r.Context(), visible)
+	writeJSON(w, map[string]any{"sessions": rows, "archived_count": archivedCount})
+}
+
+// sessionRows answers what each row shows: the index summary plus what the
+// runtime is executing right now. The list, the compact state poll and the
+// workspace stream all go through here, so they cannot report different
+// states for the same session.
+func (h *Handler) sessionRows(ctx context.Context, sessions []sessionlist.Session) []sessionRow {
+	busyIDs := make([]string, 0, len(sessions))
+	for _, session := range sessions {
 		if !session.Archived {
 			busyIDs = append(busyIDs, session.ID)
 		}
@@ -127,10 +138,10 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 	busy, _ := h.runtime.(sessionBusyRuntime)
 	var busySet map[string]bool
 	if batch, ok := h.runtime.(sessionBusySetRuntime); ok {
-		busySet = batch.BusySessions(r.Context(), busyIDs)
+		busySet = batch.BusySessions(ctx, busyIDs)
 	}
-	rows := make([]sessionRow, 0, len(visible))
-	for _, session := range visible {
+	rows := make([]sessionRow, 0, len(sessions))
+	for _, session := range sessions {
 		state := session.State
 		// A turn interrupted by a restart never emits its terminal event, so the
 		// stream alone says "running" forever. Only this process can say whether
@@ -145,7 +156,7 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			case busySet != nil:
 				running = busySet[session.ID]
 			case busy != nil:
-				running = busy.SessionBusy(r.Context(), session.ID)
+				running = busy.SessionBusy(ctx, session.ID)
 			}
 			if running {
 				state = sessionlist.StateRunning
@@ -164,7 +175,69 @@ func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 			LatestSeq: session.LatestSeq,
 		})
 	}
-	writeJSON(w, map[string]any{"sessions": rows, "archived_count": archivedCount})
+	return rows
+}
+
+// sessionStateRow is the compact row the state poll and the workspace stream
+// carry: what a row's state, cursor and counters say, without the title and
+// source labels that only the first list load needs.
+type sessionStateRow struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	LatestSeq int64     `json:"latest_seq,omitempty"`
+	Turns     int       `json:"turns"`
+	Tokens    int64     `json:"tokens"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func compactSessionRow(row sessionRow) sessionStateRow {
+	return sessionStateRow{
+		ID:        row.ID,
+		State:     row.State,
+		LatestSeq: row.LatestSeq,
+		Turns:     row.Turns,
+		Tokens:    row.Tokens,
+		UpdatedAt: row.UpdatedAt,
+	}
+}
+
+// activeSessionSummary lists the sessions the default list shows and counts
+// the archived ones without reading their rows.
+func (h *Handler) activeSessionSummary(ctx context.Context) ([]sessionRow, int, error) {
+	sessions, err := sessionlist.List(h.files, sessionlist.SessionsDir)
+	if err != nil {
+		return nil, 0, err
+	}
+	archived := 0
+	active := make([]sessionlist.Session, 0, len(sessions))
+	for _, session := range sessions {
+		if session.Archived {
+			archived++
+			continue
+		}
+		active = append(active, session)
+	}
+	return h.sessionRows(ctx, active), archived, nil
+}
+
+// HandleSessionStates serves the compact subset a polling client needs once
+// the list is drawn: row state, cursor and counters, without titles or source
+// labels. A client asks for this instead of the whole index on every poll.
+func (h *Handler) HandleSessionStates(w http.ResponseWriter, r *http.Request) {
+	if h.files == nil {
+		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	rows, archivedCount, err := h.activeSessionSummary(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	states := make([]sessionStateRow, 0, len(rows))
+	for _, row := range rows {
+		states = append(states, compactSessionRow(row))
+	}
+	writeJSON(w, map[string]any{"sessions": states, "archived_count": archivedCount})
 }
 
 // sessionIDPattern is the shape the engine mints for a FlowSession id. It is
@@ -254,6 +327,11 @@ func (h *Handler) setSessionArchived(w http.ResponseWriter, r *http.Request, id 
 				"error":      err.Error(),
 			})
 		}
+	}
+	// Archiving writes a marker, not an event: tell workspace readers the row
+	// moved so a list open in another tab stops showing it.
+	if notifier, ok := h.sessions.(storage.SessionChangeNotifier); ok {
+		notifier.NotifySessionChanged(id)
 	}
 	writeJSON(w, map[string]any{"session_id": id, "archived": archived})
 }

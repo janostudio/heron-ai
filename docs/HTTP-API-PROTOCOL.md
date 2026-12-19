@@ -15,6 +15,8 @@
 | 用途 | 端点 | 形态 |
 |---|---|---|
 | 会话列表 | `GET /api/sessions` | 一次性 JSON；默认只返回未归档会话与 `archived_count`，归档按需 `?archived=1` |
+| 会话状态轮询 | `GET /api/sessions/states` | 一次性 JSON；只带 `id/state/latest_seq/turns/tokens/updated_at` 与 `archived_count` |
+| 工作区状态流 | `GET /api/sessions/stream` | SSE；连接先发 `snapshot`，之后只推行有变化的 `update` |
 | 历史记录 | `GET /api/sessions/{id}/record?after_seq=&limit=` | 一次性 JSON，游标分页（默认 500） |
 | 过程事件 | `GET /api/sessions/{id}/stream?follow=1` | SSE，带 `Last-Event-ID` 续传 |
 | 提交一轮（异步） | `POST /api/sessions/{id}/turns` | **202 受理**，回合在后台执行，事件走会话流 |
@@ -56,6 +58,12 @@ Prometheus 文本格式）、`GET /api/sessions/{id}/status`、`GET /api/session
 
 提交与接收是两条通道：POST 只负责把消息交给引擎并拿到受理确认，事件全部走常驻流。
 **POST 的返回值没有信息量** —— 页面渲染完全依赖流。
+
+侧边栏的会话行状态也走推送：页面在列表落地后连接 `GET /api/sessions/stream`，连接时拿到
+`snapshot`（当前未归档会话行），之后只收内容变化的行（`update`），不需要定时重拉列表；
+拿到快照后复用与 `GET /api/sessions` 同一套状态推导（`internal/view/web.go` 的 `sessionRows`）。
+服务不支持该流（404/501）时退回 `GET /api/sessions/states` 紧凑轮询；页面隐藏时关闭流并停止
+轮询，回到前台重新连接拿快照。
 
 > 2026-11-10 之前这里是同步的：`POST /api/sessions/turn` 要等整轮结束才返回，
 > 收尾靠 `setTimeout(800)` 猜最后一帧有没有到。改造后这个猜测已删除。

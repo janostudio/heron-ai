@@ -21,6 +21,11 @@ var routeMethods = map[string][]string{
 	// GET reads the session index, POST starts a new session.
 	"/api/sessions": {http.MethodGet, http.MethodPost},
 
+	// Row state for a list that is already drawn: a compact poll and the
+	// workspace event stream. Reads only.
+	"/api/sessions/states": {http.MethodGet},
+	"/api/sessions/stream": {http.MethodGet},
+
 	// Switching the workspace default model writes models.json, so it is a
 	// state change and answers PUT only.
 	"/api/models/default": {http.MethodPut},

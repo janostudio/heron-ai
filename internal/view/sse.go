@@ -63,6 +63,23 @@ func (s *SSEWriter) WriteEvent(event types.SSEEvent) error {
 	return nil
 }
 
+// WritePayload emits one data frame carrying an arbitrary JSON value, for
+// streams whose messages are not a types.SSEEvent.
+func (s *SSEWriter) WritePayload(payload any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := s.w.Write([]byte("data: " + string(data) + "\n\n")); err != nil {
+		return err
+	}
+	s.flusher.Flush()
+	return nil
+}
+
 func (s *SSEWriter) WriteSessionEvent(event storage.SessionEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
