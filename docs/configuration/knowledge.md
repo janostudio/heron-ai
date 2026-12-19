@@ -188,7 +188,9 @@ full-text token search, backlinks, link graph and tag counts:
   replaced inside one transaction; dot files and `index.md` are ignored;
 - delete the database or call `Knowledge(action="reindex")` /
   `heron knowledge reindex` / `POST /api/knowledge/reindex` to rebuild it from
-  all knowledge files; no knowledge is lost when the database is removed;
+  all knowledge files; a scoped tool call rebuilds only the caller's visible
+  trees while CLI/HTTP rebuild the whole database; no knowledge is lost when
+  the database is removed;
 - visibility is enforced at query time: every query restricts `pages.root` to
   the caller's visible knowledge trees.
 

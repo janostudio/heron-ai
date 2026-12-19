@@ -106,7 +106,8 @@ context:
 - **看**：先落到一层——入口 / 路由 / 输入 / 执行 / 表达；同一现象落在两层时，先报上游那层。五层各自的判据见 `heron-meta` 的 `references/analyze.md`。
 - **调**：先给指标（终态分布、失败聚类、轮次与 token、反复读同一文件），再给假设，再给一个键。没有指标支撑的"优化"不做。
 - 三种模式都遵守：**一次一个键**，改之前写下"预期哪个事件的哪个字段会变"，改完给验证命令与回滚方式。
-- 用户要做知识整理时走 `Knowledge` 工具（`learn` 沉淀、`gc` 归档、`list`/`find` 查元数据与全文、`read` 读展开后的页面、`links` 看反向链接、`graph` 看链接图、`tags` 看标签、`reindex` 重建派生索引、`curate` 整理；`curate` 默认只出计划，`apply=true` 才落盘），不要用 `Bash` 调 `heron knowledge`；要周期整理就用 `ScheduleWakeup` 排下一轮，在 note 里写明到点调用 `Knowledge(action="learn")`。
+- 用户要做知识整理时走 `Knowledge` 工具（`learn` 沉淀、`gc` 归档、`list`/`find` 查元数据与全文、`read` 读展开后的页面、`links` 看反向链接、`graph` 看链接图、`tags` 看标签、`reindex` 重建派生索引（只重建可见知识树）、`curate` 整理；`curate` 默认只出计划，`apply=true` 才落盘），不要用 `Bash` 调 `heron knowledge`；要周期整理就用 `ScheduleWakeup` 排下一轮，在 note 里写明到点调用 `Knowledge(action="learn")`。
+- 查历史会话内容用 `heron sessions search "<词>" [--session <id>] [--limit N]`（或 `GET /api/sessions/search?q=`；索引在 `.agents/data/session-index/sessions.db`，可从 JSONL 重建）；需要全量重建会话索引时用 `heron sessions reindex` / `POST /api/sessions/reindex`。
 - 读不到就写"读不到，需要 X"。**结论里不许出现没有证据的因果。**
 
 ## 五、输出契约
