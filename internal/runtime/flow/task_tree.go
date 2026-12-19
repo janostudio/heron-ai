@@ -23,6 +23,7 @@ type TaskNode struct {
 	TaskContextID string
 	Authorization *types.AuthorizationGrant
 	Children      []string
+	DispatchCount int
 }
 
 // TaskTree is the derived task forest of one FlowSession: every isolated task
@@ -89,6 +90,7 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 			TaskDepth:     session.TaskDepth,
 			TaskContextID: session.TaskContextID,
 			Authorization: session.Authorization,
+			DispatchCount: session.DispatchCount,
 		}
 		tree.Nodes[node.ID] = node
 		tree.ByTaskKey[node.TaskKey] = append(tree.ByTaskKey[node.TaskKey], node)
@@ -130,4 +132,47 @@ func (t *TaskTree) uniqueWaitingTask(defs *types.Definitions) *TaskNode {
 		}
 	}
 	return found
+}
+
+// TaskTree exposes the derived task forest for a session. It is a read-only
+// view: nothing here starts or changes a task.
+func (r *Runtime) TaskTree(ctx context.Context, sessionID string) (types.TaskTreeView, error) {
+	tree, err := r.loadTaskTree(ctx, sessionID)
+	if err != nil {
+		return types.TaskTreeView{}, err
+	}
+	view := types.TaskTreeView{
+		SessionID: sessionID,
+		Nodes:     make([]types.TaskNodeView, 0, len(tree.Nodes)),
+		ByTaskKey: make(map[string][]string),
+	}
+	ids := make([]string, 0, len(tree.Nodes))
+	for id := range tree.Nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		node := tree.Nodes[id]
+		item := types.TaskNodeView{
+			ID:            node.ID,
+			TeamID:        node.TeamID,
+			TaskKey:       node.TaskKey,
+			ParentID:      node.ParentID,
+			Status:        string(node.Status),
+			Awaiting:      string(node.Awaiting),
+			Closed:        node.Closed,
+			TaskDepth:     node.TaskDepth,
+			TaskContextID: node.TaskContextID,
+			Children:      append([]string(nil), node.Children...),
+			DispatchCount: node.DispatchCount,
+		}
+		if node.Authorization != nil {
+			item.Authorization = append([]string(nil), node.Authorization.Scopes...)
+		}
+		view.Nodes = append(view.Nodes, item)
+		if node.TaskKey != "" {
+			view.ByTaskKey[node.TaskKey] = append(view.ByTaskKey[node.TaskKey], node.ID)
+		}
+	}
+	return view, nil
 }

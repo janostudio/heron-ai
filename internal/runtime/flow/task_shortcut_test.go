@@ -149,6 +149,13 @@ func TestTaskTreeUniqueWaitingOwnerRoutesWithoutTaskKey(t *testing.T) {
 	require.Len(t, tree.Nodes, 1)
 	require.Equal(t, types.AwaitingUser, tree.Nodes[teamSessionID(session.ID, "dev", 1)].Awaiting)
 
+	view, err := rt.TaskTree(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, view.Nodes, 1)
+	require.Equal(t, "dev", view.Nodes[0].TeamID)
+	require.Equal(t, string(types.AwaitingUser), view.Nodes[0].Awaiting)
+	require.Equal(t, []string{teamSessionID(session.ID, "dev", 1)}, view.ByTaskKey["user-task-1"])
+
 	in, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "就按刚才说的办"})
 	require.True(t, ok, "a sole waiting task claims an unaddressed follow-up")
 	require.Equal(t, "dev", in.Team)
@@ -186,6 +193,19 @@ func TestTaskBriefAndSummaryRecordsPublished(t *testing.T) {
 	names := publishedRecordNames(t, rt, session.ID)
 	require.Contains(t, names, "TaskBrief")
 	require.Contains(t, names, "TaskSummary")
+
+	events, err := rt.replayFlowEvents(ctx, session.ID)
+	require.NoError(t, err)
+	found := false
+	for _, event := range events {
+		if event.Type != types.EventUserInputRouted {
+			continue
+		}
+		require.Equal(t, "repoA-143", event.Payload["task_key"])
+		require.Equal(t, "dev", event.Payload["target_team"])
+		found = true
+	}
+	require.True(t, found, "a routed user input records its decision")
 }
 
 func TestTaskSummaryNotifiesSubscribedTeam(t *testing.T) {
@@ -216,6 +236,14 @@ func TestTaskSummaryNotifiesSubscribedTeam(t *testing.T) {
 	summary, ok := msg.Payload["task_summary"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "done", summary["status"])
+
+	// A second result for the same task while the first wake is still pending
+	// must not queue another message.
+	_, err = rt.HandleUserInput(ctx, session.ID, types.UserInput{Text: "继续 repoA-143 再看下"})
+	require.NoError(t, err)
+	box, err = rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, box, 1, "a pending summary already covers this task")
 }
 
 func publishedRecordNames(t *testing.T, rt *Runtime, sessionID string) []string {

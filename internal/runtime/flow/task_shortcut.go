@@ -19,19 +19,24 @@ import (
 // Two matching tasks are ambiguous and left to the entry Team. The task_key
 // match is a literal occurrence, not semantic guessing.
 func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string, in types.UserInput) (types.UserInput, bool) {
+	in, _, ok := r.resolveUserTaskShortcutWithReason(ctx, sessionID, in)
+	return in, ok
+}
+
+func (r *Runtime) resolveUserTaskShortcutWithReason(ctx context.Context, sessionID string, in types.UserInput) (types.UserInput, string, bool) {
 	defs := r.definitions.Snapshot()
 	if defs == nil || !defs.Flow.AllowUserTaskContinue {
-		return in, false
+		return in, "", false
 	}
 	if strings.TrimSpace(in.Team) != "" || strings.TrimSpace(in.TaskKey) != "" || in.NewInstance {
-		return in, false
+		return in, "", false
 	}
 	if strings.TrimSpace(in.Text) == "" {
-		return in, false
+		return in, "", false
 	}
 	tree, err := r.loadTaskTree(ctx, sessionID)
 	if err != nil {
-		return in, false
+		return in, "", false
 	}
 
 	type candidate struct {
@@ -61,7 +66,7 @@ func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string,
 			"flow_session_id": sessionID,
 			"candidates":      len(candidates),
 		})
-		return in, false
+		return in, "", false
 	}
 	if len(candidates) == 1 {
 		in.Team = candidates[0].team
@@ -72,7 +77,7 @@ func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string,
 			"task_key":        in.TaskKey,
 			"reason":          "task_key_reference",
 		})
-		return in, true
+		return in, "task_key_reference", true
 	}
 
 	if waiting := tree.uniqueWaitingTask(defs); waiting != nil {
@@ -84,9 +89,9 @@ func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string,
 			"task_key":        in.TaskKey,
 			"reason":          "unique_waiting_owner",
 		})
-		return in, true
+		return in, "unique_waiting_owner", true
 	}
-	return in, false
+	return in, "", false
 }
 
 // taskKeyReferenced reports whether key appears in text as a whole token:

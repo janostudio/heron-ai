@@ -41,7 +41,7 @@ const (
 	// EventFlowTurnEnded is the single turn-terminal event: how the turn ended
 	// (stop_reason) and who it is waiting for (awaiting) are separate fields in
 	// the payload, so a consumer never has to map event name to status.
-	EventFlowTurnEnded   = "session.turn.ended"
+	EventFlowTurnEnded = "session.turn.ended"
 	// EventTurnRecalled records that a user turn was recalled: it no longer
 	// counts as part of the conversation, and the model must not see it again.
 	//
@@ -65,6 +65,10 @@ const (
 	// The mailbox's own delivered event follows it; this one carries the text so
 	// a reader can see what the model was told, and when.
 	EventUserInputInjected = "session.user_input.injected"
+	// EventUserInputRouted records which node a user message was routed to and
+	// why, so a reader can reconstruct why a message bypassed or entered the
+	// flow without reading process logs.
+	EventUserInputRouted = "session.user_input.routed"
 
 	// EventDefinitionPublished records that a definition was written and
 	// published from inside a turn. It lives on the session because that is
@@ -95,18 +99,18 @@ const (
 
 // Team event types (team.jsonl).
 const (
-	EventTeamSessionCreated       = "session.team_session.created"
-	EventTeamSessionUpdated       = "session.team_session.updated"
-	EventAgentSessionCreated      = "session.agent_session.created"
-	EventAgentSessionUpdated      = "session.agent_session.updated"
-	EventAgentTurnStarted         = "session.agent_turn.started"
-	EventAgentTurnCompleted       = "session.agent_turn.completed"
-	EventAgentTurnWaitingInput    = "session.agent_turn.idle"
-	EventAgentTurnWaitingTool     = "session.agent_turn.waiting_tool"
+	EventTeamSessionCreated    = "session.team_session.created"
+	EventTeamSessionUpdated    = "session.team_session.updated"
+	EventAgentSessionCreated   = "session.agent_session.created"
+	EventAgentSessionUpdated   = "session.agent_session.updated"
+	EventAgentTurnStarted      = "session.agent_turn.started"
+	EventAgentTurnCompleted    = "session.agent_turn.completed"
+	EventAgentTurnWaitingInput = "session.agent_turn.idle"
+	EventAgentTurnWaitingTool  = "session.agent_turn.waiting_tool"
 	// EventAgentTurnProgress marks a checkpoint taken between tool batches: the
 	// turn was running, its results are all in the conversation, and a later
 	// process can pick it up from here without re-running any of them.
-	EventAgentTurnProgress = "session.agent_turn.progress"
+	EventAgentTurnProgress        = "session.agent_turn.progress"
 	EventAgentTurnWaitingApproval = "session.agent_turn.waiting_approval"
 	EventApprovalRequested        = "session.approval.requested"
 	EventApprovalResolved         = "session.approval.resolved"

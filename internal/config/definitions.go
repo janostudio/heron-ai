@@ -913,6 +913,8 @@ func validateAgentCallDefinitions(flow types.Flow, teams map[string]types.Team, 
 // definition entry to point at, so they are exempt from the producer check.
 var builtinRecordProducers = map[string]struct{}{
 	"TeamFailureReport": {},
+	"TaskBrief":         {},
+	"TaskSummary":       {},
 }
 
 // recordPlaceholder matches ${records.<Name>...} in a command call.

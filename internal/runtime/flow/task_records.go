@@ -181,6 +181,9 @@ func (r *Runtime) notifyTaskSubscribers(
 		if len(sub.Events) > 0 && !containsString(sub.Events, status) {
 			continue
 		}
+		if r.hasPendingTaskSummary(ctx, session.ID, subscriber, execution.session.ID) {
+			continue
+		}
 		body := fmt.Sprintf("任务 %s（task_key=%s）状态 %s：%s",
 			execution.activation.teamID, execution.session.TaskKey, status, text)
 		payload := map[string]any{
@@ -221,6 +224,29 @@ func taskParentID(flowSessionID string, dispatchedBy *types.TeamSessionRef) stri
 func containsString(values []string, want string) bool {
 	for _, value := range values {
 		if strings.TrimSpace(value) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPendingTaskSummary reports whether the subscriber already has an
+// undelivered summary for this task. Coalescing on the pending message keeps a
+// burst of turns from queuing one wake per turn before the subscriber runs.
+func (r *Runtime) hasPendingTaskSummary(ctx context.Context, sessionID, subscriber, taskID string) bool {
+	box, err := r.loadMailbox(ctx, sessionID)
+	if err != nil {
+		return false
+	}
+	for _, msg := range box {
+		if msg.Status != types.MailboxPending || msg.Kind != mailboxKindResult || msg.To.TeamID != subscriber {
+			continue
+		}
+		data, ok := msg.Payload["task_summary"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if id, _ := data["task_id"].(string); id == taskID {
 			return true
 		}
 	}

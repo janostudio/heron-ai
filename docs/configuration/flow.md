@@ -106,7 +106,14 @@ continuation:
   artifact names, metrics).
 - A user-started direct task finishing with `done` / `failed` / `blocked` /
   `need_authorization` posts a summary mailbox message to every Team listed in
-  `subscriptions` whose `of`/`events` match, then wakes the session.
+  `subscriptions` whose `of`/`events` match, then wakes the session (a pending
+  summary for the same subscriber and task is coalesced into one message).
+- Every user message records a `session.user_input.routed` event carrying
+  `target_team`, `task_key`, `new_instance` and `reason`
+  (`task_key_reference` / `unique_waiting_owner` / `explicit_target` / `entry`).
+- `GET /api/sessions/{id}/tasks` returns the derived task tree of a session
+  (`nodes` with team/task_key/parent/status/awaiting/children, plus
+  `by_task_key` owner index).
 
 ### on_proceed
 
