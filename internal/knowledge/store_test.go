@@ -103,82 +103,70 @@ func TestMarkdownStoreSaveAcceptsPrivateLocation(t *testing.T) {
 	require.Equal(t, "agent-rule", entries[0].ID)
 }
 
-func TestMarkdownStore_UpsertActiveVersionBump(t *testing.T) {
+func TestMarkdownStore_UpsertActiveOverwritesInPlace(t *testing.T) {
 	files := storage.NewFileStore(t.TempDir())
 	store := NewMarkdownStore(files, ".agents/knowledge")
 
 	first, err := store.UpsertActive(context.Background(), types.KnowledgeEntry{
 		ID:      "payment-idempotency",
+		Topic:   "payments",
 		Title:   "Payment Idempotency",
 		Content: "Retry requests must use the same idempotency key.",
 		Scope:   types.Scope{Type: "flow"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, 1, first.Version)
 	require.Equal(t, "active", first.Status)
+	require.True(t, files.Exists(".agents/knowledge/payments/payment-idempotency.md"))
 
 	second, err := store.UpsertActive(context.Background(), types.KnowledgeEntry{
 		ID:      "payment-idempotency",
+		Topic:   "other-topic",
 		Title:   "Payment Idempotency",
 		Content: "Updated idempotency rule.",
 		Scope:   types.Scope{Type: "flow"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, 2, second.Version)
 	require.Equal(t, "active", second.Status)
+	require.Equal(t, "payments", second.Topic, "an overwrite keeps the existing topic and path")
+	require.True(t, files.Exists(".agents/knowledge/payments/payment-idempotency.md"))
+	require.False(t, files.Exists(".agents/knowledge/payment-idempotency.v1.md"))
+	require.False(t, files.Exists(".agents/knowledge/other-topic/payment-idempotency.md"))
 
-	// LoadAll must reveal both versions: the deprecated v1 and active v2.
 	all, err := store.LoadAll(context.Background())
 	require.NoError(t, err)
-	require.Len(t, all, 2)
-
-	// Load excludes archived only; deprecated is still returned here and is
-	// filtered at search time. The active v2 must be present.
-	loaded, err := store.Load(context.Background())
-	require.NoError(t, err)
-	require.Len(t, loaded, 2)
-	var activeVersion int
-	for _, e := range loaded {
-		if e.Status == "active" {
-			activeVersion = e.Version
-		}
-	}
-	require.Equal(t, 2, activeVersion)
+	require.Len(t, all, 1)
+	require.Equal(t, "payments", all[0].Topic)
+	require.Equal(t, "active", all[0].Status)
 }
 
-// TestMarkdownStore_UpsertActiveKeepsDeprecatedBody guards the read-modify-write
-// path against the body-less Load. UpsertActive finds the previous version and
-// writes it out as <id>.v<n>.md; if that lookup ever loses the body, every
-// superseded version silently becomes an empty file.
-func TestMarkdownStore_UpsertActiveKeepsDeprecatedBody(t *testing.T) {
+// TestMarkdownStore_UpsertActiveKeepsSingleBody guards the overwrite against a
+// body-less read: the replacement must replace the file's body in place.
+func TestMarkdownStore_UpsertActiveKeepsSingleBody(t *testing.T) {
 	files := storage.NewFileStore(t.TempDir())
 	store := NewMarkdownStore(files, ".agents/knowledge")
 
 	_, err := store.UpsertActive(context.Background(), types.KnowledgeEntry{
 		ID:      "payment-idempotency",
+		Topic:   "payments",
 		Title:   "Payment Idempotency",
-		Content: "the original v1 body",
+		Content: "the original body",
 		Scope:   types.Scope{Type: "flow"},
 	})
 	require.NoError(t, err)
 
 	_, err = store.UpsertActive(context.Background(), types.KnowledgeEntry{
 		ID:      "payment-idempotency",
+		Topic:   "payments",
 		Title:   "Payment Idempotency",
-		Content: "the replacement v2 body",
+		Content: "the replacement body",
 		Scope:   types.Scope{Type: "flow"},
 	})
 	require.NoError(t, err)
 
-	deprecated, err := files.Read(".agents/knowledge/payment-idempotency.v1.md")
+	active, err := files.Read(".agents/knowledge/payments/payment-idempotency.md")
 	require.NoError(t, err)
-	require.Equal(t, "the original v1 body", markdownBody(t, string(deprecated)),
-		"the deprecated version must keep its body")
-
-	active, err := files.Read(".agents/knowledge/payment-idempotency.md")
-	require.NoError(t, err)
-	require.Equal(t, "the replacement v2 body", markdownBody(t, string(active)),
-		"the active version must keep its body")
+	require.Equal(t, "the replacement body", markdownBody(t, string(active)))
+	require.False(t, files.Exists(".agents/knowledge/payments/payment-idempotency.v1.md"))
 }
 
 func TestMarkdownStore_ArchiveAndLoadFiltering(t *testing.T) {
@@ -498,10 +486,13 @@ func TestRebuildIndexUsesDerivedSummary(t *testing.T) {
 
 	require.NoError(t, store.RebuildIndex(context.Background()))
 
-	data, err := files.Read(".agents/knowledge/index.md")
+	data, err := files.Read(".agents/knowledge/flow/index.md")
 	require.NoError(t, err)
 	require.Contains(t, string(data), "Payments must reuse the idempotency key on retry.")
-	require.Contains(t, string(data), "flow/no-frontmatter.md")
+	require.Contains(t, string(data), "no-frontmatter.md")
+	root, err := files.Read(".agents/knowledge/index.md")
+	require.NoError(t, err)
+	require.Contains(t, string(root), "[flow](flow/index.md)")
 }
 
 func TestArchiveRejectsUnknownID(t *testing.T) {

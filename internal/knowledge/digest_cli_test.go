@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -9,12 +10,18 @@ import (
 
 func TestParseKnowledgeMarkdown(t *testing.T) {
 	md := `---
-id: payment-idempotency
+schema_version: v1
 kind: rule
-scope: flow
-status: active
+topic: payments
+title: Payment Idempotency
+summary: when retrying payments
+scope:
+  type: flow
 confidence: high
-keywords: [payment, retry, idempotency]
+keys: [payment, retry, idempotency]
+tags: [payments, retry]
+expires_at: 2099-01-01T00:00:00Z
+updates: [existing-entry]
 ---
 
 # Payment Idempotency
@@ -22,21 +29,31 @@ keywords: [payment, retry, idempotency]
 Retry requests must use the same idempotency key.
 `
 
-	entry, err := parseKnowledgeMarkdown(md, "s1")
+	draft, err := parseKnowledgeMarkdown(md, "s1")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if entry.ID != "payment-idempotency" {
-		t.Fatalf("expected id payment-idempotency, got %q", entry.ID)
+	entry := draft.Entry
+	if entry.ID != canonicalEntryID("rule", "Payment Idempotency") {
+		t.Fatalf("unexpected derived id %q", entry.ID)
+	}
+	if entry.SchemaVersion != KnowledgeSchemaVersion || entry.Kind != "rule" {
+		t.Fatalf("unexpected schema/kind: %q %q", entry.SchemaVersion, entry.Kind)
+	}
+	if entry.Topic != "payments" {
+		t.Fatalf("expected topic payments, got %q", entry.Topic)
 	}
 	if entry.Title != "Payment Idempotency" {
 		t.Fatalf("expected title, got %q", entry.Title)
+	}
+	if entry.Summary != "when retrying payments" {
+		t.Fatalf("expected summary, got %q", entry.Summary)
 	}
 	if entry.Confidence != "high" {
 		t.Fatalf("expected confidence high, got %q", entry.Confidence)
 	}
 	if entry.Scope.Type != "flow" {
-		t.Fatalf("expected scope 'flow' for flow, got %q", entry.Scope.Type)
+		t.Fatalf("expected scope flow, got %q", entry.Scope.Type)
 	}
 	if entry.Status != "active" {
 		t.Fatalf("expected status active, got %q", entry.Status)
@@ -47,40 +64,110 @@ Retry requests must use the same idempotency key.
 	if len(entry.Keys) != 3 {
 		t.Fatalf("expected 3 keys, got %v", entry.Keys)
 	}
-	if entry.CreatedAt == "" {
-		t.Fatal("expected CreatedAt to be set")
+	if len(entry.Tags) != 2 || entry.Tags[0] != "payments" || entry.Tags[1] != "retry" {
+		t.Fatalf("expected normalized tags, got %v", entry.Tags)
+	}
+	if entry.CreatedAt == "" || entry.UpdatedAt == "" {
+		t.Fatal("expected timestamps to be set")
+	}
+	if entry.ExpiresAt != "2099-01-01T00:00:00Z" {
+		t.Fatalf("expected expires_at preserved, got %q", entry.ExpiresAt)
 	}
 	if len(entry.Basis) != 1 || entry.Basis[0].Path != "s1" {
 		t.Fatalf("expected basis session ref, got %v", entry.Basis)
 	}
+	if len(draft.Updates) != 1 || draft.Updates[0] != "existing-entry" {
+		t.Fatalf("expected updates preserved, got %v", draft.Updates)
+	}
 }
 
-func TestParseKnowledgeMarkdownFallsBackToSessionID(t *testing.T) {
-	md := `# No id in frontmatter
+func TestParseKnowledgeMarkdownAcceptsScalarScopeAndHeadingTitle(t *testing.T) {
+	md := `---
+kind: fact
+topic: onboarding
+confidence: medium
+scope: team
+---
 
-Some content.`
-	entry, err := parseKnowledgeMarkdown(md, "s1")
+# Heading Title
+
+Some prose body.
+`
+	draft, err := parseKnowledgeMarkdown(md, "s1")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if entry.ID != "s1" {
-		t.Fatalf("expected id s1, got %q", entry.ID)
+	entry := draft.Entry
+	if entry.Title != "Heading Title" {
+		t.Fatalf("expected heading title, got %q", entry.Title)
 	}
-	if entry.Scope.Type != "flow" {
-		t.Fatalf("expected scope flow when frontmatter names none, got %q", entry.Scope.Type)
+	if entry.Topic != "onboarding" {
+		t.Fatalf("expected topic onboarding, got %q", entry.Topic)
+	}
+	if entry.Scope.Type != "team" {
+		t.Fatalf("expected scalar scope team, got %q", entry.Scope.Type)
+	}
+	if entry.ID != canonicalEntryID("fact", "Heading Title") {
+		t.Fatalf("unexpected derived id %q", entry.ID)
+	}
+	if entry.Summary == "" {
+		t.Fatal("expected a derived summary when frontmatter omits it")
+	}
+}
+
+func TestParseKnowledgeMarkdownStripsCodeFence(t *testing.T) {
+	md := "```markdown\n---\nkind: fact\ntopic: facts\nconfidence: low\ntitle: Fenced\n---\n\nBody text.\n```"
+	draft, err := parseKnowledgeMarkdown(md, "s1")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if draft.Entry.Title != "Fenced" {
+		t.Fatalf("expected title Fenced, got %q", draft.Entry.Title)
+	}
+}
+
+func TestParseKnowledgeMarkdownRejectsInvalidMetadata(t *testing.T) {
+	cases := map[string]string{
+		"missing kind":       "---\ntopic: t\nconfidence: high\ntitle: X\n---\n\nBody",
+		"unknown kind":       "---\nkind: opinion\ntopic: t\nconfidence: high\ntitle: X\n---\n\nBody",
+		"missing topic":      "---\nkind: fact\nconfidence: high\ntitle: X\n---\n\nBody",
+		"missing confidence": "---\nkind: fact\ntopic: t\ntitle: X\n---\n\nBody",
+		"unknown confidence": "---\nkind: fact\ntopic: t\nconfidence: certain\ntitle: X\n---\n\nBody",
+		"empty body":         "---\nkind: fact\ntopic: t\nconfidence: high\ntitle: X\n---\n\n",
+	}
+	for name, md := range cases {
+		if _, err := parseKnowledgeMarkdown(md, "s1"); err == nil {
+			t.Fatalf("%s: expected parse error", name)
+		}
+	}
+}
+
+func TestParseKnowledgeMarkdownIgnoresInvalidExpiresAt(t *testing.T) {
+	md := "---\nkind: fact\ntopic: t\nconfidence: high\ntitle: X\nexpires_at: not-a-date\n---\n\nBody"
+	draft, err := parseKnowledgeMarkdown(md, "s1")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if draft.Entry.ExpiresAt != "" {
+		t.Fatalf("expected invalid expires_at to be dropped, got %q", draft.Entry.ExpiresAt)
+	}
+}
+
+func TestCanonicalEntryIDStable(t *testing.T) {
+	first := canonicalEntryID("rule", "Payment Idempotency")
+	second := canonicalEntryID("rule", "  payment   idempotency ")
+	if first != second {
+		t.Fatalf("expected stable id for the same kind and title: %q vs %q", first, second)
+	}
+	if other := canonicalEntryID("fact", "Payment Idempotency"); other == first {
+		t.Fatalf("expected kind to be part of the id, both were %q", first)
+	}
+	if !strings.HasPrefix(first, "rule-payment-idempotency-") {
+		t.Fatalf("unexpected id shape %q", first)
 	}
 }
 
 // TestShouldArchive pins the GC rule that survived the move to agentic search.
-//
-// GC used to have a second rule — "older than the window AND never hit" — and
-// the hit half of it is gone: hits were recorded by the knowledge injector per
-// query, and there is no injector any more. Rather than consult a stats file
-// that would be empty forever (which would archive every sufficiently old
-// entry while reporting "zero hits" as if it were a measurement), GC now
-// decides on ExpiresAt alone. The tests that asserted the age/hit rules are
-// deleted; the ones below assert the remaining rule and, importantly, the
-// non-archiving cases that used to be covered by "has hits".
 func TestShouldArchive(t *testing.T) {
 	now := time.Now().UTC()
 
@@ -88,29 +175,21 @@ func TestShouldArchive(t *testing.T) {
 	recent := now.Add(-1 * time.Hour).Format(time.RFC3339)
 	future := now.Add(1 * time.Hour).Format(time.RFC3339)
 
-	// Explicit ExpiresAt in the past.
 	if !shouldArchive(types.KnowledgeEntry{CreatedAt: recent, ExpiresAt: old}, now) {
 		t.Fatal("expected entry with past ExpiresAt to be archived")
 	}
-	// Explicit future ExpiresAt: not archived.
 	if shouldArchive(types.KnowledgeEntry{CreatedAt: old, ExpiresAt: future}, now) {
 		t.Fatal("expected entry with future ExpiresAt to be kept")
 	}
-	// Age alone no longer archives: without an ExpiresAt there is no signal
-	// that says the entry is undesirable, and deleting on age would drop
-	// knowledge the model may still be reading.
 	if shouldArchive(types.KnowledgeEntry{CreatedAt: old}, now) {
 		t.Fatal("age alone must not archive an entry any more")
 	}
 	if shouldArchive(types.KnowledgeEntry{CreatedAt: recent}, now) {
 		t.Fatal("expected recent entry to be kept")
 	}
-	// No timestamps at all: kept.
 	if shouldArchive(types.KnowledgeEntry{}, now) {
 		t.Fatal("expected an entry with no dates to be kept")
 	}
-	// An unparsable ExpiresAt is "no expiry", not "expire now": a typo in a
-	// timestamp must not delete the entry.
 	if shouldArchive(types.KnowledgeEntry{ExpiresAt: "not-a-date"}, now) {
 		t.Fatal("an unparsable ExpiresAt must not archive the entry")
 	}

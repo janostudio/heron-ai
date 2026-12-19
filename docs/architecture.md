@@ -44,7 +44,7 @@ heron-ai/
 | `model` | Provider abstraction (`openai_chat`, `anthropic_messages`), profile defaults, fallback router |
 | `tool` | Tool registry, executor, builtin tools, Bash policy, path scope |
 | `skill` | Skill registry, loader, and the injector that appends each declared skill's body and tools to the prompt |
-| `knowledge` | Markdown store, knowledge pointer, learn progress and summarizer (no index and no injector) |
+| `knowledge` | Markdown knowledge wiki (topics, tags, `[[links]]`, `![[transclusions]]`, generated indexes), derived SQLite search/link index, knowledge pointer, learn progress and summarizer (agentic search; no injector) |
 | `state` | Session state snapshots (`state.md`) plus the cross-session agent state blocks under `.agents/data/agents/<id>/state/` |
 | `storage` | File store and run-state persistence (append-only JSONL) |
 | `logging` | Rotating execution log (one of the fact sources) |
@@ -57,7 +57,7 @@ heron-ai/
 | `media` | Multimedia content blocks and attachment store |
 | `workspace` | Execution backend: local process or remote SSH, with path restriction |
 | `osenv` | Merges `settings.json` `env` into every subprocess environment |
-| `sessionlist` | Reads `.agents/data/sessions/` for `--list` |
+| `sessionlist` | Session list, history and chat-event search backed by a derived SQLite index (`.agents/data/session-index/sessions.db`) over the JSONL logs |
 | `eval` | Correlation IDs and fact derivation; consumed by the Web record view (`/api/sessions/{id}/record`), not surfaced in CLI/TUI |
 | `extension` | Extension registry (registration only; no script runtime is bundled) |
 

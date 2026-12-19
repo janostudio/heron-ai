@@ -222,7 +222,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
 | 改配置 | `Define` | 改 flow / team / agent 定义，受 `hitl` 约束 |
-| 知识 | `Knowledge` | 增量蒸馏会话知识（`action=learn`，可指定 `session_id`）或归档过期条目（`action=gc`） |
+| 知识 | `Knowledge` | 知识 wiki：`learn` 增量蒸馏、`gc` 归档过期、`list`/`find` 元数据与全文检索、`read` 展开 transclusion 的页面、`links` 反向链接、`graph` 链接图、`tags` 标签、`reindex` 重建派生索引、`curate` 提出/应用整理计划（默认只出计划） |
 | 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**落在会话目录，重启不丢** |
 | 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
 | 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上） |
@@ -301,7 +301,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
 - **`hitl.require`**：按**工具名**匹配，不是按副作用。声明 `REPL` 或用 `Bash` 写文件时，那一脚的工具名是 `Bash`，`require: [Write]` 拦不住它；要拦只能 `require: [Bash]`，代价是读也一起拦。`--check-config` 对"声明了程序工具又只 require 写工具"这种组合给 warning。
-- **`knowledge`**：注入的是"可读哪些知识目录"的**固定指路块**，不是条目内容；读法是 `Glob` + `Read`。可读目录由 agent / team 归属决定，**列表本身不参与注入**——它只用于 `Define` 写 spec 时校验条目 ID 是否存在（手写 `AGENT.md` 不走这条校验）。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。**私有目录里一旦有可加载条目，这个 agent 就拿不到 `Bash`**（`REPL` 也不行），见 knowledge 节。
+- **`knowledge`**：注入的是"可读哪些知识目录"的**固定指路块**，不是条目内容；读法是 `Glob` + `Read`，或用 `Knowledge(action="list"|"find")` 先查元数据（按 `scope` / `kind` / `topic` 过滤）再 `Read` 正文。可读目录由 agent / team 归属决定，**列表本身不参与注入**——它只用于 `Define` 写 spec 时校验条目 ID 是否存在（手写 `AGENT.md` 不走这条校验）。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`，条目在各自 `<topic>/<id>.md`。**私有目录里一旦有可加载条目，这个 agent 就拿不到 `Bash`**（`REPL` 也不行），见 knowledge 节。
 
 ### ScheduleWakeup / CancelWakeup（自唤醒）
 
@@ -457,7 +457,7 @@ scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动�
 
 - `name` / `description` 必写：system prompt 里每个 skill **只占一行**（名字 + description + `SKILL.md` 路径），正文由模型按需 `Read`。
 - `tools` / `allowed-tools` 都是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。前者是数组、后者是逗号分隔的字符串，效果相同。
-- **skill 没有 `knowledge` 字段**：能读到哪些知识由条目的目录位置和调用方身份决定，与 skill 无关。skill 需要知识时在正文里指路（"知识在 `.agents/knowledge/`，用 `Glob` 找、`Read` 读"）。
+- **skill 没有 `knowledge` 字段**：能读到哪些知识由条目的目录位置和调用方身份决定，与 skill 无关。skill 需要知识时在正文里指路（"知识在 `.agents/knowledge/`，用 `Knowledge(action="list"|"find")` 查元数据，用 `Read` 读正文"）。
 - `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束）。
 - 正文超过约 500 行就拆到同目录的 `references/`，正文只留纲要与指向。
 
@@ -481,7 +481,7 @@ scope:
 - **三处用的是同一套解析，frontmatter 要求不因位置而变**。唯一的硬约束是 `scope` 不能与所在目录矛盾（私有目录里的 `scope: flow` 会被读成"私有，仅归属方可见"）；其余可省略并有派生规则：缺 `id` 取文件名（`foo.md` → `foo`），缺 `summary` 取正文第一段，缺 `status` 当 `active`。所以把条目在共享与私有之间搬动不会因为 frontmatter 少字段而失效。
 - **有私有 knowledge 就没有 `Bash`**：`.agents/agents/<agent>/knowledge/` 里存在可加载条目时，这个 agent 失去 `Bash`（`REPL` 隐含的也算），因为 shell 绕得开路径隔离，两者只能留一个。判据是"有可加载条目"——空目录、只有 `index.md`、或条目全部 `archived` 都不算，Bash 照给。`--check-config` 对这种组合给 warning，运行期首次调用报 `Bash is not available to an Agent that has private knowledge`。要让 agent 既能跑 shell 又读得到这些材料，把条目移到 `.agents/knowledge/`。
 - **team 级私有树不在这个判据里**：`.agents/teams/<team>/knowledge/` 对文件工具是隔离的（只有本 team 的 agent 读得到），但禁用 `Bash` 只看 agent 级目录。需要 shell 又需要私密材料时，别把材料放 agent 级私有目录。
-- `status` 可取 `active` / `deprecated` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。
+- `status` 可取 `active` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。条目按 `<topic>/<id>.md` 分组，索引在各知识根 `index.md`、`<topic>/index.md`、`.tags/<tag>.md` 自动生成；正文支持 `[[id]]` 页面链接与 `![[id]]` transclusion；派生 SQLite 索引在 `.agents/data/knowledge-index/knowledge.db`（可从文件重建）。
 - **写权限跟着位置走**：`.agents/knowledge/`（Flow 共享）任何 agent 都能写；`.agents/agents/<自己>/knowledge/` 与 `.agents/teams/<自己的 team>/knowledge/` 只有归属方能写；别人的写不了，`Write` 报 `path is outside what this tool can read`。所以"替别人改知识"没有合法路径——要么让它自己改，要么把这条挪进共享目录。
 
 ## hooks

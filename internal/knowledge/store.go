@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -26,7 +27,7 @@ type MarkdownStore struct {
 // The mutex used to be a field, but stores are constructed per call site
 // (pointer.go, bash_gate.go, app/runtime.go all call NewMarkdownStore), so two
 // concurrent writers held different locks and could interleave read-modify-write
-// on the same files — version bumps read the entry, then both write it. One
+// on the same files — upserts read the entry, then both write it. One
 // package-level lock is the smallest thing that actually excludes them.
 var markdownWriteMu sync.Mutex
 
@@ -133,6 +134,11 @@ func (s *MarkdownStore) load(ctx context.Context, opts loadOptions) ([]types.Kno
 		if entry.ID == "" {
 			entry.ID = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		}
+		if strings.TrimSpace(entry.Topic) == "" {
+			if topic := topicFromPath(s.root, path); topic != "" {
+				entry.Topic = topic
+			}
+		}
 		if entry.Status == "archived" && !opts.includeArchived {
 			continue
 		}
@@ -151,8 +157,8 @@ func (s *MarkdownStore) Save(ctx context.Context, entry types.KnowledgeEntry) er
 	if entry.Status == "" {
 		entry.Status = "active"
 	}
-	if entry.Version <= 0 {
-		entry.Version = 1
+	if topic := normalizeTopic(entry.Topic); topic != "" {
+		entry.Topic = topic
 	}
 	if entry.Path == "" {
 		entry.Path = s.placementPath(entry)
@@ -248,11 +254,9 @@ func (s *MarkdownStore) FindDuplicate(ctx context.Context, candidate types.Knowl
 	return nil, nil
 }
 
-// UpsertActive saves a knowledge entry to the active area, handling the
-// lifecycle semantics of `heron learn`:
-//   - If an entry with the same ID already exists (any status), the new entry's
-//     version is bumped to oldVersion+1 and the old entry is marked deprecated.
-//   - Otherwise the entry is written fresh with the given version (default 1).
+// UpsertActive writes an entry to the active area. An entry with the same ID is
+// overwritten in place. When the caller did not supply a path, an existing file
+// with that ID keeps its location and topic instead of creating a second file.
 func (s *MarkdownStore) UpsertActive(ctx context.Context, entry types.KnowledgeEntry) (types.KnowledgeEntry, error) {
 	if err := contextErr(ctx); err != nil {
 		return types.KnowledgeEntry{}, err
@@ -260,68 +264,30 @@ func (s *MarkdownStore) UpsertActive(ctx context.Context, entry types.KnowledgeE
 	if strings.TrimSpace(entry.ID) == "" {
 		return types.KnowledgeEntry{}, fmt.Errorf("knowledge id is required")
 	}
-	if entry.Status == "" {
-		entry.Status = "active"
-	}
-
-	existing, err := s.findByID(ctx, entry.ID)
-	if err != nil {
-		return types.KnowledgeEntry{}, err
-	}
-
-	if existing != nil {
-		// Bump version relative to the existing entry and deprecate it. The
-		// deprecated version is persisted to a versioned filename so it does
-		// not collide with the new active entry written to <id>.md.
-		//
-		// The version file goes beside the entry it supersedes, not to a
-		// location re-derived from its scope: the two would agree for a
-		// conformant tree, but re-deriving would silently relocate the history
-		// of an entry that a caller had placed by hand, and the whole point of
-		// the lookup path is that the old file is read, rewritten and left
-		// where it was.
-		old := *existing
-		old.Status = "deprecated"
-		old.Path = versionedSiblingPath(old)
-		if err := s.Save(ctx, old); err != nil {
+	entry.Status = "active"
+	if entry.Path == "" {
+		existing, err := s.findByID(ctx, entry.ID)
+		if err != nil {
 			return types.KnowledgeEntry{}, err
 		}
-		if entry.Version <= old.Version {
-			entry.Version = old.Version + 1
+		if existing != nil {
+			entry.Path = existing.Path
+			entry.Topic = existing.Topic
+			if entry.Scope.Type == "" {
+				entry.Scope = existing.Scope
+			}
 		}
 	}
-
-	if entry.Version <= 0 {
-		entry.Version = 1
+	if entry.Path == "" {
+		entry.Path = s.placementPath(entry)
 	}
-	entry.Path = ""
 	if err := s.Save(ctx, entry); err != nil {
 		return types.KnowledgeEntry{}, err
 	}
 	return entry, nil
 }
 
-// versionedSiblingPath returns the versioned filename a deprecated entry is
-// written to: <id>.v<version>.md in the same directory as the active file.
-//
-// The directory is taken from the entry's current Path rather than reconstructed
-// from its scope. A private entry's directory encodes its owner, and a caller
-// that placed the file by hand (or an older tree whose scope the loader has
-// since settled) would otherwise have its superseded versions moved somewhere
-// the next lookup does not scan.
-func versionedSiblingPath(entry types.KnowledgeEntry) string {
-	name := fmt.Sprintf("%s.v%d.md", entry.ID, entry.Version)
-	if entry.Path == "" {
-		return name
-	}
-	return filepath.Join(filepath.Dir(entry.Path), name)
-}
-
-// findByID locates an entry by ID across all statuses (Load filters archived,
-// so a raw disk scan is required to also detect archived entries).
-//
-// It returns a body-carrying entry: UpsertActive hands the result to Save to
-// write the deprecated version file, which must keep the original text.
+// findByID locates an entry by ID.
 func (s *MarkdownStore) findByID(ctx context.Context, id string) (*types.KnowledgeEntry, error) {
 	entries, err := s.load(ctx, loadOptions{withBody: true})
 	if err != nil {
@@ -350,40 +316,143 @@ func (s *MarkdownStore) LoadAll(ctx context.Context) ([]types.KnowledgeEntry, er
 	return s.load(ctx, loadOptions{includeArchived: true})
 }
 
-// RebuildIndex regenerates index.md, the human-readable listing of the store.
-//
-// No summary fallback is needed here any more: Load derives one from the body
-// whenever frontmatter omits it, so entry.Summary is already the best text
-// available by the time the index is written.
+// RebuildIndex regenerates the root index.md and one index.md per topic
+// directory. The root index navigates topics; each topic index lists its
+// entries. Entries without a topic stay listed directly in the root index.
 func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
 	entries, err := s.Load(ctx)
 	if err != nil {
 		return err
 	}
 
-	var builder strings.Builder
-	builder.WriteString("# Knowledge Index\n\n")
-	builder.WriteString("> Generated index. Knowledge正文保存在同级 Markdown 文件中。\n\n")
+	byTopic := map[string][]types.KnowledgeEntry{}
+	tagGroups := map[string][]types.KnowledgeEntry{}
+	var untopiced []types.KnowledgeEntry
 	for _, entry := range entries {
-		// Only current entries belong in the generated index. Save keeps every
-		// superseded version on disk as <id>.vN.md with status "deprecated",
-		// and Load returns them (search and FindDuplicate filter by status
-		// themselves), so an unfiltered index listed the same id once per
-		// version it had ever been through.
 		if entry.Status != "" && entry.Status != "active" {
 			continue
 		}
+		for _, tag := range normalizeTags(entry.Tags) {
+			tagGroups[tag] = append(tagGroups[tag], entry)
+		}
+		topic := normalizeTopic(entry.Topic)
+		if topic == "" {
+			topic = topicFromPath(s.root, entry.Path)
+		}
+		if topic == "" {
+			untopiced = append(untopiced, entry)
+			continue
+		}
+		byTopic[topic] = append(byTopic[topic], entry)
+	}
+
+	topics := make([]string, 0, len(byTopic))
+	for topic := range byTopic {
+		topics = append(topics, topic)
+	}
+	sort.Strings(topics)
+
+	var rootIndex strings.Builder
+	rootIndex.WriteString("# Knowledge Index\n\n")
+	rootIndex.WriteString("> Generated index. Topics live under <topic>/index.md; entries are Markdown files beside the topic index.\n\n")
+	for _, topic := range topics {
+		group := byTopic[topic]
+		sort.SliceStable(group, func(i, j int) bool { return group[i].ID < group[j].ID })
+		if err := s.rebuildTopicIndex(topic, group); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s/index.md) — %d %s\n", topic, topic, len(group), pluralEntries(len(group)))
+	}
+	if len(tagGroups) > 0 {
+		tags := make([]string, 0, len(tagGroups))
+		for tag := range tagGroups {
+			tags = append(tags, tag)
+		}
+		sort.Strings(tags)
+		rootIndex.WriteString("\n## Tags\n\n")
+		for _, tag := range tags {
+			group := tagGroups[tag]
+			sort.SliceStable(group, func(i, j int) bool { return group[i].ID < group[j].ID })
+			if err := s.rebuildTagPage(tag, group); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(&rootIndex, "- [%s](.tags/%s.md) — %d %s\n", tag, tag, len(group), pluralEntries(len(group)))
+		}
+	}
+	if len(untopiced) > 0 {
+		sort.SliceStable(untopiced, func(i, j int) bool { return untopiced[i].ID < untopiced[j].ID })
+		rootIndex.WriteString("\n")
+		for _, entry := range untopiced {
+			title := entry.Title
+			if title == "" {
+				title = entry.ID
+			}
+			relative, relErr := filepath.Rel(s.root, entry.Path)
+			if relErr != nil {
+				relative = entry.Path
+			}
+			_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
+		}
+	}
+	return s.files.Write(filepath.Join(s.root, "index.md"), []byte(rootIndex.String()))
+}
+
+func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.KnowledgeEntry) error {
+	var builder strings.Builder
+	_, _ = fmt.Fprintf(&builder, "# Knowledge Index · %s\n\n", topic)
+	for _, entry := range entries {
 		title := entry.Title
 		if title == "" {
 			title = entry.ID
 		}
-		relative, relErr := filepath.Rel(s.root, entry.Path)
+		relative, relErr := filepath.Rel(filepath.Join(s.root, topic), entry.Path)
 		if relErr != nil {
 			relative = entry.Path
 		}
 		_, _ = fmt.Fprintf(&builder, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
 	}
-	return s.files.Write(filepath.Join(s.root, "index.md"), []byte(builder.String()))
+	return s.files.Write(filepath.Join(s.root, topic, "index.md"), []byte(builder.String()))
+}
+
+// rebuildTagPage writes <root>/.tags/<tag>.md, a generated page listing the
+// entries carrying the tag. The leading dot keeps it out of Load (which skips
+// dot-prefixed names) while leaving it readable by path.
+func (s *MarkdownStore) rebuildTagPage(tag string, entries []types.KnowledgeEntry) error {
+	var builder strings.Builder
+	_, _ = fmt.Fprintf(&builder, "# Tag: %s\n\n", tag)
+	for _, entry := range entries {
+		title := entry.Title
+		if title == "" {
+			title = entry.ID
+		}
+		ref := entry.ID
+		if entry.Topic != "" {
+			ref = entry.Topic + "/" + entry.ID
+		}
+		_, _ = fmt.Fprintf(&builder, "- [[%s|%s]] — %s\n", ref, title, entry.Summary)
+	}
+	return s.files.Write(filepath.Join(s.root, ".tags", tag+".md"), []byte(builder.String()))
+}
+
+func pluralEntries(count int) string {
+	if count == 1 {
+		return "entry"
+	}
+	return "entries"
+}
+
+// topicFromPath derives a topic from the entry's directory relative to the
+// store root when frontmatter carries none (flat legacy entries return "").
+func topicFromPath(root, path string) string {
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
+		return ""
+	}
+	dir := filepath.ToSlash(filepath.Dir(relative))
+	if dir == "." || dir == "" || strings.HasPrefix(dir, "..") {
+		return ""
+	}
+	return normalizeTopic(strings.Split(dir, "/")[0])
 }
 
 func (s *MarkdownStore) listMarkdown(dir string) ([]string, error) {
@@ -393,6 +462,9 @@ func (s *MarkdownStore) listMarkdown(dir string) ([]string, error) {
 	}
 	var result []string
 	for _, name := range names {
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
 		path := filepath.Join(dir, name)
 		if s.files.Exists(path) {
 			if filepath.Ext(name) == ".md" {
@@ -448,26 +520,13 @@ func (s *MarkdownStore) withinRoot(root, path string) bool {
 	return isWithinRoot(configRoot, path)
 }
 
+// encodeMarkdown renders the frontmatter from the entry itself, so a field
+// added to types.KnowledgeEntry is stored without a second field list to keep
+// in step. Content is written as the body, never in the frontmatter.
 func encodeMarkdown(entry types.KnowledgeEntry) ([]byte, error) {
-	frontmatterData := struct {
-		ID         string           `yaml:"id"`
-		Title      string           `yaml:"title,omitempty"`
-		Summary    string           `yaml:"summary,omitempty"`
-		Keys       []string         `yaml:"keys,omitempty"`
-		Scope      types.Scope      `yaml:"scope"`
-		Status     string           `yaml:"status"`
-		Path       string           `yaml:"path,omitempty"`
-		Basis      []types.BasisRef `yaml:"basis,omitempty"`
-		Version    int              `yaml:"version"`
-		Confidence string           `yaml:"confidence,omitempty"`
-		Source     string           `yaml:"source,omitempty"`
-	}{
-		ID: entry.ID, Title: entry.Title, Summary: entry.Summary,
-		Keys: entry.Keys, Scope: entry.Scope, Status: entry.Status,
-		Path: entry.Path, Basis: entry.Basis, Version: entry.Version,
-		Confidence: entry.Confidence, Source: entry.Source,
-	}
-	data, err := yaml.Marshal(frontmatterData)
+	meta := entry
+	meta.Content = ""
+	data, err := yaml.Marshal(meta)
 	if err != nil {
 		return nil, fmt.Errorf("marshal knowledge frontmatter: %w", err)
 	}
@@ -1210,18 +1269,25 @@ func (s *MarkdownStore) placementPath(entry types.KnowledgeEntry) string {
 	}
 	root := s.globalRoot()
 	name := entry.ID + ".md"
+	topic := normalizeTopic(entry.Topic)
+	withTopic := func(dir string) string {
+		if topic == "" {
+			return filepath.Join(dir, name)
+		}
+		return filepath.Join(dir, topic, name)
+	}
 
 	switch strings.ToLower(strings.TrimSpace(entry.Scope.Type)) {
 	case "agent":
 		if owner := firstNonEmpty(entry.Scope.Agents); owner != "<agent-id>" {
-			return filepath.Join(s.privateRoot(), "agents", owner, "knowledge", name)
+			return withTopic(filepath.Join(s.privateRoot(), "agents", owner, "knowledge"))
 		}
 	case "team":
 		if owner := firstNonEmpty(entry.Scope.Teams); owner != "<agent-id>" {
-			return filepath.Join(s.privateRoot(), "teams", owner, "knowledge", name)
+			return withTopic(filepath.Join(s.privateRoot(), "teams", owner, "knowledge"))
 		}
 	}
-	return filepath.Join(root, name)
+	return withTopic(root)
 }
 
 // globalRoot is the store's own root when the store is the global knowledge

@@ -194,9 +194,11 @@ func renderPointerBlock(dirs []string, hasPrivate bool, readRoots []string) stri
 			b.WriteString("\n")
 		}
 	}
-	b.WriteString("\nKnowledge files are Markdown with YAML frontmatter (id, title, summary,\n")
-	b.WriteString("scope). Prefer an entry whose frontmatter matches the situation at hand\n")
-	b.WriteString("over your own recollection; the body, not the summary, is the source.")
+	b.WriteString("\nKnowledge files are Markdown with YAML frontmatter (id, kind, topic, title,\n")
+	b.WriteString("summary, scope). Each knowledge directory has a generated index.md listing its\n")
+	b.WriteString("topics (<topic>/index.md lists that topic's entries); read that index first,\n")
+	b.WriteString("then Read the entry itself. Prefer an entry whose frontmatter matches the\n")
+	b.WriteString("situation at hand over your own recollection; the body, not the summary, is the source.")
 	return b.String()
 }
 
