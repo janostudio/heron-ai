@@ -57,8 +57,13 @@ HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh r
 - `Knowledge(action="list"|"find", kind?, scope?, topic?, tag?, query?, status?, limit?)`：`list` 查元数据（id / title / summary / kind / topic / tags / scope / confidence / path）；`find` 走派生索引全文检索（title/summary/keys/tags/正文）；找到后用 `read` 或 `Read` 读正文。
 - `Knowledge(action="read", id)`：读单页（id 或 `topic/id`），自动展开正文里的 `![[...]]` transclusion（支持 `![[id#标题]]`），并返回 `links`（出链，含解析结果）与 `backlinks`（反向链接）。
 - `Knowledge(action="links", id)`：只看某页出链与反向链接；`action="graph", scope?, kind?, topic?, tag?, limit?`：看过滤后的链接图（nodes/edges）；`action="tags"`：标签及计数。
-- `Knowledge(action="reindex")`：删除并从 Markdown 文件重建派生索引（SQLite：`.agents/data/knowledge-index/knowledge.db`，含元数据、全文词项、链接、标签）。
+- `Knowledge(action="reindex")`：从 Markdown 文件重建派生索引（SQLite：`.agents/data/knowledge-index/knowledge.db`，含元数据、全文词项、链接、标签）；工具作用域只重建可见知识树，全量重建用 `heron knowledge reindex` / `POST /api/knowledge/reindex`。
 - `Knowledge(action="curate", scope?, kind?, topic?, tag?)`：让模型看元数据提出 `archive` / `merge` 计划；默认只返回计划，`apply=true` 才执行归档。
 - Wiki 写法：正文用 `[[id]]` / `[[topic/id|label]]` 链接页面，用 `![[id]]` / `![[id#标题]]` 嵌入（transclusion）；frontmatter 的 `tags: [slug, ...]` 生成标签页，根 `index.md` 的 Tags 段列出计数与 `.tags/<tag>.md`。
 - 返回 JSON：每个会话的 `status`（`learned` / `no_new_events` / `no_distillable_events` / `no_new_knowledge` / `failed`）、新增条目、更新过的 id、warnings 与 `last_seq`。
 - 定时：若用户要周期整理，用 `ScheduleWakeup` 排下一次，并在 note 里写明到点后调用 `Knowledge(action="learn")` 与结果的确认方式。
+
+## 查历史会话
+
+- 全文搜聊天记录：`heron sessions search "<词>" [--session <id>] [--limit N]`（或 `GET /api/sessions/search?q=&session_id=&limit=`）。索引在 `.agents/data/session-index/sessions.db`，JSONL 日志仍是真源。
+- 会话索引损坏或需要全量重建：`heron sessions reindex`（或 `POST /api/sessions/reindex`）。

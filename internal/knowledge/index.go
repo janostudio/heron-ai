@@ -49,35 +49,53 @@ func (s *DigestService) indexBaseDir() (string, bool) {
 	return base, true
 }
 
-// withIndex opens the derived SQLite index, refreshes it from the visible
-// knowledge trees, runs fn, and closes it. The index is always rebuilt from
-// files: losing the database only costs a scan.
-func (s *DigestService) withIndex(ctx context.Context, fn func(idx *knowledgeIndex) error) error {
+// openIndex opens the derived SQLite index and ensures its schema.
+func (s *DigestService) openIndex(ctx context.Context) (*knowledgeIndex, error) {
 	base, persistent := s.indexBaseDir()
 	dsn := ":memory:"
 	if persistent {
 		path := filepath.Join(base, filepath.FromSlash(knowledgeIndexRelPath))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return fmt.Errorf("create knowledge index directory: %w", err)
+			return nil, fmt.Errorf("create knowledge index directory: %w", err)
 		}
 		dsn = path
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return fmt.Errorf("open knowledge index: %w", err)
+		return nil, fmt.Errorf("open knowledge index: %w", err)
 	}
-	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout = 5000;`); err != nil {
-		return fmt.Errorf("configure knowledge index: %w", err)
+		_ = db.Close()
+		return nil, fmt.Errorf("configure knowledge index: %w", err)
 	}
 	if persistent {
 		_, _ = db.ExecContext(ctx, `PRAGMA journal_mode = WAL;`)
 	}
 	idx := &knowledgeIndex{db: db, files: s.files, baseDir: base, persistent: persistent, globalRoot: s.root}
 	if err := idx.ensureSchema(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return idx, nil
+}
+
+func (idx *knowledgeIndex) Close() error {
+	if idx == nil || idx.db == nil {
+		return nil
+	}
+	return idx.db.Close()
+}
+
+// withIndex opens the derived SQLite index, refreshes it from the knowledge
+// trees visible to the caller, runs fn, and closes it. The index is always
+// rebuilt from files: losing the database only costs a scan.
+func (s *DigestService) withIndex(ctx context.Context, fn func(idx *knowledgeIndex) error) error {
+	idx, err := s.openIndex(ctx)
+	if err != nil {
 		return err
 	}
+	defer func() { _ = idx.Close() }()
 	roots := s.allKnowledgeRoots()
 	scoped := false
 	if _, ok := types.ToolScopeFromContext(ctx); ok {
@@ -1015,15 +1033,15 @@ type IndexStats struct {
 	Rebuilt bool `json:"rebuilt"`
 }
 
-// Reindex deletes the derived database and rebuilds it from all knowledge
-// files. The Markdown files are untouched; this is the recovery/upgrade path
-// when the index is corrupt or its schema changed.
+// Reindex rebuilds the derived index from the knowledge files. Operator calls
+// (CLI/HTTP) delete and rebuild the whole database; scoped tool callers rebuild
+// only the trees visible to them and leave other owners' rows untouched.
 func (s *DigestService) Reindex(ctx context.Context) (IndexStats, error) {
 	if s == nil || s.files == nil {
 		return IndexStats{}, errors.New("knowledge digest service is not configured")
 	}
 	if _, scoped := types.ToolScopeFromContext(ctx); scoped {
-		return IndexStats{}, errors.New("knowledge reindex is not available to a scoped tool caller")
+		return s.reindexVisible(ctx)
 	}
 	if base, ok := s.indexBaseDir(); ok {
 		path := filepath.Join(base, filepath.FromSlash(knowledgeIndexRelPath))
@@ -1031,23 +1049,95 @@ func (s *DigestService) Reindex(ctx context.Context) (IndexStats, error) {
 			_ = os.Remove(candidate)
 		}
 	}
+	idx, err := s.openIndex(ctx)
+	if err != nil {
+		return IndexStats{}, err
+	}
+	defer func() { _ = idx.Close() }()
+	if err := idx.sync(ctx, s.allKnowledgeRoots(), false); err != nil {
+		return IndexStats{}, err
+	}
 	var stats IndexStats
-	err := s.withIndex(ctx, func(idx *knowledgeIndex) error {
-		for _, item := range []struct {
-			table string
-			dest  *int
-		}{
-			{"pages", &stats.Pages},
-			{"terms", &stats.Terms},
-			{"links", &stats.Links},
-			{"tags", &stats.Tags},
-		} {
-			if err := idx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+item.table).Scan(item.dest); err != nil {
-				return err
-			}
+	for _, item := range []struct {
+		table string
+		dest  *int
+	}{
+		{"pages", &stats.Pages},
+		{"terms", &stats.Terms},
+		{"links", &stats.Links},
+		{"tags", &stats.Tags},
+	} {
+		if err := idx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+item.table).Scan(item.dest); err != nil {
+			return IndexStats{}, err
 		}
-		stats.Rebuilt = true
-		return nil
-	})
-	return stats, err
+	}
+	stats.Rebuilt = true
+	return stats, nil
+}
+
+func (s *DigestService) reindexVisible(ctx context.Context) (IndexStats, error) {
+	visible := s.visibleRoots(ctx)
+	if len(visible) == 0 {
+		return IndexStats{Rebuilt: true}, nil
+	}
+	idx, err := s.openIndex(ctx)
+	if err != nil {
+		return IndexStats{}, err
+	}
+	defer func() { _ = idx.Close() }()
+	if err := idx.resetRoots(ctx, visible); err != nil {
+		return IndexStats{}, err
+	}
+	if err := idx.sync(ctx, visible, true); err != nil {
+		return IndexStats{}, err
+	}
+	return idx.statsForRoots(ctx, visible)
+}
+
+func (idx *knowledgeIndex) resetRoots(ctx context.Context, roots []string) error {
+	ph := placeholders(len(roots))
+	args := make([]any, 0, len(roots))
+	for _, root := range roots {
+		args = append(args, root)
+	}
+	tx, err := idx.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, query := range []string{
+		`DELETE FROM terms WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`,
+		`DELETE FROM links WHERE from_path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`,
+		`DELETE FROM tags WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`,
+		`DELETE FROM pages WHERE root IN (` + ph + `)`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (idx *knowledgeIndex) statsForRoots(ctx context.Context, roots []string) (IndexStats, error) {
+	ph := placeholders(len(roots))
+	args := make([]any, 0, len(roots))
+	for _, root := range roots {
+		args = append(args, root)
+	}
+	stats := IndexStats{Rebuilt: true}
+	queries := []struct {
+		query string
+		dest  *int
+	}{
+		{`SELECT COUNT(*) FROM pages WHERE root IN (` + ph + `)`, &stats.Pages},
+		{`SELECT COUNT(*) FROM terms WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Terms},
+		{`SELECT COUNT(*) FROM links WHERE from_path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Links},
+		{`SELECT COUNT(*) FROM tags WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Tags},
+	}
+	for _, item := range queries {
+		if err := idx.db.QueryRowContext(ctx, item.query, args...).Scan(item.dest); err != nil {
+			return IndexStats{}, err
+		}
+	}
+	return stats, nil
 }
