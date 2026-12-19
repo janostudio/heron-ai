@@ -3453,6 +3453,59 @@ await run("sidebar: a session says whether it is running, waiting, or at rest", 
   await context.close();
 });
 
+/* ---------- sidebar: refreshing rows does not rebuild the rail ---------- */
+await run("sidebar: a finished turn updates its row in place", async () => {
+  streamServed = false;
+  const { context, page, state, errors } = await newPage(browser, { stream: true });
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector('.side-rows .row[data-id="fs_single_agent"]', { timeout: 8000 });
+
+  // Keep hold of the nodes the reader is looking at: a rebuilt rail swaps them
+  // and stays empty until its request lands, which is the flash seen at every
+  // finished turn and Team turn.
+  await page.evaluate(() => {
+    const rows = document.querySelector(".side-rows");
+    const row = rows.querySelector('.row[data-id="fs_single_agent"]');
+    window.__rail = { rows, search: document.querySelector(".side-search"), row };
+    row.__kept = true;
+  });
+
+  await page.waitForFunction(() =>
+    document.querySelectorAll(".cs-state.run, .cs-running").length === 0 &&
+    !document.body.classList.contains("turn-active"), null, { timeout: 9000 });
+
+  // The list now reports a state the row was not drawn with (it was at rest,
+  // so it has no label node yet). The poll that reads it has to patch the row,
+  // not replace it.
+  state.sessionStates = { fs_single_agent: "waiting" };
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.side-rows .row[data-id="fs_single_agent"]');
+    const badge = row && row.querySelector(".row-state");
+    return Boolean(row) && row.getAttribute("data-state") === "waiting" &&
+      Boolean(badge) && badge.textContent.includes("\u7b49\u5f85\u786e\u8ba4");
+  }, null, { timeout: 9000 });
+
+  const after = await page.evaluate(() => {
+    const rows = document.querySelector(".side-rows");
+    const row = rows && rows.querySelector('.row[data-id="fs_single_agent"]');
+    return {
+      sameRows: rows === window.__rail.rows,
+      sameSearch: document.querySelector(".side-search") === window.__rail.search,
+      sameRow: row === window.__rail.row,
+      kept: Boolean(row && row.__kept),
+      state: row ? row.getAttribute("data-state") : "",
+      label: (row && row.querySelector(".row-state") || {}).textContent || "",
+    };
+  });
+  check("刷新后列表容器未被重建", after.sameRows);
+  check("刷新后搜索框未被替换", after.sameSearch);
+  check("刷新后会话行仍是同一节点", after.sameRow && after.kept);
+  checkEqual("行状态跟着列表走", after.state, "waiting");
+  check("行原地补出状态文字", after.label.includes("\u7b49\u5f85\u786e\u8ba4"), after.label);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- sidebar: one row per session ---------- */
 await run("sidebar: a row the stream adds is replaced by the list, not appended to it", async () => {
   // A rebuilt rail is empty while its request is in flight, so the stream adds a

@@ -231,11 +231,14 @@ export function sourceLabel(source) {
   return source;
 }
 
+function rowMetaText(session) {
+  return session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at);
+}
+
 export function sessionRow(session, activeID) {
   var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
   var state = sessionRuntime(session.id) || session.state || "done";
-  var meta = el("div", { class: "meta" },
-    session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at));
+  var meta = el("div", { class: "meta" }, rowMetaText(session));
   if (session.source) {
     var sourceTitle = session.source + (session.source_ref ? "\n" + session.source_ref : "");
     meta.appendChild(el("span", { class: "row-source", title: sourceTitle }, sourceLabel(session.source)));
@@ -402,14 +405,22 @@ function paintRowState(sessionID, state) {
     dot.className = "dot " + state;
     dot.title = SESSION_STATE_LABELS[state] || "\u5df2\u7ed3\u675f";
   }
+  var label = SESSION_STATE_LABELS[state];
   var badge = row.querySelector(".row-state");
-  if (!badge) { return; }
-  if (SESSION_STATE_LABELS[state]) {
-    badge.className = "row-state " + state;
-    badge.textContent = SESSION_STATE_LABELS[state];
-  } else {
-    badge.parentNode.removeChild(badge);
+  if (!label) {
+    if (badge) { badge.parentNode.removeChild(badge); }
+    return;
   }
+  // A row drawn at rest carries no label node; one built here is what lets the
+  // row show that a session started executing or waits for approval.
+  if (!badge) {
+    var meta = row.querySelector(".meta");
+    if (!meta) { return; }
+    badge = el("span", { class: "row-state" });
+    meta.appendChild(badge);
+  }
+  badge.className = "row-state " + state;
+  badge.textContent = label;
 }
 
 onSessionRuntimeChange(function (sessionID, state) { paintRowState(sessionID, state); });
@@ -744,13 +755,95 @@ export function renderSidebarToggle() {
   applySidebarCollapsed(sidebarCollapsedPreference());
 }
 
-/* Rebuilds the list from the server. Only used when a row's state can have
+/* Brings the rows up to date from the server. Used when a row's state can have
  * changed underneath it: the highlight alone (renderSidebar on navigation) is
- * enough for switching sessions, not for showing that a turn finished. */
+ * enough for switching sessions, not for showing that a turn finished. Rows are
+ * patched where they stand, because a rebuilt rail is empty until its request
+ * lands and drops the reader's scroll, search focus and hover. Only a different
+ * set of sessions needs the rail built again. */
+export var sidebarRefreshing = false;
+export var sidebarRefreshQueued = false;
+
+function sameSessionSet(sessions) {
+  if (!sidebarRows) { return false; }
+  var rows = sidebarRows.querySelectorAll(".row");
+  if (rows.length !== sessions.length) { return false; }
+  for (var i = 0; i < sessions.length; i += 1) {
+    if (!sidebarRows.querySelector('.row[data-id="' + sessions[i].id + '"]')) { return false; }
+  }
+  return true;
+}
+
+function patchSessionRow(session) {
+  if (!sidebarRows) { return; }
+  var row = sidebarRows.querySelector('.row[data-id="' + session.id + '"]');
+  if (!row) { return; }
+  var meta = row.querySelector(".meta");
+  if (meta && meta.firstChild && meta.firstChild.nodeType === 3) {
+    meta.firstChild.nodeValue = rowMetaText(session);
+  }
+  var titleNode = row.querySelector(".title");
+  var title = renamedTitles[session.id] || session.title || "";
+  if (titleNode && title && titleNode.textContent !== title &&
+      !titleNode.querySelector(".title-input")) {
+    titleNode.textContent = title;
+    titleNode.setAttribute("title", title);
+  }
+}
+
+function settleSidebarRefresh() {
+  if (!sidebarRefreshQueued) { return; }
+  sidebarRefreshQueued = false;
+  refreshSidebar();
+}
+
 export function refreshSidebar() {
   if (!sidebar || !sidebarReady) { return; }
-  sidebarReady = false;
-  renderSidebar(currentSessionID() || activeSessionID);
+  if (sidebarRefreshing) { sidebarRefreshQueued = true; return; }
+  sidebarRefreshing = true;
+  var rowsRef = sidebarRows;
+  apiFetch("/api/sessions")
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    })
+    .then(function (payload) {
+      sidebarRefreshing = false;
+      /* A rebuild swapped the rail while the request was in flight: its own
+         fetch paints the rows this answer was meant to patch. */
+      if (rowsRef !== sidebarRows || !sidebarReady) { settleSidebarRefresh(); return; }
+      var sessions = payload.sessions || [];
+      var inlineArchived = 0;
+      sessions.forEach(function (session) { if (session.archived) { inlineArchived += 1; } });
+      archivedTotal = typeof payload.archived_count === "number" ? payload.archived_count : inlineArchived;
+      var active = sessions.filter(function (session) { return !session.archived; });
+      if (inlineArchived > 0 || !sameSessionSet(active)) {
+        sidebarReady = false;
+        renderSidebar(currentSessionID() || activeSessionID);
+        settleSidebarRefresh();
+        return;
+      }
+      active.forEach(function (session) {
+        var known = sessionIndex[session.id] || {};
+        if ((known.latest_seq || 0) > (session.latest_seq || 0)) {
+          session.latest_seq = known.latest_seq;
+        }
+        sessionIndex[session.id] = session;
+        setSessionRuntime(session.id, session.state || "done");
+        patchSessionRow(session);
+      });
+      applySidebarFilter(sidebarRows, sidebarSearch);
+      updateArchiveCount();
+      syncWatches();
+      syncRowPollFromSidebar();
+      settleSidebarRefresh();
+    })
+    .catch(function (error) {
+      sidebarRefreshing = false;
+      if (error && error.unauthorized) { sidebarRefreshQueued = false; return; }
+      scheduleRowPoll();
+      settleSidebarRefresh();
+    });
 }
 
 export function renderSidebar(activeID) {
