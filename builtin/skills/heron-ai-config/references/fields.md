@@ -30,6 +30,7 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 必 | `entry` | string | 入口 Team 的 Flow 局部名；写错 → `entry team "x" not found` |
 | 必 | `teams` | map | Team 绑定表，key 为 Flow 局部名 |
 | 选 | `workspace` | object | 工作区覆盖（见 workspace 节） |
+| 选 | `allow_user_task_continue` | bool，默认 `false`。开启后，用户消息若以整词命中某个既有 isolated 任务的 `task_key`（且没有显式 Team/TaskKey 目标），直接路由到该任务实例、不经 `entry`；两个任务同时命中或任务不存在仍走入口。续派不改变任务原本的 dispatcher 归属 |
 
 ### Team 绑定（`teams` 下每个条目）
 

@@ -14,6 +14,12 @@ type Flow struct {
 	EntryTeamID string                     `yaml:"entry" json:"entry"`
 	Teams       map[string]FlowTeamBinding `yaml:"teams" json:"teams"`
 	Workspace   *WorkspaceConfig           `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+	// AllowUserTaskContinue lets a person continue an isolated task their
+	// session's Teams dispatched by naming its task_key in the message, instead
+	// of going through the entry Team. Off by default: a dispatched task belongs
+	// to its dispatcher, and only a flow that opts in accepts the person's
+	// message as a continuation of it.
+	AllowUserTaskContinue bool `yaml:"allow_user_task_continue,omitempty" json:"allow_user_task_continue,omitempty"`
 }
 
 // Normalize fills Flow-local Team names from their map keys. The config

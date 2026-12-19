@@ -52,6 +52,7 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 		return types.FlowTurnResult{}, err
 	}
 	in = targetFromText(in)
+	in, _ = r.resolveUserTaskShortcut(ctx, sessionID, in)
 	target, err := r.resolveTargetName(in.Team)
 	if err != nil {
 		return types.FlowTurnResult{}, err
@@ -97,6 +98,7 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 		return types.FlowTurnResult{}, err
 	}
 	in = targetFromText(in)
+	in, _ = r.resolveUserTaskShortcut(ctx, sessionID, in)
 	target, err := r.resolveTargetName(in.Team)
 	if err != nil {
 		return types.FlowTurnResult{}, err
