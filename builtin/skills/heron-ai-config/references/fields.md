@@ -201,7 +201,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 | 档 | 字段 | 含义 |
 |---|---|---|
-| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Config` `Record` `Logs` `Define` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
+| 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Config` `Record` `Logs` `Define` `Knowledge` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
 | 选 | `custom` / `mcp` | 自定义 / MCP 工具 |
 | 选 | `direct` | 覆盖推导：只有这些注入，其余 `builtin` 只进沙箱。一般不用写 |
 
@@ -222,6 +222,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
 | 改配置 | `Define` | 改 flow / team / agent 定义，受 `hitl` 约束 |
+| 知识 | `Knowledge` | 增量蒸馏会话知识（`action=learn`，可指定 `session_id`）或归档过期条目（`action=gc`） |
 | 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**落在会话目录，重启不丢** |
 | 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
 | 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上） |

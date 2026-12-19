@@ -114,7 +114,7 @@ Each agent can be configured with:
 - **Tools**: Builtin tool schemas are declared in `internal/agent/runtime.go`
   (`builtinSchemas`) — Read, Write, Bash, WebSearch, WebFetch, CodeNav,
   AskUserQuestion, Grep, Glob, TodoWrite, TodoRead, Spawn, ListTeams, Team,
-  TeamSession, Collect, ScheduleWakeup, CancelWakeup, State, Define. An agent
+  TeamSession, Collect, ScheduleWakeup, CancelWakeup, State, Define, Knowledge. An agent
   only gets the subset listed in its `tools.builtin`; a name that is registered
   but missing from `builtinSchemas` runs but stays invisible to the model.
   Two tools are conditional: `REPL` only appears when

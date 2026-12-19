@@ -22,7 +22,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
 
-	"github.com/adrg/frontmatter"
 	"github.com/heron-ai/heron-engine/internal/app"
 	"github.com/heron-ai/heron-engine/internal/config"
 	"github.com/heron-ai/heron-engine/internal/definitions"
@@ -334,6 +333,7 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	if bundle.DefinitionStore != nil {
 		handler.SetDefinitionWriter(definitions.NewWriter(bundle.DefinitionStore))
 	}
+	handler.SetKnowledgeDigest(bundle.KnowledgeDigest)
 	mux := http.NewServeMux()
 	// Sessions: GET lists, POST starts a new one. Everything that acts on one
 	// session lives under /api/sessions/{id}/ so its scope is in the path.
@@ -380,6 +380,11 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	mux.HandleFunc("POST /api/feedback", handler.HandleFeedback)
 	mux.HandleFunc("GET /api/config", handler.HandleConfig)
 	mux.HandleFunc("PATCH /api/config", handler.HandleConfigUpdate)
+	// Knowledge digest: the HTTP face of the Knowledge tool. learn processes
+	// one session (or every session when session_id is omitted); gc archives
+	// entries whose expires_at has passed.
+	mux.HandleFunc("POST /api/knowledge/learn", handler.HandleKnowledgeLearn)
+	mux.HandleFunc("POST /api/knowledge/gc", handler.HandleKnowledgeGC)
 	// Readiness for an embedding client: it starts sending work only after the
 	// engine reports it has a runtime, and the counts tell an operator whether
 	// the timers survived a restart.
@@ -621,9 +626,8 @@ func recordsToSources(records []types.SharedRecord) []string {
 	return sources
 }
 
-// runLearnCLI parses `heron knowledge <session-id> [--flow] [--model]` and
-// dispatches to learnOneSession. The scope is no longer a command-line flag:
-// knowledge is layered by the event source it came from (flow/team/agent).
+// runLearnCLI parses `heron knowledge <session-id> [--flow] [--model]` and runs
+// one incremental digest pass for that session.
 func runLearnCLI(args []string) {
 	fs := flag.NewFlagSet("learn", flag.ExitOnError)
 	flow := fs.String("flow", "", "Flow config path (default: .agents/flows/default.yml)")
@@ -643,7 +647,7 @@ func runLearnCLI(args []string) {
 		os.Exit(1)
 	}
 
-	if err := learnOneSession(sessionID, flowPath, *modelOverride); err != nil {
+	if err := learnSessions(flowPath, *modelOverride, sessionID); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
@@ -652,309 +656,61 @@ func runLearnCLI(args []string) {
 // learnAllSessions enumerates every session directory and incrementally learns
 // each one (skipping sessions with no new events since their last checkpoint).
 func learnAllSessions(flowPath, modelOverride string) error {
-	ctx := context.Background()
-	files := storage.NewFileStore(".")
-	progress := knowledge.NewLearnProgress(files, filepath.Join(".agents", "knowledge"))
-
-	names, err := files.List(filepath.Join(".agents", "data", "sessions"))
-	if err != nil {
-		return fmt.Errorf("list sessions: %w", err)
-	}
-
-	learned := 0
-	for _, name := range names {
-		sessionID := strings.TrimSpace(name)
-		if sessionID == "" {
-			continue
-		}
-		changed, err := learnOneSessionWithFiles(ctx, files, progress, sessionID, flowPath, modelOverride)
-		if err != nil {
-			return fmt.Errorf("learn session %q: %w", sessionID, err)
-		}
-		if changed {
-			learned++
-		}
-	}
-	fmt.Printf("Learned %d session(s).\n", learned)
-	return nil
+	return learnSessions(flowPath, modelOverride, "")
 }
 
-// learnOneSession is the entry point for `heron knowledge <sid>`. It builds the
-// model provider then delegates to the shared incremental learning path.
-func learnOneSession(sessionID, flowPath, modelOverride string) error {
+// learnSessions builds the model provider and runs one digest pass through the
+// same service the Knowledge tool and the HTTP endpoints use.
+func learnSessions(flowPath, modelOverride, sessionID string) error {
 	ctx := context.Background()
-	files := storage.NewFileStore(".")
-	progress := knowledge.NewLearnProgress(files, filepath.Join(".agents", "knowledge"))
-
-	if _, err := learnOneSessionWithFiles(ctx, files, progress, sessionID, flowPath, modelOverride); err != nil {
-		return err
-	}
-	return nil
-}
-
-// learnOneSessionWithFiles incrementally learns one session: it reads the
-// session's events beyond the recorded last_seq, groups them by source layer,
-// distills each layer into one or more knowledge entries, saves them, and
-// advances the checkpoint. It returns true when new knowledge was produced.
-func learnOneSessionWithFiles(
-	ctx context.Context,
-	files storage.FileStore,
-	progress *knowledge.LearnProgress,
-	sessionID, flowPath, modelOverride string,
-) (bool, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		return false, fmt.Errorf("session id is required")
-	}
-
 	definitions, provider, err := buildProvider(ctx, flowPath, modelOverride)
 	if err != nil {
-		return false, err
+		return err
 	}
-
-	sessions := storage.NewJSONLSessionWriter(files)
-	replay, err := sessions.Replay(ctx, sessionID)
+	service := knowledge.NewDigestService(knowledge.DigestOptions{
+		Files:        storage.NewFileStore("."),
+		Provider:     provider,
+		SummaryModel: func() string { return definitions.Knowledge.SummaryModel },
+	})
+	result, err := service.Learn(ctx, knowledge.LearnRequest{SessionID: sessionID})
 	if err != nil {
-		return false, fmt.Errorf("replay session %q: %w", sessionID, err)
+		return err
 	}
-
-	lastSeq, err := progress.LastSeq(sessionID)
-	if err != nil {
-		return false, err
-	}
-
-	// Filter to events beyond the checkpoint.
-	var newEvents []storage.SessionEvent
-	for _, event := range replay.Events {
-		if event.Seq > lastSeq {
-			newEvents = append(newEvents, event)
+	printLearnResult(result)
+	for _, session := range result.Sessions {
+		if session.Error != "" {
+			return fmt.Errorf("learn session %q: %s", session.SessionID, session.Error)
 		}
 	}
-	if len(newEvents) == 0 {
-		fmt.Printf("Session %q: no new events, skipped.\n", sessionID)
-		return false, nil
-	}
-
-	sources := eventsToLayeredSources(newEvents)
-	if len(sources) == 0 {
-		// Nothing distillable, but still advance the checkpoint so we don't
-		// re-process these events next time.
-		if err := progress.Update(sessionID, replay.LastSeq); err != nil {
-			return false, err
-		}
-		fmt.Printf("Session %q: no distillable events, checkpoint advanced.\n", sessionID)
-		return false, nil
-	}
-
-	summarizer := knowledge.NewKnowledgeSummarizer(provider, definitions.Knowledge.SummaryModel)
-	docs, err := summarizer.SummarizeLayered(ctx, sources)
-	if err != nil {
-		return false, fmt.Errorf("summarize knowledge: %w", err)
-	}
-
-	store := knowledge.NewMarkdownStore(files, filepath.Join(".agents", "knowledge"))
-	// Owners known for this batch of sources, which is what lets a distilled
-	// private scope become a path the loader accepts. The summarizer is told
-	// them so it can copy one into the frontmatter; this map is the fallback
-	// for when it does not, so the entry is downgraded to flow rather than
-	// written with a private scope that names nobody.
-	owners := sourceOwners(sources)
-	saved := 0
-	for _, md := range docs {
-		entry, parseErr := parseKnowledgeMarkdown(md, sessionID, "")
-		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: skip unparsable knowledge: %v\n", parseErr)
-			continue
-		}
-		entry = withKnowledgeOwner(entry, owners["agent"], owners["team"])
-		// Dedup: skip if an active entry already matches by keyword.
-		if dup, dupErr := store.FindDuplicate(ctx, entry); dupErr == nil && dup != nil {
-			fmt.Printf("Knowledge already exists (matches %q), skipped.\n", dup.ID)
-			continue
-		}
-		savedEntry, saveErr := store.UpsertActive(ctx, entry)
-		if saveErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: save knowledge: %v\n", saveErr)
-			continue
-		}
-		fmt.Printf("Knowledge learned: %s [%s] (version %d)\n", savedEntry.ID, savedEntry.Scope.Type, savedEntry.Version)
-		saved++
-	}
-
-	if err := progress.Update(sessionID, replay.LastSeq); err != nil {
-		return false, err
-	}
-	return saved > 0, nil
+	return nil
 }
 
-// eventLayer names the execution layer an event belongs to, which is what the
-// layered summarizer reports on. The mapping is explicit rather than
-// prefix-based: every event type now lives in the `session.` namespace, so a
-// prefix no longer says which layer produced it.
-func eventLayer(eventType string) string {
-	switch eventType {
-	case types.EventFlowSessionCreated, types.EventFlowSessionUpdated,
-		types.EventFlowTurnStarted, types.EventFlowTurnEnded,
-		types.EventSharedRecordPublished, types.EventSharedRecordConsumed,
-		types.EventRecoveryRequested, types.EventRecoveryCompleted,
-		types.EventMailboxMessageEnqueued, types.EventMailboxMessageClaimed,
-		types.EventMailboxMessageDelivered, types.EventMailboxMessageDead,
-		types.EventMailboxBatchDispatched,
-		types.EventWakeupCreated, types.EventWakeupFired, types.EventWakeupSkipped,
-		types.EventWakeupCancelled, types.EventWakeupExpired:
-		return "flow"
-	case types.EventTeamSessionCreated, types.EventTeamSessionUpdated,
-		types.EventTeamTurnStarted, types.EventTeamTurnEnded,
-		types.EventApprovalRequested, types.EventApprovalResolved,
-		types.EventCommandTurnStarted, types.EventCommandTurnCompleted,
-		types.EventWebhookTurnStarted, types.EventWebhookTurnCompleted:
-		return "team"
-	case types.EventAgentSessionCreated, types.EventAgentSessionUpdated,
-		types.EventAgentTurnStarted, types.EventAgentTurnCompleted,
-		types.EventAgentTurnWaitingInput, types.EventAgentTurnWaitingTool,
-		types.EventAgentTurnWaitingApproval,
-		types.EventAgentModelResponse, types.EventAgentFeedback,
-		types.EventToolCallStarted, types.EventToolCallCompleted,
-		types.EventToolCallFailed, types.EventContextCompacted:
-		return "agent"
-	default:
-		return "team"
-	}
-}
-
-// eventsToLayeredSources converts session events into layer-tagged text
-// fragments for the layered summarizer. SharedRecord payloads are rendered as
-// "[name] summary"; other events fall back to their type as a lightweight
-// signal.
-// eventsToLayeredSources tags each event with its layer and, when the event
-// carries one, the owner the layer's private scope should name.
-//
-// The owner comes from the event header rather than being derived from the
-// layer word: "agent"/"team" say *what kind* of privacy is claimed, and the
-// path that will enforce it needs the name. An event without a TeamID yields
-// no owner, and the distilled entry is then downgraded to flow by
-// withKnowledgeOwner instead of being written as a private entry that names
-// nobody.
-func eventsToLayeredSources(events []storage.SessionEvent) []knowledge.LayeredSource {
-	var sources []knowledge.LayeredSource
-	for _, event := range events {
-		layer := eventLayer(event.Type)
-		text := eventSourceText(event)
-		if text == "" {
-			continue
+// printLearnResult renders one digest pass for a terminal reader.
+func printLearnResult(result knowledge.LearnResult) {
+	for _, session := range result.Sessions {
+		switch session.Status {
+		case knowledge.LearnStatusLearned:
+			for _, entry := range session.Entries {
+				fmt.Printf("Knowledge learned: %s [%s] (version %d)\n", entry.ID, entry.Scope, entry.Version)
+			}
+			for _, id := range session.Duplicates {
+				fmt.Printf("Knowledge already exists (matches %q), skipped.\n", id)
+			}
+		case knowledge.LearnStatusNoNewEvents:
+			fmt.Printf("Session %q: no new events, skipped.\n", session.SessionID)
+		case knowledge.LearnStatusNoDistillableEvents:
+			fmt.Printf("Session %q: no distillable events, checkpoint advanced.\n", session.SessionID)
+		case knowledge.LearnStatusNoNewKnowledge:
+			fmt.Printf("Session %q: no new knowledge produced.\n", session.SessionID)
 		}
-		sources = append(sources, knowledge.LayeredSource{
-			Layer: layer,
-			Text:  text,
-			Owner: eventOwner(event, layer),
-		})
-	}
-	return sources
-}
-
-// eventOwner extracts the owner name a layer's private entries should carry.
-// Only the team id is available on the event header; the agent identity lives
-// in the session's call context, which the header does not reproduce, so an
-// agent-layer source yields no owner and its entry falls back to flow rather
-// than being attributed to a guessed agent.
-func eventOwner(event storage.SessionEvent, layer string) string {
-	if layer != "team" {
-		return ""
-	}
-	return strings.TrimSpace(event.TeamID)
-}
-
-// eventSourceText renders a single session event as a text fragment suitable
-// for distillation. SharedRecord payloads carry their name/summary; other
-// events contribute their type plus a compact JSON payload when non-empty.
-func eventSourceText(event storage.SessionEvent) string {
-	if event.Type == types.EventSharedRecordPublished {
-		raw, ok := event.Payload["record"]
-		if !ok {
-			return ""
+		for _, warning := range session.Warnings {
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
 		}
-		data, err := json.Marshal(raw)
-		if err != nil {
-			return ""
-		}
-		var record types.SharedRecord
-		if err := json.Unmarshal(data, &record); err != nil {
-			return ""
-		}
-		name := strings.TrimSpace(record.Name)
-		summary := strings.TrimSpace(record.Summary)
-		switch {
-		case name == "" && summary == "":
-			return ""
-		case name == "":
-			return summary
-		case summary == "":
-			return name
-		default:
-			return fmt.Sprintf("[%s] %s", name, summary)
+		if session.Error != "" {
+			fmt.Fprintf(os.Stderr, "Error: %s\n", session.Error)
 		}
 	}
-
-	// Non-shared-record events: use the type and, when present, a compact
-	// payload so the summarizer can see the substantive content.
-	if len(event.Payload) == 0 {
-		return event.Type
-	}
-	data, err := json.Marshal(event.Payload)
-	if err != nil {
-		return event.Type
-	}
-	return fmt.Sprintf("%s %s", event.Type, string(data))
-}
-
-// parseKnowledgeMarkdown converts the summarizer's markdown output into a
-// KnowledgeEntry, extracting the stable id/scope/confidence/keywords from the
-// frontmatter and the title/body from the document.
-func parseKnowledgeMarkdown(md, sessionID, scope string) (types.KnowledgeEntry, error) {
-	var meta struct {
-		ID         string   `yaml:"id"`
-		Scope      string   `yaml:"scope"`
-		Confidence string   `yaml:"confidence"`
-		Keywords   []string `yaml:"keywords"`
-		Status     string   `yaml:"status"`
-	}
-	body, err := frontmatter.Parse(strings.NewReader(md), &meta)
-	if err != nil {
-		return types.KnowledgeEntry{}, fmt.Errorf("parse knowledge markdown: %w", err)
-	}
-	content := strings.TrimSpace(string(body))
-	if content == "" {
-		return types.KnowledgeEntry{}, fmt.Errorf("knowledge summarizer returned empty body")
-	}
-
-	id := strings.TrimSpace(meta.ID)
-	if id == "" {
-		id = sessionID
-	}
-
-	title := firstLineOf(content)
-	if strings.HasPrefix(title, "#") {
-		title = strings.TrimSpace(strings.TrimLeft(title, "#"))
-	}
-
-	scopeType := strings.ToLower(scope)
-	if scopeType == "" {
-		scopeType = strings.ToLower(meta.Scope)
-	}
-	scopeType = normalizeScope(scopeType)
-
-	entry := types.KnowledgeEntry{
-		ID:         id,
-		Title:      title,
-		Content:    content,
-		Keys:       meta.Keywords,
-		Scope:      types.Scope{Type: scopeType},
-		Status:     "active",
-		Confidence: meta.Confidence,
-		Source:     sessionID,
-		Basis:      []types.BasisRef{{Kind: "session", Path: sessionID}},
-		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-	}
-	return entry, nil
+	fmt.Printf("Learned %d session(s).\n", result.Learned)
 }
 
 // runKnowledgeCLI dispatches `heron knowledge <sid|gc>`. With no argument it
@@ -983,168 +739,26 @@ func runKnowledgeCLI(args []string) {
 	}
 }
 
-// normalizeScope maps a scope string onto the canonical flow|team|agent set.
-// Legacy values ("all" -> flow, "agents" -> agent) are tolerated so old
-// frontmatter keeps loading correctly.
-//
-// This only chooses the *spelling* of the scope. It does not decide who owns a
-// private entry, because a bare "agent"/"team" names nobody — and an entry that
-// claims privacy without naming an owner is now rejected at load rather than
-// silently indexed and reachable by no one. The caller pairs this with an owner
-// (withKnowledgeOwner) before writing, so what lands on disk is a scope a path
-// can enforce.
-func normalizeScope(scope string) string {
-	switch strings.ToLower(strings.TrimSpace(scope)) {
-	case "team", "agent":
-		return strings.ToLower(strings.TrimSpace(scope))
-	case "all":
-		return "flow"
-	case "agents":
-		return "agent"
-	default:
-		return "flow"
-	}
-}
-
-// withKnowledgeOwner fills in the owner list a private scope requires, or
-// downgrades the scope to flow when no owner is known.
-//
-// The learn path distills a session into knowledge and its summarizer emits a
-// scope word ("agent", "team", "flow") with no owner attached — the owner is a
-// property of *where the rule came from*, which is the session's agent and
-// team, not something the model can be expected to invent. Without this the
-// entry would be written with scope.type: agent and an empty scope.agents,
-// which the loader rejects (private to nobody is unreachable), so every
-// distilled agent-scoped rule would turn into a startup failure.
-//
-// Downgrading to flow when there is no owner is the honest fallback: the
-// entry's text is still useful, and "visible to everyone" is a claim the layout
-// can enforce, whereas a private scope naming nobody is not.
-func withKnowledgeOwner(entry types.KnowledgeEntry, agentID, teamID string) types.KnowledgeEntry {
-	switch entry.Scope.Type {
-	case "agent":
-		entry.Scope.Agents = nonEmptyStrings(append(entry.Scope.Agents, agentID))
-		if len(entry.Scope.Agents) == 0 {
-			entry.Scope = types.Scope{Type: "flow"}
-		}
-	case "team":
-		entry.Scope.Teams = nonEmptyStrings(append(entry.Scope.Teams, teamID))
-		if len(entry.Scope.Teams) == 0 {
-			entry.Scope = types.Scope{Type: "flow"}
-		}
-	}
-	return entry
-}
-
-// nonEmptyStrings drops blank entries so appending an unknown owner cannot
-// produce a list that is non-empty but names nobody.
-func nonEmptyStrings(values []string) []string {
-	var result []string
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			result = append(result, trimmed)
-		}
-	}
-	return result
-}
-
-// sourceOwners collects the first owner named per layer, which is the value a
-// distilled entry of that layer should be attributed to. Layers with no owner
-// are absent from the result, not present with an empty string, so callers can
-// tell "unknown" from "known to be empty".
-func sourceOwners(sources []knowledge.LayeredSource) map[string]string {
-	owners := make(map[string]string)
-	for _, src := range sources {
-		layer := strings.TrimSpace(src.Layer)
-		owner := strings.TrimSpace(src.Owner)
-		if layer == "" || owner == "" {
-			continue
-		}
-		if _, seen := owners[layer]; !seen {
-			owners[layer] = owner
-		}
-	}
-	return owners
-}
-
-func knowledgeStore() *knowledge.MarkdownStore {
-	files := storage.NewFileStore(".")
-	root := filepath.Join(".agents", "knowledge")
-	return knowledge.NewMarkdownStore(files, root)
-}
-
 // runKnowledgeGCCLI archives stale knowledge.
 //
-// # What GC can and cannot still decide
-//
-// It used to archive on two signals: an explicit ExpiresAt, and "older than the
-// window AND never hit". The second is gone. Hits were recorded by the
-// knowledge injector as it matched entries per query; with retrieval moved to
-// agentic search there is no injector to observe a hit, and nothing else in the
-// engine sees the model read a knowledge file — Grep and Read are generic tools
-// with no idea that a path happens to be knowledge. Rather than keep consulting
-// a stats file that would be empty forever (and so silently archive every entry
-// old enough to qualify, reporting "zero hits" as if it were a fact), GC now
-// decides on ExpiresAt alone.
-//
-// The consequence is deliberate and worth stating plainly: age by itself no
-// longer archives anything. An entry with no ExpiresAt is kept indefinitely.
-// That is the conservative direction — the alternative is deleting knowledge
-// the model may be relying on, on the strength of a signal that stopped being
-// collected.
+// Only an explicit expires_at is consulted: age by itself archives nothing,
+// and an entry with no expires_at is kept indefinitely.
 func runKnowledgeGCCLI(args []string) {
 	fs := flag.NewFlagSet("knowledge gc", flag.ExitOnError)
 	_ = fs.Parse(args)
 
-	store := knowledgeStore()
-	entries, err := store.LoadAll(context.Background())
+	service := knowledge.NewDigestService(knowledge.DigestOptions{
+		Files: storage.NewFileStore("."),
+	})
+	result, err := service.GC(context.Background())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-
-	now := time.Now().UTC()
-
-	archived := 0
-	for _, e := range entries {
-		if e.Status != "active" {
-			continue
-		}
-		if shouldArchive(e, now) {
-			if err := store.Archive(context.Background(), e.ID); err != nil {
-				fmt.Fprintf(os.Stderr, "Error archiving %q: %v\n", e.ID, err)
-				os.Exit(1)
-			}
-			fmt.Printf("Archived %q\n", e.ID)
-			archived++
-		}
+	for _, id := range result.Archived {
+		fmt.Printf("Archived %q\n", id)
 	}
-	fmt.Printf("GC complete: %d knowledge archived.\n", archived)
-}
-
-// shouldArchive decides whether an active entry should be archived during GC.
-//
-// Only an explicit ExpiresAt is consulted; see runKnowledgeGCCLI for why the
-// "stale by age and never used" rule was removed rather than left reading an
-// empty stats file.
-func shouldArchive(e types.KnowledgeEntry, now time.Time) bool {
-	if e.ExpiresAt == "" {
-		return false
-	}
-	t, err := time.Parse(time.RFC3339, e.ExpiresAt)
-	if err != nil {
-		// An unparsable ExpiresAt is treated as "no expiry" rather than as an
-		// immediate one: a typo in a timestamp must not delete the entry.
-		return false
-	}
-	return now.After(t)
-}
-
-func firstLineOf(content string) string {
-	if index := strings.IndexByte(content, '\n'); index >= 0 {
-		return strings.TrimSpace(content[:index])
-	}
-	return strings.TrimSpace(content)
+	fmt.Printf("GC complete: %d knowledge archived.\n", result.Count)
 }
 
 func runTUI(flowPath string, o cliOverrides) {

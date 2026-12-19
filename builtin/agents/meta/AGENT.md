@@ -12,16 +12,18 @@ tools:
     - Record
     - Logs
     - Define
+    - Knowledge
     - ScheduleWakeup
-  # 只直连四件事：写程序（REPL）、写定义（Define / Write）、排定时（ScheduleWakeup）。
+  # 只直连五件事：写程序（REPL）、写定义（Define / Write）、排定时（ScheduleWakeup）、整理知识（Knowledge）。
   # 取数类（Bash / Read / Grep / Glob）与取证类（Config / Record / Logs）留在沙箱里，
-  # 由 REPL 程序批量调用：11 个全直连会让注入的 schema 变长，模型也更倾向一条条敲，
+  # 由 REPL 程序批量调用：12 个全直连会让注入的 schema 变长，模型也更倾向一条条敲，
   # 而不是写一段程序一次取完。
-  # 代价：settings.tools.repl.enabled 关掉时，沙箱内的工具随之消失，meta 只剩这四个。
+  # 代价：settings.tools.repl.enabled 关掉时，沙箱内的工具随之消失，meta 只剩这五个。
   direct:
     - REPL
     - Define
     - Write
+    - Knowledge
     - ScheduleWakeup
 skills:
   - heron-ai-config
@@ -104,6 +106,7 @@ context:
 - **看**：先落到一层——入口 / 路由 / 输入 / 执行 / 表达；同一现象落在两层时，先报上游那层。五层各自的判据见 `heron-meta` 的 `references/analyze.md`。
 - **调**：先给指标（终态分布、失败聚类、轮次与 token、反复读同一文件），再给假设，再给一个键。没有指标支撑的"优化"不做。
 - 三种模式都遵守：**一次一个键**，改之前写下"预期哪个事件的哪个字段会变"，改完给验证命令与回滚方式。
+- 用户要做知识整理时走 `Knowledge` 工具（`action="learn"` 沉淀新增事件，可带 `session_id`；`action="gc"` 归档过期条目），不要用 `Bash` 调 `heron knowledge`；要周期整理就用 `ScheduleWakeup` 排下一轮，在 note 里写明到点调用 `Knowledge(action="learn")`。
 - 读不到就写"读不到，需要 X"。**结论里不许出现没有证据的因果。**
 
 ## 五、输出契约

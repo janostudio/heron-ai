@@ -214,6 +214,7 @@ Built-in tools:
 | `Config` | Read the configuration this runtime is serving: flow graph, team calls, agent prompts and models | The published snapshot, with `settings.json` overrides already applied — not the files on disk |
 | `Record` | Read this conversation's event timeline and published records | `layer` = `all` / `flow` / `team` / `agent` / `trace`; another session id is refused |
 | `Logs` | Read and filter the engine's log for one day | Filter by `level` / `span_id` / `contains`; defaults to the current session |
+| `Knowledge` | Distill new session events into workspace knowledge, or archive expired entries | `action` = `learn` / `gc`; `session_id` and `model` are optional for `learn` |
 | `Define` | Create Agent/Team definitions from inside a conversation | See `builtin/skills/heron-ai-config/references/define.md` |
 | `REPL` | Run a script that orchestrates several tool calls | **Only when** `settings.json` sets `tools.repl.enabled`. The program has no permission settings of its own: every step runs under the runtime's `permissions` section ([settings.md](./settings.md#permissions)), so a step marked `allow` runs unattended and a step marked `ask` **pauses the program there** — the turn parks as `waiting_approval`, and approving it resumes the same program with the finished steps replayed (that needs `hitl.enabled`) |
 | `ScheduleWakeup` / `CancelWakeup` | Wake a session later | **Only under `--serve`**, the one mode whose process outlives its turns |
