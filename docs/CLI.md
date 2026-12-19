@@ -292,6 +292,8 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/api/tool-tasks/{task_id}/stream` | SSE stream for one Tool task |
 | GET | `/api/config` | Settings snapshot the page shows behind its config entry |
 | PATCH | `/api/config` | Edit the fields the page can change |
+| POST | `/api/knowledge/learn` | Incremental knowledge digest: body `{"session_id"?, "model"?}`; omitting `session_id` processes every session. Answers with the per-session report |
+| POST | `/api/knowledge/gc` | Archive active knowledge entries whose `expires_at` has passed |
 | PUT | `/api/agents/{id}/model` | Switch one Agent's model in its definition file (body `{"model", "reasoning"?}`) |
 | PUT | `/api/models/default` | Switch the workspace default model |
 | POST | `/api/feedback` | Publish a feedback report |

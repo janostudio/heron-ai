@@ -74,6 +74,10 @@ type RuntimeBundle struct {
 	Tasks        types.ToolTaskStore
 	TaskControl  types.ToolTaskCanceller
 
+	// KnowledgeDigest runs incremental knowledge distillation and expiry
+	// archiving; the Knowledge tool and the HTTP endpoints share this instance.
+	KnowledgeDigest *knowledge.DigestService
+
 	// Files is the same FileStore the session writer writes through. It is
 	// exposed for read-only consumers (the web record view) so they can replay
 	// a session without going through the runtime: reading history must not
@@ -333,6 +337,20 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// Record covers the event stream; Logs covers what never became an event.
 	// Both read the runtime data directory the file tools are refused.
 	toolRegistry.Register(agent.NewLogsTool(files))
+	// Knowledge: the same digest service the CLI and the HTTP endpoints call.
+	// The summary model is read from the live snapshot because a reload can
+	// change settings.knowledge.summary_model.
+	knowledgeDigest := knowledge.NewDigestService(knowledge.DigestOptions{
+		Files:    files,
+		Provider: provider,
+		SummaryModel: func() string {
+			if current := store.Snapshot(); current != nil {
+				return current.Knowledge.SummaryModel
+			}
+			return ""
+		},
+	})
+	toolRegistry.Register(agent.NewKnowledgeTool(knowledgeDigest))
 
 	// REPL (code mode) is opt-in through settings.json tools.repl.
 	// Everything it needs is constructed here rather than inside the tool so the
@@ -714,6 +732,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		TaskControl:       taskRunner,
 		DefinitionStore:   store,
 		ReloadDefinitions: reloadDefinitions(store),
+		KnowledgeDigest:   knowledgeDigest,
 		MCP:               mcpAdapter,
 		Workspace:         workspaceService,
 	}, nil

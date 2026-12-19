@@ -3554,6 +3554,24 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					Description: "How many of the most recent matching lines to return. Default 100, maximum 500."},
 			},
 		},
+		"Knowledge": {
+			Name: "Knowledge", Type: "object",
+			Description: "Distill durable knowledge from recorded session events into the workspace knowledge store, " +
+				"or archive expired entries. action=learn reads one session (session_id) or every session when " +
+				"session_id is omitted: it processes events added since the last checkpoint, asks the summary model " +
+				"for structured entries, skips duplicates of active entries and writes Markdown files under " +
+				".agents/knowledge. action=gc archives entries whose expires_at has passed. Returns a JSON report " +
+				"listing each session's status, saved entries, duplicates and warnings.",
+			Properties: map[string]types.JSONProperty{
+				"action": {Type: "string", Enum: []string{"learn", "gc"},
+					Description: "learn = distill new events into knowledge entries; gc = archive entries whose expires_at has passed."},
+				"session_id": {Type: "string",
+					Description: "Optional for learn: one session id to distill. Omit to distill every session in this workspace."},
+				"model": {Type: "string",
+					Description: "Optional for learn: summary model name. Omit to use the configured summary model or the default model."},
+			},
+			Required: []string{"action"},
+		},
 		"Define": {
 			Name: "Define", Type: "object",
 			Description: "Create or update this engine's Agent and Team definitions from a spec. " +

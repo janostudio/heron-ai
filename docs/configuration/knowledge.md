@@ -162,6 +162,14 @@ heron knowledge                # learn from every session
 heron knowledge gc             # archive entries whose expires_at has passed
 ```
 
+The same two operations are reachable without the CLI, through one shared
+digest service and the same `learn-progress.jsonl` checkpoint:
+
+- builtin tool `Knowledge` — `action: "learn"` (optional `session_id`, `model`)
+  or `action: "gc"`;
+- `POST /api/knowledge/learn` and `POST /api/knowledge/gc` on a `--serve`
+  instance.
+
 `gc` used to also archive entries that were old and had never been retrieved.
 It cannot any more: hit statistics were recorded by the retrieval path that has
 been removed, and nothing else observes the agent reading a knowledge file. An

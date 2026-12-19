@@ -14,6 +14,7 @@ import (
 	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/flowtarget"
+	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/media"
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -71,6 +72,16 @@ type Handler struct {
 	// writer applies edits back to definition files. Nil means the handler is
 	// read-only, which is the case for handlers built without a config root.
 	writer *definitions.Writer
+	// knowledge runs incremental knowledge distillation and expiry archiving
+	// for the /api/knowledge endpoints. Nil means those endpoints answer 503.
+	knowledge *knowledge.DigestService
+}
+
+// SetKnowledgeDigest wires the knowledge digest service in. It is the same
+// service the Knowledge tool calls, so the tool and the endpoints cannot
+// disagree about checkpoints or archived entries.
+func (h *Handler) SetKnowledgeDigest(service *knowledge.DigestService) {
+	h.knowledge = service
 }
 
 // SetDefinitionWriter wires the writer that applies edits to definition files.

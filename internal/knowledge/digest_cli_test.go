@@ -1,4 +1,4 @@
-package main
+package knowledge
 
 import (
 	"testing"
@@ -22,7 +22,7 @@ keywords: [payment, retry, idempotency]
 Retry requests must use the same idempotency key.
 `
 
-	entry, err := parseKnowledgeMarkdown(md, "s1", "flow")
+	entry, err := parseKnowledgeMarkdown(md, "s1")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -59,15 +59,15 @@ func TestParseKnowledgeMarkdownFallsBackToSessionID(t *testing.T) {
 	md := `# No id in frontmatter
 
 Some content.`
-	entry, err := parseKnowledgeMarkdown(md, "s1", "team")
+	entry, err := parseKnowledgeMarkdown(md, "s1")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if entry.ID != "s1" {
 		t.Fatalf("expected id s1, got %q", entry.ID)
 	}
-	if entry.Scope.Type != "team" {
-		t.Fatalf("expected scope team, got %q", entry.Scope.Type)
+	if entry.Scope.Type != "flow" {
+		t.Fatalf("expected scope flow when frontmatter names none, got %q", entry.Scope.Type)
 	}
 }
 

@@ -11,6 +11,7 @@ tools:
   - Config
   - Record
   - Logs
+  - Knowledge
 scripts:
   - scripts/inspect.sh
   - scripts/report.sh
@@ -46,3 +47,12 @@ HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh r
 没起 `--serve` 时这两个接口不存在；`.agents/data/**` 对文件工具是关闭的，只能走 `Record`/`Logs` 工具——**读不到就说读不到**。
 
 `heron skill heron-meta scripts/report.sh` 在 `report.md` 的场景里生成 issue 正文。
+
+## 整理知识
+
+知识沉淀与归档走 `Knowledge` 工具，不要 shell 出去调 CLI：
+
+- `Knowledge(action="learn", session_id="<id>")`：把一个会话的新增事件蒸馏成 `.agents/knowledge` 条目；省略 `session_id` 则处理本工作区全部会话。
+- `Knowledge(action="gc")`：归档 `expires_at` 已过的条目（不删文件）。
+- 返回 JSON：每个会话的 `status`（`learned` / `no_new_events` / `no_distillable_events` / `no_new_knowledge` / `failed`）、新增条目、重复命中的 id、warnings 与 `last_seq`。
+- 定时：若用户要周期整理，用 `ScheduleWakeup` 排下一次，并在 note 里写明到点后调用 `Knowledge(action="learn")` 与结果的确认方式。
