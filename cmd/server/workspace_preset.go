@@ -170,23 +170,33 @@ const knowledgeIndexPreset = `# 这个工作区的长期记忆
 这里放「下次还要用」的东西。它不会自动进上下文——助手用 Grep / Read 找它，
 所以文件名、标题和正文都要写清楚以后会搜的原词。
 
-## 一个主题一个文件
+## 按 topic 分组，一个条目一个文件
 
     .agents/knowledge/
-    ├── index.md          本文件：导航，不作为条目加载
-    ├── profile.md        怎么称呼、语言、回答风格
-    ├── environment.md    常用目录、命令、工具链
-    └── conventions.md    项目约定、反复纠正过的地方
+    ├── index.md              根索引：列出所有 topic（自动生成，勿手改）
+    ├── profile/
+    │   ├── index.md          该 topic 的条目索引（自动生成，勿手改）
+    │   └── profile.md        怎么称呼、语言、回答风格
+    └── conventions/
+        ├── index.md
+        └── environment.md    常用目录、命令、工具链、项目约定
+
+条目文件放在 .agents/knowledge/<topic>/<id>.md；topic 用小写 slug。
 
 ## 条目格式
 
     ---
+    schema_version: v1
+    kind: preference
+    topic: profile
     id: profile
     title: 用户偏好
     summary: 称呼、语言、回答风格；每次对话都适用。
     keys: ["称呼", "偏好", "语言", "风格"]
+    tags: ["profile", "preferences"]
     scope:
-      type: all
+      type: flow
+    confidence: high
     ---
 
     # 用户偏好
@@ -194,9 +204,10 @@ const knowledgeIndexPreset = `# 这个工作区的长期记忆
     ## 称呼
     - 叫我 …
 
+正文里可以用 [[id]] 链接其他页面、用 ![[id]] 嵌入其他页面；tags 会生成 .tags/<tag>.md 标签页。
 新建条目就照抄上面这段，只改内容和值，不要自创字段。放到 .agents/knowledge/ 下时
-scope 就写 all；改成 agent 或 team 之前先确认文件确实在 .agents/agents/<id>/knowledge/
-或 .agents/teams/<id>/knowledge/ 下。
+scope 就写 flow；改成 agent 或 team 之前先确认文件确实在 .agents/agents/<id>/knowledge/<topic>/
+或 .agents/teams/<id>/knowledge/<topic>/ 下。
 
 写坏了会让下一次 heron --serve 直接起不来：知识条目在启动时校验（--check-config 不查这一块），
 报错会指出文件和问题的字段。改已有条目时先 Read 再改正文，不要动 frontmatter 的结构。

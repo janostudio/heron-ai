@@ -3577,19 +3577,44 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Knowledge": {
 			Name: "Knowledge", Type: "object",
-			Description: "Distill durable knowledge from recorded session events into the workspace knowledge store, " +
-				"or archive expired entries. action=learn reads one session (session_id) or every session when " +
-				"session_id is omitted: it processes events added since the last checkpoint, asks the summary model " +
-				"for structured entries, skips duplicates of active entries and writes Markdown files under " +
-				".agents/knowledge. action=gc archives entries whose expires_at has passed. Returns a JSON report " +
-				"listing each session's status, saved entries, duplicates and warnings.",
+			Description: "Read, distill and curate the workspace knowledge wiki. " +
+				"action=learn distills events added since the last checkpoint for one session (session_id) or every session " +
+				"into structured Markdown pages under .agents/knowledge/<topic>/, overwriting an existing page when a matching one exists. " +
+				"action=gc archives active pages whose expires_at has passed. " +
+				"action=list returns page metadata filtered by scope, kind, topic, tag, status and a result limit. " +
+				"action=find full-text searches pages via the derived index (id, title, summary, keys, tags, body) for query. " +
+				"action=read returns one page (id or topic/id) with transclusions ![[...]] expanded plus its links and backlinks. " +
+				"action=links returns a page's outbound links and backlinks. action=graph returns the link graph induced by the filters. " +
+				"action=tags lists tags with counts. action=reindex rebuilds the derived search/link index from files. " +
+				"action=curate asks the summary model to review page metadata and propose archive/merge operations; it only " +
+				"plans unless apply=true. Returns a JSON report.",
 			Properties: map[string]types.JSONProperty{
-				"action": {Type: "string", Enum: []string{"learn", "gc"},
-					Description: "learn = distill new events into knowledge entries; gc = archive entries whose expires_at has passed."},
+				"action": {Type: "string", Enum: []string{"learn", "gc", "list", "find", "read", "links", "graph", "tags", "reindex", "curate"},
+					Description: "learn = distill new events into knowledge pages; gc = archive pages whose expires_at has passed; " +
+						"list = return page metadata; find = full-text search; read = read one page with transclusions expanded and links; " +
+						"links = outbound links and backlinks; graph = link graph; tags = tag counts; reindex = rebuild the derived index; curate = propose archive/merge operations."},
 				"session_id": {Type: "string",
 					Description: "Optional for learn: one session id to distill. Omit to distill every session in this workspace."},
 				"model": {Type: "string",
-					Description: "Optional for learn: summary model name. Omit to use the configured summary model or the default model."},
+					Description: "Optional summary/curation model name. Omit to use the configured summary model or the default model."},
+				"scope": {Type: "string", Enum: []string{"flow", "team", "agent"},
+					Description: "Optional scope filter for list, find, graph and curate."},
+				"kind": {Type: "string", Enum: []string{"fact", "rule", "preference", "procedure", "decision", "lesson"},
+					Description: "Optional kind filter for list, find, graph and curate."},
+				"topic": {Type: "string",
+					Description: "Optional topic slug filter for list, find, graph and curate."},
+				"tag": {Type: "string",
+					Description: "Optional tag slug filter for list, find, graph and curate."},
+				"id": {Type: "string",
+					Description: "Page id or topic/id, required for read and links."},
+				"query": {Type: "string",
+					Description: "Required for find: words matched against metadata and body text. Optional for list."},
+				"status": {Type: "string", Enum: []string{"active", "archived", "all"},
+					Description: "Optional status filter for list; default active."},
+				"limit": {Type: "integer",
+					Description: "Optional maximum number of entries returned by list, find or graph (default 50/200, maximum 200/1000)."},
+				"apply": {Type: "boolean",
+					Description: "For curate: apply the validated operations. Default false returns the plan only."},
 			},
 			Required: []string{"action"},
 		},

@@ -56,18 +56,24 @@ func TestBuildToolSchemasIncludesKnowledge(t *testing.T) {
 	require.Contains(t, schema.Required, "action")
 	action, ok := schema.Properties["action"]
 	require.True(t, ok)
-	require.Equal(t, []string{"learn", "gc"}, action.Enum)
-	require.Contains(t, schema.Properties, "session_id")
-	require.Contains(t, schema.Properties, "model")
+	require.Equal(t, []string{"learn", "gc", "list", "find", "read", "links", "graph", "tags", "reindex", "curate"}, action.Enum)
+	for _, property := range []string{"session_id", "model", "scope", "kind", "topic", "tag", "id", "query", "status", "limit", "apply"} {
+		require.Contains(t, schema.Properties, property)
+	}
 }
 
 func TestKnowledgeToolLearnReturnsReport(t *testing.T) {
 	doc := strings.Join([]string{
 		"---",
-		"id: digest-fact",
-		"scope: flow",
+		"schema_version: v1",
+		"kind: fact",
+		"topic: digest",
+		"title: Digest Fact",
+		"summary: distilled statement",
+		"scope:",
+		"  type: flow",
 		"confidence: high",
-		"keywords: [digest]",
+		"keys: [digest]",
 		"---",
 		"",
 		"# Digest Fact",
@@ -90,8 +96,32 @@ func TestKnowledgeToolLearnReturnsReport(t *testing.T) {
 	require.Len(t, report.Sessions, 1)
 	require.Equal(t, knowledge.LearnStatusLearned, report.Sessions[0].Status)
 	require.Len(t, report.Sessions[0].Entries, 1)
-	require.Equal(t, "digest-fact", report.Sessions[0].Entries[0].ID)
-	require.True(t, files.Exists(".agents/knowledge/digest-fact.md"))
+	entry := report.Sessions[0].Entries[0]
+	require.Equal(t, "fact", entry.Kind)
+	require.Equal(t, "digest", entry.Topic)
+	require.True(t, strings.HasPrefix(entry.ID, "fact-digest-fact-"), entry.ID)
+	require.True(t, files.Exists(".agents/knowledge/digest/"+entry.ID+".md"))
+
+	// The metadata listing returns the entry without reading the body.
+	listResult, err := tool.Execute(context.Background(), map[string]any{"action": "list"})
+	require.NoError(t, err)
+	require.True(t, listResult.Success, listResult.Error)
+	var list knowledge.ListResult
+	require.NoError(t, json.Unmarshal([]byte(listResult.Content), &list))
+	require.Equal(t, 1, list.Total)
+	require.Equal(t, entry.ID, list.Entries[0].ID)
+	require.Equal(t, "fact", list.Entries[0].Kind)
+
+	findResult, err := tool.Execute(context.Background(), map[string]any{"action": "find", "query": "digest"})
+	require.NoError(t, err)
+	require.True(t, findResult.Success, findResult.Error)
+	var found knowledge.ListResult
+	require.NoError(t, json.Unmarshal([]byte(findResult.Content), &found))
+	require.Equal(t, 1, found.Total)
+
+	emptyFind, err := tool.Execute(context.Background(), map[string]any{"action": "find"})
+	require.NoError(t, err)
+	require.False(t, emptyFind.Success)
 }
 
 func TestKnowledgeToolGCReturnsReport(t *testing.T) {
@@ -113,9 +143,69 @@ func TestKnowledgeToolRejectsUnknownAction(t *testing.T) {
 	require.Contains(t, result.Error, "unknown action")
 }
 
+func TestKnowledgeToolCuratePlansWithoutApplying(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	for _, id := range []string{"entry-a", "entry-b"} {
+		content := "---\nid: " + id + "\nkind: fact\ntitle: " + id + "\nsummary: summary " + id +
+			"\nstatus: active\nkeys: [" + id + "]\nscope:\n  type: flow\n---\n\nbody\n"
+		require.NoError(t, files.Write(".agents/knowledge/"+id+".md", []byte(content)))
+	}
+	service := knowledge.NewDigestService(knowledge.DigestOptions{
+		Files:    files,
+		Provider: &knowledgeStubModel{text: `{"operations":[{"op":"archive","id":"entry-a","reason":"obsolete"}]}`},
+	})
+	tool := NewKnowledgeTool(service)
+
+	result, err := tool.Execute(context.Background(), map[string]any{"action": "curate"})
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+	var report knowledge.CurateResult
+	require.NoError(t, json.Unmarshal([]byte(result.Content), &report))
+	require.True(t, report.DryRun)
+	require.Len(t, report.Operations, 1)
+	require.Empty(t, report.Applied)
+}
+
 func TestKnowledgeToolWithoutService(t *testing.T) {
 	tool := NewKnowledgeTool(nil)
 	result, err := tool.Execute(context.Background(), map[string]any{"action": "learn"})
 	require.NoError(t, err)
 	require.False(t, result.Success)
+}
+
+func TestKnowledgeToolWikiActions(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	require.NoError(t, files.Write(".agents/knowledge/guide/a.md", []byte(
+		"---\nid: a\nkind: fact\ntopic: guide\ntitle: Page A\nsummary: page a\nstatus: active\ntags: [shared]\nscope:\n  type: flow\n---\n\n# A\n\n![[b]]\n\nSee [[b]].\n",
+	)))
+	require.NoError(t, files.Write(".agents/knowledge/guide/b.md", []byte(
+		"---\nid: b\nkind: fact\ntopic: guide\ntitle: Page B\nsummary: page b\nstatus: active\ntags: [shared]\nscope:\n  type: flow\n---\n\n# B\n\nbody b\n",
+	)))
+	service := knowledge.NewDigestService(knowledge.DigestOptions{Files: files, Provider: &knowledgeStubModel{text: "unused"}})
+	tool := NewKnowledgeTool(service)
+
+	readResult, err := tool.Execute(context.Background(), map[string]any{"action": "read", "id": "a"})
+	require.NoError(t, err)
+	require.True(t, readResult.Success, readResult.Error)
+	require.Contains(t, readResult.Content, "body b")
+
+	linksResult, err := tool.Execute(context.Background(), map[string]any{"action": "links", "id": "b"})
+	require.NoError(t, err)
+	require.True(t, linksResult.Success, linksResult.Error)
+	require.Contains(t, linksResult.Content, "backlinks")
+
+	graphResult, err := tool.Execute(context.Background(), map[string]any{"action": "graph"})
+	require.NoError(t, err)
+	require.True(t, graphResult.Success, graphResult.Error)
+	require.Contains(t, graphResult.Content, "Page A")
+
+	tagsResult, err := tool.Execute(context.Background(), map[string]any{"action": "tags"})
+	require.NoError(t, err)
+	require.True(t, tagsResult.Success, tagsResult.Error)
+	require.Contains(t, tagsResult.Content, "shared")
+
+	missing, err := tool.Execute(context.Background(), map[string]any{"action": "read", "id": "missing"})
+	require.NoError(t, err)
+	require.False(t, missing.Success)
+	require.Contains(t, missing.Error, "not found")
 }

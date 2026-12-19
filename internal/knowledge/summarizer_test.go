@@ -28,7 +28,7 @@ func (m *capturingSummarizerModel) Chat(ctx context.Context, messages []types.Me
 		return nil, m.err
 	}
 	if m.text == "" {
-		m.text = "distilled knowledge"
+		m.text = "---\nkind: fact\nconfidence: high\ntitle: T\n---\n\nbody"
 	}
 	return &types.ChatResponse{Text: m.text}, nil
 }
@@ -37,30 +37,16 @@ func (m *capturingSummarizerModel) ChatStream(ctx context.Context, messages []ty
 	return nil, nil
 }
 
-func TestSummarizerSummarizeReturnsTrimmedText(t *testing.T) {
-	model := &capturingSummarizerModel{text: "  ---\nkind: fact\n---\n\nbody  "}
-	s := NewKnowledgeSummarizer(model, "")
-
-	got, err := s.Summarize(context.Background(), []string{"a candidate source"})
-	if err != nil {
-		t.Fatalf("Summarize returned error: %v", err)
-	}
-	if !strings.HasPrefix(got, "---") || !strings.HasSuffix(got, "body") {
-		t.Fatalf("expected trimmed text, got %q", got)
-	}
-	if strings.HasPrefix(got, " ") || strings.HasSuffix(got, " ") {
-		t.Fatalf("expected TrimSpace applied, got %q", got)
-	}
-}
-
 func TestSummarizerBuildsRequestShape(t *testing.T) {
-	// summaryModel = "gpt-x" -> config.Model == "gpt-x".
-	model := &capturingSummarizerModel{text: "entry"}
+	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
 	s := NewKnowledgeSummarizer(model, "gpt-x")
 
-	_, err := s.Summarize(context.Background(), []string{"source one", "source two"})
+	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{
+		{Layer: "flow", Text: "source one"},
+		{Layer: "team", Text: "source two", Owner: "team-a"},
+	}, nil)
 	if err != nil {
-		t.Fatalf("Summarize returned error: %v", err)
+		t.Fatalf("SummarizeLayered returned error: %v", err)
 	}
 
 	if model.lastTools != nil {
@@ -69,8 +55,8 @@ func TestSummarizerBuildsRequestShape(t *testing.T) {
 	if model.lastConfig.Model != "gpt-x" {
 		t.Fatalf("expected config.Model == %q, got %q", "gpt-x", model.lastConfig.Model)
 	}
-	if model.lastConfig.MaxOutputTokens == nil || *model.lastConfig.MaxOutputTokens != 2048 {
-		t.Fatalf("expected MaxOutputTokens=2048, got %v", model.lastConfig.MaxOutputTokens)
+	if model.lastConfig.MaxOutputTokens == nil || *model.lastConfig.MaxOutputTokens != 4096 {
+		t.Fatalf("expected MaxOutputTokens=4096, got %v", model.lastConfig.MaxOutputTokens)
 	}
 	if model.lastConfig.Temperature == nil || *model.lastConfig.Temperature != 0.0 {
 		t.Fatalf("expected Temperature=0.0, got %v", model.lastConfig.Temperature)
@@ -88,6 +74,12 @@ func TestSummarizerBuildsRequestShape(t *testing.T) {
 	if !strings.Contains(model.lastMessages[0].Content, "knowledge summarizer") {
 		t.Fatalf("expected system prompt marker, got %q", model.lastMessages[0].Content)
 	}
+	if !strings.Contains(model.lastMessages[0].Content, "kind: <fact|rule|preference|procedure|decision|lesson>") {
+		t.Fatalf("expected frontmatter schema in system prompt, got %q", model.lastMessages[0].Content)
+	}
+	if strings.Contains(model.lastMessages[0].Content, "sha256") {
+		t.Fatalf("prompt must not ask for fabricated hashes, got %q", model.lastMessages[0].Content)
+	}
 	if model.lastMessages[1].Role != "user" {
 		t.Fatalf("expected user role, got %q", model.lastMessages[1].Role)
 	}
@@ -98,31 +90,37 @@ func TestSummarizerBuildsRequestShape(t *testing.T) {
 		!strings.Contains(model.lastMessages[1].Content, "source two") {
 		t.Fatalf("expected sources embedded, got %q", model.lastMessages[1].Content)
 	}
+	if strings.Contains(model.lastMessages[1].Content, "owner name given above") {
+		t.Fatalf("owner instruction must be gone: owners are filled by the engine, got %q", model.lastMessages[1].Content)
+	}
+}
+
+func TestSummarizerIncludesActiveEntries(t *testing.T) {
+	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
+	s := NewKnowledgeSummarizer(model, "")
+
+	_, err := s.SummarizeLayered(context.Background(),
+		[]LayeredSource{{Layer: "flow", Text: "source"}},
+		[]ActiveEntry{{ID: "existing-1", Kind: "rule", Scope: "flow", Title: "Existing", Summary: "when it applies"}})
+	if err != nil {
+		t.Fatalf("SummarizeLayered: %v", err)
+	}
+	user := model.lastMessages[1].Content
+	if !strings.Contains(user, "Existing entries") || !strings.Contains(user, "id=existing-1") {
+		t.Fatalf("expected active entries in the prompt, got %q", user)
+	}
 }
 
 func TestSummarizerDefaultModelLeavesModelEmpty(t *testing.T) {
-	model := &capturingSummarizerModel{text: "entry"}
+	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.Summarize(context.Background(), []string{"source"})
+	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
 	if err != nil {
-		t.Fatalf("Summarize returned error: %v", err)
+		t.Fatalf("SummarizeLayered returned error: %v", err)
 	}
 	if model.lastConfig.Model != "" {
 		t.Fatalf("expected config.Model == \"\", got %q", model.lastConfig.Model)
-	}
-}
-
-func TestSummarizerEmptySourcesErrorsWithoutCallingModel(t *testing.T) {
-	model := &capturingSummarizerModel{text: "entry"}
-	s := NewKnowledgeSummarizer(model, "gpt-x")
-
-	_, err := s.Summarize(context.Background(), nil)
-	if err == nil {
-		t.Fatalf("expected error on empty sources")
-	}
-	if model.calls != 0 {
-		t.Fatalf("expected model not called, got %d calls", model.calls)
 	}
 }
 
@@ -130,7 +128,7 @@ func TestSummarizerNilResponseErrors(t *testing.T) {
 	model := &nilSummarizerModel{}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.Summarize(context.Background(), []string{"source"})
+	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
 	if err == nil {
 		t.Fatalf("expected error on nil response")
 	}

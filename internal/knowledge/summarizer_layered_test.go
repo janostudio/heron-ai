@@ -7,31 +7,31 @@ import (
 )
 
 func TestSummarizeLayeredSplitsDocuments(t *testing.T) {
-	model := &capturingSummarizerModel{text: "---\nid: a\nscope: flow\n---\n\nbody a\n\n---KNOWLEDGE---\n\n---\nid: b\nscope: agent\n---\n\nbody b"}
+	model := &capturingSummarizerModel{text: "```\n---\nkind: fact\nconfidence: high\n---\n\nbody a\n\n---KNOWLEDGE---\n\n---\nkind: rule\nconfidence: low\n---\n\nbody b\n```"}
 	s := NewKnowledgeSummarizer(model, "")
 
 	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{
 		{Layer: "flow", Text: "source flow"},
 		{Layer: "agent", Text: "source agent"},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
 	if len(docs) != 2 {
 		t.Fatalf("expected 2 documents, got %d: %#v", len(docs), docs)
 	}
-	if !strings.Contains(docs[0], "id: a") || !strings.Contains(docs[1], "id: b") {
+	if !strings.Contains(docs[0], "body a") || !strings.Contains(docs[1], "body b") {
 		t.Fatalf("unexpected split result: %#v", docs)
 	}
 }
 
 func TestSummarizeLayeredTagsSourcesWithLayer(t *testing.T) {
-	model := &capturingSummarizerModel{text: "---\nid: x\nscope: flow\n---\n\nbody"}
+	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
 	s := NewKnowledgeSummarizer(model, "")
 
 	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{
 		{Layer: "team", Text: "team note"},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestSummarizeLayeredEmptySourcesErrors(t *testing.T) {
 	model := &capturingSummarizerModel{text: "entry"}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.SummarizeLayered(context.Background(), nil)
+	_, err := s.SummarizeLayered(context.Background(), nil, nil)
 	if err == nil {
 		t.Fatal("expected error on empty sources")
 	}
@@ -65,12 +65,15 @@ func TestSummarizeLayeredEmptySourcesErrors(t *testing.T) {
 	}
 }
 
-func TestSummarizeLayeredEmptyOutputErrors(t *testing.T) {
+func TestSummarizeLayeredEmptyOutputReturnsNoDocuments(t *testing.T) {
 	model := &capturingSummarizerModel{text: "   "}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}})
-	if err == nil {
-		t.Fatal("expected error on empty output")
+	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil)
+	if err != nil {
+		t.Fatalf("empty output must not be an error, got %v", err)
+	}
+	if len(docs) != 0 {
+		t.Fatalf("expected no documents, got %#v", docs)
 	}
 }

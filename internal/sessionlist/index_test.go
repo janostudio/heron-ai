@@ -20,6 +20,13 @@ type countingStore struct {
 	reads map[string]int
 }
 
+func (c *countingStore) Root() string {
+	if rp, ok := c.FileStore.(interface{ Root() string }); ok {
+		return rp.Root()
+	}
+	return ""
+}
+
 func (c *countingStore) Read(path string) ([]byte, error) {
 	// The list reads sessions concurrently, so the tally needs the same care.
 	c.mu.Lock()

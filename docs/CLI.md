@@ -41,6 +41,24 @@ heron knowledge
 # `gc` takes no flags at all.
 heron knowledge gc
 
+# Knowledge: list entry metadata (id, kind, topic, scope, confidence, title, path)
+heron knowledge list --scope flow --kind rule --topic payments --status active --query payment --limit 50
+
+# Knowledge: read one page with transclusions expanded and links/backlinks
+heron knowledge read <id|topic/id>
+
+# Knowledge: outbound links + backlinks, filtered link graph, tag counts
+heron knowledge links <id|topic/id>
+heron knowledge graph --scope flow --topic payments --limit 200
+heron knowledge tags
+
+# Knowledge: rebuild the derived SQLite index from Markdown files
+heron knowledge reindex
+
+# Knowledge: ask the summary model for archive/merge operations
+# (dry run by default; add --apply to archive the validated drops)
+heron knowledge curate --flow .agents/flows/default.yml --scope flow --apply
+
 # Teams: list local + installed teams / install / remove / export
 heron teams
 heron teams add <source>
@@ -269,7 +287,9 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/` | Web UI (static assets, served from the same process) |
 | GET | `/api/health` | Readiness plus `pending_wakeups` and `sessions_loaded` |
 | GET | `/metrics` | Process counters in Prometheus text (turns, wake-ups); needs the same bearer token as the rest of the API |
-| GET | `/api/sessions` | Session index: active conversations plus `archived_count` (`?archived=1` lists only the archived ones, `?include_archived=1` returns both) |
+| GET | `/api/sessions` | Session index: active conversations plus `archived_count` (`?archived=1` lists only the archived ones, `?include_archived=1` returns both; served from the derived SQLite session index) |
+| GET | `/api/sessions/search` | Full-text search across indexed chat events (`?q=`, `?session_id=`, `?limit=`) |
+| POST | `/api/sessions/reindex` | Delete and rebuild the derived session/event SQLite index from JSONL logs |
 | POST | `/api/sessions` | Start a new session: runs a first turn, or opens an empty conversation when the body carries no input |
 | GET | `/api/sessions/states` | Compact state poll for a drawn list: `id`, `state`, `latest_seq`, counters and `archived_count` (no titles) |
 | GET | `/api/sessions/stream` | Workspace SSE: a `snapshot` of active rows on connect, then `update` frames carrying only rows that changed |
@@ -296,6 +316,13 @@ Endpoints (registered in `cmd/server/main.go`):
 | PATCH | `/api/config` | Edit the fields the page can change |
 | POST | `/api/knowledge/learn` | Incremental knowledge digest: body `{"session_id"?, "model"?}`; omitting `session_id` processes every session. Answers with the per-session report |
 | POST | `/api/knowledge/gc` | Archive active knowledge entries whose `expires_at` has passed |
+| GET | `/api/knowledge` | Knowledge page metadata (`?q=`, `?scope=`, `?kind=`, `?topic=`, `?tag=`, `?status=`, `?limit=`); `q` searches metadata + body via the derived index |
+| GET | `/api/knowledge/pages/{id}` | One page with transclusions expanded plus resolved links and backlinks |
+| GET | `/api/knowledge/pages/{id}/links` | Outbound links and backlinks for one page |
+| GET | `/api/knowledge/graph` | Link graph (`?scope=`, `?kind=`, `?topic=`, `?tag=`, `?limit=`) |
+| GET | `/api/knowledge/tags` | Tag counts across visible pages |
+| POST | `/api/knowledge/reindex` | Delete and rebuild the derived SQLite index from Markdown files |
+| POST | `/api/knowledge/curate` | Ask the summary model for archive/merge operations: body `{"scope"?, "kind"?, "topic"?, "tag"?, "model"?, "apply"?}`; dry run unless `apply` is true |
 | PUT | `/api/agents/{id}/model` | Switch one Agent's model in its definition file (body `{"model", "reasoning"?}`) |
 | PUT | `/api/models/default` | Switch the workspace default model |
 | POST | `/api/feedback` | Publish a feedback report |
@@ -517,6 +544,20 @@ command prints a text table instead of opening a picker.
 `--list` runs before any Flow config is resolved, so it works in a directory
 that has no `.agents/` yet. An empty store prints `暂无会话` and exits 0.
 
+The session list and chat search are backed by a derived SQLite index at
+`.agents/data/session-index/sessions.db` (tables `sessions`, `events`,
+`event_terms`), built incrementally from the JSONL logs. The logs remain the
+source of truth; the database can be rebuilt at any time.
+
+```bash
+# Full-text search across chat events (ASCII words + Chinese bigrams)
+heron sessions search "支付 重试" --limit 20
+heron sessions search idempotency --session fs_test_session
+
+# Delete and rebuild the derived session/event index from JSONL logs
+heron sessions reindex
+```
+
 ## Knowledge Commands
 
 Knowledge 是"跨会话固化知识"（区别于 state 的"待办"）。生产 = 从 session 事件提炼，
@@ -536,9 +577,10 @@ heron knowledge gc
 
 语义：
 
-- **学习**：从 session 事件流提炼 SharedRecord → LLM 总结成知识条目 → 按归属落盘：
-  flow 级落 `.agents/knowledge/<id>.md`（扁平），team/agent 私有条目落
-  `.agents/{teams,agents}/<owner>/knowledge/<id>.md`。旧的 `<层>/<id>.md` 布局不再写入。
+- **学习**：从 session 事件流（raw knowledge）提炼 → LLM 按统一 schema 总结成知识页面
+  → 按归属与 topic 落盘：flow 级落 `.agents/knowledge/<topic>/<id>.md`，
+  team/agent 私有条目落 `.agents/{teams,agents}/<owner>/knowledge/<topic>/<id>.md`；
+  根 `index.md`、`<topic>/index.md`、`.tags/<tag>.md` 自动重建。
 - **增量**：记录每个 session 学到哪个 seq（`.agents/knowledge/learn-progress.jsonl`），续聊后只学新增部分。
 - **gc**：归档不是删除。知识降级为 `archived`，文件保留。
 
@@ -566,6 +608,11 @@ The lists above are representative, not exhaustive: an event is routed by the
 layer that produced it, so anything the Agent layer emits (`tool_call.*`,
 `agent.feedback`, `context.compacted`) lands in `agent.jsonl`, and anything the
 Team layer emits (`approval.*`, command/webhook turns) lands in `team.jsonl`.
+
+A derived SQLite database at `.agents/data/session-index/sessions.db` indexes
+these logs (session summaries, events, and full-text `event_terms`) for listing,
+chat search and fast aggregation; it is rebuilt incrementally by file size and
+never replaces the JSONL logs above.
 
 The three jsonl files are one append-only log split by producing layer: each
 event goes to the file of the layer that produced it, but sequence numbers come

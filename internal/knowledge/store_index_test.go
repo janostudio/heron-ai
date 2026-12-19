@@ -13,32 +13,43 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// TestRebuildIndexListsOnlyCurrentVersions is the regression guard for
-// duplicate index entries: every update keeps the superseded version on disk as
-// <id>.vN.md with status "deprecated", and Load returns those too (search and
-// FindDuplicate filter by status). The generated index listed every version, so
-// one id appeared once per update it had ever received.
-func TestRebuildIndexListsOnlyCurrentVersions(t *testing.T) {
+// TestRebuildIndexListsTopicsAndEntries pins the two-level index: the root
+// index.md navigates topics, and each <topic>/index.md lists that topic's
+// entries once even after an in-place overwrite.
+func TestRebuildIndexListsTopicsAndEntries(t *testing.T) {
 	files := storage.NewFileStore(t.TempDir())
 	store := NewMarkdownStore(files, ".agents/knowledge")
 	ctx := context.Background()
 
-	first, err := store.UpsertActive(ctx, types.KnowledgeEntry{
-		ID: "entry-1", Title: "entry", Content: "first", Scope: types.Scope{Type: "flow"},
+	_, err := store.UpsertActive(ctx, types.KnowledgeEntry{
+		ID: "entry-1", Topic: "payments", Kind: "rule", Title: "Payment Rule", Summary: "when paying", Content: "first", Scope: types.Scope{Type: "flow"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, 1, first.Version)
-
 	_, err = store.UpsertActive(ctx, types.KnowledgeEntry{
-		ID: "entry-1", Title: "entry", Content: "second", Scope: types.Scope{Type: "flow"},
+		ID: "entry-1", Topic: "payments", Kind: "rule", Title: "Payment Rule", Summary: "when paying", Content: "second", Scope: types.Scope{Type: "flow"},
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertActive(ctx, types.KnowledgeEntry{
+		ID: "entry-2", Topic: "deploy", Kind: "fact", Title: "Deploy Note", Summary: "when deploying", Content: "deploy", Scope: types.Scope{Type: "flow"},
 	})
 	require.NoError(t, err)
 	require.NoError(t, store.RebuildIndex(ctx))
 
-	index, err := files.Read(".agents/knowledge/index.md")
+	rootIndex, err := files.Read(".agents/knowledge/index.md")
 	require.NoError(t, err)
-	require.Equal(t, 1, strings.Count(string(index), "[entry]"),
-		"the index must list the entry once, not once per version:\n%s", index)
+	require.Contains(t, string(rootIndex), "[payments](payments/index.md)")
+	require.Contains(t, string(rootIndex), "[deploy](deploy/index.md)")
+
+	paymentsIndex, err := files.Read(".agents/knowledge/payments/index.md")
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(paymentsIndex), "[Payment Rule]"),
+		"a topic index lists the entry once, not once per overwrite:\n%s", paymentsIndex)
+	require.Contains(t, string(paymentsIndex), "(entry-1.md)")
+
+	// index.md files are navigation, not entries, wherever they live.
+	entries, err := store.Load(ctx)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
 }
 
 // TestConcurrentSavesAreSerialised covers the per-instance mutex: stores are

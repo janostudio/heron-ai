@@ -42,6 +42,11 @@ func NewFileStore(baseDir string) *FileStoreImpl {
 	return &FileStoreImpl{baseDir: baseDir}
 }
 
+// Root returns the directory relative paths resolve against.
+func (fs *FileStoreImpl) Root() string {
+	return fs.baseDir
+}
+
 func (fs *FileStoreImpl) fullPath(path string) string {
 	if filepath.IsAbs(path) {
 		return path
