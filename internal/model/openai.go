@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
@@ -36,9 +35,6 @@ type OpenAIProvider struct {
 	// missing, and a caller that legitimately has no session (a one-off
 	// summarizer) must still be served.
 	fallbackSession string
-	// strictToolsDisabled is set once a provider rejects strict tool schemas so
-	// later calls skip a request that would fail again.
-	strictToolsDisabled atomic.Bool
 }
 
 func NewOpenAIProvider(apiKey, baseURL, modelName string) *OpenAIProvider {
@@ -133,10 +129,6 @@ type openAIFunctionDef struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Parameters  map[string]any `json:"parameters"`
-	// Strict asks the provider to constrain the arguments to Parameters. It is
-	// omitted when false so providers that know nothing about the field keep
-	// seeing the same request they always did.
-	Strict bool `json:"strict,omitempty"`
 }
 
 type openAIToolCall struct {
@@ -274,11 +266,6 @@ func (p *OpenAIProvider) Chat(ctx context.Context, messages []types.Message, too
 
 	if p.profile.Stream {
 		wire, err := p.postStream(ctx, effective, req)
-		if err != nil && hasStrictTools(req) && isStrictSchemaRejection(err) {
-			p.strictToolsDisabled.Store(true)
-			req = withoutStrictTools(req)
-			wire, err = p.postStream(ctx, effective, req)
-		}
 		if err != nil {
 			return nil, fmt.Errorf("openai chat: %w", err)
 		}
@@ -287,18 +274,6 @@ func (p *OpenAIProvider) Chat(ctx context.Context, messages []types.Message, too
 
 	var wire openAIResponse
 	if err := p.post(ctx, effective, req, &wire); err != nil {
-		// strict mode needs a schema provider-side validation accepts; its
-		// rejection is a schema complaint, not a failure of the call, so retry
-		// once in best-effort mode and stop sending the flag to this provider.
-		if hasStrictTools(req) && isStrictSchemaRejection(err) {
-			p.strictToolsDisabled.Store(true)
-			req = withoutStrictTools(req)
-			if retryErr := p.post(ctx, effective, req, &wire); retryErr == nil {
-				return withModel(convertOpenAIResponse(wire), modelName), nil
-			} else {
-				err = retryErr
-			}
-		}
 		// response_format is an optional optimization. The structured-output
 		// validator remains authoritative when a compatible gateway omits it,
 		// so dropping it and retrying is the right recovery — but only when the
@@ -364,8 +339,7 @@ func (p *OpenAIProvider) buildRequest(
 	}
 
 	if profileAllowsToolCalls(p.profile, len(tools) > 0) {
-		strict := profileAllowsStrictTools(p.profile) && !p.strictToolsDisabled.Load()
-		req.Tools = convertOpenAITools(tools, strict)
+		req.Tools = convertOpenAITools(tools)
 	}
 	if schema := responseFormat(effective.ResponseFormat); schema != nil && profileAllowsStructuredOutput(p.profile) {
 		req.ResponseFormat = schema
@@ -895,7 +869,7 @@ func convertOpenAIToolCalls(toolCalls []types.ToolCall) []openAIToolCall {
 	return result
 }
 
-func convertOpenAITools(tools []types.JSONSchema, strict bool) []openAITool {
+func convertOpenAITools(tools []types.JSONSchema) []openAITool {
 	result := make([]openAITool, len(tools))
 	for i, tool := range tools {
 		properties := make(map[string]any, len(tool.Properties))
@@ -928,7 +902,6 @@ func convertOpenAITools(tools []types.JSONSchema, strict bool) []openAITool {
 				Name:        tool.Name,
 				Description: tool.Description,
 				Parameters:  parameters,
-				Strict:      strict,
 			},
 		}
 	}
@@ -1129,60 +1102,6 @@ func profileAllowsToolCalls(profile types.ModelProfile, requested bool) bool {
 		return false
 	}
 	return profile.SupportsToolCall == nil || *profile.SupportsToolCall
-}
-
-// profileAllowsStrictTools reports whether tool definitions carry strict:true.
-// Unknown remains enabled so compatible gateways get constrained arguments and
-// a rejection drops the flag at request time; an explicit false is authoritative.
-func profileAllowsStrictTools(profile types.ModelProfile) bool {
-	return profile.SupportsStrictTools == nil || *profile.SupportsStrictTools
-}
-
-// hasStrictTools reports whether any tool in the request asks for strict mode.
-func hasStrictTools(req openAIRequest) bool {
-	for _, tool := range req.Tools {
-		if tool.Function.Strict {
-			return true
-		}
-	}
-	return false
-}
-
-// withoutStrictTools clears strict on every tool so a provider that refuses the
-// schema can still serve the request in best-effort mode.
-func withoutStrictTools(req openAIRequest) openAIRequest {
-	if len(req.Tools) == 0 {
-		return req
-	}
-	tools := make([]openAITool, len(req.Tools))
-	copy(tools, req.Tools)
-	for i := range tools {
-		tools[i].Function.Strict = false
-	}
-	req.Tools = tools
-	return req
-}
-
-// isStrictSchemaRejection reports a provider refusing the request because a
-// tool schema cannot be served with strict mode. OpenAI answers 400 "Invalid
-// schema for function ..." and names the missing constraint; other gateways
-// name the strict flag or structured outputs.
-func isStrictSchemaRejection(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	for _, phrase := range []string{
-		"invalid schema",
-		"strict",
-		"structured output",
-		"additionalproperties",
-	} {
-		if strings.Contains(message, phrase) {
-			return true
-		}
-	}
-	return false
 }
 
 func profileAllowsStructuredOutput(profile types.ModelProfile) bool {
