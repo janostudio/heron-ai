@@ -1207,8 +1207,9 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 					}
 					// Only a turn that already called a tool can complete from prose: with
 					// no tool call nothing stands behind the answer, and a fabricated
-					// "已转给…" must still fail.
-					if isStructuredParseFailure(err) && toolCalls > 0 {
+					// "已转给…" must still fail. Text that starts a JSON document is
+					// a broken envelope rather than prose and keeps failing the turn.
+					if isStructuredParseFailure(err) && toolCalls > 0 && !opensJSONDocument(cleanText) {
 						parsed = degradedStructuredResult(agent.Structured, cleanText)
 						degradedStructured = true
 						logging.Warn("structured output degraded to plain reply", map[string]any{
@@ -1218,6 +1219,8 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 							"round":    round,
 							"error":    err.Error(),
 						})
+						// The reply comes from prose now, so no error describes this turn.
+						err = nil
 					} else {
 						t.emitErrorHook(ctx, agent, req, round, err)
 						return &types.AgentResult{Status: types.TurnFailed, Reply: cleanText, Error: fmt.Sprintf("structured output: %v", err), Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls, Next: &types.Route{Action: types.NextCoordinate, Reason: err.Error()}}, nil

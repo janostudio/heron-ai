@@ -259,6 +259,9 @@ func TestTurnLoopDegradesStructuredParseFailureAfterToolCall(t *testing.T) {
 	require.Equal(t, "", parsed["verdict"])
 	require.Equal(t, []any{}, parsed["findings"])
 	require.Equal(t, map[string]any{}, parsed["next"])
+	// The degraded envelope has no next.action, so routeFromParsed returns nil
+	// and the turn falls through to the parser action, proceed.
+	require.Equal(t, types.NextProceed, result.Next.Action)
 	require.Equal(t, 4, model.callCount)
 }
 
@@ -320,4 +323,99 @@ func TestTurnLoopKeepsFailureForMissingRequiredField(t *testing.T) {
 	require.Equal(t, types.TurnFailed, result.Status)
 	require.Contains(t, result.Error, "missing required field")
 	require.Equal(t, 3, model.callCount)
+}
+
+// A broken envelope is not prose: the half-written JSON must not reach the user
+// as the answer, so the turn keeps failing the way it did before degradation.
+func TestTurnLoopKeepsFailureForTruncatedJSONEnvelope(t *testing.T) {
+	broken := `{"reply":"xx"`
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+			{Text: broken},
+			{Text: broken},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 3},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnFailed, result.Status)
+	require.Contains(t, result.Error, "parse structured output")
+	require.Nil(t, result.Parsed)
+	require.Equal(t, 3, model.callCount)
+}
+
+// A schema that declares no reply field must not get one invented by the
+// degraded envelope; the prose answer still reaches the user as the reply.
+func TestTurnLoopDegradesProseWithoutReplyFieldInSchema(t *testing.T) {
+	prose := "已核实完毕：结论是 A，未提交。"
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+			{Text: prose},
+			{Text: prose},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model: types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:  types.LoopConfig{MaxRounds: 3},
+		Structured: &types.StructuredOutput{
+			Type: "json",
+			Schema: map[string]any{
+				"verdict": map[string]any{"type": "string", "required": true},
+				"next":    map[string]any{"type": "object", "required": true},
+			},
+		},
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnCompleted, result.Status)
+	require.Equal(t, prose, result.Reply)
+	parsed, ok := result.Parsed.(map[string]any)
+	require.True(t, ok)
+	_, hasReply := parsed["reply"]
+	require.False(t, hasReply)
+	require.Equal(t, "", parsed["verdict"])
+	require.Equal(t, map[string]any{}, parsed["next"])
+	require.Equal(t, types.NextProceed, result.Next.Action)
+	require.Equal(t, 3, model.callCount)
+}
+
+// The parse-failure sentinel keeps the message callers already assert on while
+// letting the loop match on the error type instead of its text.
+func TestParseAndValidateReportsParseFailureSentinel(t *testing.T) {
+	m := NewStructuredOutputManager()
+	_, err := m.ParseAndValidate("not json", &types.StructuredOutput{Type: "json", Schema: map[string]any{}})
+	require.Error(t, err)
+	require.True(t, isStructuredParseFailure(err))
+	require.Contains(t, err.Error(), "parse structured output")
+	_, err = m.ParseAndValidate(`{"reply":"only reply"}`, &types.StructuredOutput{
+		Type: "json",
+		Schema: map[string]any{
+			"reply": map[string]any{"type": "string", "required": false},
+			"next":  map[string]any{"type": "object", "required": true},
+		},
+	})
+	require.Error(t, err)
+	require.False(t, isStructuredParseFailure(err))
 }
