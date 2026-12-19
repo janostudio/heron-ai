@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -103,6 +104,12 @@ const structuredOutputRetries = 2
 // finite.
 const structuredRetryBudget = 4
 
+// errStructuredParseFailure marks a response whose text could not be read as a
+// JSON document at all, as opposed to a JSON object that violates the schema.
+// Callers match it with errors.Is, so rewording the message cannot switch the
+// prose degradation off.
+var errStructuredParseFailure = errors.New("parse structured output")
+
 // structuredRetryInstruction is the corrective turn sent after a response that
 // was not valid JSON. Naming the required keys is the part that makes it
 // actionable — the model already knows a schema exists, not what is in it at
@@ -157,7 +164,7 @@ func (m *StructuredOutputManager) ParseAndValidate(raw string, schema *types.Str
 
 	result, err := parseJSONDocument(raw)
 	if err != nil {
-		return nil, fmt.Errorf("parse structured output: %w", err)
+		return nil, fmt.Errorf("%w: %w", errStructuredParseFailure, err)
 	}
 
 	// If schema has required fields, validate them
@@ -180,6 +187,56 @@ func (m *StructuredOutputManager) ParseAndValidate(raw string, schema *types.Str
 	}
 
 	return result, nil
+}
+
+// isStructuredParseFailure reports whether the model text could not be read as
+// a JSON document at all, as opposed to a JSON object that violates the schema.
+// Only the former can be answered from the prose itself.
+func isStructuredParseFailure(err error) bool {
+	return errors.Is(err, errStructuredParseFailure)
+}
+
+// opensJSONDocument reports whether the text starts a JSON document. Paired
+// with a parse failure it means the model emitted a broken envelope, not prose:
+// the half-written JSON must not be relayed to the user as the answer.
+func opensJSONDocument(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+}
+
+// degradedStructuredResult shapes a prose reply into a schema-conforming
+// object so downstream record consumers still find every required key. reply
+// carries the model text when the schema declares that field; every other
+// declared required field gets the zero value of its declared type, and no key
+// outside the schema is invented.
+func degradedStructuredResult(schema *types.StructuredOutput, raw string) map[string]any {
+	result := map[string]any{}
+	if _, declared := schema.Schema["reply"]; declared {
+		result["reply"] = strings.TrimSpace(raw)
+	}
+	for _, key := range requiredStructuredKeys(schema) {
+		if _, exists := result[key]; exists {
+			continue
+		}
+		field, _ := schema.Schema[key].(map[string]any)
+		result[key] = zeroStructuredField(field)
+	}
+	return result
+}
+
+func zeroStructuredField(field map[string]any) any {
+	switch field["type"] {
+	case "object":
+		return map[string]any{}
+	case "array":
+		return []any{}
+	case "boolean":
+		return false
+	case "number", "integer":
+		return 0
+	default:
+		return ""
+	}
 }
 
 // parseJSONDocument accepts strict JSON as well as the common model response
