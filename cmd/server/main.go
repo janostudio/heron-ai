@@ -374,6 +374,7 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	mux.HandleFunc("GET /api/sessions/{id}/state", handler.HandleResult)
 	mux.HandleFunc("GET /api/sessions/{id}/stream", handler.HandleStream)
 	mux.HandleFunc("GET /api/sessions/{id}/recovery", handler.HandleRecoveryStatus)
+	mux.HandleFunc("GET /api/sessions/{id}/tasks", handler.HandleTaskTree)
 	mux.HandleFunc("POST /api/sessions/{id}/recovery", handler.HandleRecover)
 	mux.HandleFunc("POST /api/sessions/{id}/resume", handler.HandleResume)
 	mux.HandleFunc("POST /api/sessions/{id}/approvals", handler.HandleApproval)

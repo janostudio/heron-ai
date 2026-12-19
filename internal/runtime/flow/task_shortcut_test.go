@@ -1,0 +1,268 @@
+package flow
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+func newTaskShortcutRuntime(t *testing.T, allow bool) (*Runtime, *fakeTeamRuntime) {
+	t.Helper()
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = allow
+	fake := &fakeTeamRuntime{}
+	rt := newTestRuntime(defs, fake, writer, nil)
+	return rt, fake
+}
+
+func TestTaskShortcutMatchesReferencedTaskKey(t *testing.T) {
+	rt, _ := newTaskShortcutRuntime(t, true)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-shortcut-match", types.SessionIdle)
+
+	first := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	require.Equal(t, "done", first.Status)
+
+	in, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "继续 repoA-143，把 14:02 那段也加上"})
+	require.True(t, ok)
+	require.Equal(t, "dev", in.Team)
+	require.Equal(t, "repoA-143", in.TaskKey)
+
+	// The match is whole-token: another key that merely contains this one must
+	// not be claimed, and prose that embeds it inside a longer word is prose.
+	_, ok = rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "别动 repoA-1430"})
+	require.False(t, ok)
+	_, ok = rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "看看 my-repoA-143 的日志"})
+	require.False(t, ok)
+}
+
+func TestTaskShortcutIsAmbiguousWithTwoReferencedTasks(t *testing.T) {
+	rt, _ := newTaskShortcutRuntime(t, true)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-shortcut-ambiguous", types.SessionIdle)
+
+	require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoA-143", "fs:default").Status)
+	require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoB-207", "fs:default").Status)
+
+	_, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "repoA-143 和 repoB-207 都看一下"})
+	require.False(t, ok, "two referenced tasks are not a unique match")
+
+	in, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "repoB-207 那个先别动"})
+	require.True(t, ok)
+	require.Equal(t, "repoB-207", in.TaskKey)
+}
+
+func TestTaskShortcutNeedsOptInAndNoExplicitTarget(t *testing.T) {
+	ctx := context.Background()
+
+	off, _ := newTaskShortcutRuntime(t, false)
+	session := seedMailboxSession(t, off, "fs-shortcut-off", types.SessionIdle)
+	require.Equal(t, "done", dispatchTask(t, off, session.ID, "repoA-143", "fs:default").Status)
+	_, ok := off.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "继续 repoA-143"})
+	require.False(t, ok, "a flow that has not opted in leaves the message at the entry team")
+
+	on, _ := newTaskShortcutRuntime(t, true)
+	session = seedMailboxSession(t, on, "fs-shortcut-explicit", types.SessionIdle)
+	require.Equal(t, "done", dispatchTask(t, on, session.ID, "repoA-143", "fs:default").Status)
+	_, ok = on.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "继续 repoA-143", Team: "default"})
+	require.False(t, ok, "an explicit Team target is never overridden by the shortcut")
+}
+
+func TestUserInputTaskShortcutBypassesEntryTeam(t *testing.T) {
+	rt, fake := newTaskShortcutRuntime(t, true)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-shortcut-turn", types.SessionIdle)
+
+	require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoA-143", "fs:default").Status)
+	fake.mu.Lock()
+	require.Len(t, fake.devSessions, 1, "the dispatch ran the task once")
+	fake.mu.Unlock()
+
+	_, err := rt.HandleUserInput(ctx, session.ID, types.UserInput{Text: "继续 repoA-143"})
+	require.NoError(t, err)
+
+	fake.mu.Lock()
+	require.Len(t, fake.devSessions, 2, "the referenced task's instance runs the message")
+	ran := fake.devSessions[1]
+	require.False(t, fake.activated, "the entry team must not run for an addressed task")
+	fake.mu.Unlock()
+	require.Equal(t, "repoA-143", ran.TaskKey)
+	require.Equal(t, 1, ran.SessionSeq, "the same instance takes the continued task")
+	require.Equal(t, 2, ran.DispatchCount)
+
+	// Ownership stays with the original dispatcher: continuing a task as the
+	// person in the session must not take the task away from its Team.
+	instances, err := rt.loadTeamInstances(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, instances["dev"], 1)
+	require.NotNil(t, instances["dev"][0].DispatchedBy)
+	require.Equal(t, "fs:default", instances["dev"][0].DispatchedBy.TeamSessionID)
+}
+
+func seedWaitingInstance(t *testing.T, rt *Runtime, sessionID, teamID string, seq int, taskKey string) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamSessionCreated,
+			FlowSessionID: sessionID,
+			TeamSessionID: teamSessionID(sessionID, teamID, seq),
+		},
+		Payload: map[string]any{"team_session": types.TeamSession{
+			ID:            teamSessionID(sessionID, teamID, seq),
+			FlowSessionID: sessionID,
+			TeamID:        teamID,
+			SessionSeq:    seq,
+			Lifecycle:     types.TeamLifecycleIsolated,
+			TaskKey:       taskKey,
+			DispatchedBy:  &types.TeamSessionRef{TeamSessionID: sessionID},
+			Status:        types.SessionIdle,
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: sessionID,
+			TeamSessionID: teamSessionID(sessionID, teamID, seq),
+			TeamID:        teamID,
+		},
+		Payload: map[string]any{
+			"stop_reason": string(types.StopEndTurn),
+			"awaiting":    string(types.AwaitingUser),
+		},
+	}))
+}
+
+func TestTaskTreeUniqueWaitingOwnerRoutesWithoutTaskKey(t *testing.T) {
+	rt, fake := newTaskShortcutRuntime(t, true)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-waiting-owner", types.SessionIdle)
+	seedWaitingInstance(t, rt, session.ID, "dev", 1, "user-task-1")
+
+	tree, err := rt.loadTaskTree(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, tree.Nodes, 1)
+	require.Equal(t, types.AwaitingUser, tree.Nodes[teamSessionID(session.ID, "dev", 1)].Awaiting)
+
+	view, err := rt.TaskTree(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, view.Nodes, 1)
+	require.Equal(t, "dev", view.Nodes[0].TeamID)
+	require.Equal(t, string(types.AwaitingUser), view.Nodes[0].Awaiting)
+	require.Equal(t, []string{teamSessionID(session.ID, "dev", 1)}, view.ByTaskKey["user-task-1"])
+
+	in, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "就按刚才说的办"})
+	require.True(t, ok, "a sole waiting task claims an unaddressed follow-up")
+	require.Equal(t, "dev", in.Team)
+	require.Equal(t, "user-task-1", in.TaskKey)
+
+	_, err = rt.HandleUserInput(ctx, session.ID, types.UserInput{Text: "继续"})
+	require.NoError(t, err)
+	fake.mu.Lock()
+	require.Len(t, fake.devSessions, 1)
+	require.Equal(t, "user-task-1", fake.devSessions[0].TaskKey)
+	require.False(t, fake.activated, "the entry team must not run")
+	fake.mu.Unlock()
+}
+
+func TestTaskTreeTwoWaitingOwnersAreNotGuessed(t *testing.T) {
+	rt, _ := newTaskShortcutRuntime(t, true)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-waiting-two", types.SessionIdle)
+	seedWaitingInstance(t, rt, session.ID, "dev", 1, "user-task-1")
+	seedWaitingInstance(t, rt, session.ID, "dev", 2, "user-task-2")
+
+	_, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "继续"})
+	require.False(t, ok, "two waiting tasks are ambiguous and fall back to the entry team")
+}
+
+func TestTaskBriefAndSummaryRecordsPublished(t *testing.T) {
+	rt, _ := newTaskShortcutRuntime(t, true)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-task-records", types.SessionIdle)
+	require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoA-143", "fs:default").Status)
+
+	_, err := rt.HandleUserInput(ctx, session.ID, types.UserInput{Text: "继续 repoA-143"})
+	require.NoError(t, err)
+
+	names := publishedRecordNames(t, rt, session.ID)
+	require.Contains(t, names, "TaskBrief")
+	require.Contains(t, names, "TaskSummary")
+
+	events, err := rt.replayFlowEvents(ctx, session.ID)
+	require.NoError(t, err)
+	found := false
+	for _, event := range events {
+		if event.Type != types.EventUserInputRouted {
+			continue
+		}
+		require.Equal(t, "repoA-143", event.Payload["task_key"])
+		require.Equal(t, "dev", event.Payload["target_team"])
+		found = true
+	}
+	require.True(t, found, "a routed user input records its decision")
+}
+
+func TestTaskSummaryNotifiesSubscribedTeam(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = true
+	defs.Flow.Subscriptions = []types.FlowSubscription{
+		{Subscriber: "default", Of: []string{"dev"}, Events: []string{"done"}, Mode: "summary"},
+	}
+	fake := &fakeTeamRuntime{}
+	rt := newTestRuntime(defs, fake, writer, nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-task-notify", types.SessionIdle)
+	require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoA-143", "fs:default").Status)
+
+	_, err := rt.HandleUserInput(ctx, session.ID, types.UserInput{Text: "继续 repoA-143"})
+	require.NoError(t, err)
+
+	box, err := rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, box, 1)
+	var msg types.MailboxMessage
+	for _, item := range box {
+		msg = item
+	}
+	require.Equal(t, mailboxKindResult, msg.Kind)
+	require.Equal(t, "default", msg.To.TeamID)
+	summary, ok := msg.Payload["task_summary"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "done", summary["status"])
+
+	// A second result for the same task while the first wake is still pending
+	// must not queue another message.
+	_, err = rt.HandleUserInput(ctx, session.ID, types.UserInput{Text: "继续 repoA-143 再看下"})
+	require.NoError(t, err)
+	box, err = rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	require.Len(t, box, 1, "a pending summary already covers this task")
+}
+
+func publishedRecordNames(t *testing.T, rt *Runtime, sessionID string) []string {
+	t.Helper()
+	events, err := rt.replayFlowEvents(context.Background(), sessionID)
+	require.NoError(t, err)
+	names := make([]string, 0)
+	for _, event := range events {
+		if event.Type != types.EventSharedRecordPublished {
+			continue
+		}
+		switch record := event.Payload["record"].(type) {
+		case types.SharedRecord:
+			names = append(names, record.Name)
+		case map[string]any:
+			if name, ok := record["name"].(string); ok {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}

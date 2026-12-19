@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/heron-ai/heron-engine/internal/flowtarget"
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -52,12 +53,17 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 		return types.FlowTurnResult{}, err
 	}
 	in = targetFromText(in)
+	explicitTarget := strings.TrimSpace(in.Team) != "" || strings.TrimSpace(in.TaskKey) != "" || in.NewInstance
+	in, shortcutReason, shortcut := r.resolveUserTaskShortcutWithReason(ctx, sessionID, in)
 	target, err := r.resolveTargetName(in.Team)
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	in, err = r.prepareUserTarget(target, in)
 	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	if err := r.appendUserInputRouted(ctx, sessionID, target, in, routeReasonFor(shortcut, shortcutReason, explicitTarget)); err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	// A turn of this process is running for this Team: this is the queueing
@@ -97,12 +103,17 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 		return types.FlowTurnResult{}, err
 	}
 	in = targetFromText(in)
+	explicitTarget := strings.TrimSpace(in.Team) != "" || strings.TrimSpace(in.TaskKey) != "" || in.NewInstance
+	in, shortcutReason, shortcut := r.resolveUserTaskShortcutWithReason(ctx, sessionID, in)
 	target, err := r.resolveTargetName(in.Team)
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	in, err = r.prepareUserTarget(target, in)
 	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	if err := r.appendUserInputRouted(ctx, sessionID, target, in, routeReasonFor(shortcut, shortcutReason, explicitTarget)); err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	// Only the Team this message belongs to makes it wait. A message for another
@@ -320,4 +331,31 @@ func boundTargets(defs *types.Definitions) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// routeReasonFor names why a user message ended at its target: the shortcut's
+// own reason, an explicit @target/task_key request, or the entry fallback.
+func routeReasonFor(shortcut bool, shortcutReason string, explicit bool) string {
+	if shortcut {
+		return shortcutReason
+	}
+	if explicit {
+		return "explicit_target"
+	}
+	return "entry"
+}
+
+func (r *Runtime) appendUserInputRouted(ctx context.Context, sessionID, target string, in types.UserInput, reason string) error {
+	return r.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventUserInputRouted,
+			FlowSessionID: sessionID,
+		},
+		Payload: map[string]any{
+			"target_team":  target,
+			"task_key":     in.TaskKey,
+			"new_instance": in.NewInstance,
+			"reason":       reason,
+		},
+	})
 }

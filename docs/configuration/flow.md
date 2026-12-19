@@ -43,6 +43,8 @@ teams:
 | `entry` | string | Flow-local name of the Team every FlowTurn starts at. It is the only Team nobody activated, so it has no one to return to |
 | `teams` | map | Team bindings, keyed by Flow-local Team name |
 | `workspace` | object | Execution backend (local / remote SSH), 见 [workspace](./workspace.md) |
+| `allow_user_task_continue` | bool | Optional, default `false`. When true, a user message that names an existing isolated task's `task_key` is routed straight to that task instance, bypassing `entry`; an ambiguous reference (two matching tasks) or a message with an explicit target still follows the normal path. The task keeps its original dispatcher as owner |
+| `subscriptions` | list | Optional. Teams to wake with a bounded `TaskSummary` after a user-started direct task finishes. Each entry: `subscriber` (flow binding), optional `of` (source Team names), optional `events` (`done` / `failed` / `blocked` / `need_authorization`), optional `mode` (`summary`), optional `user_facing` |
 
 Permissions are **not** here: they are one global posture in
 `settings.json` ([settings.md](./settings.md#permissions)), because "may a run on
@@ -82,6 +84,36 @@ entry ──activate──▶ A ──activate──▶ B
 - **Same Team, different activators**: a Team returns to whoever activated it
   this time, so one Team can be activated by the entry directly and by another
   Team in the same Flow.
+
+### User continuation of an isolated task
+
+By default a dispatched isolated task belongs to the dispatcher that created it:
+naming its `task_key` in a user message is refused by the ownership check. A
+flow that sets `allow_user_task_continue: true` accepts such a message as a
+continuation:
+
+- When the message has no explicit `Team`/`TaskKey`/`NewInstance` and names
+  exactly one existing isolated task's `task_key` as a whole token, the runtime
+  routes it straight to that task's instance instead of starting at `entry`.
+- If no task key is named, a session with exactly one open task whose latest
+  turn is waiting for the user (`awaiting: user`) also routes to that task; two
+  willing candidates are ambiguous and left to the entry team.
+- The instance keeps its original dispatcher (the continuation does not take
+  ownership), and its `TaskKey`/task context/authorization are reused.
+- While the flag is on, a direct task turn publishes a `TaskBrief` flow record
+  (task identity + user text + authorization) and each isolated task execution
+  publishes a bounded `TaskSummary` flow record (`status`, ≤200-char summary,
+  artifact names, metrics).
+- A user-started direct task finishing with `done` / `failed` / `blocked` /
+  `need_authorization` posts a summary mailbox message to every Team listed in
+  `subscriptions` whose `of`/`events` match, then wakes the session (a pending
+  summary for the same subscriber and task is coalesced into one message).
+- Every user message records a `session.user_input.routed` event carrying
+  `target_team`, `task_key`, `new_instance` and `reason`
+  (`task_key_reference` / `unique_waiting_owner` / `explicit_target` / `entry`).
+- `GET /api/sessions/{id}/tasks` returns the derived task tree of a session
+  (`nodes` with team/task_key/parent/status/awaiting/children, plus
+  `by_task_key` owner index).
 
 ### on_proceed
 

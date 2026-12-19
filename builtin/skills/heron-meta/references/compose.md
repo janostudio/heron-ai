@@ -35,6 +35,7 @@
 | 步骤有先后、后一步读前一步的产物 | 多 Call + `output.record` + 下一步 `inputs.flow_records` | 交接靠 record，不靠 prompt 里"上一步说了什么" |
 | 需要人中途决定 / 多阶段不同入口 | 多 Team + `can_activate` / `depends_on` / `on_proceed` | 图上的边决定谁能调谁、什么时候能跑 |
 | 定时或事件触发 | Team + `ScheduleWakeup`（`--serve` 下） | 不引入外部调度器 |
+| 用户会对已有任务按 task_key 继续跟进 | Flow 加 `allow_user_task_continue: true` + 可选 `subscriptions`（`subscriber`/`of`/`events`） | 续派直达任务实例、不经 entry；用户直派任务结束按订阅发 TaskSummary 并唤醒，见 `heron-ai-config/references/fields.md` 与 `handoff.md` |
 
 三条默认建议：
 

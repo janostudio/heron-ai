@@ -31,7 +31,7 @@ Prometheus 文本格式）、`GET /api/sessions/{id}/status`、`GET /api/session
 `POST /api/sessions/{id}/resume`、`POST /api/sessions/{id}/cancel`、
 `POST /api/sessions/{id}/approvals`、`GET/POST /api/sessions/{id}/recovery`、
 `POST /api/sessions/{id}/recall`、`PATCH /api/sessions/{id}`、
-`GET /api/sessions/{id}/topology`、`GET /api/sessions/{id}/trace`、`POST /api/sessions`、
+`GET /api/sessions/{id}/topology`、`GET /api/sessions/{id}/tasks`、`GET /api/sessions/{id}/trace`、`POST /api/sessions`、
 `GET/POST /api/tool-tasks*`、`GET /api/media`、`GET/PATCH /api/config`、
 `PUT /api/agents/{id}/model`、`PUT /api/models/default` 与 `GET /api/preview*`。完整清单以
 `cmd/server/main.go` 的注册为准，`docs/CLI.md` 有对照表。

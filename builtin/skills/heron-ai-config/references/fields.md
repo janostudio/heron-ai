@@ -30,6 +30,10 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 必 | `entry` | string | 入口 Team 的 Flow 局部名；写错 → `entry team "x" not found` |
 | 必 | `teams` | map | Team 绑定表，key 为 Flow 局部名 |
 | 选 | `workspace` | object | 工作区覆盖（见 workspace 节） |
+| 选 | `allow_user_task_continue` | bool，默认 `false`。开启后，用户消息若以整词命中某个既有 isolated 任务的 `task_key`（且没有显式 Team/TaskKey 目标），直接路由到该任务实例、不经 `entry`；无 task_key 匹配但全会话只有一个 waiting user 的任务时也直达；两个任务同时命中/多个等待任务仍走入口。续派不改变任务原本的 dispatcher 归属 |
+| 选 | `subscriptions` | 列表，可选。`subscriber`（Flow 绑定名）+ 可选 `of`（来源 Team）/ `events`（`done`/`failed`/`blocked`/`need_authorization`）/ `mode`/`user_facing`。用户直派任务结束时，按匹配项给 subscriber 发一条有预算的 TaskSummary 邮箱消息并唤醒会话 |
+
+> `allow_user_task_continue` / `subscriptions` 是 Flow 顶层键，目前只能手写 flow 文件；`Define` 的 `bind` 只改 Team 绑定，不写这两个键（与 `lifecycle` 的限制相同）。
 
 ### Team 绑定（`teams` 下每个条目）
 

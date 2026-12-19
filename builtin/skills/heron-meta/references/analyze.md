@@ -25,6 +25,7 @@ Config(section=flow|teams|agents, name=…)              # 这件事发生时，
 | 现象 | 先确认 | 层 |
 |---|---|---|
 | 回答它的不是它自己 | 这一轮的入口是谁（`team_turn.started` 的第一个 team） | 入口 |
+| 消息没到预期 Team / 本该续派已有任务却没直达 | `session.user_input.routed` 的 `target_team`/`task_key`/`reason`；`GET /api/sessions/{id}/tasks` 看任务树（awaiting/owner） | 入口 / 路由 |
 | 该走的下一步没走 | `next_action` 是 `return` 还是 `proceed`；binding 有没有写 `on_proceed` | 路由 |
 | 永远落 `default` | 分支读的 record 里有没有 `verdict`；`from_record` 与产出名是否同名 | 路由 |
 | record not found / not among call inputs | 产出方有没有 `output.record`；消费方 `inputs` 名字是否对齐 | 输入 |

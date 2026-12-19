@@ -61,6 +61,11 @@ Metadata: {"team_id":"worker","wait":false}
 same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒时的 `[任务清单]`
 里出现，或者在 `Collect` 的结果里。
 
+人也可以按 `task_key` 直接续派既有任务：Flow 打开 `allow_user_task_continue: true`
+后，用户消息整词命中唯一既有 `task_key`（或会话里唯一的 `awaiting=user` 任务）会直达
+该实例，不经 `entry`；任务归属仍记在原 dispatcher 名下。任务结束时若 Flow 配了
+`subscriptions`，订阅 Team 会收到一条有预算的 TaskSummary 邮箱消息并被唤醒。
+
 ## 派出去之后，四种归宿
 
 | 情况 | 调用方看到什么 |

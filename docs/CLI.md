@@ -300,6 +300,7 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/api/sessions/{id}/turns/{turn_id}/events` | All events of one turn |
 | GET | `/api/sessions/{id}/trace` | One session's span tree |
 | GET | `/api/sessions/{id}/topology` | The Flow's Teams and their execution state in this session |
+| GET | `/api/sessions/{id}/tasks` | Derived isolated task tree of this session (nodes, parent/children, awaiting, owner index) |
 | GET | `/api/sessions/{id}/status` | Session status |
 | GET | `/api/sessions/{id}/state` | Durable current session state |
 | GET | `/api/sessions/{id}/stream` | SSE stream of session events (`?follow=1` keeps it open across turns, `Last-Event-ID` resumes after a sequence) |

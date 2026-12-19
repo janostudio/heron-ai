@@ -644,6 +644,9 @@ type taskDispatch struct {
 	taskContextID string
 	taskSessions  map[string]struct{}
 	authorization *types.AuthorizationGrant
+	// dispatchedBy is the owner kept on the instance: a continuation by the
+	// person in the session must not take ownership away from the dispatcher.
+	dispatchedBy *types.TeamSessionRef
 }
 
 // resolveTaskDispatch finds the instance a task_key already owns, or allocates
@@ -717,12 +720,19 @@ func (r *Runtime) resolveTaskDispatch(
 			continue
 		}
 		if session.DispatchedBy == nil || session.DispatchedBy.TeamSessionID != dispatcher.TeamSessionID {
-			owner := ""
-			if session.DispatchedBy != nil {
-				owner = session.DispatchedBy.TeamSessionID
+			allowed := false
+			if defs := r.definitions.Snapshot(); defs != nil && defs.Flow.AllowUserTaskContinue &&
+				dispatcher != nil && dispatcher.TeamSessionID == sessionID {
+				allowed = true
 			}
-			return taskDispatch{}, fmt.Errorf(
-				"task %q is owned by %q; only its dispatcher may continue it", taskKey, owner)
+			if !allowed {
+				owner := ""
+				if session.DispatchedBy != nil {
+					owner = session.DispatchedBy.TeamSessionID
+				}
+				return taskDispatch{}, fmt.Errorf(
+					"task %q is owned by %q; only its dispatcher may continue it", taskKey, owner)
+			}
 		}
 		copied := session
 		match = &copied
@@ -751,6 +761,7 @@ func (r *Runtime) resolveTaskDispatch(
 		taskContextID: match.TaskContextID,
 		taskSessions:  taskSessions,
 		authorization: match.Authorization,
+		dispatchedBy:  match.DispatchedBy,
 	}
 	if match.Status == types.SessionClosed {
 		plan.reopened = true
@@ -792,7 +803,7 @@ func (r *Runtime) instanceSeqOf(ctx context.Context, sessionID, teamID, taskKey 
 // or queues the message.
 func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey string, force bool) (activation, error) {
 	if !r.isolatedBinding(target) {
-		return activation{teamID: target, force: force}, nil
+		return activation{teamID: target, force: force, userStarted: true}, nil
 	}
 	plan, err := r.resolveUserDispatch(ctx, sessionID, target, taskKey)
 	if err != nil {
@@ -805,15 +816,20 @@ func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey
 			return activation{}, limitErr
 		}
 	}
+	owner := plan.dispatchedBy
+	if owner == nil {
+		owner = &types.TeamSessionRef{TeamSessionID: sessionID}
+	}
 	return activation{
 		teamID:        target,
 		force:         force,
+		userStarted:   true,
 		sessionSeq:    plan.sessionSeq,
 		taskKey:       taskKey,
 		taskContextID: plan.taskContextID,
 		taskDepth:     plan.depth,
 		authorization: plan.authorization,
-		dispatchedBy:  &types.TeamSessionRef{TeamSessionID: sessionID},
+		dispatchedBy:  owner,
 		dispatchCount: plan.dispatchCount,
 		reopenCount:   plan.reopenCount,
 		reopened:      plan.reopened,

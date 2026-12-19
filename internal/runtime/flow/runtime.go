@@ -1244,6 +1244,13 @@ func (r *Runtime) runTurnWithOrigin(
 		})
 		return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
 	}
+	if brief := r.taskBriefRecord(turn, input, initial); brief != nil {
+		allRecords = append(allRecords, *brief)
+		result.Records = append(result.Records, *brief)
+		if err := r.publishFlowRecord(ctx, session, turn, *brief); err != nil {
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+		}
+	}
 	teamTurns := 0
 	// finalReply is the reply of the hop that ends this turn: the Team whose
 	// route leaves nobody to hand the result to. result.Reply concatenates
@@ -1412,6 +1419,14 @@ func (r *Runtime) runTurnWithOrigin(
 				if err := r.publishFlowRecord(ctx, session, turn, *teamFailure); err != nil {
 					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
 				}
+			}
+			if summary := r.taskSummaryRecord(turn, execution); summary != nil {
+				allRecords = append(allRecords, *summary)
+				result.Records = append(result.Records, *summary)
+				if err := r.publishFlowRecord(ctx, session, turn, *summary); err != nil {
+					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+				}
+				r.notifyTaskSubscribers(ctx, session, turn, execution, *summary)
 			}
 		}
 
@@ -1625,10 +1640,15 @@ type activation struct {
 	// activated and is where the Team's result, failure and escalation go. Empty
 	// means nothing activated it: it is the Flow's entry, so there is no one to
 	// return to.
-	activator  string
-	force      bool
-	attempt    int
-	recoveryOf string
+	activator string
+	force     bool
+	// userStarted marks an activation a person typed into the session (as
+	// opposed to a dispatch from another Team). Only user-started direct tasks
+	// notify subscribed Teams when they finish; a Team tool result already has
+	// its own delivery to the activator.
+	userStarted bool
+	attempt     int
+	recoveryOf  string
 	// sessionSeq is the isolated instance ordinal. 0 means the shared
 	// session, so a route activation (which carries no ord) cannot silently
 	// run a Team whose binding asks for one instance per task.
