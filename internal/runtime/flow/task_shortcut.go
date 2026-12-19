@@ -9,14 +9,15 @@ import (
 )
 
 // resolveUserTaskShortcut routes a person's message straight to an existing
-// isolated task when the message names that task's task_key, so it does not
-// enter the Flow at the entry Team and walk down.
+// isolated task, bypassing the entry Team:
+//
+//  1. the message names that task's task_key as a whole token;
+//  2. otherwise the session has exactly one open task waiting for the user.
 //
 // It only applies when the input names no explicit target (no Team, no
 // TaskKey, no NewInstance) and the Flow opts in with allow_user_task_continue.
-// A task_key mentioned by two tasks is ambiguous and left to the entry Team;
-// so is a key nobody owns yet. The match is a literal whole-token occurrence,
-// not semantic guessing.
+// Two matching tasks are ambiguous and left to the entry Team. The task_key
+// match is a literal occurrence, not semantic guessing.
 func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string, in types.UserInput) (types.UserInput, bool) {
 	defs := r.definitions.Snapshot()
 	if defs == nil || !defs.Flow.AllowUserTaskContinue {
@@ -28,7 +29,7 @@ func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string,
 	if strings.TrimSpace(in.Text) == "" {
 		return in, false
 	}
-	instances, err := r.loadTeamInstances(ctx, sessionID)
+	tree, err := r.loadTaskTree(ctx, sessionID)
 	if err != nil {
 		return in, false
 	}
@@ -39,42 +40,53 @@ func (r *Runtime) resolveUserTaskShortcut(ctx context.Context, sessionID string,
 	}
 	seen := make(map[string]struct{})
 	candidates := make([]candidate, 0, 2)
-	for team, list := range instances {
-		binding, ok := defs.Flow.Teams[team]
+	for _, node := range tree.Nodes {
+		binding, ok := defs.Flow.Teams[node.TeamID]
 		if !ok || !binding.EffectiveLifecycle().IsIsolated() {
 			continue
 		}
-		for _, instance := range list {
-			taskKey := strings.TrimSpace(instance.TaskKey)
-			if taskKey == "" || !taskKeyReferenced(in.Text, taskKey) {
-				continue
-			}
-			id := team + "\x00" + taskKey
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			candidates = append(candidates, candidate{team: team, taskKey: taskKey})
+		taskKey := strings.TrimSpace(node.TaskKey)
+		if taskKey == "" || !taskKeyReferenced(in.Text, taskKey) {
+			continue
 		}
+		id := node.TeamID + "\x00" + taskKey
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		candidates = append(candidates, candidate{team: node.TeamID, taskKey: taskKey})
 	}
-	if len(candidates) != 1 {
-		if len(candidates) > 1 {
-			logging.Info("user input names more than one task; leaving it to the entry team", map[string]any{
-				"flow_session_id": sessionID,
-				"candidates":      len(candidates),
-			})
-		}
+	if len(candidates) > 1 {
+		logging.Info("user input names more than one task; leaving it to the entry team", map[string]any{
+			"flow_session_id": sessionID,
+			"candidates":      len(candidates),
+		})
 		return in, false
 	}
+	if len(candidates) == 1 {
+		in.Team = candidates[0].team
+		in.TaskKey = candidates[0].taskKey
+		logging.Info("user input routed to existing task", map[string]any{
+			"flow_session_id": sessionID,
+			"team":            in.Team,
+			"task_key":        in.TaskKey,
+			"reason":          "task_key_reference",
+		})
+		return in, true
+	}
 
-	in.Team = candidates[0].team
-	in.TaskKey = candidates[0].taskKey
-	logging.Info("user input routed to existing task", map[string]any{
-		"flow_session_id": sessionID,
-		"team":            in.Team,
-		"task_key":        in.TaskKey,
-	})
-	return in, true
+	if waiting := tree.uniqueWaitingTask(defs); waiting != nil {
+		in.Team = waiting.TeamID
+		in.TaskKey = waiting.TaskKey
+		logging.Info("user input routed to waiting task", map[string]any{
+			"flow_session_id": sessionID,
+			"team":            in.Team,
+			"task_key":        in.TaskKey,
+			"reason":          "unique_waiting_owner",
+		})
+		return in, true
+	}
+	return in, false
 }
 
 // taskKeyReferenced reports whether key appears in text as a whole token:

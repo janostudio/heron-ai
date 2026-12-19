@@ -803,7 +803,7 @@ func (r *Runtime) instanceSeqOf(ctx context.Context, sessionID, teamID, taskKey 
 // or queues the message.
 func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey string, force bool) (activation, error) {
 	if !r.isolatedBinding(target) {
-		return activation{teamID: target, force: force}, nil
+		return activation{teamID: target, force: force, userStarted: true}, nil
 	}
 	plan, err := r.resolveUserDispatch(ctx, sessionID, target, taskKey)
 	if err != nil {
@@ -823,6 +823,7 @@ func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey
 	return activation{
 		teamID:        target,
 		force:         force,
+		userStarted:   true,
 		sessionSeq:    plan.sessionSeq,
 		taskKey:       taskKey,
 		taskContextID: plan.taskContextID,

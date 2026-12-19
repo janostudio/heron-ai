@@ -20,6 +20,22 @@ type Flow struct {
 	// to its dispatcher, and only a flow that opts in accepts the person's
 	// message as a continuation of it.
 	AllowUserTaskContinue bool `yaml:"allow_user_task_continue,omitempty" json:"allow_user_task_continue,omitempty"`
+	// Subscriptions name which Teams are woken by a bounded TaskSummary when a
+	// person continues a task directly (an addressed task bypasses its
+	// dispatcher). Empty means nobody is subscribed.
+	Subscriptions []FlowSubscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
+}
+
+// FlowSubscription binds a subscriber Team to milestone events of the Teams it
+// watches. Of restricts the source Teams (empty = every binding). Events
+// restricts the statuses (empty = every terminal status). Mode is summary/detail
+// but only summary notifications are produced by the runtime.
+type FlowSubscription struct {
+	Subscriber string   `yaml:"subscriber" json:"subscriber"`
+	Of         []string `yaml:"of,omitempty" json:"of,omitempty"`
+	Events     []string `yaml:"events,omitempty" json:"events,omitempty"`
+	Mode       string   `yaml:"mode,omitempty" json:"mode,omitempty"`
+	UserFacing bool     `yaml:"user_facing,omitempty" json:"user_facing,omitempty"`
 }
 
 // Normalize fills Flow-local Team names from their map keys. The config

@@ -1,0 +1,133 @@
+package flow
+
+import (
+	"context"
+	"sort"
+
+	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+// TaskNode is one isolated task instance as the runtime derives it from the
+// event stream. It is a view, not a second store: the TeamSession events and
+// the TeamTurn ended events already hold every field, and deriving them keeps
+// the tree consistent with replay after a restart.
+type TaskNode struct {
+	ID            string
+	TeamID        string
+	TaskKey       string
+	ParentID      string
+	Status        types.SessionStatus
+	Awaiting      types.TurnAwaiting
+	Closed        bool
+	TaskDepth     int
+	TaskContextID string
+	Authorization *types.AuthorizationGrant
+	Children      []string
+}
+
+// TaskTree is the derived task forest of one FlowSession: every isolated task
+// instance is a node, parent/child edges come from DispatchedBy, and ByTaskKey
+// is the owner index routing and continuation lookups use.
+type TaskTree struct {
+	Nodes     map[string]*TaskNode
+	ByTaskKey map[string][]*TaskNode
+}
+
+// loadTaskTree derives the session's isolated tasks from replay. A task awaiting
+// the user is the candidate an unaddressed follow-up would go to; the node keeps
+// the latest turn's awaiting value so a task that already finished does not stay
+// a candidate forever.
+func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree, error) {
+	events, err := r.replayFlowEvents(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	sessions := make(map[string]types.TeamSession)
+	order := make([]string, 0)
+	awaiting := make(map[string]types.TurnAwaiting)
+	for _, event := range events {
+		switch event.Type {
+		case types.EventTeamSessionCreated, types.EventTeamSessionUpdated:
+			session, ok := decodeTeamSession(event.Payload)
+			if !ok || session.ID == "" {
+				continue
+			}
+			if _, seen := sessions[session.ID]; !seen {
+				order = append(order, session.ID)
+			}
+			sessions[session.ID] = session
+		case types.EventTeamTurnEnded:
+			if event.TeamSessionID == "" {
+				continue
+			}
+			awaiting[event.TeamSessionID] = types.TurnAwaiting(payloadString(event.Payload, "awaiting"))
+		}
+	}
+
+	tree := &TaskTree{
+		Nodes:     make(map[string]*TaskNode, len(sessions)),
+		ByTaskKey: make(map[string][]*TaskNode),
+	}
+	for _, id := range order {
+		session := sessions[id]
+		if !session.IsIsolated() || session.TaskKey == "" {
+			continue
+		}
+		parent := ""
+		if session.DispatchedBy != nil && session.DispatchedBy.TeamSessionID != "" &&
+			session.DispatchedBy.TeamSessionID != sessionID {
+			parent = session.DispatchedBy.TeamSessionID
+		}
+		node := &TaskNode{
+			ID:            session.ID,
+			TeamID:        session.TeamID,
+			TaskKey:       session.TaskKey,
+			ParentID:      parent,
+			Status:        session.Status,
+			Awaiting:      awaiting[session.ID],
+			Closed:        session.ClosedAt != nil || session.Status == types.SessionClosed,
+			TaskDepth:     session.TaskDepth,
+			TaskContextID: session.TaskContextID,
+			Authorization: session.Authorization,
+		}
+		tree.Nodes[node.ID] = node
+		tree.ByTaskKey[node.TaskKey] = append(tree.ByTaskKey[node.TaskKey], node)
+	}
+	for _, node := range tree.Nodes {
+		if parent, ok := tree.Nodes[node.ParentID]; ok {
+			parent.Children = append(parent.Children, node.ID)
+		}
+	}
+	for _, node := range tree.Nodes {
+		sort.Strings(node.Children)
+	}
+	return tree, nil
+}
+
+// uniqueWaitingTask returns the single open task that is waiting for the user.
+// Two such tasks are ambiguous and return nil: an unaddressed message must not
+// pick one at random.
+func (t *TaskTree) uniqueWaitingTask(defs *types.Definitions) *TaskNode {
+	if t == nil {
+		return nil
+	}
+	var found *TaskNode
+	for _, node := range t.Nodes {
+		if node.Closed || node.Awaiting != types.AwaitingUser {
+			continue
+		}
+		if defs != nil {
+			binding, ok := defs.Flow.Teams[node.TeamID]
+			if !ok || !binding.EffectiveLifecycle().IsIsolated() {
+				continue
+			}
+		}
+		if found != nil && (found.TeamID != node.TeamID || found.TaskKey != node.TaskKey) {
+			return nil
+		}
+		if found == nil {
+			found = node
+		}
+	}
+	return found
+}
