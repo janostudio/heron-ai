@@ -709,7 +709,6 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	// nothing to recover.
 	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, replay.Events)...)
 	sortInterrupted(interrupted)
-	r.markReplayBlocked(r.definitions.Snapshot(), interrupted)
 	r.markResumableIsolatedTasks(ctx, sessionID, replay.Events, interrupted)
 	/* A progress checkpoint is a resume point that re-runs nothing: the turn
 	 * continues from where the tools left it. The replay policy that withdraws
@@ -723,6 +722,10 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 			interrupted[index].RetryReason = ""
 		}
 	}
+	// Applied last: the resume shortcuts above only change how the turn is
+	// restarted, and both still run the Team's calls around the checkpoint.
+	// A Team with a call that forbids replay stays withdrawn.
+	r.markReplayBlocked(r.definitions.Snapshot(), interrupted)
 	history := recoveryHistory(replay.Events)
 	if len(interrupted) > 0 &&
 		session.Status != types.SessionCompleted &&
@@ -825,6 +828,21 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		 * instead of asking the entry team to reconstruct it from a message.
 		 * Handled before the replay-policy check because resuming continues the
 		 * recorded conversation rather than replaying completed calls. */
+		/* Refused here rather than inside the turn: the retry runs on the
+		 * lifecycle context and its failure is only logged, so a definition
+		 * that forbids replay would leave the reader with a button that does
+		 * nothing. The snapshot taken for this check is the one the turn runs
+		 * against, so a reload in between cannot make the two disagree.
+		 *
+		 * Checked before the durable-resume shortcut below: resuming a
+		 * dispatched Team still runs the Team's calls around the checkpoint,
+		 * so a call that forbids replay fails the same way there. Refusing up
+		 * front keeps an accepted retry from dying a second later. */
+		defs := r.definitions.Snapshot()
+		if callID, policy := replayBlocker(defs, target.TeamID); callID != "" {
+			return types.FlowTurnResult{}, fmt.Errorf("%w: %s",
+				types.ErrReplayBlocked, replayBlockedReason(target.TeamID, callID, policy))
+		}
 		if replay, replayErr := r.sessions.Replay(ctx, sessionID); replayErr == nil && replay != nil {
 			if spec, resumable := r.resumableTeamSpec(ctx, sessionID, replay.Events, target); resumable {
 				base := r.lifecycle
@@ -837,16 +855,6 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 				go r.resumeDispatchedTeam(base, sessionID, spec, targetRef, request)
 				return types.FlowTurnResult{Session: session}, nil
 			}
-		}
-		/* Refused here rather than inside the turn: the retry runs on the
-		 * lifecycle context and its failure is only logged, so a definition
-		 * that forbids replay would leave the reader with a button that does
-		 * nothing. The snapshot taken for this check is the one the turn runs
-		 * against, so a reload in between cannot make the two disagree. */
-		defs := r.definitions.Snapshot()
-		if callID, policy := replayBlocker(defs, target.TeamID); callID != "" {
-			return types.FlowTurnResult{}, fmt.Errorf("%w: %s",
-				types.ErrReplayBlocked, replayBlockedReason(target.TeamID, callID, policy))
 		}
 		/* A recovery is a turn: it runs for minutes and the reader watches it on
 		 * the session stream, not on this response. Running it on the request

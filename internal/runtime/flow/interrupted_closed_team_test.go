@@ -389,3 +389,135 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 		return statusErr == nil && len(current.Interrupted) == 0
 	}, 5*time.Second, 20*time.Millisecond)
 }
+
+// A durable resume runs the Team's calls around the checkpoint, so a command
+// that forbids replay still stops it. The retry must not be advertised as safe
+// for such a Team, and an explicit retry must be refused up front instead of
+// being accepted and dying on the policy error.
+func TestRecoveryStatusWithdrawsRetryWhenDurableResumeStillReplaysCommand(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	sessions := storage.NewJSONLSessionWriter(files)
+	tasks := agent.NewFileToolTaskStore(files)
+	transcripts := agent.NewFileTranscriptStore(files)
+
+	defs := recoveryTestDefinitions()
+	team := defs.Teams["analyze"]
+	team.Calls = map[string]types.Call{
+		"slot": {
+			ID:      "slot",
+			Type:    types.CallCommand,
+			Command: &types.CommandSpec{Command: "prepare", ReplayPolicy: types.ReplayNever},
+		},
+	}
+	defs.Teams["analyze"] = team
+
+	rt := newTestRuntime(defs, &recoveryFakeTeamRuntime{}, sessions, nil)
+	rt.SetTaskStore(tasks)
+	rt.SetTranscriptStore(transcripts)
+
+	sessionID := "fs-recover-blocked"
+	seedMailboxSession(t, rt, sessionID, types.SessionIdle)
+	teamSessionID := sessionID + ":analyze:1"
+	dispatchedBy := &types.TeamSessionRef{
+		TeamSessionID: sessionID + ":dev-lead",
+		CallID:        "dev-lead",
+		AgentTurnID:   "tt-parent:dev-lead",
+	}
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamSessionCreated,
+			FlowSessionID: sessionID,
+			TeamSessionID: teamSessionID,
+		},
+		Payload: map[string]any{"team_session": types.TeamSession{
+			ID:            teamSessionID,
+			FlowSessionID: sessionID,
+			TeamID:        "analyze",
+			SessionSeq:    1,
+			Lifecycle:     types.TeamLifecycleIsolated,
+			TaskKey:       "task-1",
+			DispatchedBy:  dispatchedBy,
+			Status:        types.SessionRunning,
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnStarted,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft-analyze",
+			TeamSessionID: teamSessionID,
+			TeamTurnID:    "tt-analyze",
+			TeamID:        "analyze",
+		},
+		Payload: map[string]any{"input": "do analysis"},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventAgentTurnStarted,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft-analyze",
+			TeamSessionID: teamSessionID,
+			TeamTurnID:    "tt-analyze",
+			TeamID:        "analyze",
+			CallID:        "analyze",
+			CallTurnID:    "tt-analyze:analyze",
+			CallType:      types.CallAgent,
+		},
+		Payload: map[string]any{"input": "do analysis"},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventAgentTurnProgress,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft-analyze",
+			TeamSessionID: teamSessionID,
+			TeamTurnID:    "tt-analyze",
+			TeamID:        "analyze",
+			CallID:        "analyze",
+			CallTurnID:    "tt-analyze:analyze",
+			CallType:      types.CallAgent,
+		},
+		Payload: map[string]any{"checkpoint_id": "ckpt-1", "round": 2},
+	}))
+	require.NoError(t, tasks.Save(ctx, types.ToolTask{
+		ID:            "task-run-1",
+		FlowSessionID: sessionID,
+		TeamID:        "dev-lead",
+		CallID:        "dev-lead",
+		ToolName:      types.ToolNameTeamRun,
+		Status:        types.ToolTaskFailed,
+		Error:         "task was interrupted by process restart; explicit retry is required",
+		Arguments: map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         "analyze",
+			"caller_team":     "dev-lead",
+			"call_id":         "dev-lead",
+			"agent_turn_id":   "tt-parent:dev-lead",
+			"task_key":        "task-1",
+			"item":            "do analysis",
+			"dispatched_at":   time.Now().UTC().Format(time.RFC3339Nano),
+			"dispatched_by": map[string]any{
+				"team_session_id": sessionID + ":dev-lead",
+				"call_id":         "dev-lead",
+				"agent_turn_id":   "tt-parent:dev-lead",
+			},
+		},
+		CreatedAt: time.Now().UTC(),
+	}))
+
+	status, err := rt.RecoveryStatus(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, status.Interrupted, 1)
+	require.False(t, status.Interrupted[0].SafeToRetry,
+		"a durable resume that still runs an unreplayable command must not be offered as retryable")
+	require.Contains(t, status.Interrupted[0].RetryReason, "slot")
+
+	_, err = rt.Recover(ctx, sessionID, types.RecoveryRequest{
+		Action:                types.RecoveryRetry,
+		TargetTurnID:          status.Interrupted[0].TeamTurnID,
+		AllowSideEffectReplay: true,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "slot")
+}

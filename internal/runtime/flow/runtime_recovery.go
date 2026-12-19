@@ -882,8 +882,16 @@ func (r *Runtime) markResumableIsolatedTasks(
 	events []storage.SessionEvent,
 	items []types.InterruptedExecution,
 ) {
+	defs := r.definitions.Snapshot()
 	for index := range items {
 		if items[index].SafeToRetry {
+			continue
+		}
+		// Resuming a dispatched Team still runs its calls around the
+		// checkpoint, so a call that forbids replay fails there too. Leave
+		// the retry withdrawn (markReplayBlocked's reason stays) instead of
+		// promising one the resume path cannot finish.
+		if callID, _ := replayBlocker(defs, items[index].TeamID); callID != "" {
 			continue
 		}
 		if _, ok := r.resumableTeamSpec(ctx, sessionID, events, items[index]); ok {
