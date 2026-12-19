@@ -178,7 +178,9 @@ if reasons, noneSucceeded := failedTeamCalls(result.TeamResults); noneSucceeded 
 `isolated` 的实例默认不会自动关闭，未关闭的实例计入 `runtime.max_active_team_sessions`。
 例外是由人用 `@` 起的实例：回合到达终态（completed/failed/cancelled）时会自动软关闭，
 用同一 `task_key` 继续会重开同一个实例；Team 工具派发的实例仍需调用方显式
-`TeamSession(action=close)`。
+`TeamSession(action=close)`。Team 工具派发的任务默认归属其 dispatcher；若 Flow 打开
+`allow_user_task_continue: true`，用户消息里整词命中既有任务的 `task_key`（或会话唯一
+`awaiting=user` 的任务）会直达该实例续派，原 dispatcher 归属与授权保持不变。
 默认值是 8，而本配置有 10 个 `isolated` team，一次完整任务链路就可能超限
 （`session already has 8 active task instances`）。因此 `.agents/settings.json` 把它设为 32。
 
