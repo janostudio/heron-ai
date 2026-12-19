@@ -69,6 +69,27 @@ type SessionWriter interface {
 	Subscribe(ctx context.Context, sessionID string, afterSeq int64) (<-chan SessionEvent, error)
 }
 
+// SessionEventEnvelope pairs an appended event with the session it belongs to.
+// Changed marks a row update with no event behind it (the archive marker):
+// readers recompute that row from disk when they see one.
+type SessionEventEnvelope struct {
+	SessionID string
+	Event     SessionEvent
+	Changed   bool
+}
+
+// SessionEventFeed exposes every appended session event as one stream, for
+// readers that watch the whole workspace rather than a single session.
+type SessionEventFeed interface {
+	SubscribeAll(ctx context.Context) (<-chan SessionEventEnvelope, error)
+}
+
+// SessionChangeNotifier reports that a session's row changed outside the event
+// log, so a workspace feed can tell its readers to look at it again.
+type SessionChangeNotifier interface {
+	NotifySessionChanged(sessionID string)
+}
+
 // JSONLSessionWriter is a single-writer implementation backed by the current
 // FileStore. A mutex protects sequence allocation and append ordering even
 // when Team calls finish in parallel.
@@ -79,9 +100,11 @@ type JSONLSessionWriter struct {
 	// replays is what makes a repeated read cheap: per session it keeps the
 	// merged timeline and the byte offset each layer file was read up to, so a
 	// request after the first one parses only what was appended since.
-	replays   map[string]*replayState
-	subs      map[string]map[int]chan SessionEvent
-	nextSubID int
+	replays      map[string]*replayState
+	subs         map[string]map[int]chan SessionEvent
+	nextSubID    int
+	allSubs      map[int]chan SessionEventEnvelope
+	nextAllSubID int
 }
 
 func NewJSONLSessionWriter(fileStore FileStore) *JSONLSessionWriter {
@@ -90,6 +113,7 @@ func NewJSONLSessionWriter(fileStore FileStore) *JSONLSessionWriter {
 		nextSeq:   make(map[string]int64),
 		subs:      make(map[string]map[int]chan SessionEvent),
 		replays:   make(map[string]*replayState),
+		allSubs:   make(map[int]chan SessionEventEnvelope),
 	}
 }
 
@@ -227,6 +251,58 @@ func (w *JSONLSessionWriter) publishLocked(sessionID string, event SessionEvent)
 	if len(w.subs[sessionID]) == 0 {
 		delete(w.subs, sessionID)
 	}
+	w.fanOutLocked(SessionEventEnvelope{SessionID: sessionID, Event: event})
+}
+
+func (w *JSONLSessionWriter) fanOutLocked(envelope SessionEventEnvelope) {
+	for subID, ch := range w.allSubs {
+		select {
+		case ch <- envelope:
+		default:
+			// A workspace reader that fell behind reconnects and asks for a
+			// fresh snapshot, so dropping it is cheaper than buffering history.
+			delete(w.allSubs, subID)
+			close(ch)
+		}
+	}
+}
+
+// NotifySessionChanged tells workspace subscribers that a session's row moved
+// outside the event log. The archive marker is written beside the transcript,
+// not appended to it, so without this a reader would keep listing the row.
+func (w *JSONLSessionWriter) NotifySessionChanged(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fanOutLocked(SessionEventEnvelope{SessionID: sessionID, Changed: true})
+}
+
+// SubscribeAll returns a channel receiving every appended event of every
+// session. Events appended before the call are not replayed: a caller starts
+// from a snapshot it read itself.
+func (w *JSONLSessionWriter) SubscribeAll(ctx context.Context) (<-chan SessionEventEnvelope, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ch := make(chan SessionEventEnvelope, 256)
+	w.mu.Lock()
+	w.nextAllSubID++
+	subID := w.nextAllSubID
+	w.allSubs[subID] = ch
+	w.mu.Unlock()
+
+	go func() {
+		<-ctx.Done()
+		w.mu.Lock()
+		if current, ok := w.allSubs[subID]; ok {
+			delete(w.allSubs, subID)
+			close(current)
+		}
+		w.mu.Unlock()
+	}()
+	return ch, nil
 }
 
 func (w *JSONLSessionWriter) Replay(ctx context.Context, sessionID string) (*SessionReplay, error) {

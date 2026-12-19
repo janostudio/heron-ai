@@ -7,7 +7,7 @@ import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
 import { bumpHeaderStat, currentInterrupted, interruptedHint, reloadRecord } from "./record.js";
-import { applyRowState, ensureSessionRow, noteSessionSeq, refreshSidebar, rememberSession, scheduleQuickPoll } from "./sidebar.js";
+import { applyRowState, ensureSessionRow, noteSessionSeq, scheduleQuickPoll } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, syncRecallable } from "./turns.js";
 import { app } from "../core/refs.js";
 import { onSessionRuntimeChange, sessionRuntime, setSessionRuntime } from "../core/runtime.js";
@@ -47,15 +47,20 @@ export function oldestSeqOf(events) {
   return oldest || anySeq;
 }
 
-export function subscribeLive(sessionID, lastSeq, onEvent, onError) {
+export function subscribeSSE(path, lastSeq, onEvent, onError, onEnd) {
   var controller = new AbortController();
   var stopped = false;
-  apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/stream?follow=1", {
-    headers: { "Last-Event-ID": String(lastSeq || 0) },
-    signal: controller.signal
-  })
+  var init = { signal: controller.signal };
+  if (lastSeq !== null && lastSeq !== undefined) {
+    init.headers = { "Last-Event-ID": String(lastSeq) };
+  }
+  apiFetch(path, init)
     .then(function (response) {
-      if (!response.ok || !response.body) { throw new Error("HTTP " + response.status); }
+      if (!response.ok || !response.body) {
+        var error = new Error("HTTP " + response.status);
+        error.status = response.status;
+        throw error;
+      }
       var reader = response.body.getReader();
       var decoder = new TextDecoder();
       var buffer = "";
@@ -80,15 +85,22 @@ export function subscribeLive(sessionID, lastSeq, onEvent, onError) {
           return pump();
         });
       }
-      return pump();
+      return pump().then(function () {
+        if (!stopped && onEnd) { onEnd(); }
+      });
     })
     .catch(function (error) {
       if (stopped) { return; }
       if (error && error.unauthorized) { return; }
       if (error && error.name === "AbortError") { return; }
-      onError(error);
+      if (onError) { onError(error); }
     });
   return function () { stopped = true; controller.abort(); };
+}
+
+export function subscribeLive(sessionID, lastSeq, onEvent, onError) {
+  return subscribeSSE("/api/sessions/" + encodeURIComponent(sessionID) + "/stream?follow=1",
+    lastSeq || 0, onEvent, onError);
 }
 
 /* The "this is a new conversation" line is drawn only while there are no turns.
@@ -269,10 +281,6 @@ export function attachSessionStream(body) {
   }
   if (!sessionID) { return; }
 
-  // Opening a conversation puts it in the watch set: when the reader moves on,
-  // this one keeps a stream of its own so its row stays honest.
-  rememberSession(sessionID);
-
   var known = {};   // flow turns already rendered from the record
   groupByTurn(currentRecord.events || []).forEach(function (turn) { known[turn.id] = true; });
   // Rebuilding the stream re-derives the counter from the record. Without
@@ -372,13 +380,12 @@ export function attachSessionStream(body) {
       renderAskInto(askSlot, currentRecord);
     }
 
-    /* The sidebar's rows carry each conversation's state ("等待确认" among
-     * them). Those states live only in the list response, so a resolution or a
-     * finished turn left the row describing the moment before it happened —
-     * until a reload. */
+    /* The row's state comes from the list's answer — pushed by the workspace
+     * stream, or polled compactly when that stream is unavailable. Asking for
+     * it here is only what makes the fallback prompt. */
     if (event.type === "session.approval.resolved" || event.type === "session.approval.requested" ||
         event.type === "session.turn.ended" || event.type === "session.team_turn.ended") {
-      refreshSidebar();
+      scheduleQuickPoll();
     }
 
     /* A recall changes which turns exist, so the page redraws from the record

@@ -90,6 +90,8 @@ const files = {
   // One more thought for the long call body of fs_formats_demo: the repaint it
   // triggers must keep the reader's place inside that body.
   streamFormatsLong: await readFile(path.join(fixtures, "stream-formats-long.txt"), "utf8"),
+  // Workspace state stream: a snapshot of the list, then one row that moved.
+  stateStream: await readFile(path.join(fixtures, "state-stream.txt"), "utf8"),
 };
 
 /* emptyRecord is what GET /record answers for a session opened from the UI and
@@ -178,6 +180,17 @@ const server = createServer(async (req, res) => {
     return;
   }
   const streamPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stream$/);
+  if (url.pathname === "/api/sessions/stream") {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    const frames = files.stateStream.split("\n\n").filter((frame) => frame.trim());
+    for (const frame of frames) {
+      res.write(frame + "\n\n");
+      await new Promise((resolve) => setTimeout(resolve, STREAM_FRAME_DELAY_MS));
+    }
+    // A followed stream stays open until the reader goes away.
+    await new Promise((resolve) => res.on("close", resolve));
+    return;
+  }
   if (streamPath) {
     // A history-paging case reads a record and nothing else. The stream fixture
     // carries turns the record never mentioned, which would land beside the
@@ -410,7 +423,35 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, archivedRequests: 0, nodesRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set() };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set() };
+  // A session created from the UI is in the real index the moment it is
+  // created; the fixture list has to grow the same way, or the sidebar
+  // assertions would be checking a list the server would never return.
+  const sessionFixtures = () => {
+    const sessions = [...files.sessions.sessions].map((session) =>
+      // A test can move a session through its states while another one is open;
+      // that is the only way to prove the sidebar keeps watching without a
+      // stream attached to it.
+      state.sessionStates && state.sessionStates[session.id]
+        ? { ...session, state: state.sessionStates[session.id] }
+        : session);
+    if (state.createdCount > 0) {
+      sessions.unshift({
+        id: "fs_created_from_ui",
+        // A session is created without a name: the title comes from its first
+        // input, so the list has to show the unnamed row until one arrives.
+        title: "",
+        turns: 0,
+        tokens: 0,
+        active: true,
+        updated_at: "2026-11-10T00:00:00Z",
+      });
+    }
+    const isArchived = (session) => Boolean(session.archived) || state.archivedIds.has(session.id);
+    const archived = sessions.filter(isArchived).map((session) => ({ ...session, archived: true }));
+    const active = sessions.filter((session) => !isArchived(session));
+    return { archived, active };
+  };
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -442,30 +483,7 @@ function apiRouter(options = {}) {
       if (options.listDelayMs && state.listRequests === 1) {
         await new Promise((resolve) => setTimeout(resolve, options.listDelayMs));
       }
-      // A session created from the UI is in the real index the moment it is
-      // created; the fixture list has to grow the same way, or the sidebar
-      // assertions would be checking a list the server would never return.
-      const sessions = [...files.sessions.sessions].map((session) =>
-        // A test can move a session through its states while another one is open;
-        // that is the only way to prove the sidebar keeps watching without a
-        // stream attached to it.
-        state.sessionStates && state.sessionStates[session.id]
-          ? { ...session, state: state.sessionStates[session.id] }
-          : session);
-      if (state.createdCount > 0) {
-        sessions.unshift({
-          id: "fs_created_from_ui",
-          // A session is created without a name: the title comes from its first
-          // input, so the list has to show the unnamed row until one arrives.
-          title: "",
-          turns: 0,
-          tokens: 0,
-          active: true,
-          updated_at: "2026-11-10T00:00:00Z",
-        });
-      }
-      const isArchived = (session) => Boolean(session.archived) || state.archivedIds.has(session.id);
-      const archived = sessions.filter(isArchived).map((session) => ({ ...session, archived: true }));
+      const { archived, active } = sessionFixtures();
       if (wantsArchived) {
         return route.fulfill({
           status: 200,
@@ -473,12 +491,41 @@ function apiRouter(options = {}) {
           body: JSON.stringify({ sessions: archived, archived_count: archived.length }),
         });
       }
-      const rows = includeArchived ? [...sessions.filter((session) => !isArchived(session)), ...archived] : sessions.filter((session) => !isArchived(session));
+      const rows = includeArchived ? [...active, ...archived] : active;
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ sessions: rows, archived_count: archived.length }),
       });
+    }
+    // The compact state poll a sidebar falls back to when the workspace stream
+    // is not available: state, cursor and counters, without titles.
+    if (url.pathname === "/api/sessions/states" && request.method() === "GET") {
+      state.stateRequests += 1;
+      const { archived, active } = sessionFixtures();
+      const rows = active.map((session) => ({
+        id: session.id,
+        state: session.state || "done",
+        latest_seq: session.latest_seq || 0,
+        turns: session.turns || 0,
+        tokens: session.tokens || 0,
+        updated_at: session.updated_at || "",
+      }));
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ sessions: rows, archived_count: archived.length }),
+      });
+    }
+    // The workspace state stream: an idle stream by default (cases that do not
+    // opt in then exercise the compact polling fallback), and real frames from
+    // the local server when `stateStream` is set.
+    if (url.pathname === "/api/sessions/stream" && request.method() === "GET") {
+      state.stateStreamRequests += 1;
+      if (!options.stateStream) {
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
+      }
+      return route.continue();
     }
     if (url.pathname === "/api/sessions" && request.method() === "POST") {
       const body = request.postData();
@@ -3506,6 +3553,81 @@ await run("sidebar: a finished turn updates its row in place", async () => {
   await context.close();
 });
 
+/* ---------- sidebar: the workspace stream replaces polling ---------- */
+await run("sidebar: workspace stream pushes row changes without polling", async () => {
+  const { context, page, state, errors } = await newPage(browser, { stateStream: true });
+  await page.goto(`${base}/`);
+  await page.waitForSelector('.side-rows .row[data-id="fs_single_agent"]', { timeout: 8000 });
+
+  await page.evaluate(() => {
+    const rows = document.querySelector(".side-rows");
+    const row = rows.querySelector('.row[data-id="fs_single_agent"]');
+    window.__rail = { rows, search: document.querySelector(".side-search"), row };
+    row.__kept = true;
+  });
+
+  // The fixture sends a snapshot on connect, then one row that moved: two
+  // turns done and the session now waiting for an answer.
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.side-rows .row[data-id="fs_single_agent"]');
+    return Boolean(row) && row.getAttribute("data-state") === "waiting";
+  }, null, { timeout: 8000 });
+  await page.waitForTimeout(400);
+
+  const after = await page.evaluate(() => {
+    const rows = document.querySelector(".side-rows");
+    const row = rows && rows.querySelector('.row[data-id="fs_single_agent"]');
+    return {
+      sameRows: rows === window.__rail.rows,
+      sameSearch: document.querySelector(".side-search") === window.__rail.search,
+      sameRow: row === window.__rail.row,
+      kept: Boolean(row && row.__kept),
+      state: row ? row.getAttribute("data-state") : "",
+      meta: row ? row.querySelector(".meta").textContent : "",
+    };
+  });
+  check("推送更新不重建列表容器", after.sameRows);
+  check("推送更新不替换搜索框", after.sameSearch);
+  check("推送更新保留同一行节点", after.sameRow && after.kept);
+  checkEqual("行状态跟着推送走", after.state, "waiting");
+  check("行计数跟着推送更新", after.meta.includes("2 \u8f6e"), after.meta);
+  check("连接状态流后不再轮询状态接口", state.stateRequests === 0,
+    `state 请求 ${state.stateRequests}`);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- sidebar: a hidden tab stops asking ---------- */
+await run("sidebar: a hidden tab stops polling and asks again when visible", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector('.side-rows .row[data-id="fs_multi_agent"]', { timeout: 8000 });
+  // A running row in the list is what would keep the fallback poll ticking.
+  await page.waitForTimeout(200);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const statesHidden = state.stateRequests;
+  const listsHidden = state.listRequests;
+  await page.waitForTimeout(3600);
+  check("隐藏后不再轮询状态", state.stateRequests === statesHidden,
+    `state 请求 ${statesHidden} -> ${state.stateRequests}`);
+  check("隐藏后不再拉列表", state.listRequests === listsHidden,
+    `list 请求 ${listsHidden} -> ${state.listRequests}`);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForTimeout(1200);
+  check("回到前台补问一次", state.stateRequests > statesHidden,
+    `state 请求 ${statesHidden} -> ${state.stateRequests}`);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- sidebar: one row per session ---------- */
 await run("sidebar: a row the stream adds is replaced by the list, not appended to it", async () => {
   // A rebuilt rail is empty while its request is in flight, so the stream adds a
@@ -4251,11 +4373,11 @@ await run("sidebar: a running session keeps reporting after you leave it", async
   // The turn ends while the reader is looking at a different conversation: the
   // row has to follow, or the only place to watch work they are not reading says
   // "running" forever.
-  const listBefore = state.listRequests;
+  const statesBefore = state.stateRequests;
   state.sessionStates = { fs_multi_agent: "done" };
   await page.waitForTimeout(4500);
-  check("侧栏会问列表确认状态", state.listRequests > listBefore,
-    `list 请求 ${listBefore} -> ${state.listRequests}`);
+  check("侧栏会问状态接口确认状态", state.stateRequests > statesBefore,
+    `state 请求 ${statesBefore} -> ${state.stateRequests}`);
   checkEqual("离开后仍能看到它结束", await row.getAttribute("data-state"), "done");
   check("结束状态不再占着标签位", (await row.locator(".row-state").count()) === 0);
   check("无 console error", errors.length === 0, errors.join(" | "));

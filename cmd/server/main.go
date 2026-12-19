@@ -338,6 +338,11 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	// Sessions: GET lists, POST starts a new one. Everything that acts on one
 	// session lives under /api/sessions/{id}/ so its scope is in the path.
 	mux.HandleFunc("/api/sessions", handler.HandleRun)
+	// The compact state poll and the workspace state stream are the ongoing
+	// feed a drawn list needs: row state and counters, without resending the
+	// whole index on every tick.
+	mux.HandleFunc("GET /api/sessions/states", handler.HandleSessionStates)
+	mux.HandleFunc("GET /api/sessions/stream", handler.HandleSessionStream)
 	mux.HandleFunc("PATCH /api/sessions/{id}", handler.HandlePatchSession)
 	// A turn: 202 by default, the turn's events arrive on the session stream;
 	// ?wait=1 runs the turn in the request and answers with its result.

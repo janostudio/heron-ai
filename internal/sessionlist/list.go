@@ -86,6 +86,20 @@ func List(fs storage.FileStore, dir string) ([]Session, error) {
 	return list(fs, dir, listOptions{})
 }
 
+// ReadOne summarizes a single session directory. It is the per-session form of
+// List for callers that already know which session changed and do not need to
+// walk the rest of the workspace.
+func ReadOne(fs storage.FileStore, dir, id string) (Session, bool) {
+	if err := storage.ValidatePathSegment("session id", id); err != nil {
+		return Session{}, false
+	}
+	sessionDir := dir + "/" + id
+	if !fs.Exists(sessionDir+"/flow.jsonl") && !fs.Exists(sessionDir+"/flow.jsonl"+storage.PackedSuffix) {
+		return Session{}, false
+	}
+	return readSession(fs, id, sessionDir)
+}
+
 // ListActive is List without the archived sessions, and without reading them:
 // the archive is a place conversations go when nothing is waiting on them, so
 // restoring wake-ups should not parse their transcripts to find that out.

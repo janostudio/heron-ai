@@ -8,7 +8,7 @@ import { onSessionRuntimeChange, sessionRuntime, setSessionRuntime } from "../co
 import { setRecordView } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { focusComposer } from "./composer.js";
-import { subscribeLive } from "./live.js";
+import { subscribeSSE } from "./live.js";
 import { startTitleEdit } from "./record.js";
 import { currentSessionID, navigate } from "../core/router.js";
 import { syncAskComposer } from "./turns.js";
@@ -356,9 +356,6 @@ export function setArchived(session, archived) {
     })
     .then(function () {
       session.archived = archived;
-      // Archiving ends a conversation's work: it neither needs a stream nor
-      // deserves one of the six slots.
-      if (archived) { forgetSession(session.id); }
       archivedTotal = Math.max(0, archivedTotal + (archived ? 1 : -1));
       placeRow(session);
       updateArchiveCount();
@@ -425,29 +422,33 @@ function paintRowState(sessionID, state) {
 
 onSessionRuntimeChange(function (sessionID, state) { paintRowState(sessionID, state); });
 
-/* A conversation that is running somewhere else still has to show it here:
- * the row is the only place a reader can watch work they are not looking at.
- * Switching sessions closes that session's stream, so without this the badge
- * froze at whatever it said when they left — the turn finished, failed or
- * stopped, and the row kept claiming it was running.
+/* ---------- keeping the rows current ----------
+ * The sidebar is the only place work the reader is not looking at shows its
+ * state, so its rows have to keep up with sessions running elsewhere. The
+ * server pushes row changes on one workspace stream; a client that already
+ * drew the list patches the rows it has instead of polling the whole index.
  *
- * It asks the list instead of opening a stream per idle conversation: one
- * request every few seconds while something is running, and none at all once
- * nothing is. */
+ * When the stream is unavailable (a server that does not serve it) the same
+ * question falls back to a compact state poll: state, cursor and counters,
+ * without titles or source labels. Both answers go through applyServerRow, so
+ * the row, the header pill and the composer cannot report different states. */
 export var ROW_POLL_MS = 3000;
+export var QUICK_POLL_MS = 800;
 export var rowPollTimer = 0;
+export var quickPollTimer = 0;
 
-/* Anything still running in the rail is reason enough to keep asking. Called
- * after the list is painted and after a single row is added, because those are
- * the two ways a running row can appear. */
-export function syncRowPollFromSidebar() {
-  if (!sidebar) { return; }
-  if (sidebar.querySelector('.row[data-state="running"]')) { scheduleRowPoll(); }
-}
+export var stateStreamConnected = false;
+export var stateStreamDisabled = false;
+export var stateStreamStop = null;
+export var stateStreamTimer = 0;
+export var stateStreamRetry = 0;
+export var STATE_STREAM_RETRY_MS = 2000;
+export var STATE_STREAM_RETRY_MAX_MS = 30000;
 
-export function scheduleRowPoll() {
-  if (rowPollTimer || document.visibilityState === "hidden") { return; }
-  rowPollTimer = setTimeout(pollRowStates, ROW_POLL_MS);
+function clearQuickPoll() {
+  if (!quickPollTimer) { return; }
+  clearTimeout(quickPollTimer);
+  quickPollTimer = 0;
 }
 
 export function stopRowPoll() {
@@ -456,102 +457,118 @@ export function stopRowPoll() {
   rowPollTimer = 0;
 }
 
-/* ---------- watching sessions nobody is looking at ----------
- * Switching sessions closes the stream, so a row for a conversation that is
- * still working would freeze at whatever it said when the reader left. The
- * sidebar is the only place work they are not reading can be watched, so the
- * sessions they have opened keep a stream of their own — the most recent few,
- * not every session they have ever touched: each stream costs a channel sized
- * for that transcript, and a tab left open would accumulate them all day.
- *
- * One stream per row is the point: it turns the three-second poll into a
- * fallback for rows that are not watched, instead of the only source of
- * truth. */
-export var WATCH_LIMIT = 6;
-export var QUICK_POLL_MS = 800;
-export var watchedOrder = [];
-export var watchStops = {};
-export var quickPollTimer = 0;
-
-export function rememberSession(id) {
-  if (!id) { return; }
-  watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
-  watchedOrder.push(id);
-  while (watchedOrder.length > WATCH_LIMIT) {
-    stopWatching(watchedOrder.shift());
-  }
-  syncWatches();
+/* A hidden tab has nobody reading the rail: the stream is closed and no poll
+ * is scheduled. Coming back asks for a fresh snapshot (or one poll when the
+ * stream is unsupported), so what was missed lands in one answer. */
+export function stopStateSync() {
+  stopRowPoll();
+  clearQuickPoll();
+  if (stateStreamStop) { stateStreamStop(); stateStreamStop = null; }
+  if (stateStreamTimer) { clearTimeout(stateStreamTimer); stateStreamTimer = 0; }
+  stateStreamConnected = false;
 }
 
-export function stopWatching(id) {
-  var stop = watchStops[id];
-  if (!stop) { return; }
-  delete watchStops[id];
-  stop();
+/* Anything still running in the rail is reason enough to keep asking when the
+ * stream is not carrying the answer. */
+export function syncRowPollFromSidebar() {
+  if (!sidebar || stateStreamConnected) { return; }
+  if (sidebar.querySelector('.row[data-state="running"]')) { scheduleRowPoll(); }
 }
 
-export function forgetSession(id) {
-  watchedOrder = watchedOrder.filter(function (item) { return item !== id; });
-  stopWatching(id);
-}
-
-export function syncWatches() {
-  var activeID = currentSessionID();
-  watchedOrder.forEach(function (id) {
-    var session = sessionIndex[id];
-    // The session on screen has the rendering stream; a second one would just
-    // repeat it. An archived or vanished session is not worth a connection.
-    if (id === activeID || !session || session.archived) { stopWatching(id); return; }
-    if (watchStops[id]) { return; }
-    watchOne(id);
-  });
-}
-
-export function watchOne(id) {
-  var session = sessionIndex[id] || {};
-  watchStops[id] = subscribeLive(id, session.latest_seq || 0, function (event) {
-    var type = String((event && event.type) || "");
-    // A turn starting is the one transition the event itself states exactly.
-    if (type.indexOf("turn.started") >= 0) { applyRowState(id, "running"); return; }
-    // Everything else — finished, failed, waiting for a person — is what the
-    // list derives from the whole log. Ask it now rather than at the next
-    // poll, and keep one source of truth for what the badge says.
-    scheduleQuickPoll();
-  }, function () {
-    // A stream that dropped is not an error here: the poll still covers the
-    // row, and the next list request corrects it.
-    delete watchStops[id];
-  });
+export function scheduleRowPoll() {
+  if (stateStreamConnected || rowPollTimer || document.visibilityState === "hidden") { return; }
+  rowPollTimer = setTimeout(pollRowStates, ROW_POLL_MS);
 }
 
 export function scheduleQuickPoll() {
-  if (quickPollTimer) { return; }
+  if (stateStreamConnected || quickPollTimer || document.visibilityState === "hidden") { return; }
   quickPollTimer = setTimeout(function () {
     quickPollTimer = 0;
     pollRowStates();
   }, QUICK_POLL_MS);
 }
 
+function stateStreamEnded(error) {
+  stateStreamStop = null;
+  stateStreamConnected = false;
+  if (document.visibilityState === "hidden") { return; }
+  if (error && (error.status === 404 || error.status === 501)) {
+    // A server without the workspace feed: keep the compact poll as the one
+    // source of row state instead of reconnecting against an endpoint that
+    // will not appear.
+    stateStreamDisabled = true;
+    syncRowPollFromSidebar();
+    scheduleQuickPoll();
+    return;
+  }
+  var delay = Math.min(STATE_STREAM_RETRY_MS * Math.pow(2, Math.min(stateStreamRetry, 5)),
+    STATE_STREAM_RETRY_MAX_MS);
+  stateStreamRetry += 1;
+  if (!stateStreamTimer) {
+    stateStreamTimer = setTimeout(function () {
+      stateStreamTimer = 0;
+      startStateStream();
+    }, delay);
+  }
+  // While the stream is down, the compact poll keeps the rows current.
+  syncRowPollFromSidebar();
+  scheduleQuickPoll();
+}
+
+function onStateStreamEvent(message) {
+  if (!message || !message.type) { return; }
+  stateStreamConnected = true;
+  stateStreamRetry = 0;
+  stopRowPoll();
+  clearQuickPoll();
+  if (message.type === "snapshot") {
+    applySessionSnapshot(message.sessions || [], message.archived_count);
+  } else if (message.type === "update") {
+    applySessionUpdates(message.sessions || []);
+  }
+}
+
+export function startStateStream() {
+  if (!sidebarReady || stateStreamDisabled || document.visibilityState === "hidden") { return; }
+  if (stateStreamStop || stateStreamTimer) { return; }
+  stateStreamStop = subscribeSSE("/api/sessions/stream", null, onStateStreamEvent,
+    function (error) { stateStreamEnded(error); },
+    function () { stateStreamEnded(null); });
+}
+
 export function pollRowStates() {
   rowPollTimer = 0;
-  if (!sidebar) { return; }
-  apiFetch("/api/sessions")
+  quickPollTimer = 0;
+  if (!sidebar || stateStreamConnected || document.visibilityState === "hidden") { return; }
+  apiFetch("/api/sessions/states")
     .then(function (response) {
       if (!response.ok) { throw new Error("HTTP " + response.status); }
       return response.json();
     })
     .then(function (data) {
-      var running = false;
-      (data.sessions || []).forEach(function (row) {
-        var known = sessionIndex[row.id];
-        var state = row.state || "done";
-        // Only the change matters: rows that did not move keep their DOM.
-        setSessionRuntime(row.id, state);
-        if (known && row.latest_seq && row.latest_seq > (known.latest_seq || 0)) {
-          known.latest_seq = row.latest_seq;
+      var rows = data.sessions || [];
+      if (typeof data.archived_count === "number") {
+        archivedTotal = data.archived_count;
+        updateArchiveCount();
+      }
+      var listed = {};
+      rows.forEach(function (row) { if (row && row.id) { listed[row.id] = true; } });
+      var structural = false;
+      var domRows = sidebarRows ? sidebarRows.querySelectorAll(".row") : [];
+      if (domRows.length !== rows.length) {
+        structural = true;
+      } else {
+        for (var i = 0; i < domRows.length; i += 1) {
+          if (!listed[domRows[i].getAttribute("data-id")]) { structural = true; break; }
         }
-        if (state === "running") { running = true; }
+      }
+      var running = false;
+      rows.forEach(function (row) {
+        if (!applyServerRow(row, false)) { structural = true; }
+        if ((row.state || "done") === "running") { running = true; }
       });
+      if (sidebarRows) { applySidebarFilter(sidebarRows, sidebarSearch); }
+      if (structural) { scheduleListRefresh(); }
       if (running) { scheduleRowPoll(); }
     })
     .catch(function () { scheduleRowPoll(); });
@@ -559,14 +576,22 @@ export function pollRowStates() {
 
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "hidden") {
-    stopRowPoll();
+    stopStateSync();
     return;
   }
-  // Coming back to a tab that was watching something: ask once now rather than
-  // waiting out the interval that was cleared.
-  if (Object.keys(sessionIndex).some(function (id) { return sessionIndex[id].state === "running"; })) {
-    pollRowStates();
+  if (refreshPendingOnVisible) {
+    refreshPendingOnVisible = false;
+    refreshSidebar();
   }
+  if (!stateStreamDisabled) {
+    // The stream's snapshot answers what changed while the tab was hidden; a
+    // failure to connect starts the compact poll from its own failure path.
+    startStateStream();
+    return;
+  }
+  // Without the stream a hidden tab can miss any change, not only work that
+  // was running when it left: ask once now.
+  pollRowStates();
 });
 
 /* A session this page created has no row until the list is refetched. Its
@@ -644,8 +669,8 @@ export function loadArchivedRows(container, keyword) {
 }
 
 /* noteSessionSeq keeps the sidebar's cursor for a session current while the
- * reader is in it: a watch stream opened from a stale cursor replays every
- * event since the list was fetched. */
+ * reader is in it: the list next landed here from the stream, and the row
+ * should not regress behind events the page has already seen. */
 export function noteSessionSeq(id, seq) {
   if (!id || !seq) { return; }
   var known = sessionIndex[id];
@@ -756,13 +781,24 @@ export function renderSidebarToggle() {
 }
 
 /* Brings the rows up to date from the server. Used when a row's state can have
- * changed underneath it: the highlight alone (renderSidebar on navigation) is
- * enough for switching sessions, not for showing that a turn finished. Rows are
+ * changed underneath it or the set of rows did: the highlight alone
+ * (renderSidebar on navigation) is enough for switching sessions. Rows are
  * patched where they stand, because a rebuilt rail is empty until its request
  * lands and drops the reader's scroll, search focus and hover. Only a different
  * set of sessions needs the rail built again. */
 export var sidebarRefreshing = false;
 export var sidebarRefreshQueued = false;
+export var refreshPendingOnVisible = false;
+var refreshTimer = 0;
+
+export function scheduleListRefresh() {
+  if (document.visibilityState === "hidden") { refreshPendingOnVisible = true; return; }
+  if (refreshTimer) { return; }
+  refreshTimer = setTimeout(function () {
+    refreshTimer = 0;
+    refreshSidebar();
+  }, 300);
+}
 
 function sameSessionSet(sessions) {
   if (!sidebarRows) { return false; }
@@ -791,6 +827,74 @@ function patchSessionRow(session) {
   }
 }
 
+/* Applies one row from a list, state poll or workspace stream answer to the
+ * index and the rail. Returns false when the row is not on the rail: a change
+ * in which sessions exist is the list's to settle, not a state push's.
+ * A full row (list or stream) carries the title and source labels; a compact
+ * state row (the polling fallback) carries only what moved and merges into the
+ * row already known here. */
+function applyServerRow(row, full) {
+  if (!row || !row.id) { return true; }
+  var known = sessionIndex[row.id] || {};
+  var merged = row;
+  if (full) {
+    if ((known.latest_seq || 0) > (row.latest_seq || 0)) {
+      row.latest_seq = known.latest_seq;
+    }
+  } else {
+    merged = known;
+    merged.id = row.id;
+    merged.state = row.state || "done";
+    if (row.latest_seq) {
+      merged.latest_seq = Math.max(known.latest_seq || 0, row.latest_seq);
+    }
+    merged.turns = row.turns;
+    merged.tokens = row.tokens;
+    merged.updated_at = row.updated_at;
+  }
+  sessionIndex[row.id] = merged;
+  setSessionRuntime(row.id, merged.state || "done");
+  if (!sidebarRows) { return true; }
+  if (!sidebarRows.querySelector('.row[data-id="' + row.id + '"]')) { return false; }
+  patchSessionRow(merged);
+  return true;
+}
+
+function applySessionSnapshot(rows, archivedCount) {
+  if (typeof archivedCount === "number") {
+    archivedTotal = archivedCount;
+    updateArchiveCount();
+  }
+  var listed = {};
+  rows.forEach(function (row) { if (row && row.id) { listed[row.id] = true; } });
+  var structural = !sidebarRows;
+  if (!structural) {
+    var domRows = sidebarRows.querySelectorAll(".row");
+    if (domRows.length !== rows.length) { structural = true; }
+    else {
+      for (var i = 0; i < domRows.length; i += 1) {
+        if (!listed[domRows[i].getAttribute("data-id")]) { structural = true; break; }
+      }
+    }
+  }
+  if (structural) { scheduleListRefresh(); return; }
+  rows.forEach(function (row) { applyServerRow(row, true); });
+  applySidebarFilter(sidebarRows, sidebarSearch);
+  syncRowPollFromSidebar();
+}
+
+function applySessionUpdates(rows) {
+  var structural = false;
+  rows.forEach(function (row) {
+    // A row that moved out of the active list (archived elsewhere) is a change
+    // of which sessions exist, not of what a state badge says.
+    if (row && row.archived) { structural = true; return; }
+    if (!applyServerRow(row, true)) { structural = true; }
+  });
+  if (sidebarRows) { applySidebarFilter(sidebarRows, sidebarSearch); }
+  if (structural) { scheduleListRefresh(); }
+}
+
 function settleSidebarRefresh() {
   if (!sidebarRefreshQueued) { return; }
   sidebarRefreshQueued = false;
@@ -799,6 +903,7 @@ function settleSidebarRefresh() {
 
 export function refreshSidebar() {
   if (!sidebar || !sidebarReady) { return; }
+  if (document.visibilityState === "hidden") { refreshPendingOnVisible = true; return; }
   if (sidebarRefreshing) { sidebarRefreshQueued = true; return; }
   sidebarRefreshing = true;
   var rowsRef = sidebarRows;
@@ -823,18 +928,9 @@ export function refreshSidebar() {
         settleSidebarRefresh();
         return;
       }
-      active.forEach(function (session) {
-        var known = sessionIndex[session.id] || {};
-        if ((known.latest_seq || 0) > (session.latest_seq || 0)) {
-          session.latest_seq = known.latest_seq;
-        }
-        sessionIndex[session.id] = session;
-        setSessionRuntime(session.id, session.state || "done");
-        patchSessionRow(session);
-      });
+      active.forEach(function (session) { applyServerRow(session, true); });
       applySidebarFilter(sidebarRows, sidebarSearch);
       updateArchiveCount();
-      syncWatches();
       syncRowPollFromSidebar();
       settleSidebarRefresh();
     })
@@ -932,6 +1028,7 @@ export function renderSidebar(activeID) {
       archivedTotal = typeof payload.archived_count === "number" ? payload.archived_count : inlineArchived;
       rememberSessions(sessions);
       sidebarReady = true;
+      startStateStream();
       /* The composer was rendered before the list arrived, so it could not
        * know this is the meta conversation. Now it can. */
       if (currentSessionID() && isMetaSession(currentSessionID())) {
@@ -970,7 +1067,6 @@ export function renderSidebar(activeID) {
       applySidebarFilter(rows, sidebarSearch);
       applySidebarFilter(archiveRows, sidebarSearch);
       updateArchiveCount();
-      syncWatches();
       syncRowPollFromSidebar();
     })
     .catch(function (error) {
