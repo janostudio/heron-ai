@@ -182,6 +182,44 @@ func (m *StructuredOutputManager) ParseAndValidate(raw string, schema *types.Str
 	return result, nil
 }
 
+// isStructuredParseFailure reports whether the model text could not be read as
+// a JSON document at all, as opposed to a JSON object that violates the schema.
+// Only the former can be answered from the prose itself.
+func isStructuredParseFailure(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "parse structured output:")
+}
+
+// degradedStructuredResult shapes a prose reply into a schema-conforming
+// object so downstream record consumers still find every required key. reply
+// carries the model text; every other required field gets the zero value of
+// its declared type.
+func degradedStructuredResult(schema *types.StructuredOutput, raw string) map[string]any {
+	result := map[string]any{"reply": strings.TrimSpace(raw)}
+	for _, key := range requiredStructuredKeys(schema) {
+		if key == "reply" {
+			continue
+		}
+		field, _ := schema.Schema[key].(map[string]any)
+		result[key] = zeroStructuredField(field)
+	}
+	return result
+}
+
+func zeroStructuredField(field map[string]any) any {
+	switch field["type"] {
+	case "object":
+		return map[string]any{}
+	case "array":
+		return []any{}
+	case "boolean":
+		return false
+	case "number", "integer":
+		return 0
+	default:
+		return ""
+	}
+}
+
 // parseJSONDocument accepts strict JSON as well as the common model response
 // forms where JSON is surrounded by a short explanation or a Markdown
 // ```json fenced block. The OpenAI-compatible gateway does not guarantee

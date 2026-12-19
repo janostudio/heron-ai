@@ -1178,6 +1178,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			}
 			action, cleanText := t.routeParser.ParseWithMode(resp.Text, maxRounds > 1)
 			var parsed any
+			degradedStructured := false
 			if agent.Structured != nil {
 				parsed, err = NewStructuredOutputManager().ParseAndValidate(cleanText, agent.Structured)
 				if err != nil {
@@ -1204,8 +1205,23 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 						lastText = resp.Text
 						continue
 					}
-					t.emitErrorHook(ctx, agent, req, round, err)
-					return &types.AgentResult{Status: types.TurnFailed, Reply: cleanText, Error: fmt.Sprintf("structured output: %v", err), Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls, Next: &types.Route{Action: types.NextCoordinate, Reason: err.Error()}}, nil
+					// Only a turn that already called a tool can complete from prose: with
+					// no tool call nothing stands behind the answer, and a fabricated
+					// "已转给…" must still fail.
+					if isStructuredParseFailure(err) && toolCalls > 0 {
+						parsed = degradedStructuredResult(agent.Structured, cleanText)
+						degradedStructured = true
+						logging.Warn("structured output degraded to plain reply", map[string]any{
+							"call_id":  req.CallID,
+							"agent_id": req.AgentID,
+							"team_id":  req.TeamID,
+							"round":    round,
+							"error":    err.Error(),
+						})
+					} else {
+						t.emitErrorHook(ctx, agent, req, round, err)
+						return &types.AgentResult{Status: types.TurnFailed, Reply: cleanText, Error: fmt.Sprintf("structured output: %v", err), Usage: totalUsage, WorkspaceOps: workspaceOps, ToolCalls: toolCalls, Next: &types.Route{Action: types.NextCoordinate, Reason: err.Error()}}, nil
+					}
 				}
 			}
 			structuredRetries = 0
@@ -1242,7 +1258,9 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				lastText = resp.Text
 				continue
 			}
-			if stuck.MaxSameModelTexts > 0 && sameModelTexts >= stuck.MaxSameModelTexts {
+			// A degraded round repeats the same prose the retries already saw, and it
+			// ends the turn either way: the repeat is the answer, not a stall.
+			if !degradedStructured && stuck.MaxSameModelTexts > 0 && sameModelTexts >= stuck.MaxSameModelTexts {
 				stuck := fmt.Errorf("agent stuck: same model response repeated %d times", sameModelTexts)
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, stuck, nil,

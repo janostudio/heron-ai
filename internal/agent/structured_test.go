@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
+
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -192,4 +194,130 @@ func TestStructuredReplyExtractsReplyField(t *testing.T) {
 			require.Equal(t, tc.want, structuredReply(tc.raw))
 		})
 	}
+}
+
+type degradeLogCapture struct {
+	warnings []string
+}
+
+func (c *degradeLogCapture) Debug(string, map[string]any) {}
+func (c *degradeLogCapture) Info(string, map[string]any)  {}
+func (c *degradeLogCapture) Warn(msg string, _ map[string]any) {
+	c.warnings = append(c.warnings, msg)
+}
+func (c *degradeLogCapture) Error(string, map[string]any) {}
+
+func degradeTestSchema() *types.StructuredOutput {
+	return &types.StructuredOutput{
+		Type: "json",
+		Schema: map[string]any{
+			"reply":    map[string]any{"type": "string", "required": true},
+			"verdict":  map[string]any{"type": "string", "required": true},
+			"findings": map[string]any{"type": "array", "required": true},
+			"next":     map[string]any{"type": "object", "required": true},
+		},
+	}
+}
+
+// A structured Agent that already called a tool and then answers in prose has
+// done the work; failing the whole turn over the envelope loses the answer.
+func TestTurnLoopDegradesStructuredParseFailureAfterToolCall(t *testing.T) {
+	prose := "已核实完毕：结论是 A，未提交。"
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read", Arguments: map[string]any{"file": "a.txt"}}}},
+			{Text: prose},
+			{Text: prose},
+			{Text: prose},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	capture := &degradeLogCapture{}
+	logging.SetDefault(capture)
+	defer logging.SetDefault(nil)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 4},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Contains(t, capture.warnings, "structured output degraded to plain reply")
+	require.Equal(t, types.TurnCompleted, result.Status)
+	require.Equal(t, prose, result.Reply)
+	require.Empty(t, result.Error)
+	parsed, ok := result.Parsed.(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, prose, parsed["reply"])
+	require.Equal(t, "", parsed["verdict"])
+	require.Equal(t, []any{}, parsed["findings"])
+	require.Equal(t, map[string]any{}, parsed["next"])
+	require.Equal(t, 4, model.callCount)
+}
+
+// Without a tool call nothing stands behind the answer: a prose "已转给…" must
+// not be accepted as a completed turn.
+func TestTurnLoopKeepsFailureForStructuredParseFailureWithoutToolCalls(t *testing.T) {
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "已转给执行侧，稍后给你结论。"},
+			{Text: "已转给执行侧，稍后给你结论。"},
+			{Text: "已转给执行侧，稍后给你结论。"},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 3},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnFailed, result.Status)
+	require.Contains(t, result.Error, "parse structured output")
+	require.Equal(t, 3, model.callCount)
+}
+
+// Valid JSON that omits a required key is a schema violation, not prose: the
+// model was told which keys are missing and must keep failing.
+func TestTurnLoopKeepsFailureForMissingRequiredField(t *testing.T) {
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+			{Text: "{\"reply\":\"only reply\"}"},
+			{Text: "{\"reply\":\"only reply\"}"},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 3},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnFailed, result.Status)
+	require.Contains(t, result.Error, "missing required field")
+	require.Equal(t, 3, model.callCount)
 }
