@@ -253,6 +253,7 @@ func TestHandleConfigUpdateRejectsWhatItCannotApply(t *testing.T) {
 		{"runtime field of the wrong type", `{"runtime": {"max_agent_rounds": "many"}}`},
 		{"logging field of the wrong type", `{"logging": {"retention_days": "seven"}}`},
 		{"unknown logging field", `{"logging": {"sink_token": "x"}}`},
+		{"logging field with no reader", `{"logging": {"output": "stdout"}}`},
 		{"unknown tool", `{"tools": {"nope": {"enabled": true}}}`},
 		{"unknown tool field", `{"tools": {"repl": {"sandbox": "x"}}}`},
 		{"unknown section", `{"permissions": {"posture": "ask"}}`},
@@ -318,6 +319,70 @@ func TestHandleConfigUpdateCoversTheRestOfSettings(t *testing.T) {
 	require.Equal(t, true, repl["enabled"], "untouched switches stay")
 	require.Equal(t, "internal", repl["sandbox"], "fields the page does not edit stay")
 	require.Equal(t, []any{"curl"}, tools["restricted_bash_phrases"])
+}
+
+// The page shows a model picker for each opt-in tool that is turned on, so the
+// write path has to accept the two fields the snapshot reports for it: the
+// switch and the model it was pinned to.
+func TestHandleConfigUpdateSetsOptInToolModels(t *testing.T) {
+	handler := newConfigFixture(t)
+	require.NoError(t, handler.files.Write(settingsConfigPath, []byte(`{
+  "tools": {"image": {"enabled": true, "model": "gpt-image", "size": "1024x1024"},
+    "judge": {"enabled": true}}
+}`)))
+
+	recorder := patchConfig(t, handler, `{"tools": {"image": {"model": "alt-image-model"},
+  "judge": {"model": "alt-decision-model"}}}`)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	raw, err := handler.files.Read(settingsConfigPath)
+	require.NoError(t, err)
+	saved := map[string]any{}
+	require.NoError(t, json.Unmarshal(raw, &saved))
+
+	tools := saved["tools"].(map[string]any)
+	image := tools["image"].(map[string]any)
+	require.Equal(t, "alt-image-model", image["model"])
+	require.Equal(t, true, image["enabled"], "untouched switch stays")
+	require.Equal(t, "1024x1024", image["size"], "fields the page does not edit stay")
+	require.Equal(t, "alt-decision-model", tools["judge"].(map[string]any)["model"])
+
+	// Choosing 自动 removes the key rather than writing an empty model.
+	recorder = patchConfig(t, handler, `{"tools": {"image": {"model": null}, "judge": {"model": ""}}}`)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	raw, err = handler.files.Read(settingsConfigPath)
+	require.NoError(t, err)
+	saved = map[string]any{}
+	require.NoError(t, json.Unmarshal(raw, &saved))
+	tools = saved["tools"].(map[string]any)
+	require.NotContains(t, tools["image"].(map[string]any), "model")
+	require.NotContains(t, tools["judge"].(map[string]any), "model")
+
+	for _, body := range []string{
+		`{"tools": {"image": {"size": "512x512"}}}`,
+		`{"tools": {"speech": {"enabled": true}}}`,
+		`{"tools": {"image": {"enabled": "yes"}}}`,
+		`{"tools": {"judge": {"model": 7}}}`,
+	} {
+		handler := newConfigFixture(t)
+		require.Equal(t, http.StatusBadRequest, patchConfig(t, handler, body).Code, body)
+	}
+}
+
+// The tools snapshot reports every opt-in sub-section settings.json can hold,
+// including the one the page has no picker for yet: a section the loader reads
+// must not be missing from the answer an operator sees.
+func TestHandleConfigReportsEveryOptInTool(t *testing.T) {
+	handler := newConfigFixture(t)
+	body := getConfig(t, handler)
+
+	tools := body["tools"].(map[string]any)
+	for _, name := range []string{"image", "judge", "speech"} {
+		section, ok := tools[name].(map[string]any)
+		require.True(t, ok, "tools.%s must be reported", name)
+		require.Equal(t, false, section["enabled"], "an absent tool is off")
+		require.NotContains(t, section, "model", "an unpinned tool reports no model")
+	}
 }
 
 // TestHandleConfigModelPoolComesFromTheRunningRegistry covers the case the file
