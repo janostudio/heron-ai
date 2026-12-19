@@ -456,7 +456,7 @@ func (idx *knowledgeIndex) queryPages(ctx context.Context, query pageQuery) ([]i
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []indexedPage
 	for rows.Next() {
 		var (
@@ -766,7 +766,7 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Backlink
 	for rows.Next() {
 		var item Backlink
@@ -992,7 +992,7 @@ func (s *DigestService) Tags(ctx context.Context) (TagsResult, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		result.Tags = []TagSummary{}
 		for rows.Next() {
 			var item TagSummary

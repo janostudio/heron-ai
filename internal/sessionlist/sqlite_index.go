@@ -216,7 +216,7 @@ func (idx *sessionIndex) loadSessions() (map[string]sessionRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]sessionRow{}
 	for rows.Next() {
 		var row sessionRow
@@ -307,7 +307,7 @@ func (idx *sessionIndex) syncSummaries(fs storage.FileStore, dir string, opts li
 		if hasRow && row.matchesSizes(flowSize, teamSize) {
 			if row.Archived != archived {
 				row.Archived = archived
-				row.Session.Archived = archived
+				row.Archived = archived
 				if err := idx.upsertSession(row); err != nil {
 					return nil, err
 				}
@@ -664,7 +664,7 @@ func SearchEvents(fs storage.FileStore, dir, query, sessionID string, limit int)
 	if err != nil {
 		return result, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var hit EventHit
 		var created, text string
