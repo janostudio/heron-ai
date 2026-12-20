@@ -21,12 +21,59 @@ func (l *ConfigLoader) loadAgent(path string) (*types.AgentConfig, error) {
 		return nil, err
 	}
 	agent.Body = string(body)
+	if agent.Structured != nil {
+		agent.Structured.Schema = normalizeFrontmatterMap(agent.Structured.Schema)
+	}
 
 	if err := validateAgentPolicy(agent); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
 	return &agent, nil
+}
+
+// frontmatter.Parse decodes YAML with yaml.v2, which leaves nested mappings
+// as map[interface{}]interface{}. Structured output consumers (schema
+// validation, retry instructions, provider response_format) type-assert
+// map[string]any, so the schema is rewritten once at the load boundary.
+func normalizeFrontmatterMap(schema map[string]any) map[string]any {
+	if len(schema) == 0 {
+		return schema
+	}
+	out := make(map[string]any, len(schema))
+	for key, value := range schema {
+		out[key] = normalizeFrontmatterValue(value)
+	}
+	return out
+}
+
+func normalizeFrontmatterValue(value any) any {
+	switch typed := value.(type) {
+	case map[interface{}]interface{}:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			name, ok := key.(string)
+			if !ok {
+				name = fmt.Sprint(key)
+			}
+			out[name] = normalizeFrontmatterValue(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			out[key] = normalizeFrontmatterValue(item)
+		}
+		return out
+	case []interface{}:
+		out := make([]any, len(typed))
+		for index, item := range typed {
+			out[index] = normalizeFrontmatterValue(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 
 // validateAgentPolicy rejects configuration that no longer has an effect.

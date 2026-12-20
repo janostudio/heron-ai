@@ -401,14 +401,23 @@ func TestTurnLoopDegradesProseWithoutReplyFieldInSchema(t *testing.T) {
 	require.Equal(t, 3, model.callCount)
 }
 
-// The parse-failure sentinel keeps the message callers already assert on while
-// letting the loop match on the error type instead of its text.
-func TestParseAndValidateReportsParseFailureSentinel(t *testing.T) {
+// The parse-failure message stays distinct from a schema violation so callers
+// can tell "not a JSON object" from "JSON object missing a field".
+func TestParseAndValidateReportsErrorKinds(t *testing.T) {
 	m := NewStructuredOutputManager()
 	_, err := m.ParseAndValidate("not json", &types.StructuredOutput{Type: "json", Schema: map[string]any{}})
 	require.Error(t, err)
-	require.True(t, isStructuredParseFailure(err))
 	require.Contains(t, err.Error(), "parse structured output")
+
+	_, err = m.ParseAndValidate(`["ok"]`, &types.StructuredOutput{
+		Type: "json",
+		Schema: map[string]any{
+			"reply": map[string]any{"type": "string", "required": true},
+		},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "expected a JSON object, got array")
+
 	_, err = m.ParseAndValidate(`{"reply":"only reply"}`, &types.StructuredOutput{
 		Type: "json",
 		Schema: map[string]any{
@@ -417,5 +426,146 @@ func TestParseAndValidateReportsParseFailureSentinel(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
-	require.False(t, isStructuredParseFailure(err))
+	require.Contains(t, err.Error(), "missing required field: next")
+}
+
+// A prose answer that quotes an empty JSON array is prose, not an envelope:
+// after a tool call it has to degrade like any other prose reply.
+func TestTurnLoopDegradesProseQuotingJSONArrayAfterToolCall(t *testing.T) {
+	prose := "进度更新：检查项 X 尚未完成，当前结果 pending=[]，稍后继续。"
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+			{Text: prose},
+			{Text: prose},
+			{Text: prose},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	capture := &degradeLogCapture{}
+	logging.SetDefault(capture)
+	defer logging.SetDefault(nil)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 4},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Contains(t, capture.warnings, "structured output degraded to plain reply")
+	require.Equal(t, types.TurnCompleted, result.Status)
+	require.Equal(t, prose, result.Reply)
+	require.Empty(t, result.Error)
+	parsed, ok := result.Parsed.(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, prose, parsed["reply"])
+	require.Equal(t, "", parsed["verdict"])
+	require.Equal(t, []any{}, parsed["findings"])
+	require.Equal(t, map[string]any{}, parsed["next"])
+}
+
+// A JSON object quoted inside prose is not an envelope either: the model wrote
+// prose, so the turn degrades instead of failing on a schema the snippet never
+// meant to satisfy.
+func TestTurnLoopDegradesProseQuotingJSONObjectAfterToolCall(t *testing.T) {
+	prose := `进度：配置示例 {"action":"proceed"} 只是引用，本轮仍未完成。`
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+			{Text: prose},
+			{Text: prose},
+			{Text: prose},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	capture := &degradeLogCapture{}
+	logging.SetDefault(capture)
+	defer logging.SetDefault(nil)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 4},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Contains(t, capture.warnings, "structured output degraded to plain reply")
+	require.Equal(t, types.TurnCompleted, result.Status)
+	require.Equal(t, prose, result.Reply)
+}
+
+// A JSON scalar is still a JSON document, not prose: answering `"ok"` or `true`
+// to a schema that requires an object must fail the turn instead of degrading.
+func TestTurnLoopKeepsFailureForJSONScalarAfterToolCall(t *testing.T) {
+	for _, scalar := range []string{`"ok"`, `true`, `42`, `null`} {
+		t.Run(scalar, func(t *testing.T) {
+			model := &mockModelProvider{
+				responses: []types.ChatResponse{
+					{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+					{Text: scalar},
+					{Text: scalar},
+				},
+			}
+			loop := NewTurnLoop(
+				model,
+				&mockToolExecutor{},
+				nil,
+				NewRouteParser(),
+				nil,
+				NewHookExecutor(),
+				&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+			)
+			result, err := loop.Run(context.Background(), types.AgentConfig{
+				Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+				Loop:       types.LoopConfig{MaxRounds: 3},
+				Structured: degradeTestSchema(),
+			}, types.AgentRequest{})
+			require.NoError(t, err)
+			require.Equal(t, types.TurnFailed, result.Status)
+			require.Contains(t, result.Error, "expected a JSON object")
+		})
+	}
+}
+
+// A fenced JSON block is an envelope even when it fails the schema: its
+// content must not be relayed to the user as a prose reply.
+func TestTurnLoopKeepsFailureForFencedJSONEnvelopeAfterToolCall(t *testing.T) {
+	fenced := "```json\n[\"ok\"]\n```"
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "reading", ToolCalls: []types.ToolCall{{ID: "call-1", Name: "Read"}}},
+			{Text: fenced},
+			{Text: fenced},
+		},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "review"}}},
+	)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Model:      types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:       types.LoopConfig{MaxRounds: 3},
+		Structured: degradeTestSchema(),
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnFailed, result.Status)
+	require.Contains(t, result.Error, "parse structured output")
 }

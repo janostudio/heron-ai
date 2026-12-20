@@ -1209,7 +1209,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 					// no tool call nothing stands behind the answer, and a fabricated
 					// "已转给…" must still fail. Text that starts a JSON document is
 					// a broken envelope rather than prose and keeps failing the turn.
-					if isStructuredParseFailure(err) && toolCalls > 0 && !opensJSONDocument(cleanText) {
+					if toolCalls > 0 && !opensJSONDocument(cleanText) {
 						parsed = degradedStructuredResult(agent.Structured, cleanText)
 						degradedStructured = true
 						logging.Warn("structured output degraded to plain reply", map[string]any{
