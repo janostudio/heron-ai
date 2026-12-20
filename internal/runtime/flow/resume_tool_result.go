@@ -445,20 +445,27 @@ func (r *Runtime) conclusionAlreadyDelivered(ctx context.Context, sessionID, cal
 	}
 	// The route wake runs the caller's own turn in the same FlowTurn, and its
 	// record consumption can fall outside the record window when the callee's
-	// record lands at the same instant. A caller turn that ended normally with
-	// a reply after the record was published answered the same conclusion.
+	// record lands at the same instant. A caller turn that STARTED after the
+	// record was published and ended normally with a reply read that conclusion
+	// and answered it. A turn that started before (still running when the
+	// record landed) may reply without having seen it at all.
 	if lastPublished < 0 {
 		return false
 	}
 	for _, event := range events[lastPublished+1:] {
-		if event.Type != types.EventTeamTurnEnded || event.TeamID != caller {
+		if event.Type != types.EventTeamTurnStarted || event.TeamID != caller || event.TeamTurnID == "" {
 			continue
 		}
-		if payloadString(event.Payload, "stop_reason") != string(types.StopEndTurn) {
-			continue
-		}
-		if teamTurnReplyText(event.Payload) != "" {
-			return true
+		for _, ended := range events[lastPublished+1:] {
+			if ended.Type != types.EventTeamTurnEnded || ended.TeamTurnID != event.TeamTurnID {
+				continue
+			}
+			if payloadString(ended.Payload, "stop_reason") != string(types.StopEndTurn) {
+				continue
+			}
+			if teamTurnReplyText(ended.Payload) != "" {
+				return true
+			}
 		}
 	}
 	return false
