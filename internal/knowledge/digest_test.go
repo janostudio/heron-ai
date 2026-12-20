@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -149,6 +150,29 @@ func TestDigestServiceLearnSavesEntryAndAdvancesCheckpoint(t *testing.T) {
 	require.Len(t, again.Sessions, 1)
 	require.Equal(t, LearnStatusNoNewEvents, again.Sessions[0].Status)
 	require.Equal(t, 1, model.calls)
+}
+
+func TestDigestServiceLearnRepairsFrontmatterWithoutColon(t *testing.T) {
+	files, model, service := newDigestFixture(t)
+	doc := "---\nschema_version: v1\nkind: fact\ntopic: payments\ntitle Payment Retry\nsummary: s\nscope:\n  type: flow\nconfidence: high\n---\n\n# Different heading\n\nBody"
+	model.responses = []string{doc}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "learn this"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := result.Sessions[0]
+	require.Equal(t, LearnStatusLearned, session.Status)
+	require.Len(t, session.Entries, 1)
+	require.Equal(t, "payments", session.Entries[0].Topic)
+	id := canonicalEntryID("fact", "Payment Retry")
+	require.True(t, files.Exists(".agents/knowledge/payments/"+id+".md"))
+	names, err := files.List(".agents/knowledge")
+	require.NoError(t, err)
+	for _, name := range names {
+		require.False(t, strings.HasPrefix(name, "payments-title"),
+			"topic must not absorb the title text")
+	}
 }
 
 func TestDigestServiceLearnUpdatesExistingEntryOnSameTitle(t *testing.T) {
@@ -534,6 +558,10 @@ func TestDigestServiceGCWithoutProvider(t *testing.T) {
 	result, err := service.GC(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 0, result.Count)
+	require.NotNil(t, result.Warnings)
+	payload, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.Contains(t, string(payload), `"warnings":[]`)
 }
 
 func TestDigestServiceGCSkipsBrokenRootAndRebuildsIndexes(t *testing.T) {

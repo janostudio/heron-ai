@@ -33,6 +33,7 @@ You are given candidate sources from one session, each tagged with the layer it 
 
 ## Output format (STRICT)
 Emit one or more Markdown documents. Separate consecutive documents with a line containing exactly ---KNOWLEDGE---. Each document starts with a YAML frontmatter and has the sections below. No preamble, no extra text, no code fences.
+Write every frontmatter key on its own line as key: value with an ASCII colon; do not wrap a value onto another line and do not add quotes around plain title or summary text. Keep wiki links and embeds ([[...]] / ![[...]]) out of the H1 heading.
 
 ---
 schema_version: v1

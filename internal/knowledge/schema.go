@@ -144,10 +144,21 @@ func stripCodeFence(text string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
+// knownFrontmatterFields are the keys the knowledge frontmatter defines. The
+// model sometimes drops the colon after one of them (`title Some title`);
+// recognizing the key lets the normalizer restore the colon instead of
+// appending the whole line to the previous field.
+var knownFrontmatterFields = map[string]struct{}{
+	"id": {}, "schema_version": {}, "kind": {}, "topic": {}, "title": {},
+	"summary": {}, "scope": {}, "confidence": {}, "keys": {}, "keywords": {},
+	"tags": {}, "expires_at": {}, "updates": {}, "status": {}, "path": {},
+	"basis": {}, "source": {}, "owner": {}, "created_at": {}, "updated_at": {},
+}
+
 // normalizeModelFrontmatter repairs common model formatting slips before the
 // strict YAML parser runs: a missing leading delimiter, a key written with a
-// full-width colon or no colon at all (usually a wrapped title/summary), and
-// unquoted title/summary values containing ": ".
+// full-width colon, a known key missing its colon or the space after it, and
+// wrapped values or unquoted title/summary values containing ": ".
 func normalizeModelFrontmatter(text string) string {
 	lines := strings.Split(text, "\n")
 	start := -1
@@ -180,13 +191,25 @@ func normalizeModelFrontmatter(text string) string {
 		if key, value, ok := splitFullWidthColon(line); ok {
 			line = key + ": " + value
 		}
+		if key, value, ok := splitKnownFieldWithoutColon(line); ok {
+			line = key + ": " + value
+		}
+		if key, value, ok := splitKnownFieldTightColon(line); ok {
+			line = key + ": " + value
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			fm = append(fm, line)
 			continue
 		}
 		if !strings.Contains(trimmed, ":") && len(fm) > 0 && !inBlock && !strings.HasPrefix(trimmed, "-") {
-			fm[len(fm)-1] = fm[len(fm)-1] + " " + trimmed
+			// Only scalar text fields take wrapped continuation lines. Folding
+			// into another key (for example topic) silently corrupts its value.
+			if fieldAllowsWrappedValue(fm[len(fm)-1]) {
+				fm[len(fm)-1] = fm[len(fm)-1] + " " + trimmed
+				continue
+			}
+			fm = append(fm, line)
 			continue
 		}
 		key, value, ok := strings.Cut(line, ":")
@@ -212,6 +235,73 @@ func normalizeModelFrontmatter(text string) string {
 	out = append(out, "---")
 	out = append(out, lines[end+1:]...)
 	return strings.Join(out, "\n")
+}
+
+// splitKnownFieldWithoutColon recognizes a line that starts with a known
+// frontmatter key followed by whitespace instead of a colon, e.g.
+// `title Some title`, and splits it into key and value.
+func splitKnownFieldWithoutColon(line string) (key, value string, ok bool) {
+	if line == "" || line[0] == ' ' || line[0] == '\t' {
+		return "", "", false
+	}
+	idx := strings.IndexAny(line, " \t")
+	if idx <= 0 {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	if !isKnownFrontmatterField(key) {
+		return "", "", false
+	}
+	value = strings.TrimSpace(line[idx:])
+	if value == "" {
+		return "", "", false
+	}
+	return key, value, true
+}
+
+// splitKnownFieldTightColon recognizes a known frontmatter key with a colon
+// but no space after it, e.g. `topic:guide`, which YAML would otherwise read
+// as a plain scalar.
+func splitKnownFieldTightColon(line string) (key, value string, ok bool) {
+	if line == "" || line[0] == ' ' || line[0] == '\t' {
+		return "", "", false
+	}
+	idx := strings.Index(line, ":")
+	if idx <= 0 || idx+1 >= len(line) {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	if !isKnownFrontmatterField(key) {
+		return "", "", false
+	}
+	if line[idx+1] == ' ' || line[idx+1] == '\t' {
+		return "", "", false
+	}
+	value = strings.TrimSpace(line[idx+1:])
+	if value == "" {
+		return "", "", false
+	}
+	return key, value, true
+}
+
+func isKnownFrontmatterField(field string) bool {
+	_, ok := knownFrontmatterFields[strings.ToLower(strings.TrimSpace(field))]
+	return ok
+}
+
+// fieldAllowsWrappedValue reports whether a frontmatter line's key accepts a
+// wrapped continuation line.
+func fieldAllowsWrappedValue(line string) bool {
+	key, _, ok := strings.Cut(line, ":")
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "title", "summary":
+		return true
+	default:
+		return false
+	}
 }
 
 func splitFullWidthColon(line string) (key, value string, ok bool) {

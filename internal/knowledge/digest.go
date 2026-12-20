@@ -164,7 +164,7 @@ type LearnResult struct {
 type GCResult struct {
 	Archived []string `json:"archived"`
 	Count    int      `json:"count"`
-	Warnings []string `json:"warnings,omitempty"`
+	Warnings []string `json:"warnings"`
 }
 
 // knowledgeDraft is one parsed summarizer document plus the existing entry ids
@@ -596,7 +596,7 @@ func (s *DigestService) GC(ctx context.Context) (GCResult, error) {
 	}
 	defer release()
 
-	result := GCResult{Archived: []string{}}
+	result := GCResult{Archived: []string{}, Warnings: []string{}}
 	touched := map[string]bool{}
 	now := s.now()
 	for _, root := range s.visibleRoots(ctx) {
@@ -864,6 +864,9 @@ func parseKnowledgeMarkdown(md, sessionID string) (knowledgeDraft, error) {
 	confidence := strings.ToLower(strings.TrimSpace(meta.Confidence))
 	if !ValidKnowledgeConfidence(confidence) {
 		return knowledgeDraft{}, fmt.Errorf("invalid or missing confidence %q; want high, medium or low", meta.Confidence)
+	}
+	if strings.ContainsAny(meta.Topic, ":\n\r\t") {
+		return knowledgeDraft{}, fmt.Errorf("invalid topic %q; provide a lowercase topic slug", meta.Topic)
 	}
 	topic := normalizeTopic(meta.Topic)
 	if topic == "" {

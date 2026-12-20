@@ -667,13 +667,14 @@ type PageLink struct {
 
 // Backlink is a page that links to or embeds the target page.
 type Backlink struct {
-	SourceID    string `json:"source_id"`
-	SourceTopic string `json:"source_topic,omitempty"`
-	SourceTitle string `json:"source_title,omitempty"`
-	SourcePath  string `json:"source_path"`
-	Relation    string `json:"relation"`
-	Target      string `json:"target"`
-	Anchor      string `json:"anchor,omitempty"`
+	SourceID       string `json:"source_id"`
+	SourceTopic    string `json:"source_topic,omitempty"`
+	SourceTitle    string `json:"source_title,omitempty"`
+	SourcePath     string `json:"source_path"`
+	Relation       string `json:"relation"`
+	Target         string `json:"target"`
+	Anchor         string `json:"anchor,omitempty"`
+	MissingSection bool   `json:"missing_section,omitempty"`
 }
 
 // PageReadResult is the rendered view of one page.
@@ -856,12 +857,25 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 		return nil, err
 	}
 	seen := map[string]bool{}
+	bodyCache := map[string]string{}
 	for _, candidate := range raw {
 		// A raw target can resolve to a same-id page in the source's own tree
 		// instead of this one; only links that actually resolve here count.
 		resolved, ok := idx.resolveTarget(ctx, visible, candidate.sourceRoot, candidate.item.Target)
 		if !ok || resolved.Entry.Path != target.Path {
 			continue
+		}
+		if candidate.item.Anchor != "" {
+			body, cached := bodyCache[resolved.Entry.Path]
+			if !cached {
+				if raw, err := idx.rawBody(ctx, resolved); err == nil {
+					body = raw
+				}
+				bodyCache[resolved.Entry.Path] = body
+			}
+			if extractSection(body, candidate.item.Anchor) == "" {
+				candidate.item.MissingSection = true
+			}
 		}
 		key := candidate.item.SourcePath + "\x00" + candidate.item.Relation + "\x00" +
 			candidate.item.Anchor + "\x00" + resolved.Entry.Path
@@ -927,13 +941,15 @@ type GraphNode struct {
 }
 
 type GraphEdge struct {
-	From     string `json:"from"`
-	To       string `json:"to"`
-	FromPath string `json:"from_path,omitempty"`
-	ToPath   string `json:"to_path,omitempty"`
-	FromRoot string `json:"from_root,omitempty"`
-	ToRoot   string `json:"to_root,omitempty"`
-	Relation string `json:"relation"`
+	From           string `json:"from"`
+	To             string `json:"to"`
+	FromPath       string `json:"from_path,omitempty"`
+	ToPath         string `json:"to_path,omitempty"`
+	FromRoot       string `json:"from_root,omitempty"`
+	ToRoot         string `json:"to_root,omitempty"`
+	Relation       string `json:"relation"`
+	Anchor         string `json:"anchor,omitempty"`
+	MissingSection bool   `json:"missing_section,omitempty"`
 }
 
 type GraphResult struct {
@@ -994,6 +1010,7 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			fromPath string
 			target   string
 			relation string
+			anchor   string
 		}
 		var rawEdges []rawEdge
 		pathPlaceholders := placeholders(len(pages))
@@ -1002,13 +1019,13 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			args = append(args, page.Entry.Path)
 		}
 		rows, err := idx.db.QueryContext(ctx,
-			`SELECT from_path, target, relation FROM links WHERE from_path IN (`+pathPlaceholders+`) ORDER BY from_path, target`, args...)
+			`SELECT from_path, target, relation, anchor FROM links WHERE from_path IN (`+pathPlaceholders+`) ORDER BY from_path, target, relation, anchor`, args...)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var item rawEdge
-			if err := rows.Scan(&item.fromPath, &item.target, &item.relation); err != nil {
+			if err := rows.Scan(&item.fromPath, &item.target, &item.relation, &item.anchor); err != nil {
 				_ = rows.Close()
 				return err
 			}
@@ -1021,6 +1038,7 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			return err
 		}
 		seenEdges := map[string]bool{}
+		bodyCache := map[string]string{}
 		for _, edge := range rawEdges {
 			source, ok := byPath[edge.fromPath]
 			if !ok {
@@ -1030,16 +1048,28 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			if !ok {
 				continue
 			}
-			key := source.Entry.Path + "\x00" + target.Entry.Path + "\x00" + edge.relation
+			key := source.Entry.Path + "\x00" + target.Entry.Path + "\x00" + edge.relation + "\x00" + edge.anchor
 			if seenEdges[key] {
 				continue
 			}
 			seenEdges[key] = true
+			missingSection := false
+			if edge.anchor != "" {
+				body, cached := bodyCache[target.Entry.Path]
+				if !cached {
+					if raw, err := idx.rawBody(ctx, target); err == nil {
+						body = raw
+					}
+					bodyCache[target.Entry.Path] = body
+				}
+				missingSection = extractSection(body, edge.anchor) == ""
+			}
 			result.Edges = append(result.Edges, GraphEdge{
 				From: source.Entry.ID, To: target.Entry.ID,
 				FromPath: source.Entry.Path, ToPath: target.Entry.Path,
 				FromRoot: source.Root, ToRoot: target.Root,
-				Relation: edge.relation,
+				Relation: edge.relation, Anchor: edge.anchor,
+				MissingSection: missingSection,
 			})
 		}
 		return nil
