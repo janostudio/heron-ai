@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -203,6 +204,20 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 			"error":           settleErr.Error(),
 		})
 	}
+	// The callee's conclusion can reach the caller twice: once by the route
+	// wake (proceed / on_proceed) that runs the caller's turn with the record,
+	// and once here as the Team tool result. When the route turn already
+	// consumed the record and answered, running this turn again publishes a
+	// second identical reply to the user.
+	if failure == nil && r.conclusionAlreadyDelivered(ctx, session.ID, signal.TeamID, activator) {
+		logging.Info("resume for tool result skipped: conclusion already delivered", map[string]any{
+			"flow_session_id": session.ID,
+			"team_id":         activator,
+			"callee":          signal.TeamID,
+			"task_id":         signal.TaskID,
+		})
+		return nil
+	}
 	_, runErr := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, "", nil,
 		[]activation{{teamID: activator}}, turnOriginTool, scopeSince, nil, failure)
 	if runErr != nil {
@@ -362,5 +377,97 @@ func (r *Runtime) waitForIdle(ctx context.Context, sessionID string) error {
 			return ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
+	}
+}
+
+// conclusionAlreadyDelivered reports whether the callee's latest flow record
+// has already been consumed by the caller in a turn that ended normally. A
+// route wake (proceed / on_proceed) consumes the record and answers; the tool
+// result of the same dispatch then carries the same conclusion, so running
+// another turn would repeat the reply.
+func (r *Runtime) conclusionAlreadyDelivered(ctx context.Context, sessionID, callee, caller string) bool {
+	if strings.TrimSpace(callee) == "" || strings.TrimSpace(caller) == "" {
+		return false
+	}
+	events, err := r.replayFlowEvents(ctx, sessionID)
+	if err != nil {
+		return false
+	}
+	latestID := ""
+	for _, event := range events {
+		if event.Type != types.EventSharedRecordPublished {
+			continue
+		}
+		record, ok := sharedRecordFromPayload(event.Payload)
+		if !ok || strings.TrimSpace(record.RecordID) == "" {
+			continue
+		}
+		if record.Producer.TeamID != callee || record.Scope != types.RecordScopeFlow {
+			continue
+		}
+		latestID = record.RecordID
+	}
+	if latestID == "" {
+		return false
+	}
+	consumedTurn := ""
+	for _, event := range events {
+		if event.Type != types.EventSharedRecordConsumed {
+			continue
+		}
+		consumer, _ := event.Payload["consumer_team"].(string)
+		if consumer != caller {
+			continue
+		}
+		record, ok := sharedRecordFromPayload(event.Payload)
+		if !ok || record.RecordID != latestID {
+			continue
+		}
+		consumedTurn = event.FlowTurnID
+	}
+	if consumedTurn == "" {
+		return false
+	}
+	for _, event := range events {
+		if event.Type != types.EventFlowTurnEnded || event.FlowTurnID != consumedTurn {
+			continue
+		}
+		if payloadString(event.Payload, "stop_reason") == string(types.StopEndTurn) {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedRecordFromPayload decodes the record a record event carries, both as
+// the typed struct (in-memory) and as a generic map (after a JSONL replay).
+func sharedRecordFromPayload(payload map[string]any) (types.SharedRecord, bool) {
+	if payload == nil {
+		return types.SharedRecord{}, false
+	}
+	raw, ok := payload["record"]
+	if !ok {
+		return types.SharedRecord{}, false
+	}
+	switch value := raw.(type) {
+	case types.SharedRecord:
+		return value, true
+	case *types.SharedRecord:
+		if value == nil {
+			return types.SharedRecord{}, false
+		}
+		return *value, true
+	case map[string]any:
+		data, err := json.Marshal(value)
+		if err != nil {
+			return types.SharedRecord{}, false
+		}
+		var record types.SharedRecord
+		if err := json.Unmarshal(data, &record); err != nil {
+			return types.SharedRecord{}, false
+		}
+		return record, true
+	default:
+		return types.SharedRecord{}, false
 	}
 }
