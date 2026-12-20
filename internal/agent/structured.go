@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -81,11 +80,7 @@ func structuredReply(raw string) string {
 	if err != nil {
 		return ""
 	}
-	document, ok := parsed.(map[string]any)
-	if !ok {
-		return ""
-	}
-	reply, ok := document["reply"].(string)
+	reply, ok := parsed["reply"].(string)
 	if !ok {
 		return ""
 	}
@@ -103,12 +98,6 @@ const structuredOutputRetries = 2
 // answer resets the consecutive count, so the total is what keeps the turn
 // finite.
 const structuredRetryBudget = 4
-
-// errStructuredParseFailure marks a response whose text could not be read as a
-// JSON document at all, as opposed to a JSON object that violates the schema.
-// Callers match it with errors.Is, so rewording the message cannot switch the
-// prose degradation off.
-var errStructuredParseFailure = errors.New("parse structured output")
 
 // structuredRetryInstruction is the corrective turn sent after a response that
 // was not valid JSON. Naming the required keys is the part that makes it
@@ -164,44 +153,54 @@ func (m *StructuredOutputManager) ParseAndValidate(raw string, schema *types.Str
 
 	result, err := parseJSONDocument(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errStructuredParseFailure, err)
+		return nil, fmt.Errorf("parse structured output: %w", err)
 	}
 
-	// If schema has required fields, validate them
-	if schemaMap, ok := result.(map[string]any); ok {
-		normalizeStructuredAliases(schemaMap)
-		for key, val := range schema.Schema {
-			properties, ok := val.(map[string]any)
-			if !ok {
-				continue
-			}
-			required, ok := properties["required"].(bool)
-			if ok && required {
-				if _, exists := schemaMap[key]; !exists {
-					return nil, fmt.Errorf("missing required field: %s", key)
-				}
+	normalizeStructuredAliases(result)
+	for key, val := range schema.Schema {
+		properties, ok := val.(map[string]any)
+		if !ok {
+			continue
+		}
+		if required, ok := properties["required"].(bool); ok && required {
+			if _, exists := result[key]; !exists {
+				return nil, fmt.Errorf("missing required field: %s", key)
 			}
 		}
-	} else if len(schema.Schema) > 0 {
-		return nil, fmt.Errorf("structured output must be a JSON object")
 	}
-
 	return result, nil
 }
 
-// isStructuredParseFailure reports whether the model text could not be read as
-// a JSON document at all, as opposed to a JSON object that violates the schema.
-// Only the former can be answered from the prose itself.
-func isStructuredParseFailure(err error) bool {
-	return errors.Is(err, errStructuredParseFailure)
-}
-
-// opensJSONDocument reports whether the text starts a JSON document. Paired
-// with a parse failure it means the model emitted a broken envelope, not prose:
-// the half-written JSON must not be relayed to the user as the answer.
+// opensJSONDocument reports whether the text is a JSON document instead of
+// prose: it starts with { or [, is a whole JSON value (including a scalar),
+// or carries such a document in a fenced block. The distinction decides
+// whether a structured-output error is a broken envelope that fails the turn
+// or prose that may degrade to a plain reply.
 func opensJSONDocument(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
-	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	if isJSONDocument(trimmed) {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "```") {
+		if newline := strings.IndexByte(trimmed, '\n'); newline >= 0 {
+			body := trimmed[newline+1:]
+			if end := strings.Index(body, "```"); end >= 0 {
+				body = body[:end]
+			}
+			return isJSONDocument(strings.TrimSpace(body))
+		}
+	}
+	return false
+}
+
+func isJSONDocument(text string) bool {
+	if text == "" {
+		return false
+	}
+	if text[0] == '{' || text[0] == '[' {
+		return true
+	}
+	return json.Valid([]byte(text))
 }
 
 // degradedStructuredResult shapes a prose reply into a schema-conforming
@@ -241,10 +240,13 @@ func zeroStructuredField(field map[string]any) any {
 
 // parseJSONDocument accepts strict JSON as well as the common model response
 // forms where JSON is surrounded by a short explanation or a Markdown
-// ```json fenced block. The OpenAI-compatible gateway does not guarantee
-// response_format enforcement for every upstream model, so parsing belongs at
-// this boundary rather than in every Agent definition.
-func parseJSONDocument(raw string) (any, error) {
+// ```json fenced block. Only a JSON object can be a structured output
+// document: an array or scalar sliced out of prose (a quoted `[]`, for
+// instance) is not an envelope and must not be mistaken for one. The
+// OpenAI-compatible gateway does not guarantee response_format enforcement for
+// every upstream model, so parsing belongs at this boundary rather than in
+// every Agent definition.
+func parseJSONDocument(raw string) (map[string]any, error) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
 		return nil, fmt.Errorf("empty response")
@@ -276,6 +278,7 @@ func parseJSONDocument(raw string) (any, error) {
 	}
 
 	var firstErr error
+	nonObjectKind := ""
 	for _, candidate := range candidates {
 		var result any
 		if err := json.Unmarshal([]byte(candidate), &result); err != nil {
@@ -284,16 +287,40 @@ func parseJSONDocument(raw string) (any, error) {
 			}
 			continue
 		}
-		return result, nil
+		if object, ok := result.(map[string]any); ok {
+			return object, nil
+		}
+		if nonObjectKind == "" {
+			nonObjectKind = jsonValueKind(result)
+		}
 	}
 	if firstErr == nil {
-		firstErr = fmt.Errorf("no JSON object found")
+		if nonObjectKind != "" {
+			firstErr = fmt.Errorf("expected a JSON object, got %s", nonObjectKind)
+		} else {
+			firstErr = fmt.Errorf("no JSON object found")
+		}
 	}
 	// The first candidate is the response itself: its error describes what the
 	// model wrote. Reporting the last candidate's error described a fragment
 	// extracted from prose, which read as a syntax typo in JSON the model never
 	// emitted.
 	return nil, fmt.Errorf("%w (response starts %q)", firstErr, leadingRunes(text, 24))
+}
+
+func jsonValueKind(value any) string {
+	switch value.(type) {
+	case []any:
+		return "array"
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case nil:
+		return "null"
+	default:
+		return "number"
+	}
 }
 
 // leadingRunes is the first n runes of s, for an error message that has to fit
