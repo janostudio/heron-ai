@@ -674,6 +674,7 @@ type Backlink struct {
 	Relation       string `json:"relation"`
 	Target         string `json:"target"`
 	Anchor         string `json:"anchor,omitempty"`
+	Resolved       bool   `json:"resolved"`
 	MissingSection bool   `json:"missing_section,omitempty"`
 }
 
@@ -877,6 +878,7 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 				candidate.item.MissingSection = true
 			}
 		}
+		candidate.item.Resolved = !candidate.item.MissingSection
 		key := candidate.item.SourcePath + "\x00" + candidate.item.Relation + "\x00" +
 			candidate.item.Anchor + "\x00" + resolved.Entry.Path
 		if seen[key] {

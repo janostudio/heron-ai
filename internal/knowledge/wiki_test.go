@@ -377,7 +377,9 @@ func TestOutgoingLinksReportMissingSectionAndEmptyArrays(t *testing.T) {
 		backlinks[backlink.Anchor] = backlink
 	}
 	require.True(t, backlinks["Nope"].MissingSection, "backlink to a missing section must say so")
+	require.False(t, backlinks["Nope"].Resolved)
 	require.False(t, backlinks["Real"].MissingSection)
+	require.True(t, backlinks["Real"].Resolved)
 
 	graph, err := service.Graph(ctx, GraphRequest{Topic: "guide"})
 	require.NoError(t, err)
