@@ -249,18 +249,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// callee's "I dispatched it" was handed back as the answer.
 	logTeamCallFrame("team call entered", spec.CallerTeam, spec.TeamID, map[string]any{"pending_downstream": r.hasPendingTeamCallFrom(ctx, session.ID, spec.TeamID)})
 	if r.hasPendingTeamCallFrom(ctx, session.ID, spec.TeamID) {
-		// This dispatch's own round is over; it is only waiting for downstream
-		// to settle. Hand the instance slot to any task queued behind it so a
-		// message that arrived mid-flight is not held until the whole chain
-		// ends. Once another task takes the slot, stop waiting: the next
-		// conclusion belongs to that task, not to this dispatch.
-		yielded := false
-		if yield := agent.InstanceSlotYielderFromContext(ctx); yield != nil {
-			yielded = yield()
-		}
-		if yielded {
-			logTeamCallFrame("team call settlement wait yielded", spec.CallerTeam, spec.TeamID, nil)
-		} else if settled := r.awaitTeamSettlement(ctx, session.ID, spec.TeamID); settled != nil {
+		if settled := r.awaitTeamSettlement(ctx, session.ID, spec.TeamID); settled != nil {
 			settledState := "settled"
 			if settled == nil {
 				settledState = "unsettled"
@@ -482,6 +471,19 @@ func (r *Runtime) awaitTeamSettlement(ctx context.Context, sessionID, teamID str
 	baseline, baselineSeq, _ := r.lastTeamReplyEvent(ctx, sessionID, teamID)
 	interval := teamSettlePollInterval
 	for {
+		// This dispatch's own round is over; it is only waiting for downstream
+		// to settle. If a task queued behind it can take the instance slot, hand
+		// it over and stop waiting: a message that arrived mid-flight must not
+		// wait for the whole downstream chain, and the next conclusion belongs
+		// to that task, not to this dispatch. Checked every poll because the
+		// queued task may arrive after the wait started.
+		if yield := agent.InstanceSlotYielderFromContext(ctx); yield != nil && yield() {
+			logging.Info("team call settlement wait yielded to queued task", map[string]any{
+				"flow_session_id": sessionID,
+				"team_id":         teamID,
+			})
+			return nil
+		}
 		if !r.hasPendingTeamCallFrom(ctx, sessionID, teamID) {
 			reply, seq, ok := r.lastTeamReplyEvent(ctx, sessionID, teamID)
 			if ok && (reply != baseline || seq > baselineSeq) {
