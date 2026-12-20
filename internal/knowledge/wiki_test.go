@@ -387,7 +387,9 @@ func TestOutgoingLinksReportMissingSectionAndEmptyArrays(t *testing.T) {
 		edges[edge.Anchor] = edge
 	}
 	require.True(t, edges["Nope"].MissingSection)
+	require.False(t, edges["Nope"].Resolved)
 	require.False(t, edges["Real"].MissingSection)
+	require.True(t, edges["Real"].Resolved)
 
 	isolated := storage.NewFileStore(t.TempDir())
 	writeRawKnowledge(t, isolated, ".agents/knowledge/guide/alone.md", wikiPage(
@@ -438,6 +440,33 @@ func TestReindexStatsReportActiveCounts(t *testing.T) {
 	require.Equal(t, 1, stats.ActivePages)
 	require.Equal(t, 2, stats.Tags)
 	require.Equal(t, 1, stats.ActiveTags)
+}
+
+func TestReindexCountsDistinctTagsAndRefreshesGeneratedIndexes(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	store := NewMarkdownStore(files, ".agents/knowledge")
+	ctx := context.Background()
+	_, err := store.UpsertActive(ctx, testKnowledgeEntry("a", "guide", "Page A", []string{"shared"}))
+	require.NoError(t, err)
+	_, err = store.UpsertActive(ctx, testKnowledgeEntry("b", "guide", "Page B", []string{"shared"}))
+	require.NoError(t, err)
+	// Written directly so the generated index files lag behind until reindex.
+	writeRawKnowledge(t, files, ".agents/knowledge/guide/raw.md", wikiPage(
+		"raw", "guide", "fact", "Raw Page", "raw page", []string{"fresh"},
+		"# Raw Page\n\nbody\n"))
+	require.False(t, files.Exists(".agents/knowledge/.tags/fresh.md"))
+	service := NewDigestService(DigestOptions{Files: files})
+
+	stats, err := service.Reindex(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 3, stats.ActivePages)
+	require.Equal(t, 2, stats.Tags, "tags counts distinct tag names, not assignments")
+	require.Equal(t, 2, stats.ActiveTags)
+	require.True(t, files.Exists(".agents/knowledge/.tags/fresh.md"),
+		"reindex must refresh generated tag pages")
+	rootIndex, err := files.Read(".agents/knowledge/index.md")
+	require.NoError(t, err)
+	require.Contains(t, string(rootIndex), "fresh")
 }
 
 func TestVisibleRootsIncludeOwnTreesBeforeDirectoryExists(t *testing.T) {

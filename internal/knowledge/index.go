@@ -948,6 +948,7 @@ type GraphEdge struct {
 	FromRoot       string `json:"from_root,omitempty"`
 	ToRoot         string `json:"to_root,omitempty"`
 	Relation       string `json:"relation"`
+	Resolved       bool   `json:"resolved"`
 	Anchor         string `json:"anchor,omitempty"`
 	MissingSection bool   `json:"missing_section,omitempty"`
 }
@@ -1068,8 +1069,8 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 				From: source.Entry.ID, To: target.Entry.ID,
 				FromPath: source.Entry.Path, ToPath: target.Entry.Path,
 				FromRoot: source.Root, ToRoot: target.Root,
-				Relation: edge.relation, Anchor: edge.anchor,
-				MissingSection: missingSection,
+				Relation: edge.relation, Resolved: !missingSection,
+				Anchor: edge.anchor, MissingSection: missingSection,
 			})
 		}
 		return nil
@@ -1145,8 +1146,9 @@ func (s *DigestService) Tags(ctx context.Context) (TagsResult, error) {
 }
 
 // IndexStats reports the derived index size after a rebuild. Pages, terms,
-// links and tags count every indexed row including archived pages; active_pages
-// and active_tags match what list/tags see by default.
+// links and tags count every indexed entry including archived pages; tags and
+// active_tags both count distinct tag names, all versus active pages, so
+// active_pages and active_tags match what list/tags see by default.
 type IndexStats struct {
 	Pages       int  `json:"pages"`
 	ActivePages int  `json:"active_pages"`
@@ -1189,11 +1191,13 @@ func (s *DigestService) Reindex(ctx context.Context) (IndexStats, error) {
 		{"pages", &stats.Pages},
 		{"terms", &stats.Terms},
 		{"links", &stats.Links},
-		{"tags", &stats.Tags},
 	} {
 		if err := idx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+item.table).Scan(item.dest); err != nil {
 			return IndexStats{}, err
 		}
+	}
+	if err := idx.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT tag) FROM tags`).Scan(&stats.Tags); err != nil {
+		return IndexStats{}, err
 	}
 	if err := idx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE status = 'active'`).Scan(&stats.ActivePages); err != nil {
 		return IndexStats{}, err
@@ -1202,8 +1206,26 @@ func (s *DigestService) Reindex(ctx context.Context) (IndexStats, error) {
 		JOIN pages p ON p.path = tg.path WHERE p.status = 'active'`).Scan(&stats.ActiveTags); err != nil {
 		return IndexStats{}, err
 	}
+	s.rebuildGeneratedIndexes(ctx, s.allKnowledgeRoots())
 	stats.Rebuilt = true
 	return stats, nil
+}
+
+// rebuildGeneratedIndexes refreshes the generated index.md and .tags files so
+// a reindex also catches up on-disk indexes that direct edits made stale.
+func (s *DigestService) rebuildGeneratedIndexes(ctx context.Context, roots []string) {
+	touched := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		if s.files.Exists(root) {
+			touched[root] = true
+		}
+	}
+	if len(touched) == 0 {
+		return
+	}
+	if warnings := s.rebuildIndexes(ctx, touched); len(warnings) > 0 {
+		logging.Warn("knowledge generated index refresh failed", map[string]any{"warnings": warnings})
+	}
 }
 
 func (s *DigestService) reindexVisible(ctx context.Context) (IndexStats, error) {
@@ -1222,7 +1244,12 @@ func (s *DigestService) reindexVisible(ctx context.Context) (IndexStats, error) 
 	if err := idx.sync(ctx, visible, true); err != nil {
 		return IndexStats{}, err
 	}
-	return idx.statsForRoots(ctx, visible)
+	stats, err := idx.statsForRoots(ctx, visible)
+	if err != nil {
+		return IndexStats{}, err
+	}
+	s.rebuildGeneratedIndexes(ctx, visible)
+	return stats, nil
 }
 
 func (idx *knowledgeIndex) resetRoots(ctx context.Context, roots []string) error {
@@ -1263,7 +1290,7 @@ func (idx *knowledgeIndex) statsForRoots(ctx context.Context, roots []string) (I
 		{`SELECT COUNT(*) FROM pages WHERE root IN (` + ph + `)`, &stats.Pages},
 		{`SELECT COUNT(*) FROM terms WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Terms},
 		{`SELECT COUNT(*) FROM links WHERE from_path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Links},
-		{`SELECT COUNT(*) FROM tags WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Tags},
+		{`SELECT COUNT(DISTINCT tg.tag) FROM tags tg JOIN pages p ON p.path = tg.path WHERE p.root IN (` + ph + `)`, &stats.Tags},
 		{`SELECT COUNT(*) FROM pages WHERE status = 'active' AND root IN (` + ph + `)`, &stats.ActivePages},
 		{`SELECT COUNT(DISTINCT tg.tag) FROM tags tg JOIN pages p ON p.path = tg.path WHERE p.status = 'active' AND p.root IN (` + ph + `)`, &stats.ActiveTags},
 	}

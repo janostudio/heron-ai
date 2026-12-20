@@ -122,7 +122,7 @@ Page bodies are Markdown plus three wiki conventions:
 - **Transclusion**: `![[<id>]]` embeds the target page body; `![[<id>#<heading>]]` embeds only that heading's section (until the next heading of the same or higher level). Expansion happens when reading through `Knowledge(action="read", id)`, `GET /api/knowledge/pages/{id}` or `heron knowledge read <id>`; the Markdown file keeps the raw `![[...]]` syntax. Cycles are cut with a `[transclusion cycle: ...]` marker and missing targets render as `[missing transclusion: ...]`.
 - **Tags**: `tags: [slug, ...]` in frontmatter. `RebuildIndex` writes `.tags/<tag>.md` page per root (listed in the root `index.md` under `## Tags`); `.tags/` is dot-prefixed so the loader never treats generated tag pages as knowledge entries.
 
-Backlinks and the link graph are derived from these links. Use `Knowledge(action="links", id)` for outbound + backlinks, `Knowledge(action="graph", ...)` for the induced graph, `heron knowledge links|graph`, or `GET /api/knowledge/pages/{id}/links` / `GET /api/knowledge/graph`. A read or links response always includes `links` and `backlinks` arrays (empty when none). `resolved` is true only when the target page and, when present, its anchor section resolve: an outbound link whose page exists but whose section is missing returns `resolved: false` with `missing_section: true` (id/title/path still identify the target page). Backlinks carry the same `anchor`, plus `missing_section: true` when that heading does not exist on the target page, so multiple anchored references from one source stay distinct. Graph nodes carry `path` and `root`; edges carry `from_path` / `to_path` / `from_root` / `to_root`, and edges dedupe per anchor (`anchor` / `missing_section`), so anchored embeds appear as separate edges and same-id pages in different knowledge trees stay distinct. When two visible trees contain the same page id, `id`/`topic/id` resolution prefers the global tree; pass the page's workspace-relative path (from `list`/`find`) to address a specific copy.
+Backlinks and the link graph are derived from these links. Use `Knowledge(action="links", id)` for outbound + backlinks, `Knowledge(action="graph", ...)` for the induced graph, `heron knowledge links|graph`, or `GET /api/knowledge/pages/{id}/links` / `GET /api/knowledge/graph`. A read or links response always includes `links` and `backlinks` arrays (empty when none). `resolved` is true only when the target page and, when present, its anchor section resolve: an outbound link whose page exists but whose section is missing returns `resolved: false` with `missing_section: true` (id/title/path still identify the target page). Backlinks carry the same `anchor`, plus `missing_section: true` when that heading does not exist on the target page, so multiple anchored references from one source stay distinct. Graph nodes carry `path` and `root`; edges carry `from_path` / `to_path` / `from_root` / `to_root`, `resolved` (false when the anchored section is missing), and `anchor` / `missing_section`; edges dedupe per anchor, so anchored embeds appear as separate edges and same-id pages in different knowledge trees stay distinct. When two visible trees contain the same page id, `id`/`topic/id` resolution prefers the global tree; pass the page's workspace-relative path (from `list`/`find`) to address a specific copy.
 
 ### scope must match location
 
@@ -170,11 +170,15 @@ Every knowledge directory has a generated root `index.md` listing its topics,
 and each topic directory has its own `<topic>/index.md` listing that topic's
 entries. Neither is treated as a knowledge entry (the loader skips every
 `index.md`). Both indexes are regenerated from the active entries after every
-learn, archive or curate pass — do not edit them by hand. Generated topic
+learn, archive, curate or reindex pass — do not edit them by hand. Generated topic
 indexes and `.tags/<tag>.md` pages are removed when their last active entry is
 archived. Each entry is one Markdown file `<knowledge-root>/<topic>/<id>.md`;
 updating an existing id overwrites that file in place and keeps its
-topic/location.
+topic/location. The learn pipeline only overwrites entries it manages itself
+(pages carrying `schema_version`); a document naming a hand-written page in
+`updates` is saved as a new entry with a warning instead, and links to another
+entry saved by the same pass are repaired to its real id when the model guessed
+the hash suffix.
 
 ## Derived index (SQLite)
 
@@ -192,9 +196,11 @@ full-text token search, backlinks, link graph and tag counts:
   `heron knowledge reindex` / `POST /api/knowledge/reindex` to rebuild it from
   all knowledge files; a scoped tool call rebuilds only the caller's visible
   trees while CLI/HTTP rebuild the whole database; no knowledge is lost when
-  the database is removed; the reindex stats count every row (including
-  archived pages) in `pages`/`tags` and report `active_pages`/`active_tags`
-  matching what list/tags return by default;
+  the database is removed; reindex also refreshes the generated `index.md` and
+  `.tags/<tag>.md` files; the reindex stats count every entry (including
+  archived pages) in `pages` and report `active_pages`; `tags` and
+  `active_tags` both count distinct tag names (all vs active pages, matching
+  `tags()` by default);
 - visibility is enforced at query time: every query restricts `pages.root` to
   the caller's visible knowledge trees.
 

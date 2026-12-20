@@ -449,6 +449,65 @@ func writeRawKnowledge(t *testing.T, files storage.FileStore, path, content stri
 	require.NoError(t, files.Write(path, []byte(content)))
 }
 
+func TestDigestServiceLearnNeverOverwritesNonLearnManagedEntry(t *testing.T) {
+	files, model, service := newDigestFixture(t)
+	handWritten := "---\nid: handbook\nkind: fact\ntitle: Team Handbook\nsummary: hand-written handbook\nkeys: [\"handbook\", \"rules\"]\nscope:\n  type: all\n---\n\n# Team Handbook\n\nOriginal contract text.\n"
+	writeRawKnowledge(t, files, ".agents/knowledge/handbook.md", handWritten)
+	doc := digestDoc("fact", "Find Query Semantics", "find matches all terms", []string{"find", "query"}, "updates: [handbook]")
+	model.responses = []string{doc}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "learn this"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := result.Sessions[0]
+	require.Equal(t, LearnStatusLearned, session.Status)
+	require.Contains(t, strings.Join(session.Warnings, "\n"), "not learn-managed")
+	require.Empty(t, session.Updated)
+	got, err := files.Read(".agents/knowledge/handbook.md")
+	require.NoError(t, err)
+	require.Equal(t, handWritten, string(got), "hand-written entry must stay untouched")
+	require.Len(t, session.Entries, 1)
+	require.Equal(t, "general", session.Entries[0].Topic)
+}
+
+func TestDigestServiceLearnRepairsGuessedLinkTargets(t *testing.T) {
+	files, model, service := newDigestFixture(t)
+	targetID := canonicalEntryID("fact", "Target Note")
+	require.NotEqual(t, "fact-target-note-aaaaaa", targetID)
+	source := digestDoc("fact", "Source Note", "source links target", []string{"source", "note"}) +
+		"\nSee [[fact-target-note-aaaaaa]] and [[fact-target-note-aaaaaa#Details|details]].\n"
+	target := digestDoc("fact", "Target Note", "target content", []string{"target", "note"})
+	model.responses = []string{source + "\n" + layeredSeparator + "\n" + target}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "two notes"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := result.Sessions[0]
+	require.Equal(t, LearnStatusLearned, session.Status)
+	require.Len(t, session.Entries, 2)
+	sourceID := canonicalEntryID("fact", "Source Note")
+	data, err := files.Read(".agents/knowledge/general/" + sourceID + ".md")
+	require.NoError(t, err)
+	require.Contains(t, string(data), "[["+targetID+"]]")
+	require.Contains(t, string(data), "[["+targetID+"#Details|details]]")
+	require.NotContains(t, string(data), "aaaaaa")
+}
+
+func TestDigestServiceLearnWarningsFieldAlwaysPresent(t *testing.T) {
+	files, model, service := newDigestFixture(t)
+	model.responses = []string{digestDoc("rule", "Payment Idempotency", "Use one key per retry", []string{"payment"})}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "learn this"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	payload, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.Contains(t, string(payload), `"warnings":[]`)
+}
+
 func TestDigestServiceGCArchivesExpiredEntriesAcrossTrees(t *testing.T) {
 	files, _, service := newDigestFixture(t)
 	ctx := context.Background()

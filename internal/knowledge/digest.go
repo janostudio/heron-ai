@@ -148,7 +148,7 @@ type LearnSessionResult struct {
 	// Updated lists existing entry ids that a pass overwrote (either through
 	// the updates field or a strict duplicate match).
 	Updated  []string `json:"updated,omitempty"`
-	Warnings []string `json:"warnings,omitempty"`
+	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"`
 	LastSeq  int64    `json:"last_seq,omitempty"`
 }
@@ -236,7 +236,7 @@ type eventFragment struct {
 // (updating an existing entry when it names one or matches one), advance the
 // checkpoint per finished batch and rebuild the touched indexes.
 func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverride string) LearnSessionResult {
-	result := LearnSessionResult{SessionID: sessionID}
+	result := LearnSessionResult{SessionID: sessionID, Warnings: []string{}}
 	visibleRoots := s.visibleRoots(ctx)
 	rootVisible := make(map[string]bool, len(visibleRoots))
 	for _, root := range visibleRoots {
@@ -292,6 +292,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 	summarizer := NewKnowledgeSummarizer(s.provider, model)
 	batches := batchFragments(fragments, s.maxBatchChars)
 	touched := map[string]bool{}
+	savedByPath := map[string]locatedEntry{}
 
 	for _, batch := range batches {
 		sources := make([]LayeredSource, 0, len(batch))
@@ -331,6 +332,11 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 					result.Warnings = append(result.Warnings, fmt.Sprintf("update target %q not found", updateID))
 					continue
 				}
+				if !isLearnManagedEntry(located.entry) {
+					result.Warnings = append(result.Warnings, fmt.Sprintf(
+						"update target %q is not learn-managed; not overwriting it", updateID))
+					continue
+				}
 				entry.ID = located.entry.ID
 				entry.Scope = located.entry.Scope
 				targetRoot = located.root
@@ -359,6 +365,11 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 			if existing, findErr := store.findByID(ctx, entry.ID); findErr != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("look up existing knowledge: %v", findErr))
 			} else if existing != nil {
+				if !isLearnManagedEntry(*existing) {
+					result.Warnings = append(result.Warnings, fmt.Sprintf(
+						"skip overwriting non-learn-managed entry %q", existing.ID))
+					continue
+				}
 				// Keep the existing location, scope and topic so an update
 				// overwrites the same file instead of creating a second copy.
 				entry.Scope = existing.Scope
@@ -375,6 +386,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 				continue
 			}
 			touched[targetRoot] = true
+			savedByPath[saved.Path] = locatedEntry{root: targetRoot, entry: saved}
 			if updatedID != "" {
 				result.Updated = appendUnique(result.Updated, saved.ID)
 			}
@@ -396,6 +408,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 		result.Batches++
 	}
 
+	s.repairLearnedLinks(ctx, savedByPath, visibleRoots)
 	result.Warnings = append(result.Warnings, s.rebuildIndexes(ctx, touched)...)
 	if result.Status != LearnStatusFailed {
 		if len(result.Entries) > 0 {
@@ -432,7 +445,7 @@ func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.
 	candidateKeys := normalizeKeySet(candidate.Keys)
 	for i := range entries {
 		entry := entries[i]
-		if entry.Status != "active" || entry.Kind != candidate.Kind {
+		if entry.Status != "active" || entry.Kind != candidate.Kind || !isLearnManagedEntry(entry) {
 			continue
 		}
 		if entry.ID == candidate.ID {
@@ -443,6 +456,108 @@ func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.
 		}
 	}
 	return nil, nil
+}
+
+// isLearnManagedEntry reports whether an entry was written by the learn
+// pipeline. Hand-written pages carry no schema_version and must never be
+// replaced by a learned document.
+func isLearnManagedEntry(entry types.KnowledgeEntry) bool {
+	return strings.TrimSpace(entry.SchemaVersion) == KnowledgeSchemaVersion
+}
+
+// entryTitleSlug returns the normalized title part of a canonical entry id
+// (kind-slug-6hex). It returns "" for ids without a hash suffix.
+func entryTitleSlug(id string) string {
+	trimmed := strings.TrimSpace(id)
+	idx := strings.LastIndex(trimmed, "-")
+	if idx < 0 || len(trimmed)-idx-1 != 6 {
+		return ""
+	}
+	for _, r := range trimmed[idx+1:] {
+		isDigit := r >= '0' && r <= '9'
+		isHexLetter := r >= 'a' && r <= 'f'
+		if !isDigit && !isHexLetter {
+			return ""
+		}
+	}
+	stem := trimmed[:idx]
+	for _, kind := range KnowledgeKinds {
+		if strings.HasPrefix(stem, kind+"-") {
+			return strings.TrimPrefix(stem, kind+"-")
+		}
+	}
+	return ""
+}
+
+// repairLearnedLinks rewrites links in entries saved by one pass when the
+// model referenced an entry with a guessed hash suffix. A target is only
+// replaced when it resolves to no active entry and its title slug matches
+// exactly one id saved by this pass.
+func (s *DigestService) repairLearnedLinks(ctx context.Context, savedByPath map[string]locatedEntry, visibleRoots []string) {
+	if len(savedByPath) == 0 {
+		return
+	}
+	bySlug := map[string]string{}
+	duplicateSlug := map[string]bool{}
+	for _, item := range savedByPath {
+		slug := entryTitleSlug(item.entry.ID)
+		if slug == "" {
+			continue
+		}
+		if existing, ok := bySlug[slug]; ok && existing != item.entry.ID {
+			duplicateSlug[slug] = true
+			continue
+		}
+		bySlug[slug] = item.entry.ID
+	}
+	for slug := range duplicateSlug {
+		delete(bySlug, slug)
+	}
+	if len(bySlug) == 0 {
+		return
+	}
+	activeIDs := map[string]bool{}
+	for _, root := range visibleRoots {
+		entries, err := NewMarkdownStore(s.files, root).Load(ctx)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			activeIDs[entry.ID] = true
+		}
+	}
+	for _, item := range savedByPath {
+		activeIDs[item.entry.ID] = true
+	}
+	for path, item := range savedByPath {
+		rewritten := rewriteWikiLinkTargets(item.entry.Content, func(target string) (string, bool) {
+			candidate := target
+			prefix := ""
+			if idx := strings.Index(candidate, "/"); idx >= 0 {
+				prefix = candidate[:idx+1]
+				candidate = candidate[idx+1:]
+			}
+			if activeIDs[candidate] || activeIDs[target] {
+				return "", false
+			}
+			slug := entryTitleSlug(candidate)
+			if slug == "" {
+				return "", false
+			}
+			replacement, ok := bySlug[slug]
+			if !ok || replacement == candidate {
+				return "", false
+			}
+			return prefix + replacement, true
+		})
+		if rewritten == item.entry.Content {
+			continue
+		}
+		item.entry.Content = rewritten
+		if updated, err := NewMarkdownStore(s.files, item.root).UpsertActive(ctx, item.entry); err == nil {
+			savedByPath[path] = locatedEntry{root: item.root, entry: updated}
+		}
+	}
 }
 
 func appendUnique(values []string, value string) []string {
