@@ -838,4 +838,8 @@ requires:
 
 ### 14.6 关闭与复活
 
-`TeamSession(action="close", task_key=...)` 是软关闭：只置状态，transcript 与记录保留。用同一个 `task_key` 再派一次会复活原实例并回报 `reopen_count`。分享包不负责这条链路的配置，接收方按 §14.3 接线即可。
+`TeamSession(action="close", task_key=...)` 是软关闭：只置状态，transcript 与记录保留。
+
+关闭沿 dispatch 链向下级联：目标是 task context 的根时关闭整个 context，否则只关闭它自己
+派发的后代——同一 context 下的祖先与兄弟不关闭。级联只走同一 task context 的 dispatch 链，
+`shared` 实例派发的下游会另起 context，不在级联范围内。用同一个 `task_key` 再派一次会复活原实例并回报 `reopen_count`。分享包不负责这条链路的配置，接收方按 §14.3 接线即可。
