@@ -12,6 +12,10 @@
     "tool_failures": 0,
     "input_tokens": 120,
     "output_tokens": 40,
+    "cache_hit_tokens": 900,
+    "cache_miss_tokens": 100,
+    "prompt_cache_hit_tokens": 400,
+    "cache_read_input_tokens": 900,
     "models": [
       "demo-model"
     ]

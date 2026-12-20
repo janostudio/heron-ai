@@ -520,6 +520,12 @@ type factsView struct {
 	// provider does not report misses; the page then falls back to InputTokens
 	// as the denominator.
 	CacheMissTokens int `json:"cache_miss_tokens"`
+	// PromptCacheHitTokens and CacheReadInputTokens are the per-name totals
+	// behind CacheHitTokens: the same hit count arrives under one name or the
+	// other, so a consumer folding in more responses sums each name on its own
+	// and takes the larger of the two totals.
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+	CacheReadInputTokens int `json:"cache_read_input_tokens"`
 }
 
 // maxPayloadBytes keeps one runaway tool output from turning the whole record
@@ -1195,6 +1201,8 @@ func projectFacts(facts *eval.SessionFacts) factsView {
 	// for the same request — hence the shared accessor rather than a sum here.
 	view.CacheHitTokens = usage.CacheHitTokens()
 	view.CacheMissTokens = usage.PromptCacheMissTokens
+	view.PromptCacheHitTokens = usage.PromptCacheHitTokens
+	view.CacheReadInputTokens = usage.CacheReadInputTokens
 
 	models := make(map[string]bool)
 	for _, turn := range facts.FlowTurns {

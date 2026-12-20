@@ -361,6 +361,10 @@ func TestProjectFactsReportsCacheHits(t *testing.T) {
 	require.Equal(t, 20000, view.InputTokens)
 	require.Equal(t, 14000, view.CacheHitTokens, "两个字段说的是同一件事，取较大值")
 	require.Equal(t, 2000, view.CacheMissTokens)
+	// 两路分量各自上报：前端把流里的用量按各自的字段累加后再取较大值，
+	// 只有拿到分量才能与这个合并值保持一致。
+	require.Equal(t, 3000, view.PromptCacheHitTokens)
+	require.Equal(t, 14000, view.CacheReadInputTokens)
 }
 
 // 页面拿到的是原始数字，百分比由前端算；所以没有缓存数据时必须是 0，不是编出来的。

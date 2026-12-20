@@ -841,7 +841,10 @@ export function paintRecord(sessionID, record, topology) {
       turns: facts.turns || 0,
       input: facts.input_tokens || 0,
       output: facts.output_tokens || 0,
-      tools: facts.tool_calls || 0
+      tools: facts.tool_calls || 0,
+      cacheHitPrompt: facts.prompt_cache_hit_tokens || 0,
+      cacheHitRead: facts.cache_read_input_tokens || 0,
+      cacheMiss: facts.cache_miss_tokens || 0
     }
   };
   // Painted by CSS off body.turn-active: the stream owns that class, so the
@@ -878,9 +881,10 @@ export function paintRecord(sessionID, record, topology) {
     row("\u8f93\u5165", tokenCount(values.input || 0));
     row("\u8f93\u51fa", tokenCount(values.output || 0));
     row("\u5de5\u5177", String(values.tools || 0));
-    row("\u7f13\u5b58\u547d\u4e2d", cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens) || "\u2014");
+    var cacheHit = Math.max(values.cacheHitPrompt || 0, values.cacheHitRead || 0);
+    row("\u7f13\u5b58\u547d\u4e2d", cacheRate(cacheHit, values.cacheMiss, values.input) || "\u2014");
     row("\u547d\u4e2d / \u672a\u547d\u4e2d",
-      tokenCount(facts.cache_hit_tokens || 0) + " / " + tokenCount(facts.cache_miss_tokens || 0));
+      tokenCount(cacheHit) + " / " + tokenCount(values.cacheMiss || 0));
   }
   stats.appendChild(statsPop);
   var statsOpen = false;
