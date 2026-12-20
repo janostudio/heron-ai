@@ -215,6 +215,10 @@ team "worker" finished without calling any tool, so it did not do the work
 
 另一条：跑完但一个字都没写时，回传的是 `The team finished without a written answer.`。
 
+一个调用失败不会抹掉同一轮里已完成的调用：`Team` 工具与结果消息仍带着失败前完成的
+回复与 record（`... could not complete the task: <失败原因>` 后附「已完成部分」），
+据此判断是重派还是收口，不把已经做完的事当没做。
+
 ## 常见报错
 
 只有三条能当场发现（工具直接返回失败，任务不建立）：
@@ -241,6 +245,7 @@ team "worker" finished without calling any tool, so it did not do the work
 | `team "worker" finished without calling any tool, so it did not do the work` | 对方声明了工具却一次没调 |
 | `TeamSession requires action=status\|list\|close` | 没传 `action`（`tree` 同样合法，只是这句提示没列它） |
 | `TeamSession(action=status) requires task_key` | `status` / `close` 缺 key |
+| `task "k" is still running (team "x" instance N); a task cannot be closed while its round is in flight` | 软关闭只收口已完成回合：实例还在跑时拒绝，等它结束再关，或先把实际运行状态回报用户 |
 
 ## 常驻前提
 

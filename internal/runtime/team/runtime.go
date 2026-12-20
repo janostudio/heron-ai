@@ -238,6 +238,7 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 			result.Error = err.Error()
 			result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
 			result.Turn.StopReason = types.StopFailed
+			keepCompletedWork(&result, req, state, allRecords, allReply)
 			logging.ErrorUnlessCancelled(err, "team batch failed", map[string]any{
 				"flow_session_id": req.FlowSession.ID,
 				"team_id":         req.Team.ID,
@@ -287,6 +288,7 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 				result.Error = fmt.Sprintf("call %q failed: %s", name, callResult.Error)
 				result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
 				result.Turn.StopReason = types.StopFailed
+				keepCompletedWork(&result, req, state, allRecords, allReply)
 				logging.Error("team call failed", map[string]any{
 					"flow_session_id": req.FlowSession.ID,
 					"team_id":         req.Team.ID,
@@ -336,6 +338,21 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 		}
 	}
 	return result, nil
+}
+
+// keepCompletedWork keeps what the calls that already ran produced when a
+// later call fails the turn. The failure still ends the turn as failed, but
+// the caller has to see the finished work: a Team whose fix committed and
+// opened a PR and whose only failing call was a follow-up gate reported
+// "failed" with no reply and no records, and its caller re-dispatched work
+// that was already done.
+func keepCompletedWork(result *types.TeamTurnResult, req types.TeamTurnRequest, state *runState, allRecords []types.SharedRecord, allReply []string) {
+	if strings.TrimSpace(result.Reply) == "" {
+		result.Reply = strings.Join(allReply, "\n\n")
+	}
+	if len(result.Records) == 0 {
+		result.Records = selectTeamRecords(req.Team, result.CallResults, allRecords, state)
+	}
 }
 
 func sortedCallResultNames(results map[string]types.CallResult) []string {

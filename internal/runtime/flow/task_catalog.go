@@ -243,7 +243,13 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 		return types.TaskInfo{}, fmt.Errorf("task %q not found among the tasks this instance dispatched", taskKey)
 	}
 
-	now := time.Now().UTC()
+	// A close is recorded as a state on an idle task, not a stop signal: writing
+	// closed over an instance that is still executing left it closed in the
+	// catalog while its round kept running to completion, and the caller read
+	// the close as "the work stopped". Refuse instead, before writing anything,
+	// so the caller learns the task is still running rather than believing it
+	// was stopped.
+	pending := make([]types.TeamSession, 0, len(sessions))
 	for _, session := range sessions {
 		if session.TaskContextID != target.TaskContextID {
 			continue
@@ -251,6 +257,16 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 		if session.Status == types.SessionClosed {
 			continue
 		}
+		if r.instanceBusy(spec.FlowSessionID, session.TeamID, session.SessionSeq) {
+			return types.TaskInfo{}, fmt.Errorf(
+				"task %q is still running (team %q instance %d); a task cannot be closed while its round is in flight",
+				taskKey, session.TeamID, session.SessionSeq)
+		}
+		pending = append(pending, session)
+	}
+
+	now := time.Now().UTC()
+	for _, session := range pending {
 		session.Status = types.SessionClosed
 		session.ClosedAt = &now
 		session.UpdatedAt = now

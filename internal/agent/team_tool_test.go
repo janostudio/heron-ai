@@ -232,3 +232,21 @@ func TestListTeamsToolWithoutCatalog(t *testing.T) {
 	require.False(t, result.Success)
 	require.Contains(t, result.Error, "not configured")
 }
+
+// 失败的调用不能把已经做完的部分一起抹掉：调用方据此判断是重派还是收口。
+func TestTeamToolFailedCallKeepsCompletedReply(t *testing.T) {
+	runner := &stubTeamRunner{answer: types.TeamCallOutcome{
+		Status: "failed",
+		Error:  `call "verify_write" failed: exit status 2`,
+		Reply:  "已提交并创建 PR #306",
+	}}
+	tool := NewTeamTool(runner)
+
+	result, err := tool.Execute(context.Background(), map[string]any{"subagent_type": "coding", "prompt": "x", "description": "d"})
+
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.Contains(t, result.Content, "could not complete the task")
+	require.Contains(t, result.Content, "verify_write")
+	require.Contains(t, result.Content, "已提交并创建 PR #306")
+}
