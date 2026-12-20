@@ -14,6 +14,7 @@ import (
 	"github.com/adrg/frontmatter"
 	_ "modernc.org/sqlite"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -249,8 +250,12 @@ func (idx *knowledgeIndex) sync(ctx context.Context, roots []string, scoped bool
 			}
 			continue
 		}
-		page, ok := parseIndexedPage(root, path, data)
-		if !ok {
+		page, err := parseIndexedPage(root, path, data)
+		if err != nil {
+			logging.Warn("skip invalid knowledge page in derived index", map[string]any{
+				"path":  path,
+				"error": err.Error(),
+			})
 			if err := deleteIndexedPage(ctx, tx, path); err != nil {
 				return err
 			}
@@ -324,11 +329,11 @@ type indexedPageFile struct {
 	links []wikiLink
 }
 
-func parseIndexedPage(root, path string, data []byte) (indexedPageFile, bool) {
+func parseIndexedPage(root, path string, data []byte) (indexedPageFile, error) {
 	var entry types.KnowledgeEntry
 	bodyBytes, err := frontmatter.Parse(strings.NewReader(string(data)), &entry)
 	if err != nil {
-		return indexedPageFile{}, false
+		return indexedPageFile{}, err
 	}
 	content := strings.TrimSpace(string(bodyBytes))
 	if entry.Summary == "" {
@@ -337,7 +342,7 @@ func parseIndexedPage(root, path string, data []byte) (indexedPageFile, bool) {
 	entry.Path = path
 	store := NewMarkdownStore(nil, root)
 	if err := store.reconcileScope(&entry); err != nil {
-		return indexedPageFile{}, false
+		return indexedPageFile{}, err
 	}
 	if entry.Status == "" {
 		entry.Status = "active"
@@ -357,7 +362,7 @@ func parseIndexedPage(root, path string, data []byte) (indexedPageFile, bool) {
 		entry.ID, entry.Kind, entry.Topic, entry.Title, entry.Summary,
 		strings.Join(entry.Keys, " "), strings.Join(entry.Tags, " "), content,
 	}, " ")
-	return indexedPageFile{entry: entry, terms: indexTokens(termSource), links: links}, true
+	return indexedPageFile{entry: entry, terms: indexTokens(termSource), links: links}, nil
 }
 
 func scopeTypeAndOwner(entry types.KnowledgeEntry) (string, string) {
@@ -521,21 +526,50 @@ func (idx *knowledgeIndex) findVisiblePage(ctx context.Context, roots []string, 
 	if len(roots) == 0 {
 		return indexedPage{}, ErrPageNotFound
 	}
-	topicPart, idPart := "", spec
-	if idx := strings.Index(spec, "/"); idx > 0 {
-		topicPart = normalizeTopic(spec[:idx])
-		idPart = specsTrim(spec[idx+1:])
-	}
-	query := `SELECT p.path, p.root, p.id, p.kind, p.topic, p.title, p.summary, p.scope_type, p.owner,
+	baseSelect := `SELECT p.path, p.root, p.id, p.kind, p.topic, p.title, p.summary, p.scope_type, p.owner,
 		p.confidence, p.status, p.keys_json, p.tags_json, p.created_at, p.updated_at, p.expires_at, p.source
-		FROM pages p WHERE p.id = ? AND p.root IN (` + placeholders(len(roots)) + `)`
-	args := []any{idPart}
+		FROM pages p WHERE `
+	var query string
+	var args []any
+	if strings.Contains(spec, "/knowledge/") || strings.HasSuffix(spec, ".md") || strings.HasPrefix(spec, ".agents/") {
+		query = baseSelect + `p.path = ? AND p.root IN (` + placeholders(len(roots)) + `)`
+		args = append(args, spec)
+	} else {
+		topicPart, idPart := "", spec
+		if idx := strings.Index(spec, "/"); idx > 0 {
+			topicPart = normalizeTopic(spec[:idx])
+			idPart = specsTrim(spec[idx+1:])
+		}
+		query = baseSelect + `p.id = ? AND p.root IN (` + placeholders(len(roots)) + `)`
+		args = append(args, idPart)
+		for _, root := range roots {
+			args = append(args, root)
+		}
+		if topicPart != "" {
+			query += ` AND p.topic = ?`
+			args = append(args, topicPart)
+		}
+		query += ` ORDER BY CASE WHEN p.status = 'active' THEN 0 ELSE 1 END, p.root = ? DESC, p.path ASC LIMIT 1`
+		args = append(args, idx.globalRoot)
+		row := idx.db.QueryRowContext(ctx, query, args...)
+		var (
+			path, root, id, kind, topic, title, summary string
+			scopeType, owner, confidence, status        string
+			keysJSON, tagsJSON                          string
+			createdAt, updatedAt, expiresAt, source     string
+		)
+		if err := row.Scan(&path, &root, &id, &kind, &topic, &title, &summary, &scopeType, &owner,
+			&confidence, &status, &keysJSON, &tagsJSON, &createdAt, &updatedAt, &expiresAt, &source); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return indexedPage{}, ErrPageNotFound
+			}
+			return indexedPage{}, err
+		}
+		return indexedPageFromRow(path, root, id, kind, topic, title, summary, scopeType, owner,
+			confidence, status, keysJSON, tagsJSON, createdAt, updatedAt, expiresAt, source), nil
+	}
 	for _, root := range roots {
 		args = append(args, root)
-	}
-	if topicPart != "" {
-		query += ` AND p.topic = ?`
-		args = append(args, topicPart)
 	}
 	query += ` ORDER BY CASE WHEN p.status = 'active' THEN 0 ELSE 1 END, p.root = ? DESC, p.path ASC LIMIT 1`
 	args = append(args, idx.globalRoot)
@@ -553,6 +587,12 @@ func (idx *knowledgeIndex) findVisiblePage(ctx context.Context, roots []string, 
 		}
 		return indexedPage{}, err
 	}
+	return indexedPageFromRow(path, root, id, kind, topic, title, summary, scopeType, owner,
+		confidence, status, keysJSON, tagsJSON, createdAt, updatedAt, expiresAt, source), nil
+}
+
+func indexedPageFromRow(path, root, id, kind, topic, title, summary, scopeType, owner,
+	confidence, status, keysJSON, tagsJSON, createdAt, updatedAt, expiresAt, source string) indexedPage {
 	var keys, tags []string
 	_ = json.Unmarshal([]byte(keysJSON), &keys)
 	_ = json.Unmarshal([]byte(tagsJSON), &tags)
@@ -567,7 +607,7 @@ func (idx *knowledgeIndex) findVisiblePage(ctx context.Context, roots []string, 
 		Path: path, ID: id, Kind: kind, Topic: topic, Title: title, Summary: summary,
 		Scope: scope, Confidence: confidence, Status: status, Keys: keys, Tags: tags,
 		CreatedAt: createdAt, UpdatedAt: updatedAt, ExpiresAt: expiresAt, Source: source,
-	}}, nil
+	}}
 }
 
 func specsTrim(value string) string {
@@ -613,15 +653,16 @@ func (idx *knowledgeIndex) rawBody(ctx context.Context, page indexedPage) (strin
 
 // PageLink is one resolved or unresolved wiki link on a page.
 type PageLink struct {
-	Target   string `json:"target"`
-	Anchor   string `json:"anchor,omitempty"`
-	Label    string `json:"label,omitempty"`
-	Relation string `json:"relation"`
-	Resolved bool   `json:"resolved"`
-	ID       string `json:"id,omitempty"`
-	Topic    string `json:"topic,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Path     string `json:"path,omitempty"`
+	Target         string `json:"target"`
+	Anchor         string `json:"anchor,omitempty"`
+	Label          string `json:"label,omitempty"`
+	Relation       string `json:"relation"`
+	Resolved       bool   `json:"resolved"`
+	MissingSection bool   `json:"missing_section,omitempty"`
+	ID             string `json:"id,omitempty"`
+	Topic          string `json:"topic,omitempty"`
+	Title          string `json:"title,omitempty"`
+	Path           string `json:"path,omitempty"`
 }
 
 // Backlink is a page that links to or embeds the target page.
@@ -638,8 +679,8 @@ type Backlink struct {
 type PageReadResult struct {
 	Entry     EntrySummary `json:"entry"`
 	Body      string       `json:"body"`
-	Links     []PageLink   `json:"links,omitempty"`
-	Backlinks []Backlink   `json:"backlinks,omitempty"`
+	Links     []PageLink   `json:"links"`
+	Backlinks []Backlink   `json:"backlinks"`
 }
 
 // PageLinksResult is a page's link neighborhood without its body.
@@ -648,8 +689,8 @@ type PageLinksResult struct {
 	Topic     string     `json:"topic,omitempty"`
 	Title     string     `json:"title,omitempty"`
 	Path      string     `json:"path"`
-	Links     []PageLink `json:"links,omitempty"`
-	Backlinks []Backlink `json:"backlinks,omitempty"`
+	Links     []PageLink `json:"links"`
+	Backlinks []Backlink `json:"backlinks"`
 }
 
 // ReadPage returns one page with transclusions expanded and its outbound /
@@ -697,40 +738,42 @@ func (idx *knowledgeIndex) expandEmbeds(ctx context.Context, body, fromRoot stri
 	if len(matches) == 0 {
 		return body
 	}
+	spans := codeSpans(body)
 	var builder strings.Builder
 	last := 0
 	for _, match := range matches {
 		if match[2] < 0 || match[2] == match[3] {
 			continue
 		}
-		// match[2]:match[3] is the "!" prefix; only embeds are expanded.
+		if spanContains(spans, match[0]) {
+			continue
+		}
 		rawSpec := body[match[4]:match[5]]
 		builder.WriteString(body[last:match[0]])
 		last = match[1]
-		links := parseWikiLinks("![[ " + rawSpec + " ]]")
-		if len(links) == 0 {
+		targetSpec, anchor, _ := splitWikiTarget(rawSpec)
+		if targetSpec == "" {
 			builder.WriteString(body[match[0]:match[1]])
 			continue
 		}
-		spec := links[0]
-		target, ok := idx.resolveTarget(ctx, visible, fromRoot, spec.Target)
+		target, ok := idx.resolveTarget(ctx, visible, fromRoot, targetSpec)
 		if !ok {
-			_, _ = fmt.Fprintf(&builder, "> [missing transclusion: %s]", spec.Target)
+			_, _ = fmt.Fprintf(&builder, "> [missing transclusion: %s]", targetSpec)
 			continue
 		}
 		if visited[target.Entry.Path] {
-			_, _ = fmt.Fprintf(&builder, "> [transclusion cycle: %s]", spec.Target)
+			_, _ = fmt.Fprintf(&builder, "> [transclusion cycle: %s]", targetSpec)
 			continue
 		}
 		targetBody, err := idx.rawBody(ctx, target)
 		if err != nil {
-			_, _ = fmt.Fprintf(&builder, "> [missing transclusion: %s]", spec.Target)
+			_, _ = fmt.Fprintf(&builder, "> [missing transclusion: %s]", targetSpec)
 			continue
 		}
-		if spec.Anchor != "" {
-			targetBody = extractSection(targetBody, spec.Anchor)
+		if anchor != "" {
+			targetBody = extractSection(targetBody, anchor)
 			if targetBody == "" {
-				_, _ = fmt.Fprintf(&builder, "> [missing section: %s#%s]", spec.Target, spec.Anchor)
+				_, _ = fmt.Fprintf(&builder, "> [missing section: %s#%s]", targetSpec, anchor)
 				continue
 			}
 		}
@@ -754,6 +797,11 @@ func (idx *knowledgeIndex) outgoingLinks(ctx context.Context, visible []string, 
 			ref.Topic = target.Entry.Topic
 			ref.Title = target.Entry.Title
 			ref.Path = target.Entry.Path
+			if link.Anchor != "" {
+				if body, err := idx.rawBody(ctx, target); err != nil || extractSection(body, link.Anchor) == "" {
+					ref.MissingSection = true
+				}
+			}
 		}
 		out = append(out, ref)
 	}
@@ -761,14 +809,15 @@ func (idx *knowledgeIndex) outgoingLinks(ctx context.Context, visible []string, 
 }
 
 func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, target types.KnowledgeEntry) ([]Backlink, error) {
+	out := make([]Backlink, 0)
 	if len(visible) == 0 {
-		return nil, nil
+		return out, nil
 	}
 	targetKeys := []string{target.ID}
 	if target.Topic != "" {
 		targetKeys = append(targetKeys, target.Topic+"/"+target.ID)
 	}
-	placeholdersN := placeholders(len(targetKeys))
+	targetPlaceholders := placeholders(len(targetKeys))
 	args := make([]any, 0, len(targetKeys)+len(visible))
 	for _, key := range targetKeys {
 		args = append(args, key)
@@ -776,24 +825,50 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 	for _, root := range visible {
 		args = append(args, root)
 	}
-	query := `SELECT DISTINCT p.id, p.topic, p.title, p.path, l.relation, l.target
+	query := `SELECT DISTINCT p.id, p.topic, p.title, p.path, p.root, l.relation, l.target
 		FROM links l JOIN pages p ON p.path = l.from_path
-		WHERE l.target IN (` + placeholdersN + `) AND p.status = 'active' AND p.root IN (` + placeholders(len(visible)) + `)
+		WHERE l.target IN (` + targetPlaceholders + `) AND p.status = 'active' AND p.root IN (` + placeholders(len(visible)) + `)
 		ORDER BY p.path ASC, l.relation ASC`
 	rows, err := idx.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var out []Backlink
+	type rawBacklink struct {
+		item       Backlink
+		sourceRoot string
+	}
+	var raw []rawBacklink
 	for rows.Next() {
 		var item Backlink
-		if err := rows.Scan(&item.SourceID, &item.SourceTopic, &item.SourceTitle, &item.SourcePath, &item.Relation, &item.Target); err != nil {
+		var sourceRoot string
+		if err := rows.Scan(&item.SourceID, &item.SourceTopic, &item.SourceTitle, &item.SourcePath, &sourceRoot, &item.Relation, &item.Target); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
-		out = append(out, item)
+		raw = append(raw, rawBacklink{item: item, sourceRoot: sourceRoot})
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, candidate := range raw {
+		// A raw target can resolve to a same-id page in the source's own tree
+		// instead of this one; only links that actually resolve here count.
+		resolved, ok := idx.resolveTarget(ctx, visible, candidate.sourceRoot, candidate.item.Target)
+		if !ok || resolved.Entry.Path != target.Path {
+			continue
+		}
+		key := candidate.item.SourcePath + "\x00" + candidate.item.Relation
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, candidate.item)
+	}
+	return out, nil
 }
 
 // Links returns a page's outbound links and backlinks without its body.
@@ -845,11 +920,14 @@ type GraphNode struct {
 	Kind  string `json:"kind,omitempty"`
 	Scope string `json:"scope"`
 	Path  string `json:"path"`
+	Root  string `json:"root,omitempty"`
 }
 
 type GraphEdge struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
+	FromPath string `json:"from_path,omitempty"`
+	ToPath   string `json:"to_path,omitempty"`
 	Relation string `json:"relation"`
 }
 
@@ -889,6 +967,7 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 		byRootID := map[string]indexedPage{}
 		byRootTopicID := map[string]indexedPage{}
 		result.Nodes = make([]GraphNode, 0, len(pages))
+		result.Edges = make([]GraphEdge, 0)
 		for _, page := range pages {
 			byPath[page.Entry.Path] = page
 			byRootID[page.Root+"\x00"+page.Entry.ID] = page
@@ -898,6 +977,7 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			result.Nodes = append(result.Nodes, GraphNode{
 				ID: page.Entry.ID, Topic: page.Entry.Topic, Title: page.Entry.Title,
 				Kind: page.Entry.Kind, Scope: page.Entry.Scope.Type, Path: page.Entry.Path,
+				Root: page.Root,
 			})
 		}
 		result.Total = total
@@ -945,12 +1025,16 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			if !ok {
 				continue
 			}
-			key := source.Entry.ID + "\x00" + target.Entry.ID + "\x00" + edge.relation
+			key := source.Entry.Path + "\x00" + target.Entry.Path + "\x00" + edge.relation
 			if seenEdges[key] {
 				continue
 			}
 			seenEdges[key] = true
-			result.Edges = append(result.Edges, GraphEdge{From: source.Entry.ID, To: target.Entry.ID, Relation: edge.relation})
+			result.Edges = append(result.Edges, GraphEdge{
+				From: source.Entry.ID, To: target.Entry.ID,
+				FromPath: source.Entry.Path, ToPath: target.Entry.Path,
+				Relation: edge.relation,
+			})
 		}
 		return nil
 	})

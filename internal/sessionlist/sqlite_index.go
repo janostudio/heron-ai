@@ -25,7 +25,7 @@ import (
 // schema version changes; deleting it costs one re-scan and nothing else.
 const IndexDBPath = ".agents/data/session-index/sessions.db"
 
-const sessionIndexVersion = 1
+const sessionIndexVersion = 2
 
 // indexMu serializes index maintenance inside one process. Cross-process
 // writers are serialized by SQLite itself (WAL + busy_timeout).
@@ -60,6 +60,7 @@ func openSessionIndex(fs storage.FileStore) (*sessionIndex, error) {
 	}
 	if persistent {
 		_, _ = db.Exec(`PRAGMA journal_mode = WAL;`)
+		_, _ = db.Exec(`PRAGMA synchronous = NORMAL;`)
 	}
 	idx := &sessionIndex{db: db, persistent: persistent}
 	if err := idx.ensureSchema(); err != nil {
@@ -82,7 +83,7 @@ func (idx *sessionIndex) ensureSchema() error {
 		return err
 	}
 	if version != 0 && version != sessionIndexVersion {
-		for _, table := range []string{"event_terms", "events", "event_state", "sessions"} {
+		for _, table := range []string{"event_terms", "event_search", "events", "event_state", "sessions"} {
 			if _, err := idx.db.Exec(`DROP TABLE IF EXISTS ` + table); err != nil {
 				return err
 			}
@@ -119,18 +120,16 @@ CREATE TABLE IF NOT EXISTS events (
 	call_turn_id TEXT NOT NULL DEFAULT '',
 	call_type TEXT NOT NULL DEFAULT '',
 	text TEXT NOT NULL DEFAULT '',
-	payload TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (session_id, layer, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_session_events_created ON events(created_at);
-CREATE TABLE IF NOT EXISTS event_terms (
-	term TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	layer TEXT NOT NULL,
-	seq INTEGER NOT NULL,
-	PRIMARY KEY (term, session_id, layer, seq)
+CREATE VIRTUAL TABLE IF NOT EXISTS event_search USING fts5(
+	tokens,
+	session_id UNINDEXED,
+	layer UNINDEXED,
+	seq UNINDEXED,
+	token_count UNINDEXED
 );
-CREATE INDEX IF NOT EXISTS idx_event_terms_term ON event_terms(term);
 CREATE TABLE IF NOT EXISTS event_state (
 	session_id TEXT PRIMARY KEY,
 	flow_size INTEGER NOT NULL DEFAULT -1,
@@ -253,7 +252,7 @@ func (idx *sessionIndex) upsertSession(row sessionRow) error {
 
 func deleteSessionIndexRows(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	for _, query := range []string{
-		`DELETE FROM event_terms WHERE session_id = ?`,
+		`DELETE FROM event_search WHERE session_id = ?`,
 		`DELETE FROM events WHERE session_id = ?`,
 		`DELETE FROM event_state WHERE session_id = ?`,
 		`DELETE FROM sessions WHERE session_id = ?`,
@@ -306,7 +305,6 @@ func (idx *sessionIndex) syncSummaries(fs storage.FileStore, dir string, opts li
 		teamSize := sessionFileSignature(fs, sizer, sessionDir+"/team.jsonl")
 		if hasRow && row.matchesSizes(flowSize, teamSize) {
 			if row.Archived != archived {
-				row.Archived = archived
 				row.Archived = archived
 				if err := idx.upsertSession(row); err != nil {
 					return nil, err
@@ -422,7 +420,7 @@ func readLayerForIndex(fs storage.FileStore, path string) []indexedEvent {
 // eventText extracts searchable string values from an event payload, capped to
 // keep huge tool outputs from dominating the index.
 func eventText(event indexedEvent) string {
-	const maxRunes = 16000
+	const maxRunes = 8000
 	parts := make([]string, 0, 8)
 	used := 0
 	add := func(value string) {
@@ -466,7 +464,79 @@ func eventText(event indexedEvent) string {
 	return strings.Join(parts, " ")
 }
 
-func (idx *sessionIndex) syncEvents(ctx context.Context, fs storage.FileStore, dir string) error {
+func (idx *sessionIndex) indexSessionEvents(ctx context.Context, fs storage.FileStore, name, sessionDir string, sizes [3]int64) error {
+	tx, err := idx.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM event_search WHERE session_id = ?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ?`, name); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO events
+		(session_id, layer, seq, event_id, type, created_at, flow_turn_id, team_session_id, team_turn_id,
+		 team_id, call_id, call_turn_id, call_type, text)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	searchStmt, err := tx.PrepareContext(ctx, `INSERT INTO event_search (tokens, session_id, layer, seq, token_count) VALUES (?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = searchStmt.Close() }()
+	layers := []struct {
+		layer string
+		file  string
+	}{
+		{"flow", "flow.jsonl"},
+		{"team", "team.jsonl"},
+		{"agent", "agent.jsonl"},
+	}
+	for _, layer := range layers {
+		events := readLayerForIndex(fs, sessionDir+"/"+layer.file)
+		for _, event := range events {
+			text := eventText(event)
+			if _, err := stmt.ExecContext(ctx,
+				name, layer.layer, event.Seq, event.EventID, event.Type, formatSessionTime(event.CreatedAt),
+				event.FlowTurnID, event.TeamSessionID, event.TeamTurnID, event.TeamID,
+				event.CallID, event.CallTurnID, string(event.CallType), text); err != nil {
+				return err
+			}
+			tokens := searchtext.Tokens(text)
+			if len(tokens) == 0 {
+				continue
+			}
+			if _, err := searchStmt.ExecContext(ctx, strings.Join(tokens, " "),
+				name, layer.layer, event.Seq, len(tokens)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		return err
+	}
+	if err := searchStmt.Close(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO event_state (session_id, flow_size, team_size, agent_size)
+		VALUES (?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET
+		flow_size=excluded.flow_size, team_size=excluded.team_size, agent_size=excluded.agent_size`,
+		name, sizes[0], sizes[1], sizes[2]); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// syncEvents refreshes the event index from the session logs. A non-empty
+// onlySession limits the work to that session so a targeted search does not
+// re-scan every conversation in the workspace.
+func (idx *sessionIndex) syncEvents(ctx context.Context, fs storage.FileStore, dir, onlySession string) error {
+	onlySession = strings.TrimSpace(onlySession)
 	top, err := fs.List(dir)
 	if err != nil {
 		return err
@@ -500,6 +570,9 @@ func (idx *sessionIndex) syncEvents(ctx context.Context, fs storage.FileStore, d
 			continue
 		}
 		onDisk[name] = true
+		if onlySession != "" && name != onlySession {
+			continue
+		}
 		sizes := [3]int64{
 			sessionFileSignature(fs, sizer, sessionDir+"/flow.jsonl"),
 			sessionFileSignature(fs, sizer, sessionDir+"/team.jsonl"),
@@ -508,66 +581,15 @@ func (idx *sessionIndex) syncEvents(ctx context.Context, fs storage.FileStore, d
 		if prev, ok := states[name]; ok && prev == sizes {
 			continue
 		}
-		layers := []struct {
-			layer string
-			file  string
-		}{
-			{"flow", "flow.jsonl"},
-			{"team", "team.jsonl"},
-			{"agent", "agent.jsonl"},
-		}
-		tx, err := idx.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM event_terms WHERE session_id = ?`, name); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ?`, name); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		for _, layer := range layers {
-			events := readLayerForIndex(fs, sessionDir+"/"+layer.file)
-			for _, event := range events {
-				text := eventText(event)
-				payload := ""
-				if len(event.Payload) > 0 {
-					payload = string(event.Payload)
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO events
-					(session_id, layer, seq, event_id, type, created_at, flow_turn_id, team_session_id, team_turn_id,
-					 team_id, call_id, call_turn_id, call_type, text, payload)
-					VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-					name, layer.layer, event.Seq, event.EventID, event.Type, formatSessionTime(event.CreatedAt),
-					event.FlowTurnID, event.TeamSessionID, event.TeamTurnID, event.TeamID,
-					event.CallID, event.CallTurnID, string(event.CallType), text, payload); err != nil {
-					_ = tx.Rollback()
-					return err
-				}
-				for _, term := range searchtext.Tokens(text) {
-					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO event_terms (term, session_id, layer, seq) VALUES (?,?,?,?)`,
-						term, name, layer.layer, event.Seq); err != nil {
-						_ = tx.Rollback()
-						return err
-					}
-				}
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO event_state (session_id, flow_size, team_size, agent_size)
-			VALUES (?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET
-			flow_size=excluded.flow_size, team_size=excluded.team_size, agent_size=excluded.agent_size`,
-			name, sizes[0], sizes[1], sizes[2]); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := idx.indexSessionEvents(ctx, fs, name, sessionDir, sizes); err != nil {
 			return err
 		}
 	}
 	var stale []string
 	for id := range states {
+		if onlySession != "" && id != onlySession {
+			continue
+		}
 		if !onDisk[id] {
 			stale = append(stale, id)
 		}
@@ -578,7 +600,7 @@ func (idx *sessionIndex) syncEvents(ctx context.Context, fs storage.FileStore, d
 			return err
 		}
 		for _, query := range []string{
-			`DELETE FROM event_terms WHERE session_id = ?`,
+			`DELETE FROM event_search WHERE session_id = ?`,
 			`DELETE FROM events WHERE session_id = ?`,
 			`DELETE FROM event_state WHERE session_id = ?`,
 		} {
@@ -638,26 +660,22 @@ func SearchEvents(fs storage.FileStore, dir, query, sessionID string, limit int)
 		return result, err
 	}
 	ctx := context.Background()
-	if err := idx.syncEvents(ctx, fs, dir); err != nil {
+	sessionFilter := strings.TrimSpace(sessionID)
+	if err := idx.syncEvents(ctx, fs, dir, sessionFilter); err != nil {
 		return result, err
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(tokens)), ",")
-	args := make([]any, 0, len(tokens)+3+limit)
+	quoted := make([]string, 0, len(tokens))
 	for _, token := range tokens {
-		args = append(args, token)
+		quoted = append(quoted, `"`+strings.ReplaceAll(token, `"`, `""`)+`"`)
 	}
-	args = append(args, len(tokens), strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), limit)
+	matchQuery := strings.Join(quoted, " AND ")
+	args := []any{matchQuery, sessionFilter, sessionFilter, limit}
 	sqlQuery := `SELECT e.session_id, e.layer, e.seq, e.type, e.created_at, e.text, COALESCE(s.title, '')
-		FROM (
-			SELECT session_id, layer, seq
-			FROM event_terms
-			WHERE term IN (` + placeholders + `)
-			GROUP BY session_id, layer, seq
-			HAVING COUNT(DISTINCT term) = ?
-		) m
-		JOIN events e ON e.session_id = m.session_id AND e.layer = m.layer AND e.seq = m.seq
+		FROM event_search
+		JOIN events e ON e.session_id = event_search.session_id AND e.layer = event_search.layer AND e.seq = event_search.seq
 		LEFT JOIN sessions s ON s.session_id = e.session_id
-		WHERE (? = '' OR e.session_id = ?)
+		WHERE event_search MATCH ?
+			AND (? = '' OR e.session_id = ?)
 		ORDER BY e.created_at DESC, e.seq DESC
 		LIMIT ?`
 	rows, err := idx.db.QueryContext(ctx, sqlQuery, args...)
@@ -725,7 +743,7 @@ func ReindexSessions(fs storage.FileStore, dir string) (IndexStats, error) {
 	if _, err := idx.syncSummaries(fs, dir, listOptions{}); err != nil {
 		return IndexStats{}, err
 	}
-	if err := idx.syncEvents(context.Background(), fs, dir); err != nil {
+	if err := idx.syncEvents(context.Background(), fs, dir, ""); err != nil {
 		return IndexStats{}, err
 	}
 	var stats IndexStats
@@ -735,11 +753,13 @@ func ReindexSessions(fs storage.FileStore, dir string) (IndexStats, error) {
 	}{
 		{"sessions", &stats.Sessions},
 		{"events", &stats.Events},
-		{"event_terms", &stats.Terms},
 	} {
 		if err := idx.db.QueryRow(`SELECT COUNT(*) FROM ` + item.table).Scan(item.dest); err != nil {
 			return IndexStats{}, err
 		}
+	}
+	if err := idx.db.QueryRow(`SELECT COALESCE(SUM(token_count), 0) FROM event_search`).Scan(&stats.Terms); err != nil {
+		return IndexStats{}, err
 	}
 	stats.Rebuilt = true
 	return stats, nil

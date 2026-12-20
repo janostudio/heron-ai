@@ -77,3 +77,35 @@ func TestSummarizeLayeredEmptyOutputReturnsNoDocuments(t *testing.T) {
 		t.Fatalf("expected no documents, got %#v", docs)
 	}
 }
+
+func TestSummarizeLayeredSplitsFrontmatterDocsWithoutSeparator(t *testing.T) {
+	model := &capturingSummarizerModel{text: "---\nschema_version: v1\nkind: rule\ntopic: guide\ntitle: First\nconfidence: high\n---\n\n# First\n\nbody one\n\n---\nschema_version: v1\nkind: lesson\ntopic: ops\ntitle: Second\nconfidence: medium\n---\n\n# Second\n\nbody two"}
+	s := NewKnowledgeSummarizer(model, "")
+
+	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
+	if err != nil {
+		t.Fatalf("SummarizeLayered: %v", err)
+	}
+	if len(docs) != 2 {
+		t.Fatalf("expected 2 documents, got %d: %#v", len(docs), docs)
+	}
+	if !strings.Contains(docs[0], "body one") || strings.Contains(docs[0], "body two") {
+		t.Fatalf("first doc wrong: %q", docs[0])
+	}
+	if !strings.Contains(docs[1], "body two") {
+		t.Fatalf("second doc wrong: %q", docs[1])
+	}
+}
+
+func TestSummarizeLayeredKeepsHorizontalRuleInBody(t *testing.T) {
+	model := &capturingSummarizerModel{text: "---\nkind: fact\ntopic: guide\ntitle: One\nconfidence: high\n---\n\n# One\n\ntext before\n\n---\n\nnot a frontmatter block\n"}
+	s := NewKnowledgeSummarizer(model, "")
+
+	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
+	if err != nil {
+		t.Fatalf("SummarizeLayered: %v", err)
+	}
+	if len(docs) != 1 || !strings.Contains(docs[0], "not a frontmatter block") {
+		t.Fatalf("horizontal rule must not split the document: %#v", docs)
+	}
+}

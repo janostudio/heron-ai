@@ -111,6 +111,40 @@ func TestWithMethodGuard(t *testing.T) {
 		}
 	})
 
+	t.Run("session search is read only", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/sessions/search", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+		if allow := rr.Header().Get("Allow"); allow != http.MethodGet {
+			t.Fatalf("Allow = %q, want GET", allow)
+		}
+		rr = httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/search?q=x", nil))
+		if rr.Code != http.StatusOK || reached != 1 {
+			t.Fatalf("status = %d reached = %d, want 200/1", rr.Code, reached)
+		}
+	})
+
+	t.Run("session reindex is posted", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/reindex", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+		if allow := rr.Header().Get("Allow"); allow != http.MethodPost {
+			t.Fatalf("Allow = %q, want POST", allow)
+		}
+		rr = httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/sessions/reindex", nil))
+		if rr.Code != http.StatusOK || reached != 1 {
+			t.Fatalf("status = %d reached = %d, want 200/1", rr.Code, reached)
+		}
+	})
+
 	t.Run("one turn's events are read only", func(t *testing.T) {
 		reached = 0
 		rr := httptest.NewRecorder()

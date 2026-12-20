@@ -535,3 +535,62 @@ func TestDigestServiceGCWithoutProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, result.Count)
 }
+
+func TestDigestServiceGCSkipsBrokenRootAndRebuildsIndexes(t *testing.T) {
+	files, _, service := newDigestFixture(t)
+	ctx := context.Background()
+	expiredAt := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	writeRawKnowledge(t, files, ".agents/knowledge/expired-entry.md", strings.Join([]string{
+		"---",
+		"id: expired-entry",
+		"kind: fact",
+		"topic: guide",
+		"title: Expired",
+		"summary: expired",
+		"status: active",
+		"expires_at: " + expiredAt,
+		"scope:",
+		"  type: flow",
+		"---",
+		"",
+		"old fact",
+	}, "\n"))
+	writeRawKnowledge(t, files, ".agents/teams/team-a/knowledge/broken.md", strings.Join([]string{
+		"---",
+		"id: broken",
+		"kind: fact",
+		"topic: guide",
+		"title: Broken",
+		"status: active",
+		"scope:",
+		"  type: team",
+		"  teams: [team-b]",
+		"---",
+		"",
+		"mismatched scope",
+	}, "\n"))
+	require.NoError(t, NewMarkdownStore(files, DigestRootDir).Save(ctx, types.KnowledgeEntry{
+		ID:      "kept-entry",
+		Kind:    "fact",
+		Topic:   "guide",
+		Title:   "Kept",
+		Summary: "kept",
+		Content: "durable fact",
+		Scope:   types.Scope{Type: "flow"},
+		Status:  "active",
+	}))
+
+	result, err := service.GC(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"expired-entry"}, result.Archived)
+	require.Equal(t, 1, result.Count)
+	require.NotEmpty(t, result.Warnings, "the broken team tree must be reported, not fatal")
+
+	index, err := files.Read(".agents/knowledge/index.md")
+	require.NoError(t, err)
+	require.Contains(t, string(index), "[guide](guide/index.md)")
+	topicIndex, err := files.Read(".agents/knowledge/guide/index.md")
+	require.NoError(t, err)
+	require.Contains(t, string(topicIndex), "Kept", "index rebuild must still run for other roots")
+	require.NotContains(t, string(topicIndex), "Expired")
+}

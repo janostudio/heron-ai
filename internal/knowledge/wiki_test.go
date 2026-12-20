@@ -274,3 +274,107 @@ func TestScopedIndexOperationsPreserveInvisibleTrees(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, stats.Pages)
 }
+
+func TestWikiSyntaxIgnoresCodeBlocksAndInlineCode(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	body := "# Code\n\nInline `[[target]]` and `![[target]]` stay literal.\n\n" +
+		"```markdown\n[[target]]\n![[target]]\n```\n\n" +
+		"Real link [[target]].\n"
+	writeRawKnowledge(t, files, ".agents/knowledge/guide/code.md", wikiPage(
+		"code", "guide", "fact", "Code", "code page", nil, body))
+	writeRawKnowledge(t, files, ".agents/knowledge/guide/target.md", wikiPage(
+		"target", "guide", "fact", "Target", "target", nil, "# Target\n\ntarget body\n"))
+	service := NewDigestService(DigestOptions{Files: files})
+	ctx := context.Background()
+
+	read, err := service.ReadPage(ctx, "code")
+	require.NoError(t, err)
+	require.Contains(t, read.Body, "```markdown\n[[target]]\n![[target]]\n```")
+	require.Len(t, read.Links, 1, "only the real link outside code is reported")
+	require.Equal(t, "link", read.Links[0].Relation)
+	require.True(t, read.Links[0].Resolved, "real link resolves")
+
+	links, err := service.Links(ctx, "target")
+	require.NoError(t, err)
+	require.Len(t, links.Backlinks, 1)
+	require.Equal(t, "code", links.Backlinks[0].SourceID)
+}
+
+func TestBacklinksRespectPerTreeResolution(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	writeRawKnowledge(t, files, ".agents/knowledge/guide/dup.md", wikiPage(
+		"dup", "guide", "fact", "Global Dup", "global dup", nil, "# Global Dup\n\nbody\n"))
+	writeRawKnowledge(t, files, ".agents/teams/team-a/knowledge/guide/dup.md", wikiPage(
+		"dup", "guide", "fact", "Team Dup", "team dup", nil, "# Team Dup\n\nbody\n"))
+	writeRawKnowledge(t, files, ".agents/teams/team-a/knowledge/guide/secret.md",
+		"---\nid: secret\nkind: fact\ntopic: guide\ntitle: Secret\nsummary: secret\nstatus: active\nscope:\n  type: team\n  teams: [team-a]\n---\n\n# Secret\n\nSee [[dup]].\n")
+	service := NewDigestService(DigestOptions{Files: files})
+	ctx := context.Background()
+
+	globalLinks, err := service.Links(ctx, "dup")
+	require.NoError(t, err)
+	for _, backlink := range globalLinks.Backlinks {
+		require.NotEqual(t, "secret", backlink.SourceID,
+			"secret's [[dup]] resolves inside team-a, not to the global dup")
+	}
+	teamLinks, err := service.Links(ctx, ".agents/teams/team-a/knowledge/guide/dup.md")
+	require.NoError(t, err)
+	require.Len(t, teamLinks.Backlinks, 1)
+	require.Equal(t, "secret", teamLinks.Backlinks[0].SourceID)
+
+	graph, err := service.Graph(ctx, GraphRequest{})
+	require.NoError(t, err)
+	require.Equal(t, 3, len(graph.Nodes))
+	require.Equal(t, 3, graph.Total)
+	require.NotNil(t, graph.Edges)
+	require.Len(t, graph.Edges, 1)
+	require.Equal(t, ".agents/teams/team-a/knowledge/guide/secret.md", graph.Edges[0].FromPath)
+	require.Equal(t, ".agents/teams/team-a/knowledge/guide/dup.md", graph.Edges[0].ToPath)
+	seenPaths := map[string]int{}
+	for _, node := range graph.Nodes {
+		seenPaths[node.Path]++
+	}
+	for path, count := range seenPaths {
+		require.Equal(t, 1, count, "node path %s must be unique", path)
+	}
+
+	// A path spec addresses one of two same-id pages unambiguously.
+	readTeam, err := service.ReadPage(ctx, ".agents/teams/team-a/knowledge/guide/dup.md")
+	require.NoError(t, err)
+	require.Equal(t, "Team Dup", readTeam.Entry.Title)
+}
+
+func TestOutgoingLinksReportMissingSectionAndEmptyArrays(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	writeRawKnowledge(t, files, ".agents/knowledge/guide/embed.md", wikiPage(
+		"embed", "guide", "fact", "Embed", "embed page", nil,
+		"# Embed\n\n![[target#Nope]]\n```\n[[ignored]]\n```\n![[target#Real]]\n"))
+	writeRawKnowledge(t, files, ".agents/knowledge/guide/target.md", wikiPage(
+		"target", "guide", "fact", "Target", "target", nil,
+		"# Target\n\n## Real\n\nreal section\n"))
+	service := NewDigestService(DigestOptions{Files: files})
+	ctx := context.Background()
+
+	links, err := service.Links(ctx, "embed")
+	require.NoError(t, err)
+	require.Len(t, links.Links, 2)
+	byAnchor := map[string]PageLink{}
+	for _, link := range links.Links {
+		byAnchor[link.Anchor] = link
+	}
+	require.True(t, byAnchor["Nope"].Resolved)
+	require.True(t, byAnchor["Nope"].MissingSection)
+	require.True(t, byAnchor["Real"].Resolved)
+	require.False(t, byAnchor["Real"].MissingSection)
+
+	isolated := storage.NewFileStore(t.TempDir())
+	writeRawKnowledge(t, isolated, ".agents/knowledge/guide/alone.md", wikiPage(
+		"alone", "guide", "fact", "Alone", "alone", nil, "# Alone\n\nbody\n"))
+	aloneService := NewDigestService(DigestOptions{Files: isolated})
+	read, err := aloneService.ReadPage(context.Background(), "alone")
+	require.NoError(t, err)
+	require.NotNil(t, read.Links, "links must serialize as [] rather than be omitted")
+	require.NotNil(t, read.Backlinks)
+	require.Len(t, read.Links, 0)
+	require.Len(t, read.Backlinks, 0)
+}

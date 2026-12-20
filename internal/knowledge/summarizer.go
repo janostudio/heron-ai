@@ -174,15 +174,84 @@ func formatActiveEntries(active []ActiveEntry) string {
 }
 
 // splitLayeredDocuments splits a layered summarizer response on the separator,
-// trimming whitespace and dropping empty fragments.
+// trimming whitespace and dropping empty fragments. A model occasionally emits
+// consecutive frontmatter documents without the separator; those are split on
+// the second document's opening delimiter so one entry cannot be swallowed
+// into the body of the previous one.
 func splitLayeredDocuments(text string) []string {
 	parts := strings.Split(stripCodeFence(text), layeredSeparator)
 	var docs []string
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			docs = append(docs, p)
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		for _, doc := range splitFrontmatterDocuments(part) {
+			if doc = strings.TrimSpace(doc); doc != "" {
+				docs = append(docs, doc)
+			}
 		}
 	}
 	return docs
+}
+
+// splitFrontmatterDocuments splits a fragment that contains more than one
+// consecutive YAML-frontmatter document. A line of "---" only starts a new
+// document when it is followed by a closed frontmatter block carrying schema
+// keys, so horizontal rules and code blocks in a body stay intact.
+func splitFrontmatterDocuments(text string) []string {
+	lines := strings.Split(text, "\n")
+	start := 0
+	var docs []string
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			ch := trimmed[0]
+			n := 0
+			for n < len(trimmed) && trimmed[n] == ch {
+				n++
+			}
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+			} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				inFence = false
+			}
+			continue
+		}
+		if inFence || i == start {
+			continue
+		}
+		if trimmed != "---" || !startsFrontmatterBlock(lines[i:]) {
+			continue
+		}
+		docs = append(docs, strings.Join(lines[start:i], "\n"))
+		start = i
+	}
+	docs = append(docs, strings.Join(lines[start:], "\n"))
+	return docs
+}
+
+func startsFrontmatterBlock(lines []string) bool {
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
+		return false
+	}
+	hasKey := false
+	for _, line := range lines[1:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "---" {
+			return hasKey
+		}
+		for _, key := range []string{"schema_version:", "kind:", "topic:", "title:", "scope:", "confidence:"} {
+			if strings.HasPrefix(trimmed, key) {
+				hasKey = true
+				break
+			}
+		}
+	}
+	return false
 }

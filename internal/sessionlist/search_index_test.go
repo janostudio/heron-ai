@@ -103,3 +103,33 @@ func TestSessionIndexSignaturesPackedArchives(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Hits, 1)
 }
+
+func TestSearchEventsWithSessionFilterIndexesOnlyThatSession(t *testing.T) {
+	root := t.TempDir()
+	writeSession(t, root, "fs_alpha", []string{
+		`{"seq":1,"type":"session.turn.started","created_at":"2026-12-04T10:00:00Z","payload":{"input":"alpha needle"}}`,
+	}, nil)
+	writeSession(t, root, "fs_beta", []string{
+		`{"seq":1,"type":"session.turn.started","created_at":"2026-12-04T10:00:01Z","payload":{"input":"beta needle"}}`,
+	}, nil)
+	store := storage.NewFileStore(root)
+
+	result, err := SearchEvents(store, SessionsDir, "needle", "fs_alpha", 0)
+	require.NoError(t, err)
+	require.Len(t, result.Hits, 1)
+	assert.Equal(t, "fs_alpha", result.Hits[0].SessionID)
+
+	idx, err := openSessionIndex(store)
+	require.NoError(t, err)
+	var indexed int
+	require.NoError(t, idx.db.QueryRow(`SELECT COUNT(*) FROM event_state`).Scan(&indexed))
+	require.NoError(t, idx.Close())
+	assert.Equal(t, 1, indexed, "a scoped search must not index every session")
+
+	// The filter is a narrowing, not a permanent exclusion: searching another
+	// session picks it up on demand.
+	result, err = SearchEvents(store, SessionsDir, "needle", "fs_beta", 0)
+	require.NoError(t, err)
+	require.Len(t, result.Hits, 1)
+	assert.Equal(t, "fs_beta", result.Hits[0].SessionID)
+}
