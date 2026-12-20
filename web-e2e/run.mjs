@@ -315,7 +315,7 @@ const CONFIG_FIXTURE = {
     explicit: ["max_team_turns", "max_agent_rounds", "max_parallel"],
   },
   logging: {
-    values: { level: "info", output: "", dir: ".agents/data/logs", max_file_size: "50MB", retention_days: 7 },
+    values: { level: "info", dir: ".agents/data/logs", max_file_size: "50MB", retention_days: 7 },
     explicit: ["level", "dir", "max_file_size", "retention_days"],
   },
   permissions: {
@@ -328,6 +328,7 @@ const CONFIG_FIXTURE = {
     // card has to render one of each state.
     image: { enabled: true, model: "gpt-image" },
     judge: { enabled: true },
+    speech: { enabled: false },
   },
   web: { provider: "duckduckgo", api_key_set: false, search: {}, fetch: {} },
   knowledge: { values: {}, explicit: [] },
@@ -1683,6 +1684,17 @@ await run("sidebar: layout, collapse, config", async () => {
   checkEqual("提交的是选中的模型",
     JSON.stringify(state.defaultModelUpdates[0]), JSON.stringify({ model: "model-b" }));
   check("默认模型改动提示重启", notice.includes("重启"), notice);
+
+  // An opt-in tool's model is a settings field, not a definition edit: the PATCH
+  // has to carry tools.<name>.model for the server to accept it.
+  await page.click('[data-config-action="edit"]');
+  await page.waitForSelector('[data-tool-model="image"]', { timeout: 3000 });
+  await page.selectOption('[data-tool-model="image"]', "alt-image-model");
+  await page.click('[data-config-action="save"]');
+  await page.waitForFunction(() => document.querySelectorAll("[data-path]").length === 0, null, { timeout: 5000 });
+  checkEqual("工具模型改动写进 PATCH",
+    JSON.stringify(state.configPatch && state.configPatch.tools),
+    JSON.stringify({ image: { model: "alt-image-model" } }));
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();

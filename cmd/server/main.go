@@ -450,10 +450,9 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	// loopback it is optional, so the local TUI/bridge keeps working
 	// unchanged.
 	//
-	// The token guards the API, not the page: the viewer shell and /api/health
-	// stay open so a browser can load the page and be asked for the token.
-	// openWithoutToken is the list, and it fails closed for anything else under
-	// /api/.
+	// The token guards the API, not the page: the viewer shell stays open so a
+	// browser can load the page and be asked for the token. openWithoutToken
+	// holds the list, and it fails closed for anything under /api/.
 	// Authentication first, then the method guard, then the body cap: an
 	// unauthenticated caller should not learn which methods a path accepts, and
 	// a request that is refused for its method should not be buffered first.

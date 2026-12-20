@@ -20,7 +20,6 @@ export var CONFIG_LABELS = {
   max_active_team_sessions: "\u5e76\u5b58 team \u5b9e\u4f8b\u4e0a\u9650",
   max_task_context_depth: "\u4efb\u52a1\u5d4c\u5957\u5c42\u6570",
   level: "\u7ea7\u522b",
-  output: "\u8f93\u51fa",
   dir: "\u76ee\u5f55",
   max_file_size: "\u5355\u6587\u4ef6\u4e0a\u9650",
   max_backups: "\u5907\u4efd\u4e2a\u6570",
@@ -45,7 +44,7 @@ export var CONFIG_FIELD_ORDER = {
   runtime: ["max_team_turns", "max_calls_per_team_turn", "max_agent_rounds",
     "max_parallel", "max_coordinate_retries",
     "max_active_team_sessions", "max_task_context_depth"],
-  logging: ["level", "output", "dir", "max_file_size", "max_backups", "retention_days"],
+  logging: ["level", "dir", "max_file_size", "max_backups", "retention_days"],
   permissions: ["bash", "write", "websearch", "webfetch"],
   repl: ["enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"]
 };
@@ -247,7 +246,7 @@ export function formatConfigValue(value) {
 export function configValueRows(group, values, explicit) {
   var list = el("dl", { class: "config-rows" });
   // Every field the section can hold is listed: a reader has to see that
-  // logging.output exists and is unset, not just the keys someone happened to
+  // logging.dir exists and is unset, not just the keys someone happened to
   // write into the file.
   orderedFields(group, values, true).forEach(function (key) {
     var dd = el("dd", null, formatConfigValue(values[key]));

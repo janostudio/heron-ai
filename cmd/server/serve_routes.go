@@ -30,6 +30,12 @@ var routeMethods = map[string][]string{
 	// change, so it answers POST only.
 	"/api/sessions/reindex": {http.MethodPost},
 
+	// The session index's own two routes carry the same segment count as
+	// /api/sessions/{id}: absent here, the {id} pattern claims them and the
+	// guard answers PATCH only.
+	"/api/sessions/search":  {http.MethodGet},
+	"/api/sessions/reindex": {http.MethodPost},
+
 	// Switching the workspace default model writes models.json, so it is a
 	// state change and answers PUT only.
 	"/api/models/default": {http.MethodPut},

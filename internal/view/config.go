@@ -33,7 +33,7 @@ var (
 		"max_parallel", "max_coordinate_retries",
 		"max_active_team_sessions", "max_task_context_depth",
 	}
-	loggingConfigFields = []string{"level", "output", "dir", "max_file_size", "max_backups", "retention_days"}
+	loggingConfigFields = []string{"level", "dir", "max_file_size", "max_backups", "retention_days"}
 	permissionFields    = []string{"bash", "write", "websearch", "webfetch"}
 	replConfigFields    = []string{"enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"}
 )
@@ -204,6 +204,7 @@ func toolsSnapshot(settings map[string]any) map[string]any {
 		"restricted_bash_phrases": phrases,
 		"image":                   optionalToolSnapshot(nestedObject(settings, "tools"), "image"),
 		"judge":                   optionalToolSnapshot(nestedObject(settings, "tools"), "judge"),
+		"speech":                  optionalToolSnapshot(nestedObject(settings, "tools"), "speech"),
 	}
 }
 
@@ -392,7 +393,7 @@ func (h *Handler) HandleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	if applyErr == nil && len(update.Logging) > 0 {
 		applyErr = mergeFields(ensureObject(current, "logging"), "logging", update.Logging,
 			stringSet([]string{"max_backups", "retention_days"}),
-			stringSet([]string{"level", "output", "dir", "max_file_size"}))
+			stringSet([]string{"level", "dir", "max_file_size"}))
 	}
 	if applyErr == nil && len(update.Permissions) > 0 {
 		applyErr = mergePermissions(ensureObject(current, "permissions"), update.Permissions)
@@ -500,9 +501,9 @@ func mergePermissions(target map[string]any, updates map[string]json.RawMessage)
 	return nil
 }
 
-// mergeTools takes the REPL block and the bash phrase list. Only the REPL tool
-// is accepted by name: adding a tool here would produce a settings entry with
-// no implementation behind it.
+// mergeTools takes the REPL block, the opt-in tools the page shows a model
+// picker for, and the bash phrase list. A tool outside that set is refused by
+// name: accepting it would write a settings entry with no reader behind it.
 func mergeTools(settings map[string]any, updates map[string]json.RawMessage) error {
 	tools := ensureObject(settings, "tools")
 	for _, name := range sortedRawKeys(updates) {
@@ -535,6 +536,38 @@ func mergeTools(settings map[string]any, updates map[string]json.RawMessage) err
 					entry[field] = value
 				default:
 					return fmt.Errorf("tool repl.%s is not an editable setting", field)
+				}
+			}
+		// The two tools the page offers a model picker for: speech is read by its
+		// own loader but has no picker, so it stays out of the write path.
+		case "image", "judge":
+			fields := map[string]json.RawMessage{}
+			if err := json.Unmarshal(updates[name], &fields); err != nil {
+				return fmt.Errorf("tool %s must be an object", name)
+			}
+			entry := ensureObject(tools, name)
+			for _, field := range sortedRawKeys(fields) {
+				switch field {
+				case "enabled":
+					value, err := decodeBool(fields[field])
+					if err != nil {
+						return fmt.Errorf("tool %s.enabled must be true or false", name)
+					}
+					entry[field] = value
+				case "model":
+					var value *string
+					if err := json.Unmarshal(fields[field], &value); err != nil {
+						return fmt.Errorf("tool %s.model must be a string", name)
+					}
+					// Empty means "the first model of that type the catalog offered":
+					// the key is removed rather than written empty.
+					if value == nil || *value == "" {
+						delete(entry, field)
+						continue
+					}
+					entry[field] = *value
+				default:
+					return fmt.Errorf("tool %s.%s is not an editable setting", name, field)
 				}
 			}
 		default:
