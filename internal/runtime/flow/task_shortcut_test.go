@@ -3,9 +3,11 @@ package flow
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -440,4 +442,85 @@ func TestDispatchedTaskFailureSummaryNotifiesObserver(t *testing.T) {
 	summary, ok := found.Payload["task_summary"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "failed", summary["status"])
+}
+
+// 无工具调用的失败：调用方拿到 failed + handle，订阅者收到 failed 摘要（不能先发 done）。
+func TestNoToolCallFailurePublishesFailedSummaryAndHandle(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = true
+	defs.Flow.Teams["obs"] = types.FlowTeamBinding{ID: "obs", TeamID: "obs-team"}
+	defs.Teams["obs-team"] = types.Team{ID: "obs-team"}
+	defs.Flow.Subscriptions = []types.FlowSubscription{
+		{Subscriber: "obs", Of: []string{"dev"}, Events: []string{"failed"}, Mode: "summary"},
+	}
+	rt := newTestRuntime(defs, &fakeTeamRuntime{}, writer, nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-no-tool-fail", types.SessionIdle)
+
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID, TeamID: "dev", TaskKey: "repoA-143",
+		CallerTeam:   "default",
+		DispatchedBy: &types.TeamSessionRef{TeamSessionID: "fs:default"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "failed", outcome.Status)
+	require.Equal(t, "repoA-143", outcome.TaskKey, "failure keeps the handle")
+	require.NotEmpty(t, outcome.TeamSessionID, "failure keeps the team session id")
+
+	box, err := rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	var found *types.MailboxMessage
+	for _, item := range box {
+		msg := item
+		if msg.Kind == mailboxKindResult && msg.To.TeamID == "obs" {
+			found = &msg
+		}
+	}
+	require.NotNil(t, found, "the failed subscriber is notified")
+	summary, ok := found.Payload["task_summary"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "failed", summary["status"], "a failed call must not report done")
+}
+
+// 重启中断在途任务：恢复路径也要补发 failed 的 TaskSummary 并通知订阅者。
+func TestRecoveredInterruptedTaskPublishesFailedSummary(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = true
+	defs.Flow.Teams["obs"] = types.FlowTeamBinding{ID: "obs", TeamID: "obs-team"}
+	defs.Teams["obs-team"] = types.Team{ID: "obs-team"}
+	defs.Flow.Subscriptions = []types.FlowSubscription{
+		{Subscriber: "obs", Of: []string{"dev"}, Events: []string{"failed"}, Mode: "summary"},
+	}
+	rt := newTestRuntime(defs, &fakeTeamRuntime{}, writer, nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-recovered-fail", types.SessionIdle)
+	now := time.Now().UTC()
+	rt.publishInterruptedFailureSummary(ctx, session, &types.ToolTask{
+		ID:            "tt-interrupted",
+		FlowSessionID: session.ID,
+		Status:        types.ToolTaskFailed,
+		Error:         agent.InterruptedByRestartError,
+		CreatedAt:     now.Add(-time.Minute),
+		FinishedAt:    &now,
+		Arguments: map[string]any{
+			"team_id": "dev", "task_key": "repoA-143", "caller_team": "default",
+		},
+	})
+
+	box, err := rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	var found *types.MailboxMessage
+	for _, item := range box {
+		msg := item
+		if msg.Kind == mailboxKindResult && msg.To.TeamID == "obs" {
+			found = &msg
+		}
+	}
+	require.NotNil(t, found, "recovered interruption notifies the failed subscriber")
+	summary, ok := found.Payload["task_summary"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "failed", summary["status"])
+	require.Equal(t, "repoA-143", summary["task_key"])
 }

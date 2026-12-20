@@ -709,6 +709,10 @@ func (e *AsyncToolExecutor) Cancel(ctx context.Context, id string) error {
 	return nil
 }
 
+// InterruptedByRestartError marks a durable task the previous process could
+// not finish. Recovery leaves it failed; the activator has to retry.
+const InterruptedByRestartError = "task was interrupted by process restart; explicit retry is required"
+
 func (e *AsyncToolExecutor) notifyDone(task types.ToolTask) {
 	if task.Status != types.ToolTaskCompleted &&
 		task.Status != types.ToolTaskFailed &&
@@ -743,7 +747,7 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 		if task.Status == types.ToolTaskRunning && !task.RestartSafe {
 			now := time.Now().UTC()
 			task.Status = types.ToolTaskFailed
-			task.Error = "task was interrupted by process restart; explicit retry is required"
+			task.Error = InterruptedByRestartError
 			task.FinishedAt = &now
 			task.UpdatedAt = now
 			if err := e.tasks.Save(ctx, task); err != nil {

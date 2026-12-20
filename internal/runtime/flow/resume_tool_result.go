@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -59,7 +60,8 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 	}
 	defer r.resumeLock(sessionID)()
 
-	if _, err := r.loadSession(ctx, sessionID); err != nil {
+	session, err := r.loadSession(ctx, sessionID)
+	if err != nil {
 		return err
 	}
 
@@ -97,14 +99,19 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 	originalTask := ""
 	taskCallID := ""
 	scopeSince := time.Now().UTC()
+	var taskRecord *types.ToolTask
 	if r.tasks != nil {
 		if task, taskErr := r.tasks.Load(ctx, signal.TaskID); taskErr == nil && task != nil {
+			taskRecord = task
 			if !task.CreatedAt.IsZero() {
 				scopeSince = task.CreatedAt
 			}
 			originalTask = strings.TrimSpace(fmt.Sprint(task.Arguments["item"]))
 			taskCallID, _ = task.Arguments["call_id"].(string)
 		}
+	}
+	if taskRecord != nil {
+		r.publishInterruptedFailureSummary(ctx, session, taskRecord)
 	}
 	if taskCallID == "" {
 		taskCallID = signal.CallID
@@ -155,7 +162,7 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 		})
 		return nil
 	}
-	session, err := r.loadSession(ctx, sessionID)
+	session, err = r.loadSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -463,4 +470,107 @@ func sharedRecordFromPayload(payload map[string]any) (types.SharedRecord, bool) 
 	default:
 		return types.SharedRecord{}, false
 	}
+}
+
+// publishInterruptedFailureSummary publishes the TaskSummary a restart
+// interruption never got to publish (the team turn was killed mid-round, so
+// RunTeam never ran its finalize step). The failure still belongs in the
+// milestone stream and to subscribed observers.
+func (r *Runtime) publishInterruptedFailureSummary(ctx context.Context, session types.FlowSession, task *types.ToolTask) {
+	if r == nil || task == nil {
+		return
+	}
+	if task.Status != types.ToolTaskFailed || task.Error != agent.InterruptedByRestartError {
+		return
+	}
+	defs := r.definitions.Snapshot()
+	if defs == nil || !defs.Flow.AllowUserTaskContinue {
+		return
+	}
+	teamID, _ := task.Arguments["team_id"].(string)
+	taskKey, _ := task.Arguments["task_key"].(string)
+	callerTeam, _ := task.Arguments["caller_team"].(string)
+	teamID = strings.TrimSpace(teamID)
+	taskKey = strings.TrimSpace(taskKey)
+	if teamID == "" || taskKey == "" {
+		return
+	}
+	binding, ok := defs.Flow.Teams[teamID]
+	if !ok || !binding.EffectiveLifecycle().IsIsolated() {
+		return
+	}
+	teamSession := r.latestTaskSession(ctx, session.ID, teamID, taskKey)
+	if teamSession == nil {
+		teamSession = &types.TeamSession{
+			FlowSessionID: session.ID,
+			TeamID:        teamID,
+			TaskKey:       taskKey,
+			Lifecycle:     types.TeamLifecycleIsolated,
+		}
+	}
+	finished := time.Now().UTC()
+	if task.FinishedAt != nil {
+		finished = *task.FinishedAt
+	}
+	flowTurn := types.FlowTurn{ID: "ft-recovered-" + task.ID, FlowSessionID: session.ID}
+	execution := teamExecution{
+		activation: activation{teamID: teamID, callerTeam: callerTeam},
+		session:    *teamSession,
+		result: types.TeamTurnResult{
+			Turn: types.TeamTurn{
+				ID:         "recovered-" + task.ID,
+				TeamID:     teamID,
+				StartedAt:  task.CreatedAt,
+				FinishedAt: &finished,
+			},
+			Error: task.Error,
+		},
+	}
+	summary := r.taskSummaryRecord(flowTurn, execution)
+	if summary == nil {
+		return
+	}
+	if events, err := r.replayFlowEvents(ctx, session.ID); err == nil {
+		for _, event := range events {
+			if event.Type != types.EventSharedRecordPublished {
+				continue
+			}
+			if record, ok := sharedRecordFromPayload(event.Payload); ok && record.RecordID == summary.RecordID {
+				return
+			}
+		}
+	}
+	if err := r.publishFlowRecord(ctx, session, flowTurn, *summary); err != nil {
+		logging.Warn("publish interrupted task summary", map[string]any{
+			"flow_session_id": session.ID,
+			"team_id":         teamID,
+			"error":           err.Error(),
+		})
+		return
+	}
+	r.notifyTaskSubscribers(ctx, session, flowTurn, execution, *summary)
+}
+
+// latestTaskSession finds the newest TeamSession of an isolated instance for
+// the summary of a recovered task, whose turn never got to publish one.
+func (r *Runtime) latestTaskSession(ctx context.Context, sessionID, teamID, taskKey string) *types.TeamSession {
+	events, err := r.replayFlowEvents(ctx, sessionID)
+	if err != nil {
+		return nil
+	}
+	var latest *types.TeamSession
+	for _, event := range events {
+		if event.Type != types.EventTeamSessionCreated && event.Type != types.EventTeamSessionUpdated {
+			continue
+		}
+		session, ok := decodeTeamSession(event.Payload)
+		if !ok {
+			continue
+		}
+		if session.TeamID == teamID && strings.TrimSpace(session.TaskKey) == taskKey {
+			copied := session
+			latest = &copied
+		}
+	}
+	return latest
 }
