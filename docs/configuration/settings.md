@@ -153,7 +153,8 @@ which is a worse failure than a bounded loop.
 ```json
 {
   "knowledge": {
-    "summary_model": "gpt-4o-mini"
+    "summary_model": "gpt-4o-mini",
+    "prompt_file": ".agents/prompts/knowledge-learn.md"
   }
 }
 ```
@@ -161,6 +162,14 @@ which is a worse failure than a bounded loop.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `summary_model` | string | empty | Model name (from `models.json`) used by `heron knowledge` to summarize sessions into knowledge entries. Empty = the default model. |
+| `prompt` | string | empty | Inline system prompt for the learn summarizer. Non-empty replaces the built-in prompt and wins over `prompt_file`. |
+| `prompt_file` | string | empty | Workspace-relative path whose file content replaces the built-in learn prompt when `prompt` is empty. Read on every learn run; a missing or blank file fails the run instead of silently using the default. |
+
+The built-in prompt defines the Knowledge frontmatter schema, the sections and
+the `---KNOWLEDGE---` separator the parser expects. A custom prompt replaces the
+whole system message, so it must keep requiring that output format or the
+generated documents will be rejected as unparsable. See
+[knowledge.md](./knowledge.md#learn-summarizer-prompt).
 
 ## web
 

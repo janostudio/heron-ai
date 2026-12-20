@@ -686,9 +686,11 @@ func learnSessions(flowPath, modelOverride, sessionID string) error {
 		return err
 	}
 	service := knowledge.NewDigestService(knowledge.DigestOptions{
-		Files:        storage.NewFileStore("."),
-		Provider:     provider,
-		SummaryModel: func() string { return definitions.Knowledge.SummaryModel },
+		Files:            storage.NewFileStore("."),
+		Provider:         provider,
+		SummaryModel:     func() string { return definitions.Knowledge.SummaryModel },
+		SystemPrompt:     func() string { return definitions.Knowledge.Prompt },
+		SystemPromptFile: func() string { return definitions.Knowledge.PromptFile },
 	})
 	result, err := service.Learn(ctx, knowledge.LearnRequest{SessionID: sessionID})
 	if err != nil {

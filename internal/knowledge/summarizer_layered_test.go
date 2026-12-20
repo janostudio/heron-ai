@@ -52,6 +52,26 @@ func TestSummarizeLayeredTagsSourcesWithLayer(t *testing.T) {
 	}
 }
 
+func TestSummarizeLayeredUsesCustomSystemPrompt(t *testing.T) {
+	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
+	s := NewKnowledgeSummarizerWithPrompt(model, "", "  CUSTOM SYSTEM PROMPT  ")
+
+	if _, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil); err != nil {
+		t.Fatalf("SummarizeLayered: %v", err)
+	}
+	if got := model.lastMessages[0].Content; got != "CUSTOM SYSTEM PROMPT" {
+		t.Fatalf("system prompt = %q, want custom prompt", got)
+	}
+
+	empty := NewKnowledgeSummarizerWithPrompt(model, "", "   ")
+	if _, err := empty.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil); err != nil {
+		t.Fatalf("SummarizeLayered: %v", err)
+	}
+	if got := model.lastMessages[0].Content; got != layeredSummarizerSystemPrompt {
+		t.Fatalf("blank custom prompt must fall back to the built-in prompt")
+	}
+}
+
 func TestSummarizeLayeredEmptySourcesErrors(t *testing.T) {
 	model := &capturingSummarizerModel{text: "entry"}
 	s := NewKnowledgeSummarizer(model, "")

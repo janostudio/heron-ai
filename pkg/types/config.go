@@ -32,6 +32,10 @@ type SettingsConfig struct {
 type KnowledgeConfig struct {
 	// SummaryModel 为知识总结指定的模型名；空 = 用默认模型。
 	SummaryModel string `json:"summary_model,omitempty"`
+	// Prompt 自定义 learn 总结的系统提示词；非空时优先于 PromptFile 与内置默认提示词。
+	Prompt string `json:"prompt,omitempty"`
+	// PromptFile 为 workspace 相对路径，文件内容作为 learn 总结的系统提示词；Prompt 非空时忽略。
+	PromptFile string `json:"prompt_file,omitempty"`
 }
 
 // ScriptConfig 配置 REPL 代码模式工具，对应 settings.json 的 tools.repl 段。

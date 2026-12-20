@@ -106,21 +106,33 @@ type ActiveEntry struct {
 
 // KnowledgeSummarizer distills candidate sources into Knowledge documents.
 type KnowledgeSummarizer struct {
-	model  types.ModelProvider
-	config types.ModelConfig
+	model        types.ModelProvider
+	config       types.ModelConfig
+	systemPrompt string
 }
 
-// NewKnowledgeSummarizer builds a summarizer. An empty summaryModel leaves
-// config.Model empty, which makes ProviderRouter fall back to its default
-// model. Output is capped at 4096 tokens and temperature is pinned to 0.
+// NewKnowledgeSummarizer builds a summarizer with the built-in prompt. An empty
+// summaryModel leaves config.Model empty, which makes ProviderRouter fall back
+// to its default model. Output is capped at 4096 tokens and temperature is
+// pinned to 0.
 func NewKnowledgeSummarizer(model types.ModelProvider, summaryModel string) *KnowledgeSummarizer {
+	return NewKnowledgeSummarizerWithPrompt(model, summaryModel, "")
+}
+
+// NewKnowledgeSummarizerWithPrompt builds a summarizer whose system message is
+// systemPrompt; empty falls back to the built-in prompt.
+func NewKnowledgeSummarizerWithPrompt(model types.ModelProvider, summaryModel, systemPrompt string) *KnowledgeSummarizer {
 	config := types.ModelConfig{Model: summaryModel}
 	maxOutputTokens := 4096
 	config.MaxOutputTokens = &maxOutputTokens
 	temperature := 0.0
 	config.Temperature = &temperature
 	config.Reasoning = nil
-	return &KnowledgeSummarizer{model: model, config: config}
+	prompt := strings.TrimSpace(systemPrompt)
+	if prompt == "" {
+		prompt = layeredSummarizerSystemPrompt
+	}
+	return &KnowledgeSummarizer{model: model, config: config, systemPrompt: prompt}
 }
 
 // SummarizeLayered distills layer-tagged candidate sources into one or more
@@ -142,8 +154,12 @@ func (s *KnowledgeSummarizer) SummarizeLayered(ctx context.Context, sources []La
 	}
 	material := strings.TrimSpace(b.String())
 
+	systemPrompt := s.systemPrompt
+	if systemPrompt == "" {
+		systemPrompt = layeredSummarizerSystemPrompt
+	}
 	messages := []types.Message{
-		{Role: "system", Content: layeredSummarizerSystemPrompt},
+		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: fmt.Sprintf(layeredSummarizerUserTemplate, formatActiveEntries(active), material)},
 	}
 
