@@ -349,6 +349,18 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 			}
 			return ""
 		},
+		SystemPrompt: func() string {
+			if current := store.Snapshot(); current != nil {
+				return current.Knowledge.Prompt
+			}
+			return ""
+		},
+		SystemPromptFile: func() string {
+			if current := store.Snapshot(); current != nil {
+				return current.Knowledge.PromptFile
+			}
+			return ""
+		},
 	})
 	toolRegistry.Register(agent.NewKnowledgeTool(knowledgeDigest))
 

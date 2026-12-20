@@ -326,12 +326,16 @@ func TestLoadKnowledgeSettings_ReadsSummaryModel(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".agents"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".agents", "settings.json"), []byte(`{
   "knowledge": {
-    "summary_model": "gpt-x"
+    "summary_model": "gpt-x",
+    "prompt": "inline rules",
+    "prompt_file": ".agents/prompts/learn.md"
   }
 }`), 0644))
 
 	cfg := NewConfigLoader(root).LoadKnowledgeSettings()
 	require.Equal(t, "gpt-x", cfg.SummaryModel)
+	require.Equal(t, "inline rules", cfg.Prompt)
+	require.Equal(t, ".agents/prompts/learn.md", cfg.PromptFile)
 }
 
 func TestLoadKnowledgeSettings_MissingFileReturnsZero(t *testing.T) {
@@ -339,6 +343,8 @@ func TestLoadKnowledgeSettings_MissingFileReturnsZero(t *testing.T) {
 
 	cfg := NewConfigLoader(root).LoadKnowledgeSettings()
 	require.Equal(t, "", cfg.SummaryModel)
+	require.Equal(t, "", cfg.Prompt)
+	require.Equal(t, "", cfg.PromptFile)
 }
 
 func TestLoadWebSettings_DefaultsToDuckDuckGo(t *testing.T) {

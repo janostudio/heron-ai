@@ -147,7 +147,7 @@ func (l *ConfigLoader) LoadPermissions() types.PermissionsConfig {
 }
 
 // LoadKnowledgeSettings 读取 .agents/settings.json 的 knowledge 段。
-// 文件缺失/字段缺失时返回零值 KnowledgeConfig（SummaryModel=""）。
+// 文件缺失/字段缺失时返回零值 KnowledgeConfig（SummaryModel/Prompt/PromptFile 均为空）。
 func (l *ConfigLoader) LoadKnowledgeSettings() types.KnowledgeConfig {
 	var cfg types.KnowledgeConfig
 	data, present := l.settingsBytes()

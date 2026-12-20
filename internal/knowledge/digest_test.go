@@ -18,15 +18,17 @@ import (
 // digestStubModel returns canned summary documents in order. It records the
 // model config it was called with so tests can assert what the service passed.
 type digestStubModel struct {
-	responses []string
-	calls     int
-	configs   []types.ModelConfig
-	lastUser  string
+	responses  []string
+	calls      int
+	configs    []types.ModelConfig
+	lastUser   string
+	lastSystem string
 }
 
 func (m *digestStubModel) Chat(_ context.Context, messages []types.Message, _ []types.JSONSchema, config types.ModelConfig) (*types.ChatResponse, error) {
 	m.configs = append(m.configs, config)
 	if len(messages) > 0 {
+		m.lastSystem = messages[0].Content
 		m.lastUser = messages[len(messages)-1].Content
 	}
 	text := ""
@@ -447,6 +449,103 @@ func TestDigestServiceBusyReturnsErrDigestBusy(t *testing.T) {
 func writeRawKnowledge(t *testing.T, files storage.FileStore, path, content string) {
 	t.Helper()
 	require.NoError(t, files.Write(path, []byte(content)))
+}
+
+func TestDigestServiceLearnUsesCustomSystemPrompt(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	model := &digestStubModel{responses: []string{digestDoc("rule", "Custom Prompt Rule", "summary", []string{"custom"})}}
+	service := NewDigestService(DigestOptions{
+		Files:        files,
+		Provider:     model,
+		SystemPrompt: func() string { return "CUSTOM SUMMARIZER RULES" },
+	})
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "learn this"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	require.Equal(t, LearnStatusLearned, result.Sessions[0].Status)
+	require.Equal(t, "CUSTOM SUMMARIZER RULES", model.lastSystem)
+}
+
+func TestDigestServiceLearnReadsSystemPromptFile(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	writeRawKnowledge(t, files, ".agents/prompts/learn.md", "FILE SUMMARIZER RULES\n")
+	model := &digestStubModel{responses: []string{digestDoc("rule", "File Prompt Rule", "summary", []string{"file"})}}
+	service := NewDigestService(DigestOptions{
+		Files:            files,
+		Provider:         model,
+		SystemPromptFile: func() string { return ".agents/prompts/learn.md" },
+	})
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "learn this"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	require.Equal(t, LearnStatusLearned, result.Sessions[0].Status)
+	require.Equal(t, "FILE SUMMARIZER RULES", model.lastSystem)
+
+	// Inline prompt wins over the file when both resolve non-empty text.
+	files2 := storage.NewFileStore(t.TempDir())
+	writeRawKnowledge(t, files2, ".agents/prompts/learn.md", "FILE SUMMARIZER RULES\n")
+	model2 := &digestStubModel{responses: []string{digestDoc("rule", "Inline Prompt Rule", "summary", []string{"inline"})}}
+	service2 := NewDigestService(DigestOptions{
+		Files:            files2,
+		Provider:         model2,
+		SystemPrompt:     func() string { return "INLINE SUMMARIZER RULES" },
+		SystemPromptFile: func() string { return ".agents/prompts/learn.md" },
+	})
+	writer2 := storage.NewJSONLSessionWriter(files2)
+	appendDigestEvent(t, writer2, "fs_alpha", map[string]any{"text": "learn this"})
+	result, err = service2.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	require.Equal(t, LearnStatusLearned, result.Sessions[0].Status)
+	require.Equal(t, "INLINE SUMMARIZER RULES", model2.lastSystem)
+}
+
+func TestDigestServiceLearnPromptFileErrors(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, files storage.FileStore) string
+		want  string
+	}{
+		{
+			name: "missing file",
+			setup: func(t *testing.T, files storage.FileStore) string {
+				return ".agents/prompts/missing.md"
+			},
+			want: "read knowledge prompt file",
+		},
+		{
+			name: "empty file",
+			setup: func(t *testing.T, files storage.FileStore) string {
+				writeRawKnowledge(t, files, ".agents/prompts/empty.md", "  \n\t\n")
+				return ".agents/prompts/empty.md"
+			},
+			want: "is empty",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := storage.NewFileStore(t.TempDir())
+			path := tc.setup(t, files)
+			model := &digestStubModel{responses: []string{digestDoc("rule", "Never Saved", "summary", []string{"never"})}}
+			service := NewDigestService(DigestOptions{
+				Files:            files,
+				Provider:         model,
+				SystemPromptFile: func() string { return path },
+			})
+			writer := storage.NewJSONLSessionWriter(files)
+			appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "learn this"})
+
+			result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+			require.NoError(t, err)
+			session := result.Sessions[0]
+			require.Equal(t, LearnStatusFailed, session.Status)
+			require.Contains(t, session.Error, tc.want)
+			require.Equal(t, 0, model.calls)
+		})
+	}
 }
 
 func TestDigestServiceLearnNeverOverwritesNonLearnManagedEntry(t *testing.T) {

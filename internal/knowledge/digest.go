@@ -50,6 +50,12 @@ type DigestOptions struct {
 	// result uses the provider's default model. It is a function because the
 	// setting is part of the definition snapshot and can change on reload.
 	SummaryModel func() string
+	// SystemPrompt resolves a custom summarizer system prompt; empty uses the
+	// built-in default. When both are set this wins over SystemPromptFile.
+	SystemPrompt func() string
+	// SystemPromptFile resolves a workspace-relative path whose content is used
+	// as the summarizer system prompt when SystemPrompt yields no text.
+	SystemPromptFile func() string
 	// Root is the knowledge directory (default DigestRootDir).
 	Root string
 	// SessionsDir is the session directory (default DigestSessionsDir).
@@ -66,16 +72,18 @@ type DigestOptions struct {
 // archiving and curating over the workspace knowledge store. The CLI, the
 // Knowledge tool and the HTTP endpoints all call this one implementation.
 type DigestService struct {
-	files          storage.FileStore
-	provider       types.ModelProvider
-	summaryModel   func() string
-	root           string
-	sessionsDir    string
-	maxSourceChars int
-	maxBatchChars  int
-	progress       *LearnProgress
-	mu             sync.Mutex
-	now            func() time.Time
+	files            storage.FileStore
+	provider         types.ModelProvider
+	summaryModel     func() string
+	systemPrompt     func() string
+	systemPromptFile func() string
+	root             string
+	sessionsDir      string
+	maxSourceChars   int
+	maxBatchChars    int
+	progress         *LearnProgress
+	mu               sync.Mutex
+	now              func() time.Time
 }
 
 // NewDigestService builds a digest service over the given file store and model
@@ -98,15 +106,17 @@ func NewDigestService(opts DigestOptions) *DigestService {
 		maxBatchChars = defaultMaxBatchChars
 	}
 	return &DigestService{
-		files:          opts.Files,
-		provider:       opts.Provider,
-		summaryModel:   opts.SummaryModel,
-		root:           root,
-		sessionsDir:    sessionsDir,
-		maxSourceChars: maxSourceChars,
-		maxBatchChars:  maxBatchChars,
-		progress:       NewLearnProgress(opts.Files, root),
-		now:            func() time.Time { return time.Now().UTC() },
+		files:            opts.Files,
+		provider:         opts.Provider,
+		summaryModel:     opts.SummaryModel,
+		systemPrompt:     opts.SystemPrompt,
+		systemPromptFile: opts.SystemPromptFile,
+		root:             root,
+		sessionsDir:      sessionsDir,
+		maxSourceChars:   maxSourceChars,
+		maxBatchChars:    maxBatchChars,
+		progress:         NewLearnProgress(opts.Files, root),
+		now:              func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -289,7 +299,13 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 	if model == "" && s.summaryModel != nil {
 		model = strings.TrimSpace(s.summaryModel())
 	}
-	summarizer := NewKnowledgeSummarizer(s.provider, model)
+	systemPrompt, err := s.resolveLearnSystemPrompt()
+	if err != nil {
+		result.Status = LearnStatusFailed
+		result.Error = err.Error()
+		return result
+	}
+	summarizer := NewKnowledgeSummarizerWithPrompt(s.provider, model, systemPrompt)
 	batches := batchFragments(fragments, s.maxBatchChars)
 	touched := map[string]bool{}
 	savedByPath := map[string]locatedEntry{}
@@ -456,6 +472,33 @@ func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.
 		}
 	}
 	return nil, nil
+}
+
+// resolveLearnSystemPrompt returns the configured summarizer system prompt or
+// the built-in default. SystemPrompt wins over SystemPromptFile; a configured
+// file that cannot be read or is empty fails the run instead of falling back
+// to the default.
+func (s *DigestService) resolveLearnSystemPrompt() (string, error) {
+	if s.systemPrompt != nil {
+		if prompt := strings.TrimSpace(s.systemPrompt()); prompt != "" {
+			return prompt, nil
+		}
+	}
+	if s.systemPromptFile != nil {
+		path := strings.TrimSpace(s.systemPromptFile())
+		if path != "" {
+			data, err := s.files.Read(path)
+			if err != nil {
+				return "", fmt.Errorf("read knowledge prompt file %q: %w", path, err)
+			}
+			prompt := strings.TrimSpace(string(data))
+			if prompt == "" {
+				return "", fmt.Errorf("knowledge prompt file %q is empty", path)
+			}
+			return prompt, nil
+		}
+	}
+	return layeredSummarizerSystemPrompt, nil
 }
 
 // isLearnManagedEntry reports whether an entry was written by the learn

@@ -181,6 +181,23 @@ entry saved by the same pass are repaired to its real id when the model omitted
 the hash suffix, guessed a wrong one, or abbreviated the title slug (unique,
 unambiguous matches only).
 
+### Learn summarizer prompt
+
+The learn pass sends the summary model a built-in system prompt that defines
+the selection rules, the frontmatter schema and the `---KNOWLEDGE---` document
+separator. The default is usable as-is; a workspace can override it through
+`.agents/settings.json` under `knowledge`:
+
+- `knowledge.prompt` — inline prompt text;
+- `knowledge.prompt_file` — workspace-relative path to a Markdown/text file.
+
+`prompt` wins when both are set; `prompt_file` is read on every learn run, and
+a missing or empty file fails the learn run instead of falling back to the
+built-in prompt. A custom prompt replaces the whole system message, so it must
+still ask for the same frontmatter schema and separator — the learn parser,
+indexer and page format rely on them. See
+[settings.md](./settings.md#knowledge).
+
 ## Derived index (SQLite)
 
 Markdown files are the only source of truth. A derived SQLite database at
