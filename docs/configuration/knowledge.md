@@ -177,8 +177,9 @@ updating an existing id overwrites that file in place and keeps its
 topic/location. The learn pipeline only overwrites entries it manages itself
 (pages carrying `schema_version`); a document naming a hand-written page in
 `updates` is saved as a new entry with a warning instead, and links to another
-entry saved by the same pass are repaired to its real id when the model guessed
-the hash suffix.
+entry saved by the same pass are repaired to its real id when the model omitted
+the hash suffix, guessed a wrong one, or abbreviated the title slug (unique,
+unambiguous matches only).
 
 ## Derived index (SQLite)
 
