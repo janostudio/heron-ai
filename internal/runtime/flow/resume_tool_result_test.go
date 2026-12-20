@@ -478,3 +478,68 @@ func TestResumeForToolResultDeliversAfterPendingCollect(t *testing.T) {
 	require.NoError(t, loadErr)
 	require.Len(t, stored.Messages, 6, "a pending Collect response must not count as the delivered result")
 }
+
+// 同一结论既经路由唤醒（proceed / on_proceed）转过，又作为 Team 工具结果回来
+// 时，只在路由那轮回答一次；工具结果只进对话记录，不再跑出第二条相同回复。
+func TestResumeForToolResultSkipsConclusionAlreadyDeliveredByRoute(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-route-dupe", types.SessionIdle)
+	caller := "default"
+	id := callerTranscriptID(session.ID, caller, "coordinator")
+	require.NoError(t, transcripts.Save(ctx, types.AgentTranscript{
+		ID:            id,
+		FlowSessionID: session.ID,
+		TeamID:        caller,
+		CallID:        "coordinator",
+		Messages:      []types.Message{{Role: "user", Content: "核对一致"}},
+		UpdatedAt:     time.Now().UTC(),
+	}))
+
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventSharedRecordPublished, FlowSessionID: session.ID,
+			FlowTurnID: "ft-callee", TeamID: "owner",
+		},
+		Payload: map[string]any{"record": types.SharedRecord{
+			RecordID: "rec-owner-1", Name: "OwnerReply", Scope: types.RecordScopeFlow,
+			Producer: types.ProducerRef{TeamID: "owner"},
+			Summary:  "结论：已修好",
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventSharedRecordConsumed, FlowSessionID: session.ID,
+			FlowTurnID: "ft-route", TeamID: caller,
+		},
+		Payload: map[string]any{
+			"consumer_team": caller,
+			"record": types.SharedRecord{
+				RecordID: "rec-owner-1", Name: "OwnerReply", Scope: types.RecordScopeFlow,
+				Producer: types.ProducerRef{TeamID: "owner"},
+			},
+		},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventFlowTurnEnded, FlowSessionID: session.ID, FlowTurnID: "ft-route",
+		},
+		Payload: map[string]any{"stop_reason": string(types.StopEndTurn), "reply": "已转述"},
+	}))
+	require.True(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "owner", caller))
+
+	require.NoError(t, rt.ResumeForToolResult(ctx, session.ID, TeamResultSignal{
+		TaskID: "task-dupe", TeamID: "owner", CallerTeam: caller, CallID: "coordinator",
+		Status: "done", Reply: "结论：已修好",
+	}))
+	require.Empty(t, recorder.recorded(), "route 已回复过的同一结论不再跑第二轮")
+
+	stored, err := transcripts.Load(ctx, id)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(stored.Messages), 3, "工具结果仍要进入调用方对话记录")
+}
