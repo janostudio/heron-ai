@@ -254,22 +254,32 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	logTeamCallFrame("team call entered", spec.CallerTeam, spec.TeamID, map[string]any{
 		"pending_downstream": r.hasPendingTeamCallSince(ctx, session.ID, spec.TeamID, spec.DispatchedAt),
 	})
+	settledDispatched := false
 	if r.hasPendingTeamCallSince(ctx, session.ID, spec.TeamID, spec.DispatchedAt) {
 		if settled := r.awaitTeamSettlement(ctx, session.ID, spec.TeamID); settled != nil {
 			settledState := "settled"
-			if settled == nil {
-				settledState = "unsettled"
+			switch settled.Status {
+			case "dispatched":
+				// The slot was handed to a task queued behind this dispatch: the
+				// callee's own round answered, but downstream work is still in
+				// flight, so this is a receipt, not the final conclusion.
+				settledState = "yielded"
+				settledDispatched = true
+			default:
+				execution.result.Reply = settled.Reply
+				execution.result.Error = settled.Error
+				execution.next = nil
 			}
 			logTeamCallFrame("team call waited", spec.CallerTeam, spec.TeamID,
 				map[string]any{"outcome": settledState})
-			execution.result.Reply = settled.Reply
-			execution.result.Error = settled.Error
-
-			execution.next = nil
 		}
 	}
+	status := teamCallStatus(execution)
+	if settledDispatched && execution.result.Error == "" {
+		status = "dispatched"
+	}
 	outcome := types.TeamCallOutcome{
-		Status:        teamCallStatus(execution),
+		Status:        status,
 		Reply:         execution.result.Reply,
 		Error:         execution.result.Error,
 		TeamSessionID: execution.session.ID,
@@ -488,7 +498,10 @@ func (r *Runtime) awaitTeamSettlement(ctx context.Context, sessionID, teamID str
 				"flow_session_id": sessionID,
 				"team_id":         teamID,
 			})
-			return nil
+			// A distinct status keeps the receipt distinguishable from a
+			// conclusion: the caller must not treat the callee's own round
+			// reply as the settled answer.
+			return &types.TeamCallOutcome{Status: "dispatched", Reply: baseline}
 		}
 		if !r.hasPendingTeamCallFrom(ctx, sessionID, teamID) {
 			reply, seq, ok := r.lastTeamReplyEvent(ctx, sessionID, teamID)
