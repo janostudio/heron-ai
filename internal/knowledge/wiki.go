@@ -212,6 +212,49 @@ func stripSelfWikiLinks(body, id, topic string) string {
 	return builder.String()
 }
 
+// rewriteWikiLinkTargets rewrites non-code wiki links whose target resolve
+// replaces, keeping the embed marker, anchor and label intact.
+func rewriteWikiLinkTargets(body string, resolve func(target string) (string, bool)) string {
+	matches := wikiLinkPattern.FindAllStringSubmatchIndex(body, -1)
+	if len(matches) == 0 {
+		return body
+	}
+	spans := codeSpans(body)
+	var builder strings.Builder
+	last := 0
+	changed := false
+	for _, match := range matches {
+		if spanContains(spans, match[0]) {
+			continue
+		}
+		target, anchor, label := splitWikiTarget(body[match[4]:match[5]])
+		replacement, ok := resolve(target)
+		if !ok || replacement == "" || replacement == target {
+			continue
+		}
+		builder.WriteString(body[last:match[0]])
+		builder.WriteString(body[match[2]:match[3]])
+		builder.WriteString("[[")
+		builder.WriteString(replacement)
+		if anchor != "" {
+			builder.WriteString("#")
+			builder.WriteString(anchor)
+		}
+		if label != "" {
+			builder.WriteString("|")
+			builder.WriteString(label)
+		}
+		builder.WriteString("]]")
+		last = match[1]
+		changed = true
+	}
+	if !changed {
+		return body
+	}
+	builder.WriteString(body[last:])
+	return builder.String()
+}
+
 // extractSection returns the Markdown section under a heading matching anchor
 // (case-insensitive), ending before the next heading of the same or higher
 // level. An empty anchor returns the whole body; a missing heading returns "".
