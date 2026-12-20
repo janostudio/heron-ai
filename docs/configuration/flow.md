@@ -44,7 +44,7 @@ teams:
 | `teams` | map | Team bindings, keyed by Flow-local Team name |
 | `workspace` | object | Execution backend (local / remote SSH), 见 [workspace](./workspace.md) |
 | `allow_user_task_continue` | bool | Optional, default `false`. When true, a user message that names an existing isolated task's `task_key` is routed straight to that task instance, bypassing `entry`; a session with exactly one open task waiting for the user also routes to that task; naming two different `task_key`s, or a message with an explicit target, still follows the normal path. Several instances under one `task_key` are not ambiguous: the instance waiting for the user wins when it is the only one waiting, otherwise the most recently active open instance, and failing that the most recently touched one. The task keeps its original dispatcher as owner |
-| `subscriptions` | list | Optional, and only acted on when `allow_user_task_continue` is true. Teams to wake with a bounded `TaskSummary` after a user-started direct task finishes. Each entry: `subscriber` (flow binding; skipped when it names the task's own Team or no binding in this Flow), optional `of` (source Team names), optional `events` (`done` / `failed` / `need_authorization`; `waiting` is never delivered), optional `mode` and `user_facing` (accepted but not read by the runtime) |
+| `subscriptions` | list | Optional, and only acted on when `allow_user_task_continue` is true. Teams to wake with a bounded `TaskSummary` whenever an isolated task turn ends (a user-started direct task or a Team tool dispatch). Each entry: `subscriber` (flow binding; skipped when it names the task's own Team, the task's activator, or no binding in this Flow), optional `of` (source Team names), optional `events` (`done` / `failed` / `need_authorization`; `waiting` is never delivered), optional `mode` and `user_facing` (accepted but not read by the runtime) |
 
 Permissions are **not** here: they are one global posture in
 `settings.json` ([settings.md](./settings.md#permissions)), because "may a run on
@@ -106,12 +106,14 @@ continuation:
 - While the flag is on, a direct task turn publishes a `TaskBrief` flow record
   (task identity + user text + authorization) and each isolated task execution
   publishes a bounded `TaskSummary` flow record (`status`, ≤200-char summary,
-  artifact names, metrics).
-- A user-started direct task finishing with `done` / `failed` /
+  artifact names, metrics) — for a Team-tool dispatch as well as a direct task.
+- Every isolated task turn finishing with `done` / `failed` /
   `need_authorization` (a `waiting` turn is not delivered) posts a summary
   mailbox message to every Team listed in `subscriptions` whose `of`/`events`
   match, then wakes the session (a pending
   summary for the same subscriber and task is coalesced into one message).
+  The task's activator is skipped: its dispatch outcome already delivers the
+  result.
 - Every user message records a `session.user_input.routed` event carrying
   `target_team`, `task_key`, `new_instance` and `reason`
   (`task_key_reference` / `unique_waiting_owner` / `explicit_target` / `entry`).

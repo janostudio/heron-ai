@@ -31,7 +31,7 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 必 | `teams` | map | Team 绑定表，key 为 Flow 局部名 |
 | 选 | `workspace` | object | 工作区覆盖（见 workspace 节） |
 | 选 | `allow_user_task_continue` | bool，默认 `false`。开启后，用户消息若以整词命中某个既有 isolated 任务的 `task_key`（且没有显式 Team/TaskKey/NewInstance 目标），直接路由到该任务实例、不经 `entry`；无 task_key 匹配但全会话只有一个 waiting user 的任务时也直达；命中两个不同 `task_key`/多个等待任务仍走入口。同一个 `task_key` 落在多个实例上不算歧义：只有一个实例在等用户时选它，否则选最近活跃的未关闭实例，再否则选最近被触达的实例。续派不改变任务原本的 dispatcher 归属 |
-| 选 | `subscriptions` | 列表，可选，且只在 `allow_user_task_continue: true` 时生效。`subscriber`（Flow 绑定名，等于任务自身 Team 或不是本 Flow 的绑定时跳过）+ 可选 `of`（来源 Team）/ `events`（`done`/`failed`/`need_authorization`；`waiting` 不投递）/ `mode`/`user_facing`（后两个当前运行时不读）。用户直派任务结束时，按匹配项给 subscriber 发一条有预算的 TaskSummary 邮箱消息并唤醒会话 |
+| 选 | `subscriptions` | 列表，可选，且只在 `allow_user_task_continue: true` 时生效。`subscriber`（Flow 绑定名，等于任务自身 Team、任务 activator，或不是本 Flow 的绑定时跳过）+ 可选 `of`（来源 Team）/ `events`（`done`/`failed`/`need_authorization`；`waiting` 不投递）/ `mode`/`user_facing`（后两个当前运行时不读）。isolated 任务回合结束（用户直派或 Team 工具派发）时，按匹配项给 subscriber 发一条有预算的 TaskSummary 邮箱消息并唤醒会话 |
 
 > `allow_user_task_continue` / `subscriptions` 是 Flow 顶层键，目前只能手写 flow 文件；`Define` 的 `bind` 只改 Team 绑定，不写这两个键（与 `lifecycle` 的限制相同）。
 

@@ -65,7 +65,8 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 后，用户消息整词命中唯一既有 `task_key`（或会话里唯一的 `awaiting=user` 任务）会直达
 该实例，不经 `entry`；任务归属仍记在原 dispatcher 名下。任务结束时若 Flow 配了
 `subscriptions`（只在 `allow_user_task_continue: true` 时生效），订阅 Team 会收到
-一条有预算的 TaskSummary 邮箱消息并被唤醒。
+一条有预算的 TaskSummary 邮箱消息并被唤醒（isolated 任务回合结束时都会发，含 Team
+工具派发的任务；任务自身的 Team 与 activator 跳过）。
 
 ## 派出去之后，四种归宿
 
