@@ -247,14 +247,12 @@ export function approvalCard(record) {
     approve.disabled = true;
     deny.disabled = true;
     status.textContent = "\u63d0\u4ea4\u4e2d\u2026";
-    // The decision belongs to a session: the endpoint takes it from the query
-    // string, and sending it in the body too keeps the two ends agreeing.
+    // The decision belongs to a session: the endpoint takes it from the path.
     apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/approvals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         request_id: approval.request_id,
-        session_id: sessionID,
         approved: approved,
         channel: "web"
       })
