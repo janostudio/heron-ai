@@ -9,9 +9,9 @@
 |---|---|
 | [getting-started.md](./getting-started.md)（中） | 安装 → 最小可运行配置 → 跑通第一轮 → 确认数据落点 |
 | [../examples/README.md](../examples/README.md)（中） | 四个完整示例怎么补 `models.json` 并跑起来 |
-| [configuration/flow.md](./configuration/flow.md)（EN） | Flow 配置：阶段、信号路由、团队绑定 |
-| [configuration/team.md](./configuration/team.md)（EN） | Team 配置：并行/串行、isolated、策略 |
-| [configuration/models.md](./configuration/models.md)（EN） | `models.json`：模型注册表、协议、key 与环境变量展开 |
+| [configuration/flow.md](./configuration/flow.md)（EN） | Flow 配置：团队绑定、结果路由（routing / on_proceed / Classify） |
+| [configuration/team.md](./configuration/team.md)（中） | Team 配置：并行/串行、isolated、策略 |
+| [configuration/models.md](./configuration/models.md)（中） | `models.json`：模型注册表、协议、key 与环境变量展开 |
 | [configuration/settings.md](./configuration/settings.md)（EN） | `settings.json`：server、日志、runtime 上限、web、mcp、tools、permissions、agents、env、im |
 
 ## 我要用 CLI 或把 Heron 接进别的系统
@@ -32,7 +32,7 @@
 | [TEAM-CONCURRENCY.md](./TEAM-CONCURRENCY.md)（中） | Team 并发的实际边界：lifecycle、busy key、撞车时的两条路径与排队时机 |
 | [context-management.md](./context-management.md)（中） | 单个 AgentTurn 的上下文组成、压缩锚定、与 State/Knowledge 的边界 |
 | [context-caching-design.md](./context-caching-design.md)（中） | 对标 Claude Code 的上下文优化全景（缓存、裁剪、注入策略） |
-| [skill-progressive-disclosure.md](./skill-progressive-disclosure.md)（EN） | Skill / Knowledge 的渐进式披露：先给目录，再按需读正文 |
+| [skill-progressive-disclosure.md](./skill-progressive-disclosure.md)（中） | Skill / Knowledge 的渐进式披露：先给目录，再按需读正文 |
 | [PROMPT-SCHEME.zh-CN.md](./PROMPT-SCHEME.zh-CN.md)（中） | 提示词分几层、每层现有哪些内容、知识如何进入上下文 |
 | [PROMPT-BEST-PRACTICES.zh-CN.md](./PROMPT-BEST-PRACTICES.zh-CN.md)（中） | 写工具描述 / 派发提示 / 引擎提示词的判据，含待讨论项 |
 | [generic-engine/26-state-redesign.md](./generic-engine/26-state-redesign.md)（中） | State 的当前实现：会话内工作状态如何落盘与注入 |
@@ -48,7 +48,7 @@
 | [configuration/skill.md](./configuration/skill.md)（EN） | `SKILL.md`：frontmatter、scripts、references |
 | [configuration/knowledge.md](./configuration/knowledge.md)（EN） | `knowledge/`：条目格式、检索、`heron knowledge` 的产出 |
 | [configuration/rules.md](./configuration/rules.md)（EN） | `rules/`：软/硬约束的写法与优先级 |
-| [configuration/workspace.md](./configuration/workspace.md)（EN） | 执行后端：本地或远程 SSH |
+| [configuration/workspace.md](./configuration/workspace.md)（中） | 执行后端：本地或远程 SSH |
 
 ## 我要排查一次运行
 
@@ -79,7 +79,8 @@ CLI 侧的现象与命令见 [CLI.md](./CLI.md)；内置 Skill 怎么读、带�
 
 ## 维护约定
 
-- 新增 `docs/` 根目录文档时，在本索引对应分类下补一行，写清"什么时候读"。
+- 新增 `docs/` 下任何文档（含 `configuration/`、`generic-engine/` 等子目录）时，
+  都在本索引对应分类下补一行，写清"什么时候读"；不另建子目录 INDEX。
 - 文档里的相对链接必须指向真实文件；改文件名时同时改引用方。提交前跑一次：
 
   ```bash
