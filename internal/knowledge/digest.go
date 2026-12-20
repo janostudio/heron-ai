@@ -469,18 +469,10 @@ func isLearnManagedEntry(entry types.KnowledgeEntry) bool {
 // (kind-slug-6hex). It returns "" for ids without a hash suffix.
 func entryTitleSlug(id string) string {
 	trimmed := strings.TrimSpace(id)
-	idx := strings.LastIndex(trimmed, "-")
-	if idx < 0 || len(trimmed)-idx-1 != 6 {
+	stem, ok := stripHashSuffix(trimmed)
+	if !ok {
 		return ""
 	}
-	for _, r := range trimmed[idx+1:] {
-		isDigit := r >= '0' && r <= '9'
-		isHexLetter := r >= 'a' && r <= 'f'
-		if !isDigit && !isHexLetter {
-			return ""
-		}
-	}
-	stem := trimmed[:idx]
 	for _, kind := range KnowledgeKinds {
 		if strings.HasPrefix(stem, kind+"-") {
 			return strings.TrimPrefix(stem, kind+"-")
@@ -489,9 +481,41 @@ func entryTitleSlug(id string) string {
 	return ""
 }
 
+// targetTitleSlug extracts the title slug from a link target that may omit
+// the hash suffix or the kind prefix.
+func targetTitleSlug(target string) string {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return ""
+	}
+	for _, kind := range KnowledgeKinds {
+		if strings.HasPrefix(trimmed, kind+"-") {
+			trimmed = strings.TrimPrefix(trimmed, kind+"-")
+			break
+		}
+	}
+	stem, _ := stripHashSuffix(trimmed)
+	return strings.TrimSpace(stem)
+}
+
+func stripHashSuffix(id string) (string, bool) {
+	idx := strings.LastIndex(id, "-")
+	if idx <= 0 || len(id)-idx-1 != 6 {
+		return id, false
+	}
+	for _, r := range id[idx+1:] {
+		isDigit := r >= '0' && r <= '9'
+		isHexLetter := r >= 'a' && r <= 'f'
+		if !isDigit && !isHexLetter {
+			return id, false
+		}
+	}
+	return id[:idx], true
+}
+
 // repairLearnedLinks rewrites links in entries saved by one pass when the
-// model referenced an entry with a guessed hash suffix. A target is only
-// replaced when it resolves to no active entry and its title slug matches
+// model referenced an entry with a missing or guessed id suffix. A target is
+// only replaced when it resolves to no active entry and its title slug matches
 // exactly one id saved by this pass.
 func (s *DigestService) repairLearnedLinks(ctx context.Context, savedByPath map[string]locatedEntry, visibleRoots []string) {
 	if len(savedByPath) == 0 {
@@ -515,6 +539,28 @@ func (s *DigestService) repairLearnedLinks(ctx context.Context, savedByPath map[
 	}
 	if len(bySlug) == 0 {
 		return
+	}
+	lookupSlug := func(slug string) (string, bool) {
+		if id, ok := bySlug[slug]; ok {
+			return id, true
+		}
+		if len([]rune(slug)) < 4 {
+			return "", false
+		}
+		match := ""
+		for savedSlug, id := range bySlug {
+			if !strings.HasSuffix(savedSlug, "-"+slug) {
+				continue
+			}
+			if match != "" && match != id {
+				return "", false
+			}
+			match = id
+		}
+		if match == "" {
+			return "", false
+		}
+		return match, true
 	}
 	activeIDs := map[string]bool{}
 	for _, root := range visibleRoots {
@@ -540,11 +586,11 @@ func (s *DigestService) repairLearnedLinks(ctx context.Context, savedByPath map[
 			if activeIDs[candidate] || activeIDs[target] {
 				return "", false
 			}
-			slug := entryTitleSlug(candidate)
+			slug := targetTitleSlug(candidate)
 			if slug == "" {
 				return "", false
 			}
-			replacement, ok := bySlug[slug]
+			replacement, ok := lookupSlug(slug)
 			if !ok || replacement == candidate {
 				return "", false
 			}

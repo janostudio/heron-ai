@@ -25,7 +25,7 @@ You are given candidate sources from one session, each tagged with the layer it 
 - Set scope to the layer the source was tagged with. Owners are filled by the engine; do not invent them.
 - Set topic to a lowercase slug (words joined by hyphens) naming the subject area; reuse the topic of a related existing entry when it fits.
 - Set tags to a short list of lowercase tag slugs for cross-topic grouping.
-- Link related entries in the body with [[<id>]] or [[<topic>/<id>|label]] and transclude shared content with ![[<id>]] or ![[<id>#<heading>]]; only reference ids you were given or that exist in the workspace, never invent ids.
+- Link related entries in the body with [[<id>]] or [[<topic>/<id>|label]] and transclude shared content with ![[<id>]] or ![[<id>#<heading>]]; only reference ids you were given or that exist in the workspace, never invent ids. When referring to an entry you are also emitting in this response, write its title in plain text instead of guessing an id or hash.
 - Never link or embed an entry to itself: when updating an entry, refer to other related entries, not the id being updated.
 - When a source updates an existing entry listed under Existing entries, add that entry's id to the updates list. Never silently rewrite history; a conflict with an existing entry goes in Notes.
 - Emit one entry per distinct durable piece of knowledge; keep each concise. When more than eight pieces qualify, keep the eight most durable.

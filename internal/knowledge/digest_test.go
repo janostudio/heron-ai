@@ -475,8 +475,9 @@ func TestDigestServiceLearnRepairsGuessedLinkTargets(t *testing.T) {
 	files, model, service := newDigestFixture(t)
 	targetID := canonicalEntryID("fact", "Target Note")
 	require.NotEqual(t, "fact-target-note-aaaaaa", targetID)
-	source := digestDoc("fact", "Source Note", "source links target", []string{"source", "note"}) +
-		"\nSee [[fact-target-note-aaaaaa]] and [[fact-target-note-aaaaaa#Details|details]].\n"
+	source := digestDoc("fact", "Origin Doc", "origin links target", []string{"origin", "doc"}) +
+		"\nSee [[fact-target-note-aaaaaa]], [[fact-target-note]], [[fact-note|short]], and ![[fact-note#Details]].\n" +
+		"```\n[[fact-note]]\n```\n"
 	target := digestDoc("fact", "Target Note", "target content", []string{"target", "note"})
 	model.responses = []string{source + "\n" + layeredSeparator + "\n" + target}
 	writer := storage.NewJSONLSessionWriter(files)
@@ -487,11 +488,13 @@ func TestDigestServiceLearnRepairsGuessedLinkTargets(t *testing.T) {
 	session := result.Sessions[0]
 	require.Equal(t, LearnStatusLearned, session.Status)
 	require.Len(t, session.Entries, 2)
-	sourceID := canonicalEntryID("fact", "Source Note")
+	sourceID := canonicalEntryID("fact", "Origin Doc")
 	data, err := files.Read(".agents/knowledge/general/" + sourceID + ".md")
 	require.NoError(t, err)
 	require.Contains(t, string(data), "[["+targetID+"]]")
-	require.Contains(t, string(data), "[["+targetID+"#Details|details]]")
+	require.Contains(t, string(data), "[["+targetID+"|short]]")
+	require.Contains(t, string(data), "[["+targetID+"#Details]]")
+	require.Contains(t, string(data), "```\n[[fact-note]]\n```", "code block links must stay literal")
 	require.NotContains(t, string(data), "aaaaaa")
 }
 
