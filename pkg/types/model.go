@@ -377,7 +377,7 @@ type DiscoveryPolicy struct {
 // started only to let the model act on something already in its conversation.
 // It is a placeholder, not a question, and a consumer that recognises it must
 // not treat it as new input.
-const ContinuePrompt = "Continue with the task above."
+const ContinuePrompt = "Continue from the state above. There is no new user message: this is an engine wake-up, and earlier user instructions still apply."
 
 // BlockTypeHarnessReminder stamps the message that carries the per-turn
 // harness context (turn origin, knowledge pointer, outstanding tasks). The
