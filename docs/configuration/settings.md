@@ -165,6 +165,10 @@ which is a worse failure than a bounded loop.
 | `prompt` | string | empty | Inline system prompt for the learn summarizer. Non-empty replaces the built-in prompt and wins over `prompt_file`. |
 | `prompt_file` | string | empty | Workspace-relative path whose file content replaces the built-in learn prompt when `prompt` is empty. Read on every learn run; a missing or blank file fails the run instead of silently using the default. |
 
+All three fields are optional and the `knowledge` section can be omitted
+entirely. To customize the learn prompt, set either `prompt` or `prompt_file` —
+one is enough; when both are set, `prompt` wins.
+
 The built-in prompt defines the Knowledge frontmatter schema, the sections and
 the `---KNOWLEDGE---` separator the parser expects. A custom prompt replaces the
 whole system message, so it must keep requiring that output format or the
