@@ -673,6 +673,7 @@ type Backlink struct {
 	SourcePath  string `json:"source_path"`
 	Relation    string `json:"relation"`
 	Target      string `json:"target"`
+	Anchor      string `json:"anchor,omitempty"`
 }
 
 // PageReadResult is the rendered view of one page.
@@ -800,6 +801,7 @@ func (idx *knowledgeIndex) outgoingLinks(ctx context.Context, visible []string, 
 			if link.Anchor != "" {
 				if body, err := idx.rawBody(ctx, target); err != nil || extractSection(body, link.Anchor) == "" {
 					ref.MissingSection = true
+					ref.Resolved = false
 				}
 			}
 		}
@@ -825,10 +827,10 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 	for _, root := range visible {
 		args = append(args, root)
 	}
-	query := `SELECT DISTINCT p.id, p.topic, p.title, p.path, p.root, l.relation, l.target
+	query := `SELECT DISTINCT p.id, p.topic, p.title, p.path, p.root, l.relation, l.target, l.anchor
 		FROM links l JOIN pages p ON p.path = l.from_path
 		WHERE l.target IN (` + targetPlaceholders + `) AND p.status = 'active' AND p.root IN (` + placeholders(len(visible)) + `)
-		ORDER BY p.path ASC, l.relation ASC`
+		ORDER BY p.path ASC, l.relation ASC, l.anchor ASC, l.target ASC`
 	rows, err := idx.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -841,7 +843,7 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 	for rows.Next() {
 		var item Backlink
 		var sourceRoot string
-		if err := rows.Scan(&item.SourceID, &item.SourceTopic, &item.SourceTitle, &item.SourcePath, &sourceRoot, &item.Relation, &item.Target); err != nil {
+		if err := rows.Scan(&item.SourceID, &item.SourceTopic, &item.SourceTitle, &item.SourcePath, &sourceRoot, &item.Relation, &item.Target, &item.Anchor); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -861,7 +863,8 @@ func (idx *knowledgeIndex) backlinks(ctx context.Context, visible []string, targ
 		if !ok || resolved.Entry.Path != target.Path {
 			continue
 		}
-		key := candidate.item.SourcePath + "\x00" + candidate.item.Relation
+		key := candidate.item.SourcePath + "\x00" + candidate.item.Relation + "\x00" +
+			candidate.item.Anchor + "\x00" + resolved.Entry.Path
 		if seen[key] {
 			continue
 		}
@@ -928,6 +931,8 @@ type GraphEdge struct {
 	To       string `json:"to"`
 	FromPath string `json:"from_path,omitempty"`
 	ToPath   string `json:"to_path,omitempty"`
+	FromRoot string `json:"from_root,omitempty"`
+	ToRoot   string `json:"to_root,omitempty"`
 	Relation string `json:"relation"`
 }
 
@@ -1033,6 +1038,7 @@ func (s *DigestService) Graph(ctx context.Context, req GraphRequest) (GraphResul
 			result.Edges = append(result.Edges, GraphEdge{
 				From: source.Entry.ID, To: target.Entry.ID,
 				FromPath: source.Entry.Path, ToPath: target.Entry.Path,
+				FromRoot: source.Root, ToRoot: target.Root,
 				Relation: edge.relation,
 			})
 		}
@@ -1108,13 +1114,17 @@ func (s *DigestService) Tags(ctx context.Context) (TagsResult, error) {
 	return result, err
 }
 
-// IndexStats reports the derived index size after a rebuild.
+// IndexStats reports the derived index size after a rebuild. Pages, terms,
+// links and tags count every indexed row including archived pages; active_pages
+// and active_tags match what list/tags see by default.
 type IndexStats struct {
-	Pages   int  `json:"pages"`
-	Terms   int  `json:"terms"`
-	Links   int  `json:"links"`
-	Tags    int  `json:"tags"`
-	Rebuilt bool `json:"rebuilt"`
+	Pages       int  `json:"pages"`
+	ActivePages int  `json:"active_pages"`
+	Terms       int  `json:"terms"`
+	Links       int  `json:"links"`
+	Tags        int  `json:"tags"`
+	ActiveTags  int  `json:"active_tags"`
+	Rebuilt     bool `json:"rebuilt"`
 }
 
 // Reindex rebuilds the derived index from the knowledge files. Operator calls
@@ -1154,6 +1164,13 @@ func (s *DigestService) Reindex(ctx context.Context) (IndexStats, error) {
 		if err := idx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+item.table).Scan(item.dest); err != nil {
 			return IndexStats{}, err
 		}
+	}
+	if err := idx.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE status = 'active'`).Scan(&stats.ActivePages); err != nil {
+		return IndexStats{}, err
+	}
+	if err := idx.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT tg.tag) FROM tags tg
+		JOIN pages p ON p.path = tg.path WHERE p.status = 'active'`).Scan(&stats.ActiveTags); err != nil {
+		return IndexStats{}, err
 	}
 	stats.Rebuilt = true
 	return stats, nil
@@ -1217,6 +1234,8 @@ func (idx *knowledgeIndex) statsForRoots(ctx context.Context, roots []string) (I
 		{`SELECT COUNT(*) FROM terms WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Terms},
 		{`SELECT COUNT(*) FROM links WHERE from_path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Links},
 		{`SELECT COUNT(*) FROM tags WHERE path IN (SELECT path FROM pages WHERE root IN (` + ph + `))`, &stats.Tags},
+		{`SELECT COUNT(*) FROM pages WHERE status = 'active' AND root IN (` + ph + `)`, &stats.ActivePages},
+		{`SELECT COUNT(DISTINCT tg.tag) FROM tags tg JOIN pages p ON p.path = tg.path WHERE p.status = 'active' AND p.root IN (` + ph + `)`, &stats.ActiveTags},
 	}
 	for _, item := range queries {
 		if err := idx.db.QueryRowContext(ctx, item.query, args...).Scan(item.dest); err != nil {

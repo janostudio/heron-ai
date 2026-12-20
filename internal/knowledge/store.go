@@ -394,7 +394,70 @@ func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
 			_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
 		}
 	}
+	if err := s.cleanupStaleGeneratedIndexes(byTopic, tagGroups); err != nil {
+		return err
+	}
 	return s.files.Write(filepath.Join(s.root, "index.md"), []byte(rootIndex.String()))
+}
+
+// cleanupStaleGeneratedIndexes removes generated tag pages and topic indexes
+// whose only entries are no longer active. Only files carrying the generated
+// header are removed; anything a person wrote under the same directory stays.
+func (s *MarkdownStore) cleanupStaleGeneratedIndexes(activeTopics, activeTags map[string][]types.KnowledgeEntry) error {
+	tagsDir := filepath.Join(s.root, ".tags")
+	tagFiles, err := s.files.List(tagsDir)
+	if err != nil {
+		return err
+	}
+	for _, name := range tagFiles {
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		tag := strings.TrimSuffix(name, ".md")
+		if _, ok := activeTags[tag]; ok {
+			continue
+		}
+		path := filepath.Join(tagsDir, name)
+		data, readErr := s.files.Read(path)
+		if readErr != nil {
+			continue
+		}
+		if strings.HasPrefix(string(data), "# Tag: ") {
+			if err := s.files.Delete(path); err != nil {
+				return err
+			}
+		}
+	}
+	topicDirs, err := s.files.List(s.root)
+	if err != nil {
+		return err
+	}
+	for _, name := range topicDirs {
+		if strings.HasPrefix(name, ".") || filepath.Ext(name) != "" {
+			continue
+		}
+		topic := normalizeTopic(name)
+		if topic == "" {
+			continue
+		}
+		if _, ok := activeTopics[topic]; ok {
+			continue
+		}
+		path := filepath.Join(s.root, name, "index.md")
+		if !s.files.Exists(path) {
+			continue
+		}
+		data, readErr := s.files.Read(path)
+		if readErr != nil {
+			continue
+		}
+		if strings.HasPrefix(string(data), "# Knowledge Index · ") {
+			if err := s.files.Delete(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.KnowledgeEntry) error {

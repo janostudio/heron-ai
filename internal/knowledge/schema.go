@@ -144,6 +144,103 @@ func stripCodeFence(text string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
+// normalizeModelFrontmatter repairs common model formatting slips before the
+// strict YAML parser runs: a missing leading delimiter, a key written with a
+// full-width colon or no colon at all (usually a wrapped title/summary), and
+// unquoted title/summary values containing ": ".
+func normalizeModelFrontmatter(text string) string {
+	lines := strings.Split(text, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "---" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return text
+	}
+	if start > 0 {
+		lines = lines[start:]
+	}
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return strings.Join(lines, "\n")
+	}
+	fm := make([]string, 0, end-1)
+	inBlock := false
+	for _, raw := range lines[1:end] {
+		line := raw
+		if key, value, ok := splitFullWidthColon(line); ok {
+			line = key + ": " + value
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			fm = append(fm, line)
+			continue
+		}
+		if !strings.Contains(trimmed, ":") && len(fm) > 0 && !inBlock && !strings.HasPrefix(trimmed, "-") {
+			fm[len(fm)-1] = fm[len(fm)-1] + " " + trimmed
+			continue
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if ok {
+			trimmedValue := strings.TrimSpace(value)
+			switch {
+			case trimmedValue == "|" || trimmedValue == "|-" || trimmedValue == ">" || trimmedValue == ">-":
+				inBlock = true
+			case inBlock && strings.HasPrefix(line, " "):
+			default:
+				inBlock = false
+			}
+			field := strings.TrimSpace(key)
+			if (field == "title" || field == "summary") && needsScalarQuoting(trimmedValue) {
+				line = key + ": '" + strings.ReplaceAll(trimmedValue, "'", "''") + "'"
+			}
+		}
+		fm = append(fm, line)
+	}
+	out := make([]string, 0, len(fm)+2+len(lines)-end-1)
+	out = append(out, "---")
+	out = append(out, fm...)
+	out = append(out, "---")
+	out = append(out, lines[end+1:]...)
+	return strings.Join(out, "\n")
+}
+
+func splitFullWidthColon(line string) (key, value string, ok bool) {
+	idx := strings.Index(line, "：")
+	if idx < 0 {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	if key == "" || strings.Contains(key, ":") {
+		return "", "", false
+	}
+	for _, r := range key {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' {
+			return "", "", false
+		}
+	}
+	return key, strings.TrimSpace(line[idx+len("："):]), true
+}
+
+func needsScalarQuoting(value string) bool {
+	if value == "" || strings.HasPrefix(value, "'") || strings.HasPrefix(value, "\"") {
+		return false
+	}
+	if strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{") || strings.HasPrefix(value, "|") || strings.HasPrefix(value, ">") {
+		return false
+	}
+	return strings.Contains(value, ": ")
+}
+
 // truncateText bounds one source fragment to limit runes, keeping the head.
 func truncateText(text string, limit int) string {
 	if limit <= 0 {

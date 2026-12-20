@@ -330,6 +330,8 @@ func TestBacklinksRespectPerTreeResolution(t *testing.T) {
 	require.Len(t, graph.Edges, 1)
 	require.Equal(t, ".agents/teams/team-a/knowledge/guide/secret.md", graph.Edges[0].FromPath)
 	require.Equal(t, ".agents/teams/team-a/knowledge/guide/dup.md", graph.Edges[0].ToPath)
+	require.Equal(t, ".agents/teams/team-a/knowledge", graph.Edges[0].FromRoot)
+	require.Equal(t, ".agents/teams/team-a/knowledge", graph.Edges[0].ToRoot)
 	seenPaths := map[string]int{}
 	for _, node := range graph.Nodes {
 		seenPaths[node.Path]++
@@ -362,10 +364,20 @@ func TestOutgoingLinksReportMissingSectionAndEmptyArrays(t *testing.T) {
 	for _, link := range links.Links {
 		byAnchor[link.Anchor] = link
 	}
-	require.True(t, byAnchor["Nope"].Resolved)
+	require.False(t, byAnchor["Nope"].Resolved, "missing section means the link does not fully resolve")
 	require.True(t, byAnchor["Nope"].MissingSection)
 	require.True(t, byAnchor["Real"].Resolved)
 	require.False(t, byAnchor["Real"].MissingSection)
+
+	targetLinks, err := service.Links(ctx, "target")
+	require.NoError(t, err)
+	require.Len(t, targetLinks.Backlinks, 2)
+	anchors := map[string]bool{}
+	for _, backlink := range targetLinks.Backlinks {
+		anchors[backlink.Anchor] = true
+	}
+	require.True(t, anchors["Nope"])
+	require.True(t, anchors["Real"])
 
 	isolated := storage.NewFileStore(t.TempDir())
 	writeRawKnowledge(t, isolated, ".agents/knowledge/guide/alone.md", wikiPage(
@@ -377,4 +389,60 @@ func TestOutgoingLinksReportMissingSectionAndEmptyArrays(t *testing.T) {
 	require.NotNil(t, read.Backlinks)
 	require.Len(t, read.Links, 0)
 	require.Len(t, read.Backlinks, 0)
+}
+
+func TestRebuildIndexRemovesStaleGeneratedTagPagesAndTopicIndexes(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	store := NewMarkdownStore(files, ".agents/knowledge")
+	ctx := context.Background()
+	_, err := store.UpsertActive(ctx, testKnowledgeEntry("a", "guide", "Page A", []string{"shared", "stale"}))
+	require.NoError(t, err)
+	writeRawKnowledge(t, files, ".agents/knowledge/.tags/custom.md", "# Notes\n\nkeep this hand-written file\n")
+	require.NoError(t, store.RebuildIndex(ctx))
+	require.True(t, files.Exists(".agents/knowledge/.tags/shared.md"))
+	require.True(t, files.Exists(".agents/knowledge/.tags/stale.md"))
+	require.True(t, files.Exists(".agents/knowledge/guide/index.md"))
+
+	require.NoError(t, store.Archive(ctx, "a"))
+	require.NoError(t, store.RebuildIndex(ctx))
+	require.False(t, files.Exists(".agents/knowledge/.tags/shared.md"), "tag page with no active entry must be removed")
+	require.False(t, files.Exists(".agents/knowledge/.tags/stale.md"))
+	require.False(t, files.Exists(".agents/knowledge/guide/index.md"), "topic index with no active entry must be removed")
+	require.True(t, files.Exists(".agents/knowledge/.tags/custom.md"), "hand-written file under .tags must stay")
+}
+
+func TestReindexStatsReportActiveCounts(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	store := NewMarkdownStore(files, ".agents/knowledge")
+	ctx := context.Background()
+	_, err := store.UpsertActive(ctx, testKnowledgeEntry("active", "guide", "Active", []string{"shared"}))
+	require.NoError(t, err)
+	_, err = store.UpsertActive(ctx, testKnowledgeEntry("archived", "guide", "Archived", []string{"stale"}))
+	require.NoError(t, err)
+	require.NoError(t, store.Archive(ctx, "archived"))
+	service := NewDigestService(DigestOptions{Files: files})
+
+	stats, err := service.Reindex(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.Pages)
+	require.Equal(t, 1, stats.ActivePages)
+	require.Equal(t, 2, stats.Tags)
+	require.Equal(t, 1, stats.ActiveTags)
+}
+
+func TestVisibleRootsIncludeOwnTreesBeforeDirectoryExists(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	service := NewDigestService(DigestOptions{Files: files})
+	scoped := withTestToolScope(context.Background(), "agent-x", "team-y")
+	roots := service.visibleRoots(scoped)
+	require.Contains(t, roots, ".agents/agents/agent-x/knowledge")
+	require.Contains(t, roots, ".agents/teams/team-y/knowledge")
+	require.False(t, files.Exists(".agents/agents/agent-x/knowledge"))
+}
+
+func TestStripSelfWikiLinks(t *testing.T) {
+	id := "fact-self-page-123456"
+	body := "See [[fact-self-page-123456|this page]], [[fact-self-page-123456]] and [[other-page]] in `[[fact-self-page-123456]]`."
+	got := stripSelfWikiLinks(body, id, "topic")
+	require.Equal(t, "See this page, fact-self-page-123456 and [[other-page]] in `[[fact-self-page-123456]]`.", got)
 }

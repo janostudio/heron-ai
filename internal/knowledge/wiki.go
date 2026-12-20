@@ -173,6 +173,45 @@ func parseWikiLinks(body string) []wikiLink {
 	return links
 }
 
+// stripSelfWikiLinks replaces wiki links that point at the entry's own id with
+// their plain label/target so a learned page never links to itself.
+func stripSelfWikiLinks(body, id, topic string) string {
+	if strings.TrimSpace(id) == "" {
+		return body
+	}
+	matches := wikiLinkPattern.FindAllStringSubmatchIndex(body, -1)
+	if len(matches) == 0 {
+		return body
+	}
+	spans := codeSpans(body)
+	var builder strings.Builder
+	last := 0
+	changed := false
+	for _, match := range matches {
+		if spanContains(spans, match[0]) {
+			continue
+		}
+		target, _, label := splitWikiTarget(body[match[4]:match[5]])
+		self := target == id || (topic != "" && target == topic+"/"+id)
+		if !self {
+			continue
+		}
+		builder.WriteString(body[last:match[0]])
+		replacement := label
+		if replacement == "" {
+			replacement = target
+		}
+		builder.WriteString(replacement)
+		last = match[1]
+		changed = true
+	}
+	if !changed {
+		return body
+	}
+	builder.WriteString(body[last:])
+	return builder.String()
+}
+
 // extractSection returns the Markdown section under a heading matching anchor
 // (case-insensitive), ending before the next heading of the same or higher
 // level. An empty anchor returns the whole body; a missing heading returns "".
