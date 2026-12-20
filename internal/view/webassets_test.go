@@ -210,3 +210,17 @@ func TestMermaidModuleIsServed(t *testing.T) {
 	require.Contains(t, recorder.Header().Get("Content-Type"), "text/javascript")
 	require.Contains(t, recorder.Body.String(), "export function renderMermaid")
 }
+
+// TestApprovalRequestDoesNotResendSessionID pins the approval body to the fields
+// the server reads. The session comes from the path; a session_id in the body is
+// dropped by the decoder, so carrying it makes the two ends read as agreeing on a
+// value that only one of them uses.
+func TestApprovalRequestDoesNotResendSessionID(t *testing.T) {
+	script := pageScript(t)
+	require.NotContains(t, script, "session_id: sessionID",
+		"the approval body must not carry a session_id the server ignores")
+	require.Contains(t, script, `"/approvals"`,
+		"the decision still goes to the session's approvals route")
+	require.Contains(t, script, `channel: "web"`,
+		"the channel lets the server acknowledge the decision without waiting on the runtime")
+}
