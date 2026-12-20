@@ -27,13 +27,9 @@ var routeMethods = map[string][]string{
 	"/api/sessions/stream": {http.MethodGet},
 	"/api/sessions/search": {http.MethodGet},
 	// Deleting and rebuilding the derived session/event index is a state
-	// change, so it answers POST only.
-	"/api/sessions/reindex": {http.MethodPost},
-
-	// The session index's own two routes carry the same segment count as
-	// /api/sessions/{id}: absent here, the {id} pattern claims them and the
-	// guard answers PATCH only.
-	"/api/sessions/search":  {http.MethodGet},
+	// change, so it answers POST only. Both the search and the reindex route
+	// carry the same segment count as /api/sessions/{id}: absent here, the
+	// {id} pattern claims them and the guard answers PATCH only.
 	"/api/sessions/reindex": {http.MethodPost},
 
 	// Switching the workspace default model writes models.json, so it is a
