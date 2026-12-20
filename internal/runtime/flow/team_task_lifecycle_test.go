@@ -384,3 +384,105 @@ func TestCloseTaskRefusesWhileASubTaskRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, types.SessionClosed, closed.Status)
 }
+
+// TestCloseTaskFromParentClosesOnlyItsChild: a task context holds the whole
+// tree, so closing a task that is not the root must not take its ancestor — the
+// caller itself, running its own round — nor its siblings with it.
+func TestCloseTaskFromParentClosesOnlyItsChild(t *testing.T) {
+	rt, _ := newIsolatedRuntime(t)
+	session, _ := mailboxTestSession(t)
+	writeFlowSession(t, rt, session)
+	ctx := context.Background()
+
+	parent := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	require.Equal(t, "done", parent.Status)
+	first := dispatchTask(t, rt, session.ID, "sub-1", parent.TeamSessionID)
+	require.Equal(t, "done", first.Status)
+	sibling := dispatchTask(t, rt, session.ID, "sub-2", parent.TeamSessionID)
+	require.Equal(t, "done", sibling.Status)
+	// The close happens inside the parent's own round, so the parent holds the
+	// instance slot while it runs.
+	require.True(t, rt.tryMarkTeamBusySeq(session.ID, "dev", 1))
+	defer rt.clearTeamBusySeq(session.ID, "dev", 1)
+
+	spec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: parent.TeamSessionID}
+	closed, err := rt.CloseTask(ctx, spec, "sub-1")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, closed.Status)
+
+	parentInfo, err := rt.GetTask(ctx, types.TaskCatalogSpec{
+		FlowSessionID: session.ID, CallerTeamSessionID: "fs:default",
+	}, "repoA-143")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, parentInfo.Status,
+		"closing a sub-task must not close the instance that dispatched it")
+
+	siblingInfo, err := rt.GetTask(ctx, spec, "sub-2")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, siblingInfo.Status,
+		"closing a sub-task must not close its sibling")
+
+	active, err := rt.activeTaskCount(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, active, "only the closed sub-task freed its slot")
+}
+
+// TestCloseTaskCascadesToGrandchildrenOnly: the cascade covers the target's
+// descendants through the DispatchedBy chain, not everything sharing the
+// context.
+func TestCloseTaskCascadesToGrandchildrenOnly(t *testing.T) {
+	rt, _ := newIsolatedRuntime(t)
+	session, _ := mailboxTestSession(t)
+	writeFlowSession(t, rt, session)
+	ctx := context.Background()
+
+	parent := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	child := dispatchTask(t, rt, session.ID, "sub-1", parent.TeamSessionID)
+	require.Equal(t, "done", child.Status)
+	grandchild := dispatchTask(t, rt, session.ID, "sub-1-1", child.TeamSessionID)
+	require.Equal(t, "done", grandchild.Status)
+	sibling := dispatchTask(t, rt, session.ID, "sub-2", parent.TeamSessionID)
+	require.Equal(t, "done", sibling.Status)
+
+	spec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: parent.TeamSessionID}
+	closed, err := rt.CloseTask(ctx, spec, "sub-1")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, closed.Status)
+
+	childSpec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: child.TeamSessionID}
+	grandchildInfo, err := rt.GetTask(ctx, childSpec, "sub-1-1")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, grandchildInfo.Status,
+		"a descendant of the target closes with it")
+
+	parentInfo, err := rt.GetTask(ctx, types.TaskCatalogSpec{
+		FlowSessionID: session.ID, CallerTeamSessionID: "fs:default",
+	}, "repoA-143")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, parentInfo.Status)
+
+	siblingInfo, err := rt.GetTask(ctx, spec, "sub-2")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, siblingInfo.Status)
+}
+
+// TestCloseTaskEmptyTaskContextDoesNotCascade: an instance recorded without a
+// task context identifies no tree, so closing it must stay limited to itself.
+func TestCloseTaskEmptyTaskContextDoesNotCascade(t *testing.T) {
+	rt, _ := newIsolatedRuntime(t)
+	session := seedMailboxSession(t, rt, "fs-close-empty-context", types.SessionIdle)
+	ctx := context.Background()
+
+	seedWaitingInstance(t, rt, session.ID, "dev", 1, "user-task-1")
+	seedWaitingInstance(t, rt, session.ID, "dev", 2, "user-task-2")
+
+	spec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: session.ID}
+	closed, err := rt.CloseTask(ctx, spec, "user-task-1")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, closed.Status)
+
+	other, err := rt.GetTask(ctx, spec, "user-task-2")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, other.Status,
+		"an empty task context identifies nothing to cascade to")
+}

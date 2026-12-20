@@ -211,12 +211,14 @@ func (r *Runtime) activeTaskCount(ctx context.Context, sessionID string) (int, e
 	return count, nil
 }
 
-// CloseTask soft-closes the task and every instance in its task context.
+// CloseTask soft-closes the task and the instances it handed work to.
 //
-// Cascade goes down the task context (the root a dispatch created), so closing
-// a task also closes the sub-tasks it handed out — they exist only to serve it.
-// Nothing is deleted: transcripts and records stay readable, and dispatching the
-// same task_key again reopens the same instance.
+// Cascade goes down the dispatch chain, so closing a task also closes the
+// sub-tasks it handed out — they exist only to serve it. A task that is not the
+// root of its context closes only its own descendants: the context also holds
+// its ancestors and siblings, and those are not this caller's to stop. Nothing
+// is deleted: transcripts and records stay readable, and dispatching the same
+// task_key again reopens the same instance.
 func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, taskKey string) (types.TaskInfo, error) {
 	if strings.TrimSpace(taskKey) == "" {
 		return types.TaskInfo{}, fmt.Errorf("task key is required")
@@ -252,24 +254,21 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 	//
 	// Sub-tasks are dispatched by the task instance, not by this caller, so
 	// taskSessions does not return them: collect them by task context across the
-	// whole flow session. An empty context identifies nothing to cascade to.
-	candidates := make([]types.TeamSession, 0, len(sessions))
-	candidates = append(candidates, sessions...)
+	// whole flow session, then keep only the target's own descendants. A root's
+	// context is its whole tree, but every other instance's context also holds
+	// its ancestors and siblings, and closing those would shut work the caller
+	// never asked to stop — the caller itself, still running, among them. An
+	// empty context identifies nothing to cascade to.
+	candidates := []types.TeamSession{target}
 	if target.TaskContextID != "" {
-		descendants, err := r.taskContextInstances(ctx, spec.FlowSessionID, target.TaskContextID)
+		context, err := r.taskContextInstances(ctx, spec.FlowSessionID, target.TaskContextID)
 		if err != nil {
 			return types.TaskInfo{}, err
 		}
-		known := make(map[string]struct{}, len(sessions))
-		for _, session := range sessions {
-			known[session.ID] = struct{}{}
-		}
-		for _, session := range descendants {
-			if _, dup := known[session.ID]; dup {
-				continue
-			}
-			known[session.ID] = struct{}{}
-			candidates = append(candidates, session)
+		if target.TaskContextID == target.ID {
+			candidates = context
+		} else {
+			candidates = append(candidates, descendantsOf(target.ID, context)...)
 		}
 	}
 
@@ -311,6 +310,38 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 
 	target.Status = types.SessionClosed
 	return taskInfoOf(target, replies[target.ID]), nil
+}
+
+// descendantsOf returns the instances of one task context dispatched by rootID
+// or by one of its descendants. Members the DispatchedBy chain does not reach
+// are the root's ancestors and siblings: they share the context but are not
+// part of the tree being closed.
+func descendantsOf(rootID string, context []types.TeamSession) []types.TeamSession {
+	children := make(map[string][]types.TeamSession, len(context))
+	for _, session := range context {
+		if session.DispatchedBy == nil || session.DispatchedBy.TeamSessionID == "" {
+			continue
+		}
+		parent := session.DispatchedBy.TeamSessionID
+		children[parent] = append(children[parent], session)
+	}
+	seen := map[string]struct{}{rootID: {}}
+	queue := []string{rootID}
+	descendants := make([]types.TeamSession, 0, len(context))
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, child := range children[current] {
+			if _, dup := seen[child.ID]; dup {
+				continue
+			}
+			seen[child.ID] = struct{}{}
+			descendants = append(descendants, child)
+			queue = append(queue, child.ID)
+		}
+	}
+	sort.SliceStable(descendants, func(i, j int) bool { return descendants[i].ID < descendants[j].ID })
+	return descendants
 }
 
 // taskContextInstances returns every isolated instance of one flow session that
