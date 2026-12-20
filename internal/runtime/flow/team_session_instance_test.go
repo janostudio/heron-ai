@@ -342,7 +342,11 @@ func TestPersonInstanceSlotAccounting(t *testing.T) {
 // Team and a live turn for it — the inbox is keyed by Team, so the wrong
 // instance would read the message and the task_key would be lost.
 func TestIsolatedMessageIsNeverSteered(t *testing.T) {
-	rt, fake := newIsolatedRuntime(t)
+	// Accepting input hands the queue to a background drain; quietTempDir keeps
+	// the directory until those writes settle so cleanup cannot race them.
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
+	fake := &fakeTeamRuntime{}
+	rt := newTestRuntime(isolatedDefinitions(), fake, writer, nil)
 	ctx := context.Background()
 	session := seedMailboxSession(t, rt, "fs-at-steer", types.SessionIdle)
 
@@ -374,6 +378,7 @@ func TestIsolatedMessageIsNeverSteered(t *testing.T) {
 	inbox := rt.steeringInboxFor(session.ID, "dev")
 	require.NotNil(t, inbox)
 	require.Empty(t, inbox.take(), "the steering inbox must stay empty")
+
 }
 
 // TestQueuedIsolatedMessageDrainsIntoItsInstance is AC-6 on the drain side: the
