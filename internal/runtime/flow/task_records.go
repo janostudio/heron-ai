@@ -142,11 +142,11 @@ func (r *Runtime) taskSummaryRecord(turn types.FlowTurn, execution teamExecution
 	}
 }
 
-// notifyTaskSubscribers wakes the Teams subscribed to a user-started direct
-// task's milestone by posting a bounded result message into their mailbox and
-// scheduling a wake. It only fires for user-started tasks: a Team tool result
-// already has its own delivery to the activator, and notifying subscribers for
-// it would duplicate that path.
+// notifyTaskSubscribers wakes the Teams subscribed to an isolated task's
+// milestone by posting a bounded result message into their mailbox and
+// scheduling a wake. It serves both a person's direct task and a Team-tool
+// dispatch; the task's activator is skipped because the dispatch outcome is
+// already delivered to it.
 func (r *Runtime) notifyTaskSubscribers(
 	ctx context.Context,
 	session types.FlowSession,
@@ -158,18 +158,19 @@ func (r *Runtime) notifyTaskSubscribers(
 	if defs == nil || !defs.Flow.AllowUserTaskContinue || len(defs.Flow.Subscriptions) == 0 {
 		return
 	}
-	if !execution.activation.userStarted {
-		return
-	}
 	status, _ := summary.Data["status"].(string)
 	if status == "waiting" {
 		return
 	}
 	text, _ := summary.Data["summary"].(string)
+	activator := execution.activation.activator
+	if activator == "" {
+		activator = execution.activation.callerTeam
+	}
 	notified := false
 	for _, sub := range defs.Flow.Subscriptions {
 		subscriber := strings.TrimSpace(sub.Subscriber)
-		if subscriber == "" || subscriber == execution.activation.teamID {
+		if subscriber == "" || subscriber == execution.activation.teamID || subscriber == activator {
 			continue
 		}
 		if _, ok := defs.Flow.Teams[subscriber]; !ok {

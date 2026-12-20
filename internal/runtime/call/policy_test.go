@@ -142,6 +142,13 @@ func TestResolveCommandArgsEmpty(t *testing.T) {
 }
 
 func TestCommandEnv(t *testing.T) {
+	// An ambient HERON_IDEMPOTENCY_KEY (a harness command launching this test
+	// carries one) would legitimately appear through os.Environ(); this test is
+	// about the command's own configuration, so clear it for the assertion.
+	if prior, ok := os.LookupEnv("HERON_IDEMPOTENCY_KEY"); ok {
+		assert.NoError(t, os.Unsetenv("HERON_IDEMPOTENCY_KEY"))
+		t.Cleanup(func() { assert.NoError(t, os.Setenv("HERON_IDEMPOTENCY_KEY", prior)) })
+	}
 	req := templateRequest()
 	req.Call.Command = &types.CommandSpec{
 		Env: map[string]string{

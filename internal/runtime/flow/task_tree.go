@@ -24,6 +24,10 @@ type TaskNode struct {
 	Authorization *types.AuthorizationGrant
 	Children      []string
 	DispatchCount int
+	// EventSeq is the last event sequence that touched this instance. Routing
+	// uses it to pick the most recently active owner when one task_key has
+	// instances in several Teams.
+	EventSeq int64
 }
 
 // TaskTree is the derived task forest of one FlowSession: every isolated task
@@ -46,6 +50,7 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 	sessions := make(map[string]types.TeamSession)
 	order := make([]string, 0)
 	awaiting := make(map[string]types.TurnAwaiting)
+	activity := make(map[string]int64)
 	for _, event := range events {
 		switch event.Type {
 		case types.EventTeamSessionCreated, types.EventTeamSessionUpdated:
@@ -57,11 +62,17 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 				order = append(order, session.ID)
 			}
 			sessions[session.ID] = session
+			if event.Seq > activity[session.ID] {
+				activity[session.ID] = event.Seq
+			}
 		case types.EventTeamTurnEnded:
 			if event.TeamSessionID == "" {
 				continue
 			}
 			awaiting[event.TeamSessionID] = types.TurnAwaiting(payloadString(event.Payload, "awaiting"))
+			if event.Seq > activity[event.TeamSessionID] {
+				activity[event.TeamSessionID] = event.Seq
+			}
 		}
 	}
 
@@ -91,6 +102,7 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 			TaskContextID: session.TaskContextID,
 			Authorization: session.Authorization,
 			DispatchCount: session.DispatchCount,
+			EventSeq:      activity[session.ID],
 		}
 		tree.Nodes[node.ID] = node
 		tree.ByTaskKey[node.TaskKey] = append(tree.ByTaskKey[node.TaskKey], node)
