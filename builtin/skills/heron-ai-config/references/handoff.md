@@ -137,9 +137,11 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 
 - `list` / `tree` 读的是任务表：只有**带 `task_key` 的任务**（`isolated` 目标）有稳定
   归属，`shared` 目标的派发不带 key，查出来可能是空数组。
-- `close` 是**软关闭**：记录与 transcript 都保留，同一 task context 下的子任务一并关闭；
-  同一个 `task_key` 再次派发会重开（`reopen_count` 加一，回传里带 `reopened=true`）；
-  实例还在跑时拒绝（见下表 `is still running` 行）。
+- `close` 是**软关闭**：只置 closed 状态，记录与 transcript 都保留；级联沿 dispatch 链向下——
+  该任务是 task context 的根时关闭整个 context，不是根时只关闭它自己派发的后代
+  （同一 context 下的祖先与兄弟不受影响）；同一个 `task_key` 再次派发会重开
+  （`reopen_count` 加一，回传里带 `reopened=true`）；实例还在跑时拒绝（见下表
+  `is still running` 行）。
 - 关闭的实际用途是**腾配额**：`isolated` 实例有上限（`runtime.max_active_team_sessions`，
   默认 8），未关闭的实例一直占着。派不动时先 `close` 再派。
 
