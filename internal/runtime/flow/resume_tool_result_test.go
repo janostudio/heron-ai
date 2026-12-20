@@ -480,8 +480,8 @@ func TestResumeForToolResultDeliversAfterPendingCollect(t *testing.T) {
 }
 
 // 同一结论既经路由唤醒（proceed / on_proceed）转过，又作为 Team 工具结果回来
-// 时，只在路由那轮回答一次；工具结果只进对话记录，不再跑出第二条相同回复。
-func TestResumeForToolResultSkipsConclusionAlreadyDeliveredByRoute(t *testing.T) {
+// 时，路由投递标记让工具结果只进对话记录，不再跑出第二条相同回复。
+func TestResumeForToolResultSkipsConclusionDeliveredByRoute(t *testing.T) {
 	recorder := &inputRecordingTeamRuntime{}
 	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
 	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
@@ -514,22 +514,10 @@ func TestResumeForToolResultSkipsConclusionAlreadyDeliveredByRoute(t *testing.T)
 	}))
 	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
-			Type: types.EventSharedRecordConsumed, FlowSessionID: session.ID,
+			Type: types.EventSharedRecordDelivered, FlowSessionID: session.ID,
 			FlowTurnID: "ft-route", TeamID: caller,
 		},
-		Payload: map[string]any{
-			"consumer_team": caller,
-			"record": types.SharedRecord{
-				RecordID: "rec-owner-1", Name: "OwnerReply", Scope: types.RecordScopeFlow,
-				Producer: types.ProducerRef{TeamID: "owner"},
-			},
-		},
-	}))
-	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
-		EventHeader: types.EventHeader{
-			Type: types.EventFlowTurnEnded, FlowSessionID: session.ID, FlowTurnID: "ft-route",
-		},
-		Payload: map[string]any{"stop_reason": string(types.StopEndTurn), "reply": "已转述"},
+		Payload: map[string]any{"team": caller, "from_team": "owner", "record_ids": []string{"rec-owner-1"}},
 	}))
 	require.True(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "owner", caller))
 
@@ -544,9 +532,9 @@ func TestResumeForToolResultSkipsConclusionAlreadyDeliveredByRoute(t *testing.T)
 	require.GreaterOrEqual(t, len(stored.Messages), 3, "工具结果仍要进入调用方对话记录")
 }
 
-// 记录落在调用方回合开始之后（未被 record.consumed 覆盖）时，按“调用方已在
-// 记录发布后正常回复过”判定结论已送达，工具结果不再跑第二轮。
-func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
+// 没有显式投递标记时，不能凭“record 已被消费”或“调用方回合回复过”之类的事件顺序
+// 猜结论已送达——误判会吞掉工具结果唤醒。
+func TestResumeForToolResultNeedsExplicitDeliveryMarker(t *testing.T) {
 	recorder := &inputRecordingTeamRuntime{}
 	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
 	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
@@ -554,7 +542,7 @@ func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
 	rt.SetTranscriptStore(transcripts)
 
 	ctx := context.Background()
-	session := seedMailboxSession(t, rt, "fs-answer-dupe", types.SessionIdle)
+	session := seedMailboxSession(t, rt, "fs-no-marker", types.SessionIdle)
 	caller := "default"
 	id := callerTranscriptID(session.ID, caller, "coordinator")
 	require.NoError(t, transcripts.Save(ctx, types.AgentTranscript{
@@ -577,6 +565,20 @@ func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
 			Summary:  "汇报：已核对",
 		}},
 	}))
+	// 路由消费/调用方回复事件都在，但没有投递标记：工具结果仍要起一轮。
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventSharedRecordConsumed, FlowSessionID: session.ID,
+			FlowTurnID: "ft-route", TeamID: caller,
+		},
+		Payload: map[string]any{
+			"consumer_team": caller,
+			"record": types.SharedRecord{
+				RecordID: "rec-owner-2", Name: "OwnerReply", Scope: types.RecordScopeFlow,
+				Producer: types.ProducerRef{TeamID: "owner"},
+			},
+		},
+	}))
 	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
 			Type: types.EventTeamTurnStarted, FlowSessionID: session.ID,
@@ -593,52 +595,11 @@ func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
 			"team_result": types.TeamTurnResult{Reply: "已转述：已核对"},
 		},
 	}))
-
-	require.True(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "owner", caller))
+	require.False(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "owner", caller))
 
 	require.NoError(t, rt.ResumeForToolResult(ctx, session.ID, TeamResultSignal{
-		TaskID: "task-answer-dupe", TeamID: "owner", CallerTeam: caller, CallID: "coordinator",
+		TaskID: "task-no-marker", TeamID: "owner", CallerTeam: caller, CallID: "coordinator",
 		Status: "done", Reply: "汇报：已核对",
 	}))
-	require.Empty(t, recorder.recorded(), "路由唤醒已回复过的结论不再跑第二轮")
-}
-
-// 调用方回合在 callee 记录发布之前就已开始（尚未看到它）时，它结束时的回复不能
-// 被当作“已答复该结论”，否则工具结果唤醒被吞，流水线停住。
-func TestConclusionAlreadyDeliveredIgnoresTurnStartedBeforeRecord(t *testing.T) {
-	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{},
-		storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t))), nil)
-	ctx := context.Background()
-	session := seedMailboxSession(t, rt, "fs-before-record", types.SessionIdle)
-
-	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
-		EventHeader: types.EventHeader{
-			Type: types.EventTeamTurnStarted, FlowSessionID: session.ID,
-			FlowTurnID: "ft-caller", TeamID: "dev", TeamTurnID: "tt-caller-1",
-		},
-	}))
-	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
-		EventHeader: types.EventHeader{
-			Type: types.EventSharedRecordPublished, FlowSessionID: session.ID,
-			FlowTurnID: "ft-callee", TeamID: "coding",
-		},
-		Payload: map[string]any{"record": types.SharedRecord{
-			RecordID: "rec-coding-1", Name: "ChangeSet", Scope: types.RecordScopeFlow,
-			Producer: types.ProducerRef{TeamID: "coding"},
-			Summary:  "收窄完成",
-		}},
-	}))
-	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
-		EventHeader: types.EventHeader{
-			Type: types.EventTeamTurnEnded, FlowSessionID: session.ID,
-			FlowTurnID: "ft-caller", TeamID: "dev", TeamTurnID: "tt-caller-1",
-		},
-		Payload: map[string]any{
-			"stop_reason": string(types.StopEndTurn),
-			"team_result": types.TeamTurnResult{Reply: "拦截范围违规，正在收窄"},
-		},
-	}))
-
-	require.False(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "coding", "dev"),
-		"a reply from a turn that started before the record did not read that record")
+	require.NotEmpty(t, recorder.recorded(), "no explicit delivery marker: the tool result still runs its turn")
 }

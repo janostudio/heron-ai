@@ -60,6 +60,11 @@ const (
 	// production ("B → A") without duplicating the content: the production is
 	// shown once, at its producer, and every use is an edge.
 	EventSharedRecordConsumed = "session.record.consumed"
+	// EventSharedRecordDelivered records that a route wake handed a callee's
+	// conclusion records to a target Team. The Team tool result of the same
+	// dispatch carries the same conclusion; this marker is what lets the
+	// tool-result wake-up skip a turn the route wake already answered.
+	EventSharedRecordDelivered = "session.record.delivered"
 	// EventUserInputInjected records that a message the user sent while a turn
 	// was running was handed to that turn instead of waiting for the next one.
 	// The mailbox's own delivered event follows it; this one carries the text so

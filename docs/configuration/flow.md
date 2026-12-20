@@ -103,6 +103,11 @@ continuation:
   willing candidates are ambiguous and left to the entry team.
 - The instance keeps its original dispatcher (the continuation does not take
   ownership), and its `TaskKey`/task context/authorization are reused.
+- A direct task turn's answer is returned in `session.turn.ended.reply` (and
+  the task's own result records such as `AnalysisReport`/`ChangeSet`); it does
+  not publish a `CoordinatorReply`, because `entry` is not in the path. A
+  reader that relays user-facing replies has to read `turn.ended.reply` for
+  these turns.
 - While the flag is on, a direct task turn publishes a `TaskBrief` flow record
   (task identity + user text + authorization) and each isolated task execution
   publishes a bounded `TaskSummary` flow record (`status`, ≤200-char summary,

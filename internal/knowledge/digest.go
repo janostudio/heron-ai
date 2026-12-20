@@ -900,7 +900,7 @@ func eventLayer(eventType string) string {
 	switch eventType {
 	case types.EventFlowSessionCreated, types.EventFlowSessionUpdated,
 		types.EventFlowTurnStarted, types.EventFlowTurnEnded,
-		types.EventSharedRecordPublished, types.EventSharedRecordConsumed,
+		types.EventSharedRecordPublished, types.EventSharedRecordConsumed, types.EventSharedRecordDelivered,
 		types.EventRecoveryRequested, types.EventRecoveryCompleted,
 		types.EventMailboxMessageEnqueued, types.EventMailboxMessageClaimed,
 		types.EventMailboxMessageDelivered, types.EventMailboxMessageDead,

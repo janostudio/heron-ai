@@ -399,3 +399,45 @@ func TestDispatchedTaskSummarySkipsActivator(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, box, "the activator already receives the dispatch outcome")
 }
+
+type failingDevRuntime struct{}
+
+func (*failingDevRuntime) Run(_ context.Context, req types.TeamTurnRequest) (types.TeamTurnResult, error) {
+	req.TeamTurn.StopReason = types.StopFailed
+	return types.TeamTurnResult{
+		Turn:  req.TeamTurn,
+		Reply: "boom",
+		Error: "boom",
+		Next:  &types.Route{Action: types.NextFail},
+	}, nil
+}
+
+// 失败的派发任务同样发布 TaskSummary 并按 failed 事件通知观察者。
+func TestDispatchedTaskFailureSummaryNotifiesObserver(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = true
+	defs.Flow.Subscriptions = []types.FlowSubscription{
+		{Subscriber: "default", Of: []string{"dev"}, Events: []string{"failed"}, Mode: "summary"},
+	}
+	rt := newTestRuntime(defs, &failingDevRuntime{}, writer, nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-dispatch-notify-fail", types.SessionIdle)
+
+	outcome := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	require.Equal(t, "failed", outcome.Status)
+
+	box, err := rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	var found *types.MailboxMessage
+	for _, item := range box {
+		msg := item
+		if msg.Kind == mailboxKindResult && msg.To.TeamID == "default" {
+			found = &msg
+		}
+	}
+	require.NotNil(t, found, "the subscribed observer is notified for a failed dispatched task")
+	summary, ok := found.Payload["task_summary"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "failed", summary["status"])
+}

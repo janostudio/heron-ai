@@ -380,11 +380,10 @@ func (r *Runtime) waitForIdle(ctx context.Context, sessionID string) error {
 	}
 }
 
-// conclusionAlreadyDelivered reports whether the callee's latest flow record
-// has already been consumed by the caller in a turn that ended normally. A
-// route wake (proceed / on_proceed) consumes the record and answers; the tool
-// result of the same dispatch then carries the same conclusion, so running
-// another turn would repeat the reply.
+// conclusionAlreadyDelivered reports whether the callee's latest conclusion
+// record was already handed to the caller by a route wake. The route wake and
+// the Team tool result carry the same conclusion, so the tool-result wake
+// skips a turn the route already answered.
 func (r *Runtime) conclusionAlreadyDelivered(ctx context.Context, sessionID, callee, caller string) bool {
 	if strings.TrimSpace(callee) == "" || strings.TrimSpace(caller) == "" {
 		return false
@@ -405,65 +404,27 @@ func (r *Runtime) conclusionAlreadyDelivered(ctx context.Context, sessionID, cal
 		if record.Producer.TeamID != callee || record.Scope != types.RecordScopeFlow {
 			continue
 		}
+		if record.Kind == "task_summary" || record.Kind == "task_brief" {
+			continue
+		}
 		latestID = record.RecordID
 	}
 	if latestID == "" {
 		return false
 	}
-	consumedTurn := ""
-	lastPublished := -1
-	for index, event := range events {
-		if event.Type == types.EventSharedRecordPublished {
-			record, ok := sharedRecordFromPayload(event.Payload)
-			if ok && record.RecordID == latestID {
-				lastPublished = index
-			}
+	for _, event := range events {
+		if event.Type != types.EventSharedRecordDelivered {
 			continue
 		}
-		if event.Type != types.EventSharedRecordConsumed {
+		team, _ := event.Payload["team"].(string)
+		if team == "" {
+			team = event.TeamID
+		}
+		if team != caller {
 			continue
 		}
-		consumer, _ := event.Payload["consumer_team"].(string)
-		if consumer != caller {
-			continue
-		}
-		record, ok := sharedRecordFromPayload(event.Payload)
-		if !ok || record.RecordID != latestID {
-			continue
-		}
-		consumedTurn = event.FlowTurnID
-	}
-	if consumedTurn != "" {
-		for _, event := range events {
-			if event.Type != types.EventFlowTurnEnded || event.FlowTurnID != consumedTurn {
-				continue
-			}
-			if payloadString(event.Payload, "stop_reason") == string(types.StopEndTurn) {
-				return true
-			}
-		}
-	}
-	// The route wake runs the caller's own turn in the same FlowTurn, and its
-	// record consumption can fall outside the record window when the callee's
-	// record lands at the same instant. A caller turn that STARTED after the
-	// record was published and ended normally with a reply read that conclusion
-	// and answered it. A turn that started before (still running when the
-	// record landed) may reply without having seen it at all.
-	if lastPublished < 0 {
-		return false
-	}
-	for _, event := range events[lastPublished+1:] {
-		if event.Type != types.EventTeamTurnStarted || event.TeamID != caller || event.TeamTurnID == "" {
-			continue
-		}
-		for _, ended := range events[lastPublished+1:] {
-			if ended.Type != types.EventTeamTurnEnded || ended.TeamTurnID != event.TeamTurnID {
-				continue
-			}
-			if payloadString(ended.Payload, "stop_reason") != string(types.StopEndTurn) {
-				continue
-			}
-			if teamTurnReplyText(ended.Payload) != "" {
+		for _, id := range payloadStrings(event.Payload, "record_ids") {
+			if id == latestID {
 				return true
 			}
 		}
@@ -501,30 +462,5 @@ func sharedRecordFromPayload(payload map[string]any) (types.SharedRecord, bool) 
 		return record, true
 	default:
 		return types.SharedRecord{}, false
-	}
-}
-
-// teamTurnReplyText reads the reply a team turn ended with out of an
-// EventTeamTurnEnded payload, for events that were re-marshalled to maps.
-func teamTurnReplyText(payload map[string]any) string {
-	raw, ok := payload["team_result"]
-	if !ok {
-		return ""
-	}
-	switch value := raw.(type) {
-	case types.TeamTurnResult:
-		return strings.TrimSpace(value.Reply)
-	case map[string]any:
-		data, err := json.Marshal(value)
-		if err != nil {
-			return ""
-		}
-		var result types.TeamTurnResult
-		if err := json.Unmarshal(data, &result); err != nil {
-			return ""
-		}
-		return strings.TrimSpace(result.Reply)
-	default:
-		return ""
 	}
 }
