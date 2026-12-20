@@ -268,3 +268,21 @@ func TestCallerTeamOfIgnoresEmptyCallers(t *testing.T) {
 	require.Equal(t, "", callerTeamOf([]activation{{teamID: "default"}}))
 	require.Equal(t, "default", callerTeamOf([]activation{{teamID: "owner", callerTeam: "default"}}))
 }
+
+// 失败的结果消息要同时带上失败原因与已经完成的回复，否则被唤醒的 Team
+// 只看到错误、以为什么都没发生，把已经做完的工作再派一遍。
+func TestRenderMailboxInboxShowsFailureAndCompletedReply(t *testing.T) {
+	msg := types.MailboxMessage{
+		MessageID: "mb_failed_partial",
+		From:      types.MailboxAddress{TeamID: "coding"},
+		Kind:      mailboxKindResult,
+		Payload: map[string]any{"team_result": types.TeamTurnResult{
+			Error: `call "verify_write" failed: exit status 2`,
+			Reply: "已提交并创建 PR #306",
+		}},
+	}
+	out := renderMailboxInbox([]types.MailboxMessage{msg})
+	require.Contains(t, out, "error:")
+	require.Contains(t, out, `call "verify_write" failed: exit status 2`)
+	require.Contains(t, out, "已提交并创建 PR #306")
+}

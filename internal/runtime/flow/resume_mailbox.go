@@ -472,33 +472,8 @@ func mailboxSender(msg types.MailboxMessage) string {
 }
 
 func mailboxResultTeam(payload map[string]any) string {
-	if payload == nil {
-		return ""
-	}
-	raw, ok := payload["team_result"]
+	result, ok := decodeTeamResult(payload)
 	if !ok {
-		container, isMap := payload["result"].(map[string]any)
-		if !isMap {
-			return ""
-		}
-		raw, ok = container["team_result"]
-		if !ok {
-			return ""
-		}
-	}
-	var result types.TeamTurnResult
-	switch v := raw.(type) {
-	case types.TeamTurnResult:
-		result = v
-	case map[string]any:
-		data, err := json.Marshal(v)
-		if err != nil {
-			return ""
-		}
-		if err := json.Unmarshal(data, &result); err != nil {
-			return ""
-		}
-	default:
 		return ""
 	}
 	return strings.TrimSpace(result.Turn.TeamID)
@@ -559,33 +534,57 @@ func renderMailboxInbox(messages []types.MailboxMessage) string {
 // that wrapper existed (and the folded in-memory form some tests build) put
 // team_result at the top level; both shapes are accepted.
 func mailboxResultReply(payload map[string]any) (string, bool) {
+	result, ok := decodeTeamResult(payload)
+	if !ok {
+		return "", false
+	}
+	reason := strings.TrimSpace(result.Error)
+	if reason != "" {
+		// A failed round still reports the calls that completed before the
+		// failure: without them the waking Team reads a failure with no
+		// reply, assumes nothing happened, and re-dispatches finished work.
+		if reply := strings.TrimSpace(result.Reply); reply != "" {
+			return fmt.Sprintf("error: %s\n\n已完成部分：\n%s", reason, reply), true
+		}
+		return "", true
+	}
+	return result.Reply, true
+}
+
+// decodeTeamResult reads team_result out of a message payload. The value
+// arrives either as the typed struct (in-memory) or as a generic map (after a
+// JSONL round-trip), at the top level or under payload.result.
+func decodeTeamResult(payload map[string]any) (types.TeamTurnResult, bool) {
+	if payload == nil {
+		return types.TeamTurnResult{}, false
+	}
 	raw, ok := payload["team_result"]
 	if !ok {
 		container, isMap := payload["result"].(map[string]any)
 		if !isMap {
-			return "", false
+			return types.TeamTurnResult{}, false
 		}
 		raw, ok = container["team_result"]
 		if !ok {
-			return "", false
+			return types.TeamTurnResult{}, false
 		}
 	}
-	var result types.TeamTurnResult
 	switch v := raw.(type) {
 	case types.TeamTurnResult:
-		result = v
+		return v, true
 	case map[string]any:
 		data, err := json.Marshal(v)
 		if err != nil {
-			return "", false
+			return types.TeamTurnResult{}, false
 		}
+		var result types.TeamTurnResult
 		if err := json.Unmarshal(data, &result); err != nil {
-			return "", false
+			return types.TeamTurnResult{}, false
 		}
+		return result, true
 	default:
-		return "", false
+		return types.TeamTurnResult{}, false
 	}
-	return result.Reply, true
 }
 
 // mailboxResultSummary extracts a coarse human-readable summary from a message

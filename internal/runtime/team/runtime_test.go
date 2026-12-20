@@ -486,3 +486,66 @@ func TestRuntimeDeliversSpawnRecordsToDownstreamCall(t *testing.T) {
 	assert.Contains(t, recordsJSON, "e-2")
 	assert.Contains(t, recordsJSON, "spawned fixes done")
 }
+
+// partialFailingExecutor models a Team whose first call did the work (and
+// published ChangeSet) and whose follow-up gate failed.
+type partialFailingExecutor struct{}
+
+func (e *partialFailingExecutor) Type() types.CallType { return types.CallCommand }
+
+func (e *partialFailingExecutor) Execute(_ context.Context, req types.CallRequest) (types.CallResult, error) {
+	if req.Call.ID == "fix" {
+		return types.CallResult{
+			Status: types.TurnCompleted,
+			Reply:  "已提交并创建 PR #306",
+			Records: []types.SharedRecord{{
+				RecordID: "record-fix",
+				Kind:     "change",
+				Name:     "ChangeSet",
+				Scope:    types.RecordScopeTeam,
+				Status:   types.RecordActive,
+			}},
+			Next: &types.Route{Action: types.NextProceed},
+		}, nil
+	}
+	return types.CallResult{Status: types.TurnFailed, Error: "exit status 2"}, nil
+}
+
+func TestRuntimeKeepsCompletedCallsWhenALaterCallFails(t *testing.T) {
+	registry := call.NewRegistry()
+	require.NoError(t, registry.Register(&partialFailingExecutor{}))
+	runtime := newTestRuntime(registry, nil)
+
+	result, err := runtime.Run(context.Background(), types.TeamTurnRequest{
+		FlowSession: types.FlowSession{ID: "fs-1"},
+		FlowTurn:    types.FlowTurn{ID: "ft-1"},
+		TeamSession: types.TeamSession{ID: "ts-1"},
+		TeamTurn:    types.TeamTurn{ID: "tt-1", TeamID: "coding"},
+		Team: types.Team{
+			ID: "coding",
+			Calls: map[string]types.Call{
+				"fix": {
+					ID:      "fix",
+					Type:    types.CallCommand,
+					Command: &types.CommandSpec{Command: "fix"},
+					Output:  types.OutputSpec{Record: "ChangeSet"},
+				},
+				"verify_write": {
+					ID:        "verify_write",
+					Type:      types.CallCommand,
+					Command:   &types.CommandSpec{Command: "verify"},
+					DependsOn: []string{"fix"},
+				},
+			},
+			Output: types.OutputSpec{From: "fix", Record: "ChangeSet"},
+		},
+	})
+	require.Error(t, err)
+	require.Equal(t, types.StopFailed, result.Turn.StopReason)
+	require.Contains(t, result.Error, "verify_write")
+	require.Contains(t, result.Reply, "已提交并创建 PR #306",
+		"a failed follow-up call must not hide the reply of a completed one")
+	require.Len(t, result.Records, 1)
+	require.Equal(t, "ChangeSet", result.Records[0].Name)
+	require.Equal(t, "已提交并创建 PR #306", result.CallResults["fix"].Reply)
+}

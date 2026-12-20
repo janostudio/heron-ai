@@ -234,6 +234,12 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 func teamOutcomeResult(teamID string, outcome types.TeamCallOutcome) *types.ToolResult {
 	content := strings.TrimSpace(outcome.Reply)
 	switch {
+	case outcome.Error != "" && content != "":
+		// A failed call does not erase the calls that already succeeded: the
+		// caller needs to know what is already done (a committed change, a PR)
+		// so it neither reports nothing landed nor dispatches the work again.
+		content = fmt.Sprintf("%s could not complete the task: %s\n\nWhat it completed before failing:\n%s",
+			teamID, outcome.Error, content)
 	case outcome.Error != "":
 		content = fmt.Sprintf("%s could not complete the task: %s", teamID, outcome.Error)
 	case content == "":

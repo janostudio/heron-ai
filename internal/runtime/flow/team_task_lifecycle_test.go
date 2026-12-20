@@ -55,6 +55,35 @@ func TestCloseTaskCascadesAndReopenKeepsTheInstance(t *testing.T) {
 		"the reopened instance ran again and finished")
 }
 
+// TestCloseTaskRejectsRunningInstance: a soft close is a state on an idle task,
+// not a stop signal. Closing an instance whose round is still running used to
+// write closed over it while the round kept executing, so the caller reported
+// "stopped" for work that was still going on.
+func TestCloseTaskRejectsRunningInstance(t *testing.T) {
+	rt, _ := newIsolatedRuntime(t)
+	session, _ := mailboxTestSession(t)
+	writeFlowSession(t, rt, session)
+	ctx := context.Background()
+
+	first := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	require.Equal(t, "done", first.Status)
+	require.True(t, rt.tryMarkTeamBusySeq(session.ID, "dev", 1))
+	spec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: "fs:default"}
+
+	_, err := rt.CloseTask(ctx, spec, "repoA-143")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "still running")
+
+	info, err := rt.GetTask(ctx, spec, "repoA-143")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, info.Status, "a refused close must not write closed")
+
+	rt.clearTeamBusySeq(session.ID, "dev", 1)
+	closed, err := rt.CloseTask(ctx, spec, "repoA-143")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, closed.Status)
+}
+
 // TestCloseTaskRejectsForeignInstance keeps closing behind the same ownership
 // rule as continuing.
 func TestCloseTaskRejectsForeignInstance(t *testing.T) {
