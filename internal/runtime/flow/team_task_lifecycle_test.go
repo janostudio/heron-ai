@@ -317,3 +317,70 @@ func TestWakeInheritsTaskContext(t *testing.T) {
 	require.False(t, seen.IsIsolated(),
 		"the dispatcher stays shared; only its read view follows the task")
 }
+
+// TestCloseTaskCascadesToSubTasks: a sub-task exists to serve its parent, so
+// closing the parent closes it too and frees its slot against the active limit.
+func TestCloseTaskCascadesToSubTasks(t *testing.T) {
+	rt, _ := newIsolatedRuntime(t)
+	session, _ := mailboxTestSession(t)
+	writeFlowSession(t, rt, session)
+	ctx := context.Background()
+
+	parent := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	require.Equal(t, "done", parent.Status)
+	child := dispatchTask(t, rt, session.ID, "sub-1", parent.TeamSessionID)
+	require.Equal(t, "done", child.Status)
+	other := dispatchTask(t, rt, session.ID, "repoB-207", "fs:default")
+	require.Equal(t, "done", other.Status)
+
+	spec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: "fs:default"}
+	closed, err := rt.CloseTask(ctx, spec, "repoA-143")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, closed.Status)
+
+	childSpec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: parent.TeamSessionID}
+	childInfo, err := rt.GetTask(ctx, childSpec, "sub-1")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, childInfo.Status,
+		"closing a task must close the sub-tasks it handed out")
+
+	otherInfo, err := rt.GetTask(ctx, spec, "repoB-207")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, otherInfo.Status,
+		"a task in another task context stays open")
+
+	active, err := rt.activeTaskCount(ctx, session.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, active, "only the other tree still counts against the active limit")
+}
+
+// TestCloseTaskRefusesWhileASubTaskRuns: the cascade must not write closed over a
+// sub-task whose round is still in flight, and the error names the busy one.
+func TestCloseTaskRefusesWhileASubTaskRuns(t *testing.T) {
+	rt, _ := newIsolatedRuntime(t)
+	session, _ := mailboxTestSession(t)
+	writeFlowSession(t, rt, session)
+	ctx := context.Background()
+
+	parent := dispatchTask(t, rt, session.ID, "repoA-143", "fs:default")
+	require.Equal(t, "done", parent.Status)
+	child := dispatchTask(t, rt, session.ID, "sub-1", parent.TeamSessionID)
+	require.Equal(t, "done", child.Status)
+	require.Equal(t, teamSessionID(session.ID, "dev", 2), child.TeamSessionID)
+	require.True(t, rt.tryMarkTeamBusySeq(session.ID, "dev", 2))
+
+	spec := types.TaskCatalogSpec{FlowSessionID: session.ID, CallerTeamSessionID: "fs:default"}
+	_, err := rt.CloseTask(ctx, spec, "repoA-143")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "sub-1")
+
+	info, err := rt.GetTask(ctx, spec, "repoA-143")
+	require.NoError(t, err)
+	require.NotEqual(t, types.SessionClosed, info.Status,
+		"a refused close must not write closed on the parent either")
+
+	rt.clearTeamBusySeq(session.ID, "dev", 2)
+	closed, err := rt.CloseTask(ctx, spec, "repoA-143")
+	require.NoError(t, err)
+	require.Equal(t, types.SessionClosed, closed.Status)
+}

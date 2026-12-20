@@ -249,8 +249,32 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 	// the close as "the work stopped". Refuse instead, before writing anything,
 	// so the caller learns the task is still running rather than believing it
 	// was stopped.
-	pending := make([]types.TeamSession, 0, len(sessions))
-	for _, session := range sessions {
+	//
+	// Sub-tasks are dispatched by the task instance, not by this caller, so
+	// taskSessions does not return them: collect them by task context across the
+	// whole flow session. An empty context identifies nothing to cascade to.
+	candidates := make([]types.TeamSession, 0, len(sessions))
+	candidates = append(candidates, sessions...)
+	if target.TaskContextID != "" {
+		descendants, err := r.taskContextInstances(ctx, spec.FlowSessionID, target.TaskContextID)
+		if err != nil {
+			return types.TaskInfo{}, err
+		}
+		known := make(map[string]struct{}, len(sessions))
+		for _, session := range sessions {
+			known[session.ID] = struct{}{}
+		}
+		for _, session := range descendants {
+			if _, dup := known[session.ID]; dup {
+				continue
+			}
+			known[session.ID] = struct{}{}
+			candidates = append(candidates, session)
+		}
+	}
+
+	pending := make([]types.TeamSession, 0, len(candidates))
+	for _, session := range candidates {
 		if session.TaskContextID != target.TaskContextID {
 			continue
 		}
@@ -258,9 +282,13 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 			continue
 		}
 		if r.instanceBusy(spec.FlowSessionID, session.TeamID, session.SessionSeq) {
+			busyKey := session.TaskKey
+			if busyKey == "" {
+				busyKey = taskKey
+			}
 			return types.TaskInfo{}, fmt.Errorf(
 				"task %q is still running (team %q instance %d); a task cannot be closed while its round is in flight",
-				taskKey, session.TeamID, session.SessionSeq)
+				busyKey, session.TeamID, session.SessionSeq)
 		}
 		pending = append(pending, session)
 	}
@@ -283,6 +311,30 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 
 	target.Status = types.SessionClosed
 	return taskInfoOf(target, replies[target.ID]), nil
+}
+
+// taskContextInstances returns every isolated instance of one flow session that
+// belongs to a task context, whoever dispatched it.
+func (r *Runtime) taskContextInstances(ctx context.Context, flowSessionID, taskContextID string) ([]types.TeamSession, error) {
+	instances, err := r.loadTeamInstances(ctx, flowSessionID)
+	if err != nil {
+		return nil, err
+	}
+	teamIDs := make([]string, 0, len(instances))
+	for teamID := range instances {
+		teamIDs = append(teamIDs, teamID)
+	}
+	sort.Strings(teamIDs)
+	sessions := make([]types.TeamSession, 0, len(instances))
+	for _, teamID := range teamIDs {
+		for _, session := range instances[teamID] {
+			if !session.IsIsolated() || session.TaskContextID != taskContextID {
+				continue
+			}
+			sessions = append(sessions, session)
+		}
+	}
+	return sessions, nil
 }
 
 // FindTasksBySubscription returns the open tasks that subscribed to one source

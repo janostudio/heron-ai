@@ -547,12 +547,8 @@ func (w *Writer) planFlowBinding(cur *types.Definitions, spec map[string]any) ([
 	// Copy the flow before mutating it. Snapshot() hands out the live tree by
 	// contract, and writing through it would race every other turn reading the
 	// same maps.
-	flow := types.Flow{
-		ID:          cur.Flow.ID,
-		EntryTeamID: cur.Flow.EntryTeamID,
-		Workspace:   cur.Flow.Workspace,
-		Teams:       make(map[string]types.FlowTeamBinding, len(cur.Flow.Teams)+1),
-	}
+	flow := cur.Flow
+	flow.Teams = make(map[string]types.FlowTeamBinding, len(cur.Flow.Teams)+1)
 	for name, existing := range cur.Flow.Teams {
 		if existing.Builtin {
 			// The engine re-adds its own bindings on every load. Writing one back
