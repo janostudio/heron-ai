@@ -127,6 +127,18 @@ type LearnedEntry struct {
 	Scope string `json:"scope"`
 }
 
+// appendLearnedEntry records one saved entry, keeping one row per id when the
+// same entry is written more than once in a pass.
+func appendLearnedEntry(list []LearnedEntry, item LearnedEntry) []LearnedEntry {
+	for i := range list {
+		if list[i].ID == item.ID {
+			list[i] = item
+			return list
+		}
+	}
+	return append(list, item)
+}
+
 // LearnSessionResult is the outcome for one session.
 type LearnSessionResult struct {
 	SessionID string         `json:"session_id"`
@@ -297,7 +309,13 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 		for _, md := range docs {
 			draft, parseErr := parseKnowledgeMarkdown(md, sessionID)
 			if parseErr != nil {
-				result.Warnings = append(result.Warnings, fmt.Sprintf("skip unparsable knowledge: %v", parseErr))
+				preview := truncateText(strings.Join(strings.Fields(md), " "), 160)
+				result.Warnings = append(result.Warnings, fmt.Sprintf("skip unparsable knowledge (%s): %v", preview, parseErr))
+				logging.Warn("knowledge learn skipped unparsable document", map[string]any{
+					"session_id": sessionID,
+					"preview":    preview,
+					"error":      parseErr.Error(),
+				})
 				continue
 			}
 			entry := draft.Entry
@@ -350,6 +368,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 					updatedID = existing.ID
 				}
 			}
+			entry.Content = stripSelfWikiLinks(entry.Content, entry.ID, entry.Topic)
 			saved, saveErr := store.UpsertActive(ctx, entry)
 			if saveErr != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("save knowledge: %v", saveErr))
@@ -359,7 +378,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 			if updatedID != "" {
 				result.Updated = appendUnique(result.Updated, saved.ID)
 			}
-			result.Entries = append(result.Entries, LearnedEntry{
+			result.Entries = appendLearnedEntry(result.Entries, LearnedEntry{
 				ID:    saved.ID,
 				Kind:  saved.Kind,
 				Topic: saved.Topic,
@@ -646,7 +665,9 @@ func (s *DigestService) allKnowledgeRoots() []string {
 
 // visibleRoots limits reads to the knowledge trees the caller may read. A
 // tool call is narrowed to the shared tree plus its own agent and team trees;
-// CLI and HTTP callers (no tool scope) see every tree.
+// CLI and HTTP callers (no tool scope) see every tree. The caller's own roots
+// are included even before the directory exists so a scoped learn can create
+// its first private entry.
 func (s *DigestService) visibleRoots(ctx context.Context) []string {
 	scope, ok := types.ToolScopeFromContext(ctx)
 	if !ok {
@@ -654,16 +675,10 @@ func (s *DigestService) visibleRoots(ctx context.Context) []string {
 	}
 	roots := []string{s.root}
 	if id := strings.TrimSpace(scope.AgentID); id != "" && storage.ValidatePathSegment("agent id", id) == nil {
-		root := s.agentKnowledgeRoot(id)
-		if s.files.Exists(root) {
-			roots = append(roots, root)
-		}
+		roots = append(roots, s.agentKnowledgeRoot(id))
 	}
 	if id := strings.TrimSpace(scope.TeamID); id != "" && storage.ValidatePathSegment("team id", id) == nil {
-		root := s.teamKnowledgeRoot(id)
-		if s.files.Exists(root) {
-			roots = append(roots, root)
-		}
+		roots = append(roots, s.teamKnowledgeRoot(id))
 	}
 	return roots
 }
@@ -818,7 +833,7 @@ func eventSourceText(event storage.SessionEvent) string {
 // and timestamps are assigned here so two passes over the same topic land on
 // the same entry.
 func parseKnowledgeMarkdown(md, sessionID string) (knowledgeDraft, error) {
-	md = stripCodeFence(md)
+	md = normalizeModelFrontmatter(stripCodeFence(md))
 	var meta struct {
 		SchemaVersion string      `yaml:"schema_version"`
 		Kind          string      `yaml:"kind"`

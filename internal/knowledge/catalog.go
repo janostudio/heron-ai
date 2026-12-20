@@ -156,10 +156,10 @@ type CurateOperation struct {
 type CurateResult struct {
 	DryRun     bool              `json:"dry_run"`
 	Considered int               `json:"considered"`
-	Omitted    int               `json:"omitted,omitempty"`
+	Omitted    int               `json:"omitted"`
 	Operations []CurateOperation `json:"operations"`
-	Applied    []string          `json:"applied,omitempty"`
-	Errors     []string          `json:"errors,omitempty"`
+	Applied    []string          `json:"applied"`
+	Errors     []string          `json:"errors"`
 }
 
 const curateSystemPrompt = `You review the metadata index of a workspace knowledge base and propose cleanup operations. You only see metadata, never entry bodies.
@@ -248,6 +248,8 @@ func (s *DigestService) Curate(ctx context.Context, req CurateRequest) (CurateRe
 		Considered: considered,
 		Omitted:    omitted,
 		Operations: []CurateOperation{},
+		Applied:    []string{},
+		Errors:     []string{},
 	}
 	for _, id := range ambiguousIDs {
 		result.Errors = append(result.Errors, fmt.Sprintf("entry id %q exists in multiple knowledge trees; skipped as ambiguous", id))

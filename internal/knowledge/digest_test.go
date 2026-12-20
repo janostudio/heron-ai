@@ -594,3 +594,31 @@ func TestDigestServiceGCSkipsBrokenRootAndRebuildsIndexes(t *testing.T) {
 	require.Contains(t, string(topicIndex), "Kept", "index rebuild must still run for other roots")
 	require.NotContains(t, string(topicIndex), "Expired")
 }
+
+func TestDigestServiceLearnDedupesEntriesStripsSelfLinksAndPreviewsWarnings(t *testing.T) {
+	files, model, service := newDigestFixture(t)
+	title := "Self Link Rule"
+	id := canonicalEntryID("fact", title)
+	doc1 := fmt.Sprintf("---\nschema_version: v1\nkind: fact\ntopic: general\ntitle: %q\nsummary: first summary\nscope:\n  type: flow\nconfidence: high\n---\n\n# %s\n\nSee [[%s|self]] and [[other-entry]].", title, title, id)
+	doc2 := fmt.Sprintf("---\nschema_version: v1\nkind: fact\ntopic: general\ntitle: %q\nsummary: second summary\nscope:\n  type: flow\nconfidence: high\n---\n\n# %s\n\nUpdated body. See [[%s|self]] and [[other-entry]].", title, title, id)
+	bad := "---\nschema_version: v1\nkind: opinion\ntopic: general\ntitle: Bad Entry\nsummary: bad\nscope:\n  type: flow\nconfidence: high\n---\n\nBody"
+	model.responses = []string{doc1 + "\n---KNOWLEDGE---\n" + doc2 + "\n---KNOWLEDGE---\n" + bad}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "a durable rule"})
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := result.Sessions[0]
+	require.Equal(t, LearnStatusLearned, session.Status)
+	require.Len(t, session.Entries, 1, "same id written twice in one pass must be reported once")
+	require.Equal(t, id, session.Entries[0].ID)
+	require.Equal(t, []string{id}, session.Updated)
+	require.Len(t, session.Warnings, 1)
+	require.Contains(t, session.Warnings[0], "skip unparsable knowledge (")
+	require.Contains(t, session.Warnings[0], "invalid or missing kind")
+
+	data, err := files.Read(".agents/knowledge/general/" + id + ".md")
+	require.NoError(t, err)
+	require.Contains(t, string(data), "See self and [[other-entry]]")
+	require.NotContains(t, string(data), "[["+id)
+}

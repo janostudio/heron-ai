@@ -126,6 +126,48 @@ func TestParseKnowledgeMarkdownStripsCodeFence(t *testing.T) {
 	}
 }
 
+func TestParseKnowledgeMarkdownRepairsModelFrontmatter(t *testing.T) {
+	cases := []struct {
+		name        string
+		md          string
+		wantTitle   string
+		wantSummary string
+	}{
+		{
+			name:        "full-width colon after key",
+			md:          "---\nschema_version: v1\nkind: fact\ntopic: t\ntitle: X\nsummary：中文摘要\nscope:\n  type：flow\nconfidence: high\n---\n\nBody",
+			wantTitle:   "X",
+			wantSummary: "中文摘要",
+		},
+		{
+			name:        "wrapped value line without colon",
+			md:          "---\nschema_version: v1\nkind: fact\ntopic: t\ntitle: Wrapped\n Title\nsummary: wrapped summary\nconfidence: high\n---\n\nBody",
+			wantTitle:   "Wrapped Title",
+			wantSummary: "wrapped summary",
+		},
+		{
+			name:        "unquoted scalar with ascii colon space",
+			md:          "---\nschema_version: v1\nkind: fact\ntopic: t\ntitle: X\nsummary: when step: retry\nconfidence: high\n---\n\nBody",
+			wantTitle:   "X",
+			wantSummary: "when step: retry",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			draft, err := parseKnowledgeMarkdown(tc.md, "s1")
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if draft.Entry.Title != tc.wantTitle {
+				t.Fatalf("title = %q, want %q", draft.Entry.Title, tc.wantTitle)
+			}
+			if draft.Entry.Summary != tc.wantSummary {
+				t.Fatalf("summary = %q, want %q", draft.Entry.Summary, tc.wantSummary)
+			}
+		})
+	}
+}
+
 func TestParseKnowledgeMarkdownRejectsInvalidMetadata(t *testing.T) {
 	cases := map[string]string{
 		"missing kind":       "---\ntopic: t\nconfidence: high\ntitle: X\n---\n\nBody",

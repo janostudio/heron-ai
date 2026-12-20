@@ -911,7 +911,8 @@ func runKnowledgeReindexCLI(args []string) {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Reindexed: %d page(s), %d term(s), %d link(s), %d tag(s)\n", stats.Pages, stats.Terms, stats.Links, stats.Tags)
+	fmt.Printf("Reindexed: %d page(s) (%d active), %d term(s), %d link(s), %d tag(s) (%d active)\n",
+		stats.Pages, stats.ActivePages, stats.Terms, stats.Links, stats.Tags, stats.ActiveTags)
 }
 
 // runKnowledgeCurateCLI asks the summary model for cleanup operations; with
