@@ -185,18 +185,19 @@ unambiguous matches only).
 
 The learn pass sends the summary model a built-in system prompt that defines
 the selection rules, the frontmatter schema and the `---KNOWLEDGE---` document
-separator. The default is usable as-is; a workspace can override it through
-`.agents/settings.json` under `knowledge`:
+separator. The default is usable as-is and the whole `knowledge` settings
+section is optional. To customize the prompt in `.agents/settings.json`, set
+either of:
 
 - `knowledge.prompt` — inline prompt text;
 - `knowledge.prompt_file` — workspace-relative path to a Markdown/text file.
 
-`prompt` wins when both are set; `prompt_file` is read on every learn run, and
-a missing or empty file fails the learn run instead of falling back to the
-built-in prompt. A custom prompt replaces the whole system message, so it must
-still ask for the same frontmatter schema and separator — the learn parser,
-indexer and page format rely on them. See
-[settings.md](./settings.md#knowledge).
+One of the two is enough; setting both is allowed and `prompt` wins.
+`prompt_file` is read on every learn run, and a missing or empty file fails the
+learn run instead of falling back to the built-in prompt. A custom prompt
+replaces the whole system message, so it must still ask for the same frontmatter
+schema and separator — the learn parser, indexer and page format rely on them.
+See [settings.md](./settings.md#knowledge).
 
 ## Derived index (SQLite)
 
