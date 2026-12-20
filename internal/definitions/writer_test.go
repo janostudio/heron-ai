@@ -965,3 +965,67 @@ func builtinBindings(flow types.Flow) int {
 	}
 	return count
 }
+
+// A bind rewrites the whole flow file, so every top-level key the human wrote
+// has to survive it: dropping one silently deletes their configuration.
+func TestCreateTeamBindKeepsFlowTopLevelKeys(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, "flows/default.yml", `
+id: default
+entry: default
+allow_user_task_continue: true
+subscriptions:
+  - subscriber: default
+    of: [dev]
+    events: [done]
+
+teams:
+  default:
+    team: qa_team
+    inputs:
+      user_message: true
+`)
+	f.reload(t)
+
+	_, err := f.writer(t).CreateTeam(ctx(), CreateTeamRequest{
+		Mode: ModeCreate,
+		Spec: map[string]any{
+			"id": "second_team",
+			"calls": map[string]any{
+				"answer": map[string]any{"type": "agent", "agent": "assistant"},
+			},
+			"bind": map[string]any{"key": "second"},
+		},
+	})
+	require.NoError(t, err)
+
+	reloaded := f.load(t)
+	require.True(t, reloaded.Flow.AllowUserTaskContinue,
+		"bind must not clear allow_user_task_continue")
+	require.Len(t, reloaded.Flow.Subscriptions, 1)
+	require.Equal(t, "default", reloaded.Flow.Subscriptions[0].Subscriber)
+	require.Equal(t, []string{"dev"}, reloaded.Flow.Subscriptions[0].Of)
+	require.Equal(t, []string{"done"}, reloaded.Flow.Subscriptions[0].Events)
+}
+
+// A flow that never declared the two top-level keys must not gain them when a
+// bind rewrites the file.
+func TestCreateTeamBindAddsNoUnaskedFlowKeys(t *testing.T) {
+	f := newFixture(t)
+
+	_, err := f.writer(t).CreateTeam(ctx(), CreateTeamRequest{
+		Mode: ModeCreate,
+		Spec: map[string]any{
+			"id": "second_team",
+			"calls": map[string]any{
+				"answer": map[string]any{"type": "agent", "agent": "assistant"},
+			},
+			"bind": map[string]any{"key": "second"},
+		},
+	})
+	require.NoError(t, err)
+
+	written := f.read(t, "flows/default.yml")
+	require.NotContains(t, written, "allow_user_task_continue")
+	require.NotContains(t, written, "subscriptions")
+}

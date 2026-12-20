@@ -64,7 +64,8 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 人也可以按 `task_key` 直接续派既有任务：Flow 打开 `allow_user_task_continue: true`
 后，用户消息整词命中唯一既有 `task_key`（或会话里唯一的 `awaiting=user` 任务）会直达
 该实例，不经 `entry`；任务归属仍记在原 dispatcher 名下。任务结束时若 Flow 配了
-`subscriptions`，订阅 Team 会收到一条有预算的 TaskSummary 邮箱消息并被唤醒。
+`subscriptions`（只在 `allow_user_task_continue: true` 时生效），订阅 Team 会收到
+一条有预算的 TaskSummary 邮箱消息并被唤醒。
 
 ## 派出去之后，四种归宿
 
@@ -135,8 +136,9 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 
 - `list` / `tree` 读的是任务表：只有**带 `task_key` 的任务**（`isolated` 目标）有稳定
   归属，`shared` 目标的派发不带 key，查出来可能是空数组。
-- `close` 是**软关闭**：记录与 transcript 都保留；同一个 `task_key` 再次派发会重开
-  （`reopen_count` 加一，回传里带 `reopened=true`）。
+- `close` 是**软关闭**：记录与 transcript 都保留，同一 task context 下的子任务一并关闭；
+  同一个 `task_key` 再次派发会重开（`reopen_count` 加一，回传里带 `reopened=true`）；
+  实例还在跑时拒绝（见下表 `is still running` 行）。
 - 关闭的实际用途是**腾配额**：`isolated` 实例有上限（`runtime.max_active_team_sessions`，
   默认 8），未关闭的实例一直占着。派不动时先 `close` 再派。
 

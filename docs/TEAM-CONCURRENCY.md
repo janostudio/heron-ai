@@ -34,9 +34,11 @@ coordinator could not complete the task: team "coordinator" is already running i
 # .agents/flows/<flow>.yml
 entry: entry-team          # 入口团队，强制 shared
 teams:
-  - team: coordinator
+  coordinator:
+    team: coordinator_team
     # 未写 lifecycle → shared
-  - team: worker
+  worker:
+    team: worker_team
     lifecycle: isolated    # 每个任务一个实例
 ```
 
@@ -45,14 +47,14 @@ teams:
   （默认 8；本仓库设为 32，见 §6）。
 
 `entry` 不能用 `isolated`：它没有派发者，没人能给它建实例。引擎在加载配置时就拒绝
-（`pkg/types/domain.go:296-303`）。
+（`pkg/types/domain.go:352-370`）。
 
 ## 3. 并行不是靠"类型"，靠 busy 标记的 key
 
 派发时不再是「检查失败就返回」，而是取执行槽、取不到就等：
 
 ```go
-// internal/runtime/flow/team_call.go:111
+// internal/runtime/flow/team_call.go:145
 if err := r.acquireTeamSlot(ctx, session.ID, spec.TeamID, seq); err != nil {
     return types.TeamCallOutcome{
         Status: "failed",
@@ -61,14 +63,14 @@ if err := r.acquireTeamSlot(ctx, session.ID, spec.TeamID, seq); err != nil {
 }
 ```
 
-`acquireTeamSlot` 在槽被占时轮询等待（上限 30 分钟），只有 ctx 取消才返回错误。
+`acquireTeamSlot` 在槽被占时轮询等待，没有上限：只有 ctx 取消才返回错误。
 `team "..." is already running in this session` 这条直接失败路径已经不存在 ——
 那是撞车修复前的写法，见 §6「撞车改为排队」。
 
 而 `seq` 从哪来，决定了两个 call 会不会撞：
 
 ```go
-// internal/runtime/flow/team_call.go:49
+// internal/runtime/flow/team_call.go:60
 seq := 0                       // shared：永远是 0
 if lifecycle.IsIsolated() {
     seq = plan.sessionSeq      // isolated：每个任务一个序号
@@ -138,7 +140,7 @@ t+164s  turn-2 仍然以 failed 收尾
 ### ④ 一次失败把整轮判死，即使后来成功了
 
 ```go
-// internal/runtime/flow/runtime.go:1346
+// internal/runtime/flow/runtime.go:1568
 if pendingFailure != nil && !hasWaitApproval && !hasWaitTool {
     result.Reply = failureReply(pendingFailure)
     return r.finishTurn(..., types.SessionFailed, pendingFailure)
@@ -148,7 +150,7 @@ if pendingFailure != nil && !hasWaitApproval && !hasWaitTool {
 紧邻的另一个分支做了保护 —— 只有在"本回合没有任何派发成功"时才判失败：
 
 ```go
-// runtime.go:1366
+// runtime.go:1592
 // Only when nothing at all succeeded: a retry that worked is a success
 // with a failed attempt behind it.
 if reasons, noneSucceeded := failedTeamCalls(result.TeamResults); noneSucceeded && len(reasons) > 0 {
@@ -193,7 +195,7 @@ dispatcher；若 Flow 打开
 ### 引擎层
 
 **撞车改为排队**（已实现）：`acquireTeamSlot` 拿不到执行槽时等待，而不是返回
-`team X is already running`。上限 30 分钟，调用方取消时立即退出。调用方本来都是异步的
+`team X is already running`。没有等待上限，只有调用方取消时退出。调用方本来都是异步的
 （durable task 或 mailbox 唤醒），等待不挡住任何人。
 
 **排队槽位的 key 按 lifecycle 分槽**（已实现）：这是这次撞车的直接原因。执行队列原本用
@@ -234,4 +236,4 @@ drain 的触发条件是"上一个 turn 结束"，不是"目标 team 空闲"。�
 | 目标是 shared，它正在跑 | **排队**，等当前轮结束再执行 |
 | 目标是 `isolated`，`task_key` 与在跑的不同 | **新实例**，立即并发 |
 | 目标是 `isolated`，`task_key` 与在跑的相同 | **排队**，等同一实例跑完 |
-| 排队超过 30 分钟，或调用方取消 | 返回失败，错误写明是等待超时/取消，不是冲突 |
+| 调用方取消 | 返回失败，错误里是 ctx 的取消原因，不是冲突 |

@@ -72,7 +72,7 @@ type TeamCallSpec struct {
 
 // TeamCallOutcome is what the caller receives as the tool result.
 type TeamCallOutcome struct {
-	// Status mirrors the callee's own route (done / blocked / failed), so the
+	// Status mirrors the callee's own route (done / dispatched / failed), so the
 	// caller can tell "answered" from "could not answer" without reading prose.
 	Status string
 	// Reply is the callee's answer, self-contained.

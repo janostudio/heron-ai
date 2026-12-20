@@ -43,8 +43,8 @@ teams:
 | `entry` | string | Flow-local name of the Team every FlowTurn starts at. It is the only Team nobody activated, so it has no one to return to |
 | `teams` | map | Team bindings, keyed by Flow-local Team name |
 | `workspace` | object | Execution backend (local / remote SSH), 见 [workspace](./workspace.md) |
-| `allow_user_task_continue` | bool | Optional, default `false`. When true, a user message that names an existing isolated task's `task_key` is routed straight to that task instance, bypassing `entry`; an ambiguous reference (two matching tasks) or a message with an explicit target still follows the normal path. The task keeps its original dispatcher as owner |
-| `subscriptions` | list | Optional. Teams to wake with a bounded `TaskSummary` after a user-started direct task finishes. Each entry: `subscriber` (flow binding), optional `of` (source Team names), optional `events` (`done` / `failed` / `blocked` / `need_authorization`), optional `mode` (`summary`), optional `user_facing` |
+| `allow_user_task_continue` | bool | Optional, default `false`. When true, a user message that names an existing isolated task's `task_key` is routed straight to that task instance, bypassing `entry`; a session with exactly one open task waiting for the user also routes to that task; an ambiguous reference (two matching tasks) or a message with an explicit target still follows the normal path. The task keeps its original dispatcher as owner |
+| `subscriptions` | list | Optional, and only acted on when `allow_user_task_continue` is true. Teams to wake with a bounded `TaskSummary` after a user-started direct task finishes. Each entry: `subscriber` (flow binding; skipped when it names the task's own Team or no binding in this Flow), optional `of` (source Team names), optional `events` (`done` / `failed` / `need_authorization`; `waiting` is never delivered), optional `mode` and `user_facing` (accepted but not read by the runtime) |
 
 Permissions are **not** here: they are one global posture in
 `settings.json` ([settings.md](./settings.md#permissions)), because "may a run on
@@ -57,7 +57,7 @@ this machine execute commands" is a property of the machine, not of the job.
 | `team` | string | Team definition under `.agents/teams/` |
 | `can_activate` | []string | Teams this binding may hand work to. Any Team may declare it. Declaring it narrows the `Team` tool's `subagent_type` enum and rejects every other target at runtime; a binding that declares nothing is **not** restricted — any Team in the Flow can be dispatched to |
 | `depends_on` | []string | Teams that must finish first |
-| `lifecycle` | string | `shared` (default: one session per FlowSession, reused by every dispatch) or `isolated` (one instance per task). `--check-config` 会拒绝两种非法组合：`isolated` 未声明 `inputs.user_message: true`，以及**入口 Team**（`entry`）声明 `isolated` |
+| `lifecycle` | string | `shared` (default: one session per FlowSession, reused by every dispatch) or `isolated` (one instance per task). 加载期拒绝两种非法组合（`--check-config` 同样报错）：`isolated` 未声明 `inputs.user_message: true`，以及**入口 Team**（`entry`）声明 `isolated` |
 | `inputs` | object/list | User message and SharedRecord inputs |
 | `on_proceed` | list or object | Fixed routing when the Team ends with `proceed` |
 
@@ -104,9 +104,10 @@ continuation:
   (task identity + user text + authorization) and each isolated task execution
   publishes a bounded `TaskSummary` flow record (`status`, ≤200-char summary,
   artifact names, metrics).
-- A user-started direct task finishing with `done` / `failed` / `blocked` /
-  `need_authorization` posts a summary mailbox message to every Team listed in
-  `subscriptions` whose `of`/`events` match, then wakes the session (a pending
+- A user-started direct task finishing with `done` / `failed` /
+  `need_authorization` (a `waiting` turn is not delivered) posts a summary
+  mailbox message to every Team listed in `subscriptions` whose `of`/`events`
+  match, then wakes the session (a pending
   summary for the same subscriber and task is coalesced into one message).
 - Every user message records a `session.user_input.routed` event carrying
   `target_team`, `task_key`, `new_instance` and `reason`
