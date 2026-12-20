@@ -3341,20 +3341,25 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		"Bash": {
 			Name: "Bash", Type: "object",
 			Description: "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
+				"A foreground call waits up to yield_time_ms (default 120000 = 2 minutes) for the command to finish. If it is still running then, the call returns the output so far with a bash_id and the command keeps running: call Bash with bash_id (and optional yield_time_ms) to wait for new output or exit, or Bash with bash_id and stop=true to terminate it. Output returned by a poll is only what is new since the previous call.\n\n" +
 				"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
 				"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
 				"- Pass cwd (relative to the workspace root) instead of prefixing every command with `cd <dir> &&`.\n" +
 				"- A non-zero exit code is a failed call even when stdout has text: read the exit code and stderr before retrying, and do not repeat an identical failing command.\n" +
 				"- A refusal from permissions or a guard is final: do not retry the same effect through another command or tool.\n" +
-				"- Never run commands that wait for input or open an editor.",
+				"- Never run commands that wait for input or open an editor. Start servers/background children with output redirected to a file and stop them by PID; never block reading a long-lived child's pipe.\n" +
+				"- Long commands: pass a larger timeout_ms when you know the work is slow; poll a yielded bash_id with a generous yield_time_ms instead of re-running the command.",
 			Properties: map[string]types.JSONProperty{
 				"command":          {Type: "string", Description: "Shell command to execute"},
 				"stdin":            {Type: "string", Description: "Optional standard input"},
 				"cwd":              {Type: "string", Description: "Working directory relative to the workspace root; defaults to the workspace root"},
 				"timeout_ms":       {Type: "integer", Description: "Optional timeout in milliseconds"},
 				"max_output_bytes": {Type: "integer", Description: "Maximum stdout/stderr bytes returned"},
+				"bash_id":          {Type: "string", Description: "Handle of a command returned earlier as still running: poll it or stop it instead of passing command"},
+				"yield_time_ms":    {Type: "integer", Description: "Milliseconds to wait before returning control. For a new command: default 120000; for polling a bash_id: default 60000"},
+				"stop":             {Type: "boolean", Description: "With bash_id: terminate the running command (process group) and return its final output"},
 			},
-			Required: []string{"command"},
+			Required: []string{},
 		},
 		"WebSearch": {
 			Name: "WebSearch", Type: "object",

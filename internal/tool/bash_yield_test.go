@@ -1,0 +1,125 @@
+package tool
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestBashYieldReturnsHandleAndPollGetsCompletion(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"command":       "sleep 0.3; printf done",
+		"yield_time_ms": 50,
+		"timeout_ms":    5000,
+	})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, "running", result.Metadata["status"])
+	id, _ := result.Metadata["bash_id"].(string)
+	require.NotEmpty(t, id)
+	require.Contains(t, result.Content, "still running")
+	require.Contains(t, result.Content, id)
+
+	polled, err := tool.Execute(context.Background(), map[string]any{
+		"bash_id":       id,
+		"yield_time_ms": 3000,
+	})
+	require.NoError(t, err)
+	require.True(t, polled.Success)
+	require.Equal(t, "completed", polled.Metadata["status"])
+	require.Equal(t, 0, polled.Metadata["exit_code"])
+	require.Contains(t, polled.Content, "done")
+}
+
+func TestBashPollReturnsOnlyNewOutput(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"command":       "printf first; sleep 0.25; printf second",
+		"yield_time_ms": 100,
+		"timeout_ms":    5000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "running", result.Metadata["status"])
+	id, _ := result.Metadata["bash_id"].(string)
+	require.Contains(t, result.Content, "first")
+	require.NotContains(t, result.Content, "second")
+
+	polled, err := tool.Execute(context.Background(), map[string]any{
+		"bash_id":       id,
+		"yield_time_ms": 3000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "completed", polled.Metadata["status"])
+	require.Contains(t, polled.Content, "second")
+	require.NotContains(t, polled.Content, "first", "a poll returns only what is new since the previous call")
+}
+
+func TestBashPollTimesOutWithoutKillingTheCommand(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"command":       "sleep 0.4; printf late",
+		"yield_time_ms": 30,
+		"timeout_ms":    5000,
+	})
+	require.NoError(t, err)
+	id, _ := result.Metadata["bash_id"].(string)
+	require.NotEmpty(t, id)
+
+	stillRunning, err := tool.Execute(context.Background(), map[string]any{
+		"bash_id":       id,
+		"yield_time_ms": 50,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "running", stillRunning.Metadata["status"])
+	require.True(t, stillRunning.Success)
+
+	final, err := tool.Execute(context.Background(), map[string]any{
+		"bash_id":       id,
+		"yield_time_ms": 3000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "completed", final.Metadata["status"])
+	require.Contains(t, final.Content, "late")
+}
+
+func TestBashStopTerminatesYieldedCommand(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"command":       "sleep 30",
+		"yield_time_ms": 50,
+		"timeout_ms":    60000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "running", result.Metadata["status"])
+	id, _ := result.Metadata["bash_id"].(string)
+
+	started := time.Now()
+	stopped, err := tool.Execute(context.Background(), map[string]any{
+		"bash_id": id,
+		"stop":    true,
+	})
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), 5*time.Second)
+	require.False(t, stopped.Success)
+	require.Equal(t, "stopped", stopped.Metadata["status"])
+	require.Contains(t, stopped.Error, "stopped")
+}
+
+func TestBashUnknownHandleIsAnError(t *testing.T) {
+	tool := NewBashTool(newTestWorkspace(t, t.TempDir()))
+	result, err := tool.Execute(context.Background(), map[string]any{"bash_id": "bash_missing"})
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "unknown bash_id")
+}
