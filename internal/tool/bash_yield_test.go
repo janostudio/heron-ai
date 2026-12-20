@@ -123,3 +123,9 @@ func TestBashUnknownHandleIsAnError(t *testing.T) {
 	require.False(t, result.Success)
 	require.Contains(t, result.Error, "unknown bash_id")
 }
+
+func TestBashParametersAllowBashIDOnly(t *testing.T) {
+	tool := NewBashTool(newTestWorkspace(t, t.TempDir()))
+	require.NoError(t, ValidateParameters(tool.Parameters(), map[string]any{"bash_id": "bash_x"}))
+	require.NoError(t, ValidateParameters(tool.Parameters(), map[string]any{"command": "echo hi"}))
+}

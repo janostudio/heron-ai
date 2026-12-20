@@ -223,7 +223,7 @@ func (t *BashTool) Execution() types.ToolExecutionSpec {
 }
 func (t *BashTool) Parameters() map[string]any {
 	return map[string]any{
-		"command": map[string]any{"type": "string", "description": "Shell command to execute", "required": true},
+		"command": map[string]any{"type": "string", "description": "Shell command to execute (required unless bash_id is given)"},
 		"stdin":   map[string]any{"type": "string", "description": "Optional standard input"},
 		"cwd": map[string]any{
 			"type":        "string",
