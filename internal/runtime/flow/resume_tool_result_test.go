@@ -579,8 +579,14 @@ func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
 	}))
 	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
+			Type: types.EventTeamTurnStarted, FlowSessionID: session.ID,
+			FlowTurnID: "ft-route", TeamID: caller, TeamTurnID: "tt-route-1",
+		},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
 			Type: types.EventTeamTurnEnded, FlowSessionID: session.ID,
-			FlowTurnID: "ft-route", TeamID: caller,
+			FlowTurnID: "ft-route", TeamID: caller, TeamTurnID: "tt-route-1",
 		},
 		Payload: map[string]any{
 			"stop_reason": string(types.StopEndTurn),
@@ -595,4 +601,44 @@ func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
 		Status: "done", Reply: "汇报：已核对",
 	}))
 	require.Empty(t, recorder.recorded(), "路由唤醒已回复过的结论不再跑第二轮")
+}
+
+// 调用方回合在 callee 记录发布之前就已开始（尚未看到它）时，它结束时的回复不能
+// 被当作“已答复该结论”，否则工具结果唤醒被吞，流水线停住。
+func TestConclusionAlreadyDeliveredIgnoresTurnStartedBeforeRecord(t *testing.T) {
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{},
+		storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t))), nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-before-record", types.SessionIdle)
+
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventTeamTurnStarted, FlowSessionID: session.ID,
+			FlowTurnID: "ft-caller", TeamID: "dev", TeamTurnID: "tt-caller-1",
+		},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventSharedRecordPublished, FlowSessionID: session.ID,
+			FlowTurnID: "ft-callee", TeamID: "coding",
+		},
+		Payload: map[string]any{"record": types.SharedRecord{
+			RecordID: "rec-coding-1", Name: "ChangeSet", Scope: types.RecordScopeFlow,
+			Producer: types.ProducerRef{TeamID: "coding"},
+			Summary:  "收窄完成",
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventTeamTurnEnded, FlowSessionID: session.ID,
+			FlowTurnID: "ft-caller", TeamID: "dev", TeamTurnID: "tt-caller-1",
+		},
+		Payload: map[string]any{
+			"stop_reason": string(types.StopEndTurn),
+			"team_result": types.TeamTurnResult{Reply: "拦截范围违规，正在收窄"},
+		},
+	}))
+
+	require.False(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "coding", "dev"),
+		"a reply from a turn that started before the record did not read that record")
 }
