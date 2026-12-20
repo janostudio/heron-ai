@@ -543,3 +543,56 @@ func TestResumeForToolResultSkipsConclusionAlreadyDeliveredByRoute(t *testing.T)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(stored.Messages), 3, "工具结果仍要进入调用方对话记录")
 }
+
+// 记录落在调用方回合开始之后（未被 record.consumed 覆盖）时，按“调用方已在
+// 记录发布后正常回复过”判定结论已送达，工具结果不再跑第二轮。
+func TestResumeForToolResultSkipsConclusionAnsweredAfterRecord(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-answer-dupe", types.SessionIdle)
+	caller := "default"
+	id := callerTranscriptID(session.ID, caller, "coordinator")
+	require.NoError(t, transcripts.Save(ctx, types.AgentTranscript{
+		ID:            id,
+		FlowSessionID: session.ID,
+		TeamID:        caller,
+		CallID:        "coordinator",
+		Messages:      []types.Message{{Role: "user", Content: "核对契约"}},
+		UpdatedAt:     time.Now().UTC(),
+	}))
+
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventSharedRecordPublished, FlowSessionID: session.ID,
+			FlowTurnID: "ft-callee", TeamID: "owner",
+		},
+		Payload: map[string]any{"record": types.SharedRecord{
+			RecordID: "rec-owner-2", Name: "OwnerReply", Scope: types.RecordScopeFlow,
+			Producer: types.ProducerRef{TeamID: "owner"},
+			Summary:  "汇报：已核对",
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type: types.EventTeamTurnEnded, FlowSessionID: session.ID,
+			FlowTurnID: "ft-route", TeamID: caller,
+		},
+		Payload: map[string]any{
+			"stop_reason": string(types.StopEndTurn),
+			"team_result": types.TeamTurnResult{Reply: "已转述：已核对"},
+		},
+	}))
+
+	require.True(t, rt.conclusionAlreadyDelivered(ctx, session.ID, "owner", caller))
+
+	require.NoError(t, rt.ResumeForToolResult(ctx, session.ID, TeamResultSignal{
+		TaskID: "task-answer-dupe", TeamID: "owner", CallerTeam: caller, CallID: "coordinator",
+		Status: "done", Reply: "汇报：已核对",
+	}))
+	require.Empty(t, recorder.recorded(), "路由唤醒已回复过的结论不再跑第二轮")
+}

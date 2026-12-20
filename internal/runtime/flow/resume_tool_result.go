@@ -411,7 +411,15 @@ func (r *Runtime) conclusionAlreadyDelivered(ctx context.Context, sessionID, cal
 		return false
 	}
 	consumedTurn := ""
-	for _, event := range events {
+	lastPublished := -1
+	for index, event := range events {
+		if event.Type == types.EventSharedRecordPublished {
+			record, ok := sharedRecordFromPayload(event.Payload)
+			if ok && record.RecordID == latestID {
+				lastPublished = index
+			}
+			continue
+		}
 		if event.Type != types.EventSharedRecordConsumed {
 			continue
 		}
@@ -425,14 +433,31 @@ func (r *Runtime) conclusionAlreadyDelivered(ctx context.Context, sessionID, cal
 		}
 		consumedTurn = event.FlowTurnID
 	}
-	if consumedTurn == "" {
+	if consumedTurn != "" {
+		for _, event := range events {
+			if event.Type != types.EventFlowTurnEnded || event.FlowTurnID != consumedTurn {
+				continue
+			}
+			if payloadString(event.Payload, "stop_reason") == string(types.StopEndTurn) {
+				return true
+			}
+		}
+	}
+	// The route wake runs the caller's own turn in the same FlowTurn, and its
+	// record consumption can fall outside the record window when the callee's
+	// record lands at the same instant. A caller turn that ended normally with
+	// a reply after the record was published answered the same conclusion.
+	if lastPublished < 0 {
 		return false
 	}
-	for _, event := range events {
-		if event.Type != types.EventFlowTurnEnded || event.FlowTurnID != consumedTurn {
+	for _, event := range events[lastPublished+1:] {
+		if event.Type != types.EventTeamTurnEnded || event.TeamID != caller {
 			continue
 		}
-		if payloadString(event.Payload, "stop_reason") == string(types.StopEndTurn) {
+		if payloadString(event.Payload, "stop_reason") != string(types.StopEndTurn) {
+			continue
+		}
+		if teamTurnReplyText(event.Payload) != "" {
 			return true
 		}
 	}
@@ -469,5 +494,30 @@ func sharedRecordFromPayload(payload map[string]any) (types.SharedRecord, bool) 
 		return record, true
 	default:
 		return types.SharedRecord{}, false
+	}
+}
+
+// teamTurnReplyText reads the reply a team turn ended with out of an
+// EventTeamTurnEnded payload, for events that were re-marshalled to maps.
+func teamTurnReplyText(payload map[string]any) string {
+	raw, ok := payload["team_result"]
+	if !ok {
+		return ""
+	}
+	switch value := raw.(type) {
+	case types.TeamTurnResult:
+		return strings.TrimSpace(value.Reply)
+	case map[string]any:
+		data, err := json.Marshal(value)
+		if err != nil {
+			return ""
+		}
+		var result types.TeamTurnResult
+		if err := json.Unmarshal(data, &result); err != nil {
+			return ""
+		}
+		return strings.TrimSpace(result.Reply)
+	default:
+		return ""
 	}
 }
