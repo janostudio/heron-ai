@@ -523,6 +523,11 @@ type CommandRequest struct {
 	Dir            string
 	Kind           string
 	MaxOutputBytes int
+	// OnOutput receives command output as it is produced, before the command
+	// exits. It is best-effort: the final CommandResult still carries the
+	// bounded output. A background-aware caller uses it to stream chunks and
+	// detect a command that has gone silent.
+	OnOutput func(stream string, chunk []byte)
 }
 
 type CommandResult struct {
@@ -596,8 +601,13 @@ func (s *localWorkspace) Run(ctx context.Context, req CommandRequest) (CommandRe
 	}
 	stdout.limit = outputLimit
 	stderr.limit = outputLimit
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	if req.OnOutput != nil {
+		cmd.Stdout = io.MultiWriter(&stdout, outputCallback{stream: "stdout", sink: req.OnOutput})
+		cmd.Stderr = io.MultiWriter(&stderr, outputCallback{stream: "stderr", sink: req.OnOutput})
+	} else {
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+	}
 	err := cmd.Run()
 	exitCode := 0
 	if err != nil {
@@ -1232,6 +1242,22 @@ func compileGlob(pattern string) (*regexp.Regexp, error) {
 	}
 	b.WriteString("$")
 	return regexp.Compile(b.String())
+}
+
+// outputCallback forwards shell output chunks to a streaming sink while the
+// command is still running. It copies the bytes: the caller may keep them
+// after the writer returns.
+type outputCallback struct {
+	stream string
+	sink   func(stream string, chunk []byte)
+}
+
+func (w outputCallback) Write(p []byte) (int, error) {
+	if len(p) > 0 && w.sink != nil {
+		chunk := append([]byte(nil), p...)
+		w.sink(w.stream, chunk)
+	}
+	return len(p), nil
 }
 
 type limitedBuffer struct {

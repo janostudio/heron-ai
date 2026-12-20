@@ -406,8 +406,13 @@ func (s *sshWorkspace) Run(ctx context.Context, req CommandRequest) (CommandResu
 	}
 	stdout.limit = outputLimit
 	stderr.limit = outputLimit
-	session.Stdout = &stdout
-	session.Stderr = &stderr
+	if req.OnOutput != nil {
+		session.Stdout = io.MultiWriter(&stdout, outputCallback{stream: "stdout", sink: req.OnOutput})
+		session.Stderr = io.MultiWriter(&stderr, outputCallback{stream: "stderr", sink: req.OnOutput})
+	} else {
+		session.Stdout = &stdout
+		session.Stderr = &stderr
+	}
 
 	// The remote command is executed with the workspace root as cwd so that
 	// relative paths resolve exactly as they would for the local backend.

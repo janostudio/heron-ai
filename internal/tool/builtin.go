@@ -198,21 +198,24 @@ func (t *WriteTool) Execute(ctx context.Context, params map[string]any) (*types.
 // lifted into the Agent Task runtime without changing the Agent-facing name.
 type BashTool struct {
 	workspace workspace.Workspace
+	tasks     *BashTaskBook
 }
 
 func NewBashTool(ws workspace.Workspace) *BashTool {
-	return &BashTool{workspace: ws}
+	return &BashTool{workspace: ws, tasks: newBashTaskBook()}
 }
 
 func (t *BashTool) Name() string { return "Bash" }
 func (t *BashTool) Description() string {
 	return "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
+		"A foreground call waits up to yield_time_ms (default 120000 = 2 minutes) for the command to finish. If it is still running then, the call returns the output so far with a bash_id and the command keeps running: call Bash with bash_id (and optional yield_time_ms) to wait for new output or exit, or Bash with bash_id and stop=true to terminate it. Output returned by a poll is only what is new since the previous call.\n\n" +
 		"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
 		"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
 		"- Pass cwd (relative to the workspace root) instead of prefixing every command with `cd <dir> &&`.\n" +
 		"- A non-zero exit code is a failed call even when stdout has text: read the exit code and stderr before retrying, and do not repeat an identical failing command.\n" +
 		"- A refusal from permissions or a guard is final: do not retry the same effect through another command or tool.\n" +
-		"- Never run commands that wait for input or open an editor."
+		"- Never run commands that wait for input or open an editor. Start servers/background children with output redirected to a file and stop them by PID; never block reading a long-lived child's pipe.\n" +
+		"- Long commands: pass a larger timeout_ms when you know the work is slow; poll a yielded bash_id with a generous yield_time_ms instead of re-running the command."
 }
 func (t *BashTool) NeedsApproval() bool { return false }
 func (t *BashTool) Execution() types.ToolExecutionSpec {
@@ -237,11 +240,30 @@ func (t *BashTool) Parameters() map[string]any {
 			"description": "Maximum stdout/stderr bytes returned",
 			"aliases":     []string{"max_output_tokens", "max_output"},
 		},
+		"bash_id": map[string]any{
+			"type":        "string",
+			"description": "Handle of a command returned earlier as still running: poll it or stop it instead of passing command",
+		},
+		"yield_time_ms": map[string]any{
+			"type":        "integer",
+			"description": "Milliseconds to wait before returning control. For a new command: default 120000; for polling a bash_id: default 60000",
+			"aliases":     []string{"wait_ms"},
+		},
+		"stop": map[string]any{
+			"type":        "boolean",
+			"description": "With bash_id: terminate the running command (process group) and return its final output",
+		},
 	}
 }
 func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.ToolResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if bashID := strings.TrimSpace(stringParam(params, "bash_id")); bashID != "" {
+		if strings.TrimSpace(stringParam(params, "command")) != "" {
+			return &types.ToolResult{Success: false, Error: "pass either command or bash_id, not both"}, nil
+		}
+		return t.pollBashTask(ctx, params, bashID), nil
 	}
 	command, _ := params["command"].(string)
 	if strings.TrimSpace(command) == "" {
@@ -259,47 +281,31 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	if t.workspace == nil {
 		return &types.ToolResult{Success: false, Error: "workspace is not configured"}, nil
 	}
-	execCtx, cancel := commandContext(ctx, intParam(params, "timeout_ms"))
-	defer cancel()
-	scope, _ := types.ToolScopeFromContext(ctx)
-	result, err := t.workspace.Run(execCtx, workspace.CommandRequest{
-		Command:        command,
-		Stdin:          stringParam(params, "stdin"),
-		Shell:          "/bin/bash",
-		Dir:            stringParam(params, "cwd"),
-		Kind:           "bash",
-		MaxOutputBytes: intParam(params, "max_output_bytes"),
-		// Who is calling is the one thing a shell cannot find out for itself.
-		// See types.ToolScope.ToolEnv for the names and why empty ones are
-		// omitted rather than exported empty.
-		ExtraEnv: scope.ToolEnv(),
-	})
-	content := result.Stdout
-	if result.Stderr != "" {
-		if content != "" {
-			content += "\n"
+	if t.tasks == nil {
+		t.tasks = newBashTaskBook()
+	}
+	t.tasks.cleanup()
+
+	yieldMS := intParam(params, "yield_time_ms")
+	if yieldMS <= 0 {
+		yieldMS = int(DefaultBashYieldTimeout / time.Millisecond)
+	}
+	task := t.startBashTask(ctx, params, intParam(params, "timeout_ms"))
+	finished, canceled := awaitTask(ctx, task, time.Duration(yieldMS)*time.Millisecond)
+	if finished {
+		return t.finalBashResult(task), nil
+	}
+	if canceled {
+		result := t.finalBashResult(task)
+		if result.Success {
+			result.Success = false
 		}
-		content += result.Stderr
+		if result.Error == "" {
+			result.Error = "command canceled"
+		}
+		return result, nil
 	}
-	success := err == nil && result.ExitCode == 0 && !result.TimedOut && !result.Canceled
-	message := map[string]any{
-		"exit_code": result.ExitCode,
-		"timed_out": result.TimedOut,
-		"canceled":  result.Canceled,
-		"truncated": result.Truncated,
-		"stdout":    result.Stdout,
-		"stderr":    result.Stderr,
-	}
-	if err != nil && content == "" {
-		content = err.Error()
-	}
-	return &types.ToolResult{
-		Success:      success,
-		Content:      content,
-		Error:        toolError(err, result.ExitCode, result.TimedOut, result.Canceled),
-		Metadata:     message,
-		WorkspaceOps: []types.WorkspaceOperation{result.Operation},
-	}, nil
+	return t.runningBashResult(task), nil
 }
 
 func toolError(err error, exitCode int, timedOut, canceled bool) string {
