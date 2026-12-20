@@ -346,6 +346,11 @@ export function attachSessionStream(body) {
       var liveUsage = (event.payload || {}).usage || {};
       bumpHeaderStat("input", liveUsage.prompt_tokens || 0);
       bumpHeaderStat("output", liveUsage.completion_tokens || 0);
+      /* The same hit count arrives under one name or the other, so each name
+       * keeps its own total and the card takes the larger one. */
+      bumpHeaderStat("cacheHitPrompt", liveUsage.prompt_cache_hit_tokens || 0);
+      bumpHeaderStat("cacheHitRead", liveUsage.cache_read_input_tokens || 0);
+      bumpHeaderStat("cacheMiss", liveUsage.prompt_cache_miss_tokens || 0);
     } else if (event.type === "session.tool_call.started") {
       bumpHeaderStat("tools", 1);
     }

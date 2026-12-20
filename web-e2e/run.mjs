@@ -4492,6 +4492,41 @@ await run("record: the header totals open a card with the rest", async () => {
   await context.close();
 });
 
+/* ---------- the card's cache numbers follow the stream ---------- */
+await run("record: the card's cache numbers follow the stream", async () => {
+  // The card is painted from the record snapshot, so the usage the stream
+  // reports afterwards has to be folded into its two cache rows as it arrives.
+  streamStartDelayMs = 800;
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_open_turn`);
+    await page.waitForSelector(".stats-toggle", { timeout: 5000 });
+    await page.locator(".stats-toggle").click();
+    const cardRows = () => page.evaluate(() => {
+      const rows = {};
+      document.querySelectorAll(".stats-pop .pop-row").forEach((node) => {
+        rows[node.querySelector(".pop-label").textContent] = node.querySelector("b").textContent;
+      });
+      return rows;
+    });
+    const before = await cardRows();
+    checkEqual("卡片先显示快照的缓存命中率", before["缓存命中"], "90%");
+    checkEqual("卡片先显示快照的命中与未命中", before["命中 / 未命中"], "900 / 100");
+    await page.waitForFunction(() => {
+      const hit = Array.from(document.querySelectorAll(".stats-pop .pop-row"))
+        .find((node) => node.querySelector(".pop-label").textContent === "缓存命中");
+      return Boolean(hit) && hit.querySelector("b").textContent !== "90%";
+    }, null, { timeout: 8000 });
+    const after = await cardRows();
+    checkEqual("流里的用量计入缓存命中率", after["缓存命中"], "85%");
+    checkEqual("流里的用量计入命中与未命中", after["命中 / 未命中"], "1.1k / 200");
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
+  }
+});
+
 /* ---------- the page title is the conversation's, not the loaded page's ---------- */
 await run("record: the title is the server's, not the loaded page's", async () => {
   const { context, page } = await newPage(browser, { token: TOKEN });
