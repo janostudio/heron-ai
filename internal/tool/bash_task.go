@@ -101,6 +101,21 @@ func (t *bashTask) finish(result workspace.CommandResult, err error) {
 	t.mu.Unlock()
 }
 
+func (t *bashTask) finishedState() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.finished
+}
+
+func (t *bashTask) cancelTask() {
+	t.mu.Lock()
+	cancel := t.cancel
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // takeDelta returns output produced since the previous delivery and advances
 // the read cursor, so a poll answers with new output instead of repeating
 // everything the model has already seen.
@@ -160,15 +175,19 @@ func (b *BashTaskBook) cleanup() {
 }
 
 // startBashTask launches a Bash command in its own goroutine with streaming
-// output attached. The command context derives from the caller's context, so
-// ending or cancelling the turn still stops it (the workspace kills the process
-// group on context cancellation).
+// output attached. The command runs on its own deadline + explicit stop path,
+// not on the per-call context, so a yielded command keeps running across the
+// tool call that started it.
 func (t *BashTool) startBashTask(ctx context.Context, params map[string]any, timeoutMS int) *bashTask {
 	limit := intParam(params, "max_output_bytes")
 	if limit <= 0 {
 		limit = workspace.DefaultCommandMaxBytes
 	}
-	execCtx, cancel := commandContext(ctx, timeoutMS)
+	// The command outlives this tool call: the agent runtime cancels the
+	// per-call context as soon as Execute returns, so binding the process to it
+	// killed a yielded command before the model could poll it. Lifetime is
+	// bounded by timeout_ms plus the explicit stop path instead.
+	execCtx, cancel := commandContext(context.Background(), timeoutMS)
 	task := newBashTask(t.tasks.nextTaskID(), limit, cancel)
 	scope, _ := types.ToolScopeFromContext(ctx)
 	req := workspace.CommandRequest{
@@ -195,31 +214,6 @@ func (t *BashTool) lookupTask(id string) *bashTask {
 		return nil
 	}
 	return t.tasks.get(strings.TrimSpace(id))
-}
-
-// awaitTask waits until the task finishes, the caller's context is cancelled,
-// or the yield window expires.
-func awaitTask(ctx context.Context, task *bashTask, wait time.Duration) (finished bool, canceled bool) {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-task.done:
-		return true, false
-	case <-ctx.Done():
-		select {
-		case <-task.done:
-			return true, true
-		case <-time.After(2 * time.Second):
-			return false, true
-		}
-	case <-timer.C:
-		select {
-		case <-task.done:
-			return true, false
-		default:
-			return false, false
-		}
-	}
 }
 
 func (t *BashTool) finalBashResult(task *bashTask) *types.ToolResult {
@@ -326,25 +320,43 @@ func (t *BashTool) pollBashTask(ctx context.Context, params map[string]any, id s
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("unknown bash_id %q (it may have expired)", id)}
 	}
 	if boolParam(params, "stop") {
-		return t.stopBashTask(ctx, task)
+		return t.stopBashTask(task)
 	}
 	waitMS := intParam(params, "yield_time_ms")
 	if waitMS <= 0 {
 		waitMS = int(DefaultBashPollTimeout / time.Millisecond)
 	}
-	finished, canceled := awaitTask(ctx, task, time.Duration(waitMS)*time.Millisecond)
-	if finished {
+	timer := time.NewTimer(time.Duration(waitMS) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-task.done:
 		return t.finalBashResult(task)
-	}
-	if canceled {
+	case <-timer.C:
+		if task.finishedState() {
+			return t.finalBashResult(task)
+		}
+		return t.runningBashResult(task)
+	case <-ctx.Done():
+		// The caller's turn was cancelled while waiting: take the command down
+		// with it rather than leaving an unwatched process behind.
+		task.cancelTask()
+		select {
+		case <-task.done:
+			return t.finalBashResult(task)
+		case <-time.After(2 * time.Second):
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			return &types.ToolResult{Success: false, Error: "command timed out", Metadata: map[string]any{
+				"status": "timed_out", "bash_id": task.id, "timed_out": true,
+			}}
+		}
 		return &types.ToolResult{Success: false, Error: "command canceled", Metadata: map[string]any{
 			"status": "canceled", "bash_id": task.id,
 		}}
 	}
-	return t.runningBashResult(task)
 }
 
-func (t *BashTool) stopBashTask(ctx context.Context, task *bashTask) *types.ToolResult {
+func (t *BashTool) stopBashTask(task *bashTask) *types.ToolResult {
 	task.mu.Lock()
 	if !task.finished {
 		task.stopRequested = true
@@ -354,9 +366,12 @@ func (t *BashTool) stopBashTask(ctx context.Context, task *bashTask) *types.Tool
 	if cancel != nil {
 		cancel()
 	}
-	finished, _ := awaitTask(ctx, task, 3*time.Second)
-	if !finished {
-		return t.runningBashResult(task)
+	select {
+	case <-task.done:
+	case <-time.After(3 * time.Second):
 	}
-	return t.finalBashResult(task)
+	if task.finishedState() {
+		return t.finalBashResult(task)
+	}
+	return t.runningBashResult(task)
 }

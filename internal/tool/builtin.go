@@ -291,21 +291,37 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.T
 		yieldMS = int(DefaultBashYieldTimeout / time.Millisecond)
 	}
 	task := t.startBashTask(ctx, params, intParam(params, "timeout_ms"))
-	finished, canceled := awaitTask(ctx, task, time.Duration(yieldMS)*time.Millisecond)
-	if finished {
+	timer := time.NewTimer(time.Duration(yieldMS) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-task.done:
 		return t.finalBashResult(task), nil
-	}
-	if canceled {
+	case <-ctx.Done():
+		task.cancelTask()
+		select {
+		case <-task.done:
+		case <-time.After(2 * time.Second):
+		}
 		result := t.finalBashResult(task)
 		if result.Success {
 			result.Success = false
 		}
-		if result.Error == "" {
+		if ctx.Err() == context.DeadlineExceeded {
+			result.Error = "command timed out"
+			if result.Metadata != nil {
+				result.Metadata["status"] = "timed_out"
+				result.Metadata["timed_out"] = true
+			}
+		} else if result.Error == "" {
 			result.Error = "command canceled"
 		}
 		return result, nil
+	case <-timer.C:
+		if task.finishedState() {
+			return t.finalBashResult(task), nil
+		}
+		return t.runningBashResult(task), nil
 	}
-	return t.runningBashResult(task), nil
 }
 
 func toolError(err error, exitCode int, timedOut, canceled bool) string {

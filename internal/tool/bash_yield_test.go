@@ -129,3 +129,30 @@ func TestBashParametersAllowBashIDOnly(t *testing.T) {
 	require.NoError(t, ValidateParameters(tool.Parameters(), map[string]any{"bash_id": "bash_x"}))
 	require.NoError(t, ValidateParameters(tool.Parameters(), map[string]any{"command": "echo hi"}))
 }
+
+// 工具调用自己的 ctx 在 Execute 返回后会被取消；被 yield 的后台命令不能因此被杀死，
+// 否则下一步用 bash_id 轮询只能拿到 canceled。
+func TestBashYieldSurvivesCallerContextCancellation(t *testing.T) {
+	dir := t.TempDir()
+	tool := NewBashTool(newTestWorkspace(t, dir))
+	ctx, cancel := context.WithCancel(context.Background())
+
+	result, err := tool.Execute(ctx, map[string]any{
+		"command":       "sleep 0.3; printf survived",
+		"yield_time_ms": 30,
+		"timeout_ms":    5000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "running", result.Metadata["status"])
+	id, _ := result.Metadata["bash_id"].(string)
+	cancel() // the per-call context ends as soon as the tool returns
+
+	polled, err := tool.Execute(context.Background(), map[string]any{
+		"bash_id":       id,
+		"yield_time_ms": 3000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "completed", polled.Metadata["status"])
+	require.True(t, polled.Success)
+	require.Contains(t, polled.Content, "survived")
+}
