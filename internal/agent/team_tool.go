@@ -245,6 +245,11 @@ func teamOutcomeResult(teamID string, outcome types.TeamCallOutcome) *types.Tool
 	case content == "":
 		content = fmt.Sprintf("%s finished without a written answer.", teamID)
 	}
+	if outcome.Status == "dispatched" && outcome.Error == "" {
+		// The callee's own round answered, but the work it handed downstream is
+		// still running. A receipt worded like an answer gets relayed as one.
+		content += "\n\n(dispatched: downstream work is still in flight; the conclusion will arrive later as a message — do not relay this as the final answer.)"
+	}
 	// Record names stay visible as a short footer: a caller quoting its evidence
 	// reads them, while the body remains an answer.
 	if len(outcome.Records) > 0 {

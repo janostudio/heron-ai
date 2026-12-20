@@ -1440,6 +1440,16 @@ func (r *Runtime) runTurnWithOrigin(
 		// routed once per batch and sees every sibling's records, including
 		// TeamFailureReport, instead of waking once per sibling.
 		batchRoutes := make(map[string]struct{})
+		markDelivered := func(execution teamExecution, target string) {
+			if err := r.markRecordDelivered(ctx, session, turn, execution, target); err != nil {
+				logging.Warn("mark route record delivery failed", map[string]any{
+					"flow_session_id": session.ID,
+					"flow_turn_id":    turn.ID,
+					"target":          target,
+					"error":           err.Error(),
+				})
+			}
+		}
 		enqueueBatchRoute := func(next activation) {
 			key := next.teamID + "\x00" + next.callerTeam
 			if _, aggregates := activators[next.teamID]; aggregates {
@@ -1482,6 +1492,7 @@ func (r *Runtime) runTurnWithOrigin(
 					targets = []string{execution.activation.activator}
 				}
 				for _, target := range targets {
+					markDelivered(execution, target)
 					enqueueBatchRoute(routeTo(target, execution.activation.teamID))
 				}
 			case kind == routeRetiredActivate:
@@ -1502,6 +1513,7 @@ func (r *Runtime) runTurnWithOrigin(
 					recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
 					continue
 				}
+				markDelivered(execution, target)
 				enqueueBatchRoute(routeTo(target, execution.activation.teamID))
 			case kind == routeCoordinate:
 				sourceTeam := execution.activation.teamID
@@ -1522,6 +1534,7 @@ func (r *Runtime) runTurnWithOrigin(
 					recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
 					continue
 				}
+				markDelivered(execution, execution.activation.activator)
 				enqueueBatchRoute(routeTo(execution.activation.activator, execution.activation.teamID))
 			case kind == routeStop:
 				switch next.Action {
@@ -2171,6 +2184,48 @@ func failedTeamCalls(results []types.TeamTurnResult) (reasons []string, noneSucc
 		noneSucceeded = false
 	}
 	return reasons, noneSucceeded
+}
+
+// markRecordDelivered records that a route wake handed the callee's conclusion
+// records to target. Metadata records (TaskBrief/TaskSummary) are bookkeeping,
+// not conclusions, and are left out.
+func (r *Runtime) markRecordDelivered(ctx context.Context, session types.FlowSession, turn types.FlowTurn, execution teamExecution, target string) error {
+	target = strings.TrimSpace(target)
+	if target == "" || target == execution.activation.teamID {
+		return nil
+	}
+	ids := make([]string, 0, len(execution.result.Records))
+	seen := make(map[string]struct{}, len(execution.result.Records))
+	for _, record := range execution.result.Records {
+		if record.Scope != types.RecordScopeFlow || strings.TrimSpace(record.RecordID) == "" {
+			continue
+		}
+		if record.Kind == "task_summary" || record.Kind == "task_brief" {
+			continue
+		}
+		if _, dup := seen[record.RecordID]; dup {
+			continue
+		}
+		seen[record.RecordID] = struct{}{}
+		ids = append(ids, record.RecordID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventSharedRecordDelivered,
+			FlowSessionID: session.ID,
+			FlowTurnID:    turn.ID,
+			TeamID:        target,
+			TeamTurnID:    execution.result.Turn.ID,
+		},
+		Payload: map[string]any{
+			"team":       target,
+			"from_team":  execution.activation.teamID,
+			"record_ids": ids,
+		},
+	})
 }
 
 func (r *Runtime) publishFlowRecord(
