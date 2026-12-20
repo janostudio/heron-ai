@@ -43,8 +43,8 @@ teams:
 | `entry` | string | Flow-local name of the Team every FlowTurn starts at. It is the only Team nobody activated, so it has no one to return to |
 | `teams` | map | Team bindings, keyed by Flow-local Team name |
 | `workspace` | object | Execution backend (local / remote SSH), 见 [workspace](./workspace.md) |
-| `allow_user_task_continue` | bool | Optional, default `false`. When true, a user message that names an existing isolated task's `task_key` is routed straight to that task instance, bypassing `entry`; a session with exactly one open task waiting for the user also routes to that task; an ambiguous reference (two matching tasks) or a message with an explicit target still follows the normal path. The task keeps its original dispatcher as owner |
-| `subscriptions` | list | Optional, and only acted on when `allow_user_task_continue` is true. Teams to wake with a bounded `TaskSummary` after a user-started direct task finishes. Each entry: `subscriber` (flow binding; skipped when it names the task's own Team or no binding in this Flow), optional `of` (source Team names), optional `events` (`done` / `failed` / `need_authorization`; `waiting` is never delivered), optional `mode` and `user_facing` (accepted but not read by the runtime) |
+| `allow_user_task_continue` | bool | Optional, default `false`. When true, a user message that names an existing isolated task's `task_key` is routed straight to that task instance, bypassing `entry`; a session with exactly one open task waiting for the user also routes to that task; naming two different `task_key`s, or a message with an explicit target, still follows the normal path. Several instances under one `task_key` are not ambiguous: the instance waiting for the user wins when it is the only one waiting, otherwise the most recently active open instance, and failing that the most recently touched one. The task keeps its original dispatcher as owner |
+| `subscriptions` | list | Optional, and only acted on when `allow_user_task_continue` is true. Teams to wake with a bounded `TaskSummary` whenever an isolated task turn ends (a user-started direct task or a Team tool dispatch). Each entry: `subscriber` (flow binding; skipped when it names the task's own Team, the task's activator, or no binding in this Flow), optional `of` (source Team names), optional `events` (`done` / `failed` / `need_authorization`; `waiting` is never delivered), optional `mode` and `user_facing` (accepted but not read by the runtime) |
 
 Permissions are **not** here: they are one global posture in
 `settings.json` ([settings.md](./settings.md#permissions)), because "may a run on
@@ -92,9 +92,12 @@ naming its `task_key` in a user message is refused by the ownership check. A
 flow that sets `allow_user_task_continue: true` accepts such a message as a
 continuation:
 
-- When the message has no explicit `Team`/`TaskKey`/`NewInstance` and names
-  exactly one existing isolated task's `task_key` as a whole token, the runtime
-  routes it straight to that task's instance instead of starting at `entry`.
+- When the message has no explicit `Team`/`TaskKey`/`NewInstance` and names an
+  existing isolated task's `task_key` as a whole token, the runtime routes it
+  straight to that task's instance instead of starting at `entry`. Naming two
+  different keys stays on the normal path; several instances sharing one key
+  resolve to the single instance waiting for the user, else the most recently
+  active open instance, else the most recently touched one.
 - If no task key is named, a session with exactly one open task whose latest
   turn is waiting for the user (`awaiting: user`) also routes to that task; two
   willing candidates are ambiguous and left to the entry team.
@@ -103,12 +106,14 @@ continuation:
 - While the flag is on, a direct task turn publishes a `TaskBrief` flow record
   (task identity + user text + authorization) and each isolated task execution
   publishes a bounded `TaskSummary` flow record (`status`, ≤200-char summary,
-  artifact names, metrics).
-- A user-started direct task finishing with `done` / `failed` /
+  artifact names, metrics) — for a Team-tool dispatch as well as a direct task.
+- Every isolated task turn finishing with `done` / `failed` /
   `need_authorization` (a `waiting` turn is not delivered) posts a summary
   mailbox message to every Team listed in `subscriptions` whose `of`/`events`
   match, then wakes the session (a pending
   summary for the same subscriber and task is coalesced into one message).
+  The task's activator is skipped: its dispatch outcome already delivers the
+  result.
 - Every user message records a `session.user_input.routed` event carrying
   `target_team`, `task_key`, `new_instance` and `reason`
   (`task_key_reference` / `unique_waiting_owner` / `explicit_target` / `entry`).
