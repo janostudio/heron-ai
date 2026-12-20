@@ -105,6 +105,10 @@ func (r *Runtime) runMessageTurn(ctx context.Context, session types.FlowSession,
 		execution.result.Error = err.Error()
 	}
 	teamFailed := execution.result.Error != "" || execution.result.Turn.StopReason == types.StopFailed
+	// A mailbox turn executes the same isolated task shape as a Team-tool
+	// dispatch: publish its milestone summary and notify subscribers here too,
+	// with the final failed/success state.
+	r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
 
 	// Report the work message's own lifecycle first, then post the result.
 	resultPayload := map[string]any{"team_result": execution.result}
@@ -277,6 +281,17 @@ func (r *Runtime) postResult(ctx context.Context,
 ) error {
 	if target == "" {
 		return nil
+	}
+	// Waking the target with this conclusion is a route delivery: write the
+	// explicit marker the tool-result wake-up path uses to skip a duplicate
+	// turn.
+	if err := r.markRecordDelivered(ctx, session, flowTurn, execution, target); err != nil {
+		logging.Warn("mark route record delivery failed", map[string]any{
+			"flow_session_id": session.ID,
+			"flow_turn_id":    flowTurn.ID,
+			"target":          target,
+			"error":           err.Error(),
+		})
 	}
 	payload := map[string]any{"team_result": execution.result}
 	// An isolated Team's result carries its task context: the instance that

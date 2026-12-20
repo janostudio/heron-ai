@@ -70,8 +70,9 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		resolved, resolveErr := r.resolveTaskDispatch(ctx, session.ID, spec.TeamID, strings.TrimSpace(spec.TaskKey), spec.DispatchedBy)
 		if resolveErr != nil {
 			return types.TeamCallOutcome{
-				Status: "failed",
-				Error:  resolveErr.Error(),
+				Status:  "failed",
+				Error:   resolveErr.Error(),
+				TaskKey: spec.TaskKey,
 			}, nil
 		}
 		if resolved.created && spec.Authorization != nil {
@@ -85,7 +86,8 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		}
 		if !resolved.created && !resolved.authorization.ScopesEqual(spec.Authorization) {
 			return types.TeamCallOutcome{
-				Status: "failed",
+				Status:  "failed",
+				TaskKey: spec.TaskKey,
 				Error: fmt.Sprintf(
 					"task %q is frozen with a different authorization; continuing it may not change the granted scope",
 					spec.TaskKey),
@@ -97,8 +99,9 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			if limitErr := r.checkTaskLimits(ctx, session.ID, plan, defs.Limits.WithDefaults(),
 				"close finished tasks with TeamSession(action=close) before dispatching more"); limitErr != nil {
 				return types.TeamCallOutcome{
-					Status: "failed",
-					Error:  limitErr.Error(),
+					Status:  "failed",
+					Error:   limitErr.Error(),
+					TaskKey: spec.TaskKey,
 				}, nil
 			}
 		}
@@ -111,8 +114,9 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	records, loadErr := r.loadHistoricalFlowRecords(ctx, session.ID)
 	if loadErr != nil {
 		return types.TeamCallOutcome{
-			Status: "failed",
-			Error:  fmt.Sprintf("load flow records for dispatch: %v", loadErr),
+			Status:  "failed",
+			Error:   fmt.Sprintf("load flow records for dispatch: %v", loadErr),
+			TaskKey: spec.TaskKey,
 		}, nil
 	}
 
@@ -145,8 +149,9 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// dispatch that is only waiting does not block the Team either.
 	if err := r.acquireTeamSlot(ctx, session.ID, spec.TeamID, seq); err != nil {
 		return types.TeamCallOutcome{
-			Status: "failed",
-			Error:  err.Error(),
+			Status:  "failed",
+			Error:   err.Error(),
+			TaskKey: spec.TaskKey,
 		}, nil
 	}
 	slotHeld := true
@@ -189,23 +194,18 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		},
 		teamCallInput(input, spec.DispatchParams), records, recordSince, nil)
 	releaseSlot()
-	if runErr != nil {
-		return types.TeamCallOutcome{Status: "failed", Error: runErr.Error()}, nil
-	}
-	// A dispatched isolated task publishes the bounded TaskSummary a direct
-	// task publishes, so a subscribed observer hears about its milestone.
-	// The activator already receives this call's outcome, which
-	// notifyTaskSubscribers skips.
-	if summary := r.taskSummaryRecord(flowTurn, execution); summary != nil {
-		if publishErr := r.publishFlowRecord(ctx, session, flowTurn, *summary); publishErr != nil {
-			logging.Warn("publish task summary for dispatched task", map[string]any{
-				"flow_session_id": session.ID,
-				"team_id":         execution.activation.teamID,
-				"error":           publishErr.Error(),
-			})
-		} else {
-			r.notifyTaskSubscribers(ctx, session, flowTurn, execution, *summary)
+	failedOutcome := func(message string, withHandle bool) types.TeamCallOutcome {
+		outcome := types.TeamCallOutcome{Status: "failed", Error: message, TaskKey: spec.TaskKey}
+		if withHandle {
+			outcome.TeamSessionID = execution.session.ID
+			outcome.Reopened = plan.reopened
 		}
+		return outcome
+	}
+	if runErr != nil {
+		execution.result.Error = runErr.Error()
+		r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
+		return failedOutcome(runErr.Error(), true), nil
 	}
 	// A Team that called no tool did nothing: it did not look anything up, did
 	// not hand work on, did not write. Its reply is a sentence about work it is
@@ -224,19 +224,15 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		// "no tool was called" sends the caller looking for an agent that never
 		// started.
 		if detail := firstCallFailure(execution.result.CallResults); detail != "" {
-			return types.TeamCallOutcome{
-				Status: "failed",
-				Error: fmt.Sprintf(
-					"team %q could not start its calls: %s",
-					spec.TeamID, detail),
-			}, nil
+			message := fmt.Sprintf("team %q could not start its calls: %s", spec.TeamID, detail)
+			execution.result.Error = message
+			r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
+			return failedOutcome(message, true), nil
 		}
-		return types.TeamCallOutcome{
-			Status: "failed",
-			Error: fmt.Sprintf(
-				"team %q finished without calling any tool, so it did not do the work",
-				spec.TeamID),
-		}, nil
+		message := fmt.Sprintf("team %q finished without calling any tool, so it did not do the work", spec.TeamID)
+		execution.result.Error = message
+		r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
+		return failedOutcome(message, true), nil
 	}
 
 	// A caller wants the callee's answer, not its process. When the callee hands
@@ -291,7 +287,33 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			outcome.Records = append(outcome.Records, record.Name)
 		}
 	}
+	// Publish the milestone summary after every outcome decision: a failed
+	// call must not report done and a successful one must not be skipped.
+	r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
 	return outcome, nil
+}
+
+// publishDispatchedTaskSummary publishes the bounded TaskSummary of a
+// dispatched isolated task and notifies subscribed observers. It is called at
+// each terminal decision of RunTeam with the final execution result so the
+// summary status cannot disagree with the outcome the caller receives.
+func (r *Runtime) publishDispatchedTaskSummary(ctx context.Context, session types.FlowSession, flowTurn types.FlowTurn, execution teamExecution) {
+	if r == nil {
+		return
+	}
+	summary := r.taskSummaryRecord(flowTurn, execution)
+	if summary == nil {
+		return
+	}
+	if err := r.publishFlowRecord(ctx, session, flowTurn, *summary); err != nil {
+		logging.Warn("publish task summary for dispatched task", map[string]any{
+			"flow_session_id": session.ID,
+			"team_id":         execution.activation.teamID,
+			"error":           err.Error(),
+		})
+		return
+	}
+	r.notifyTaskSubscribers(ctx, session, flowTurn, execution, *summary)
 }
 
 // teamCallStatus maps the callee's route to the status the caller sees.
