@@ -247,8 +247,14 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// when it handed work further down. What proves it has not finished is its
 	// own pending call, not the route: the route-based test never fired and the
 	// callee's "I dispatched it" was handed back as the answer.
-	logTeamCallFrame("team call entered", spec.CallerTeam, spec.TeamID, map[string]any{"pending_downstream": r.hasPendingTeamCallFrom(ctx, session.ID, spec.TeamID)})
-	if r.hasPendingTeamCallFrom(ctx, session.ID, spec.TeamID) {
+	// Only calls this dispatch itself launched should hold its conclusion back.
+	// A call from an earlier dispatch (still pending) is that dispatch's
+	// business: waiting on it made a fresh message's reply wait for the whole
+	// earlier chain, even after the callee already answered it.
+	logTeamCallFrame("team call entered", spec.CallerTeam, spec.TeamID, map[string]any{
+		"pending_downstream": r.hasPendingTeamCallSince(ctx, session.ID, spec.TeamID, spec.DispatchedAt),
+	})
+	if r.hasPendingTeamCallSince(ctx, session.ID, spec.TeamID, spec.DispatchedAt) {
 		if settled := r.awaitTeamSettlement(ctx, session.ID, spec.TeamID); settled != nil {
 			settledState := "settled"
 			if settled == nil {
@@ -563,6 +569,35 @@ func callIsPending(pending map[string]bool, callID string) bool {
 // hasPendingTeamCallFrom reports whether this Team still has a call in flight.
 func (r *Runtime) hasPendingTeamCallFrom(ctx context.Context, sessionID, callerTeam string) bool {
 	return len(r.pendingCallIDs(ctx, sessionID, callerTeam)) > 0
+}
+
+// hasPendingTeamCallSince reports whether the Team still has a call in flight
+// that was started at or after since. An empty since means every pending call
+// counts.
+func (r *Runtime) hasPendingTeamCallSince(ctx context.Context, sessionID, callerTeam string, since time.Time) bool {
+	if r.tasks == nil || sessionID == "" {
+		return false
+	}
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		if task.FlowSessionID != sessionID || task.ToolName != types.ToolNameTeamRun {
+			continue
+		}
+		if task.Status != types.ToolTaskQueued && task.Status != types.ToolTaskRunning {
+			continue
+		}
+		if caller, _ := task.Arguments["caller_team"].(string); caller != callerTeam {
+			continue
+		}
+		if !since.IsZero() && !task.CreatedAt.IsZero() && task.CreatedAt.Before(since) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // lastTeamReplyEvent reads the Team's most recent conclusion from the event

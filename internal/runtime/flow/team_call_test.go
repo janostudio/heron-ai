@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -91,4 +92,22 @@ func TestHasPendingTeamCallFromFiltersByCaller(t *testing.T) {
 		"default 的调用已完成，不能算作 owner 的未完成")
 	require.False(t, rt.hasPendingTeamCallFrom(context.Background(), "fs-other", "owner"),
 		"别的会话不影响本会话")
+}
+
+// 本次派发之前就已启动的下游调用属于上一个 dispatch，不能拿来扣住本次的结论。
+func TestHasPendingTeamCallSinceIgnoresEarlierDispatchCalls(t *testing.T) {
+	earlier := time.Date(2026, 12, 20, 7, 22, 0, 0, time.UTC)
+	store := &memoryTaskStore{tasks: []types.ToolTask{{
+		ID: "t1", FlowSessionID: "fs-1", ToolName: types.ToolNameTeamRun,
+		Status: types.ToolTaskRunning, CreatedAt: earlier,
+		Arguments: map[string]any{"caller_team": "owner"},
+	}}}
+	rt := &Runtime{}
+	rt.SetTaskStore(store)
+
+	require.True(t, rt.hasPendingTeamCallSince(context.Background(), "fs-1", "owner", earlier.Add(-time.Minute)))
+	require.False(t, rt.hasPendingTeamCallSince(context.Background(), "fs-1", "owner", earlier.Add(time.Minute)),
+		"a call created before this dispatch does not hold its answer back")
+	require.True(t, rt.hasPendingTeamCallSince(context.Background(), "fs-1", "owner", time.Time{}),
+		"an empty since counts every pending call")
 }
