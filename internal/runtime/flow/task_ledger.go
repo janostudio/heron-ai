@@ -120,7 +120,7 @@ func (r *Runtime) TaskLedger(ctx context.Context, sessionID, callerSessionID str
 		}
 		fmt.Fprintf(&b, "  handle=%s", item.handle)
 	}
-	b.WriteString("\n用 Collect(handles=[handle]) 读取完整结果；总结过的任务会自动移出本表。")
+	b.WriteString("\n已完成的任务可用 Collect(handles=[handle]) 重新读取完整结果；运行中的只回状态，不要等它。总结过的任务会自动移出本表。")
 	return b.String()
 }
 

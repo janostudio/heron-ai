@@ -452,6 +452,33 @@ func TestCollectTool_TeamRunHandleReturnsPendingImmediately(t *testing.T) {
 	assert.Contains(t, entries[0]["note"], "automatically")
 }
 
+// A finished TeamRun handle is read back from the durable store: a caller
+// re-reading a result after compaction gets it instead of a pending state.
+func TestCollectTool_TeamRunHandleReturnsFinishedResult(t *testing.T) {
+	fixture, collect := newCollectFixture(t)
+	task := types.ToolTask{
+		ID:            "team-task-done",
+		FlowSessionID: "fs-1",
+		ToolName:      TeamRunToolName,
+		Status:        types.ToolTaskCompleted,
+		Result:        &types.ToolResult{Success: true, Content: "team answer"},
+	}
+	require.NoError(t, fixture.taskStore.Save(context.Background(), task))
+
+	result, err := collect.Execute(context.Background(), map[string]any{
+		"handles": []any{task.ID},
+	})
+	require.NoError(t, err)
+	assert.True(t, result.Success)
+	assert.Equal(t, false, result.Metadata["pending"])
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Content), &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "completed", entries[0]["status"])
+	assert.Equal(t, "team answer", entries[0]["reply"])
+}
+
 // Spawn children still wait, but only for the bounded wait_ms budget: a slow
 // child yields a pending entry instead of holding the turn for 15 minutes.
 func TestCollectTool_WaitMsBoundsSpawnWait(t *testing.T) {

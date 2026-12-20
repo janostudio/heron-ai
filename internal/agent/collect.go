@@ -120,11 +120,18 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 			continue
 		}
 		if task.ToolName == TeamRunToolName {
-			// A Team result is delivered by the runtime's completion callback
-			// as a tool result; waiting here would duplicate it and block the
-			// caller's turn for minutes.
-			entries[i] = teamPendingEntry(handle, task)
-			pending++
+			// A running Team result is delivered by the runtime's completion
+			// callback as a tool result; waiting here would duplicate it and
+			// block the caller's turn for minutes. A finished Team task is read
+			// back from the durable store like any other task so a caller can
+			// re-read a result after compaction.
+			if !toolTaskTerminal(task.Status) {
+				entries[i] = teamPendingEntry(handle, task)
+				pending++
+				continue
+			}
+			resolved++
+			entries[i] = collectEntry(handle, task)
 			continue
 		}
 		if toolTaskTerminal(task.Status) {

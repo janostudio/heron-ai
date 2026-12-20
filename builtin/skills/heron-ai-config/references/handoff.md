@@ -86,7 +86,7 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 ```text
 [任务清单] 你派出、还没收尾的任务（已完成待总结的排在前面）
 - worker  done  <1m  「请计算 1+1」  结果：…  handle=tt_xxx:team:worker:1
-用 Collect(handles=[handle]) 读取完整结果；总结过的任务会自动移出本表。
+已完成的任务可用 Collect(handles=[handle]) 重新读取完整结果；运行中的只回状态，不要等它。总结过的任务会自动移出本表。
 ```
 
 - 每行：Team、状态（`queued` / `running` / `done` / `failed` / `cancelled`）、
