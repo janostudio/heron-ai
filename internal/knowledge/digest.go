@@ -152,6 +152,7 @@ type LearnResult struct {
 type GCResult struct {
 	Archived []string `json:"archived"`
 	Count    int      `json:"count"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // knowledgeDraft is one parsed summarizer document plus the existing entry ids
@@ -583,22 +584,25 @@ func (s *DigestService) GC(ctx context.Context) (GCResult, error) {
 		store := NewMarkdownStore(s.files, root)
 		entries, err := store.LoadAll(ctx)
 		if err != nil {
-			return result, err
+			// One broken tree must not stop expiry collection in the others.
+			result.Warnings = append(result.Warnings, fmt.Sprintf("skip knowledge root %s: %v", root, err))
+			continue
 		}
 		for _, entry := range entries {
 			if entry.Status != "active" || !shouldArchive(entry, now) {
 				continue
 			}
 			if err := store.Archive(ctx, entry.ID); err != nil {
-				return result, err
+				result.Warnings = append(result.Warnings, fmt.Sprintf("archive %s in %s: %v", entry.ID, root, err))
+				continue
 			}
 			result.Archived = append(result.Archived, entry.ID)
 			touched[root] = true
 		}
 	}
-	s.rebuildIndexes(ctx, touched)
+	result.Warnings = append(result.Warnings, s.rebuildIndexes(ctx, touched)...)
 	result.Count = len(result.Archived)
-	logging.Info("knowledge gc", map[string]any{"archived": result.Count})
+	logging.Info("knowledge gc", map[string]any{"archived": result.Count, "warnings": len(result.Warnings)})
 	return result, nil
 }
 

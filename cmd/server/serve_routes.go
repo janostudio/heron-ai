@@ -25,6 +25,10 @@ var routeMethods = map[string][]string{
 	// workspace event stream. Reads only.
 	"/api/sessions/states": {http.MethodGet},
 	"/api/sessions/stream": {http.MethodGet},
+	"/api/sessions/search": {http.MethodGet},
+	// Deleting and rebuilding the derived session/event index is a state
+	// change, so it answers POST only.
+	"/api/sessions/reindex": {http.MethodPost},
 
 	// Switching the workspace default model writes models.json, so it is a
 	// state change and answers PUT only.

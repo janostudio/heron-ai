@@ -546,9 +546,9 @@ command prints a text table instead of opening a picker.
 that has no `.agents/` yet. An empty store prints `暂无会话` and exits 0.
 
 The session list and chat search are backed by a derived SQLite index at
-`.agents/data/session-index/sessions.db` (tables `sessions`, `events`,
-`event_terms`), built incrementally from the JSONL logs. The logs remain the
-source of truth; the database can be rebuilt at any time.
+`.agents/data/session-index/sessions.db` (tables `sessions`, `events`, and the
+FTS5 `event_search` table), built incrementally from the JSONL logs. The logs
+remain the source of truth; the database can be rebuilt at any time.
 
 ```bash
 # Full-text search across chat events (ASCII words + Chinese bigrams)
@@ -611,9 +611,9 @@ layer that produced it, so anything the Agent layer emits (`tool_call.*`,
 Team layer emits (`approval.*`, command/webhook turns) lands in `team.jsonl`.
 
 A derived SQLite database at `.agents/data/session-index/sessions.db` indexes
-these logs (session summaries, events, and full-text `event_terms`) for listing,
-chat search and fast aggregation; it is rebuilt incrementally by file size and
-never replaces the JSONL logs above.
+these logs (session summaries, events, and the FTS5 `event_search` table) for
+listing, chat search and fast aggregation; it is rebuilt incrementally by file
+size and never replaces the JSONL logs above.
 
 The three jsonl files are one append-only log split by producing layer: each
 event goes to the file of the layer that produced it, but sequence numbers come

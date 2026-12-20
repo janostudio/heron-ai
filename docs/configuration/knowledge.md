@@ -118,11 +118,11 @@ scope:
 
 Page bodies are Markdown plus three wiki conventions:
 
-- **Explicit links**: `[[<id>]]`, `[[<topic>/<id>]]`, `[[target|label]]` and `[[target#heading]]`. The target id is resolved in the page's own knowledge tree first, then in the global tree; links never resolve into another owner's private tree.
+- **Explicit links**: `[[<id>]]`, `[[<topic>/<id>]]`, `[[target|label]]` and `[[target#heading]]`. The target id is resolved in the page's own knowledge tree first, then in the global tree; links never resolve into another owner's private tree. Matches inside fenced code blocks or inline code spans are literal text, not links.
 - **Transclusion**: `![[<id>]]` embeds the target page body; `![[<id>#<heading>]]` embeds only that heading's section (until the next heading of the same or higher level). Expansion happens when reading through `Knowledge(action="read", id)`, `GET /api/knowledge/pages/{id}` or `heron knowledge read <id>`; the Markdown file keeps the raw `![[...]]` syntax. Cycles are cut with a `[transclusion cycle: ...]` marker and missing targets render as `[missing transclusion: ...]`.
 - **Tags**: `tags: [slug, ...]` in frontmatter. `RebuildIndex` writes `.tags/<tag>.md` page per root (listed in the root `index.md` under `## Tags`); `.tags/` is dot-prefixed so the loader never treats generated tag pages as knowledge entries.
 
-Backlinks and the link graph are derived from these links. Use `Knowledge(action="links", id)` for outbound + backlinks, `Knowledge(action="graph", ...)` for the induced graph, `heron knowledge links|graph`, or `GET /api/knowledge/pages/{id}/links` / `GET /api/knowledge/graph`.
+Backlinks and the link graph are derived from these links. Use `Knowledge(action="links", id)` for outbound + backlinks, `Knowledge(action="graph", ...)` for the induced graph, `heron knowledge links|graph`, or `GET /api/knowledge/pages/{id}/links` / `GET /api/knowledge/graph`. A read or links response always includes `links` and `backlinks` arrays (empty when none); an outbound link whose page exists but whose anchor section is missing carries `missing_section: true`. Graph nodes carry `path` and `root`, and edges carry `from_path` / `to_path`, so same-id pages in different knowledge trees stay distinct. When two visible trees contain the same page id, `id`/`topic/id` resolution prefers the global tree; pass the page's workspace-relative path (from `list`/`find`) to address a specific copy.
 
 ### scope must match location
 
