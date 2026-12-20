@@ -37,7 +37,8 @@ func TestAwaitTeamSettlementYieldsToQueuedTask(t *testing.T) {
 
 	select {
 	case outcome := <-done:
-		require.Nil(t, outcome, "a yielded wait returns nil; the caller keeps its own turn result")
+		require.NotNil(t, outcome)
+		require.Equal(t, "dispatched", outcome.Status, "a yielded wait hands back the receipt, not a settled conclusion")
 	case <-time.After(3 * time.Second):
 		t.Fatal("settlement wait did not yield to a queued task")
 	}
