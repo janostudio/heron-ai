@@ -266,3 +266,136 @@ func publishedRecordNames(t *testing.T, rt *Runtime, sessionID string) []string 
 	}
 	return names
 }
+
+func newMultiTeamShortcutRuntime(t *testing.T) (*Runtime, *fakeTeamRuntime) {
+	t.Helper()
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.Teams["qa"] = types.FlowTeamBinding{
+		ID:        "qa",
+		TeamID:    "qa-team",
+		Lifecycle: types.TeamLifecycleIsolated,
+		Inputs:    types.InputSpec{UserMessage: true},
+	}
+	defs.Teams["qa-team"] = types.Team{ID: "qa-team"}
+	defs.Flow.AllowUserTaskContinue = true
+	fake := &fakeTeamRuntime{}
+	rt := newTestRuntime(defs, fake, writer, nil)
+	return rt, fake
+}
+
+func seedTaskInstance(t *testing.T, rt *Runtime, sessionID, teamID string, seq int, taskKey, awaiting string) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamSessionCreated,
+			FlowSessionID: sessionID,
+			TeamSessionID: teamSessionID(sessionID, teamID, seq),
+		},
+		Payload: map[string]any{"team_session": types.TeamSession{
+			ID:            teamSessionID(sessionID, teamID, seq),
+			FlowSessionID: sessionID,
+			TeamID:        teamID,
+			SessionSeq:    seq,
+			Lifecycle:     types.TeamLifecycleIsolated,
+			TaskKey:       taskKey,
+			DispatchedBy:  &types.TeamSessionRef{TeamSessionID: sessionID},
+			Status:        types.SessionIdle,
+		}},
+	}))
+	require.NoError(t, rt.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: sessionID,
+			TeamSessionID: teamSessionID(sessionID, teamID, seq),
+			TeamID:        teamID,
+		},
+		Payload: map[string]any{
+			"stop_reason": string(types.StopEndTurn),
+			"awaiting":    awaiting,
+		},
+	}))
+}
+
+// 同一个 task_key 被多个 team 实例共用时，不再直接放弃直达：优先等待用户的
+// 实例，其次最近活跃的未关闭实例。
+func TestTaskShortcutPicksOwnerWhenTeamInstancesShareTaskKey(t *testing.T) {
+	rt, _ := newMultiTeamShortcutRuntime(t)
+	ctx := context.Background()
+
+	session := seedMailboxSession(t, rt, "fs-shared-key-latest", types.SessionIdle)
+	seedTaskInstance(t, rt, session.ID, "dev", 1, "shared-task", "")
+	seedTaskInstance(t, rt, session.ID, "qa", 2, "shared-task", "")
+	in, ok := rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "继续 shared-task"})
+	require.True(t, ok, "a shared task_key resolves instead of falling back to entry")
+	require.Equal(t, "qa", in.Team, "the most recently active instance owns the task")
+	require.Equal(t, "shared-task", in.TaskKey)
+
+	// An instance waiting for the user outranks recency.
+	session = seedMailboxSession(t, rt, "fs-shared-key-waiting", types.SessionIdle)
+	seedTaskInstance(t, rt, session.ID, "dev", 1, "shared-task", string(types.AwaitingUser))
+	seedTaskInstance(t, rt, session.ID, "qa", 2, "shared-task", "")
+	in, ok = rt.resolveUserTaskShortcut(ctx, session.ID, types.UserInput{Text: "继续 shared-task"})
+	require.True(t, ok)
+	require.Equal(t, "dev", in.Team, "the instance waiting for the user is the owner")
+}
+
+// 订阅不再只对“用户直派任务”生效：Team 工具派发的 isolated 任务结束也会发布
+// TaskSummary 并通知观察者（非 activator）。
+func TestDispatchedTaskSummaryNotifiesObserver(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = true
+	defs.Flow.Subscriptions = []types.FlowSubscription{
+		{Subscriber: "default", Of: []string{"dev"}, Events: []string{"done"}, Mode: "summary"},
+	}
+	fake := &fakeTeamRuntime{}
+	rt := newTestRuntime(defs, fake, writer, nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-dispatch-notify", types.SessionIdle)
+
+	require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoA-143", "fs:default").Status)
+
+	box, err := rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	var found *types.MailboxMessage
+	for _, item := range box {
+		msg := item
+		if msg.Kind == mailboxKindResult && msg.To.TeamID == "default" {
+			found = &msg
+		}
+	}
+	require.NotNil(t, found, "the subscribed observer is notified for a dispatched task")
+	summary, ok := found.Payload["task_summary"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "done", summary["status"])
+	require.Equal(t, "repoA-143", summary["task_key"])
+}
+
+// 默认的 activator 本来就会收到 Team 工具结果，不再重复收摘要通知。
+func TestDispatchedTaskSummarySkipsActivator(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	defs := isolatedDefinitions()
+	defs.Flow.AllowUserTaskContinue = true
+	defs.Flow.Subscriptions = []types.FlowSubscription{
+		{Subscriber: "default", Of: []string{"dev"}, Events: []string{"done"}, Mode: "summary"},
+	}
+	fake := &fakeTeamRuntime{}
+	rt := newTestRuntime(defs, fake, writer, nil)
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-dispatch-notify-activator", types.SessionIdle)
+
+	_, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		TeamID:        "dev",
+		TaskKey:       "repoA-143",
+		CallerTeam:    "default",
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs:default"},
+	})
+	require.NoError(t, err)
+
+	box, err := rt.loadMailbox(ctx, session.ID)
+	require.NoError(t, err)
+	require.Empty(t, box, "the activator already receives the dispatch outcome")
+}

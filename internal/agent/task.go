@@ -487,6 +487,57 @@ func (e *AsyncToolExecutor) acquireInstanceLocked(key, taskID string) bool {
 	return true
 }
 
+// InstanceSlotYielder hands this task's instance slot to the next queued task
+// while the current task is still running but no longer needs the instance.
+// It reports whether another task took the slot.
+type InstanceSlotYielder func() bool
+
+type instanceSlotYielderKey struct{}
+
+// WithInstanceSlotYielder attaches a slot yielder to the execution context.
+func WithInstanceSlotYielder(ctx context.Context, yielder InstanceSlotYielder) context.Context {
+	return context.WithValue(ctx, instanceSlotYielderKey{}, yielder)
+}
+
+// InstanceSlotYielderFromContext returns the slot yielder for this task, if
+// the tool runs under the async executor.
+func InstanceSlotYielderFromContext(ctx context.Context) InstanceSlotYielder {
+	if ctx == nil {
+		return nil
+	}
+	yielder, _ := ctx.Value(instanceSlotYielderKey{}).(InstanceSlotYielder)
+	return yielder
+}
+
+// yieldInstance hands the slot to the next queued task without ending this
+// one. It is a no-op unless a task is actually waiting: an idle queue keeps
+// the slot with the current task so the settlement wait is unchanged.
+func (e *AsyncToolExecutor) yieldInstance(key, taskID string) bool {
+	if key == "" {
+		return false
+	}
+	e.mu.Lock()
+	if e.instanceBusy[key] != taskID {
+		e.mu.Unlock()
+		return false
+	}
+	queue := e.instanceQueue[key]
+	if len(queue) == 0 {
+		e.mu.Unlock()
+		return false
+	}
+	next := queue[0]
+	if len(queue) == 1 {
+		delete(e.instanceQueue, key)
+	} else {
+		e.instanceQueue[key] = queue[1:]
+	}
+	e.instanceBusy[key] = next.ID
+	e.mu.Unlock()
+	go e.run(next)
+	return true
+}
+
 // instanceBusyOf reports who holds the slot, for the log line above.
 func (e *AsyncToolExecutor) instanceBusyOf(key string) string {
 	e.mu.Lock()
@@ -536,6 +587,14 @@ func (e *AsyncToolExecutor) List(ctx context.Context) ([]types.ToolTask, error) 
 
 func (e *AsyncToolExecutor) run(task types.ToolTask) {
 	ctx, cancel := context.WithCancel(context.Background())
+	// The task may be done with its own round before it finishes (a Team call
+	// settles by waiting for work it dispatched). Letting it hand the instance
+	// slot to the next queued task stops an unrelated message from waiting for
+	// the whole downstream chain.
+	key := instanceKeyOf(task)
+	ctx = WithInstanceSlotYielder(ctx, func() bool {
+		return e.yieldInstance(key, task.ID)
+	})
 	e.mu.Lock()
 	delete(e.starting, task.ID)
 	e.running[task.ID] = cancel

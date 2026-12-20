@@ -39,12 +39,8 @@ func (r *Runtime) resolveUserTaskShortcutWithReason(ctx context.Context, session
 		return in, "", false
 	}
 
-	type candidate struct {
-		team    string
-		taskKey string
-	}
-	seen := make(map[string]struct{})
-	candidates := make([]candidate, 0, 2)
+	referencedKeys := make(map[string]struct{}, 2)
+	candidatesByKey := make(map[string][]*TaskNode, 2)
 	for _, node := range tree.Nodes {
 		binding, ok := defs.Flow.Teams[node.TeamID]
 		if !ok || !binding.EffectiveLifecycle().IsIsolated() {
@@ -54,28 +50,29 @@ func (r *Runtime) resolveUserTaskShortcutWithReason(ctx context.Context, session
 		if taskKey == "" || !taskKeyReferenced(in.Text, taskKey) {
 			continue
 		}
-		id := node.TeamID + "\x00" + taskKey
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		candidates = append(candidates, candidate{team: node.TeamID, taskKey: taskKey})
+		referencedKeys[taskKey] = struct{}{}
+		candidatesByKey[taskKey] = append(candidatesByKey[taskKey], node)
 	}
-	if len(candidates) > 1 {
+	if len(referencedKeys) > 1 {
 		logging.Info("user input names more than one task; leaving it to the entry team", map[string]any{
 			"flow_session_id": sessionID,
-			"candidates":      len(candidates),
+			"keys":            len(referencedKeys),
 		})
 		return in, "", false
 	}
-	if len(candidates) == 1 {
-		in.Team = candidates[0].team
-		in.TaskKey = candidates[0].taskKey
+	for taskKey, nodes := range candidatesByKey {
+		chosen := pickTaskOwner(nodes)
+		if chosen == nil {
+			continue
+		}
+		in.Team = chosen.TeamID
+		in.TaskKey = taskKey
 		logging.Info("user input routed to existing task", map[string]any{
 			"flow_session_id": sessionID,
 			"team":            in.Team,
 			"task_key":        in.TaskKey,
 			"reason":          "task_key_reference",
+			"candidates":      len(nodes),
 		})
 		return in, "task_key_reference", true
 	}
@@ -122,4 +119,44 @@ func isTaskKeyRune(b byte) bool {
 		b >= 'A' && b <= 'Z' ||
 		b >= '0' && b <= '9' ||
 		b == '-' || b == '_' || b == '.'
+}
+
+// pickTaskOwner chooses among the instances that carry one task_key, so a
+// task_key shared by several Teams (analyze/challenge/coding/check on the same
+// task) is not simply ambiguous: an instance waiting for the user wins, then
+// the most recently active open instance, and a closed Instances set falls back
+// to the most recently touched one (a dispatch reopens it).
+func pickTaskOwner(nodes []*TaskNode) *TaskNode {
+	if len(nodes) == 0 {
+		return nil
+	}
+	if len(nodes) == 1 {
+		return nodes[0]
+	}
+	var waiting []*TaskNode
+	for _, node := range nodes {
+		if !node.Closed && node.Awaiting == types.AwaitingUser {
+			waiting = append(waiting, node)
+		}
+	}
+	if len(waiting) == 1 {
+		return waiting[0]
+	}
+	var best *TaskNode
+	for _, node := range nodes {
+		if best == nil {
+			best = node
+			continue
+		}
+		if node.Closed != best.Closed {
+			if !node.Closed {
+				best = node
+			}
+			continue
+		}
+		if node.EventSeq > best.EventSeq {
+			best = node
+		}
+	}
+	return best
 }

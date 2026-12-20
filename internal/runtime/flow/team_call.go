@@ -5,6 +5,7 @@ import (
 
 	"encoding/json"
 	"fmt"
+	"github.com/heron-ai/heron-engine/internal/agent"
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"sort"
 	"strings"
@@ -191,6 +192,21 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	if runErr != nil {
 		return types.TeamCallOutcome{Status: "failed", Error: runErr.Error()}, nil
 	}
+	// A dispatched isolated task publishes the bounded TaskSummary a direct
+	// task publishes, so a subscribed observer hears about its milestone.
+	// The activator already receives this call's outcome, which
+	// notifyTaskSubscribers skips.
+	if summary := r.taskSummaryRecord(flowTurn, execution); summary != nil {
+		if publishErr := r.publishFlowRecord(ctx, session, flowTurn, *summary); publishErr != nil {
+			logging.Warn("publish task summary for dispatched task", map[string]any{
+				"flow_session_id": session.ID,
+				"team_id":         execution.activation.teamID,
+				"error":           publishErr.Error(),
+			})
+		} else {
+			r.notifyTaskSubscribers(ctx, session, flowTurn, execution, *summary)
+		}
+	}
 	// A Team that called no tool did nothing: it did not look anything up, did
 	// not hand work on, did not write. Its reply is a sentence about work it is
 	// not doing — s19's "已转给执行侧核实…" arrived this way, in eight seconds,
@@ -233,7 +249,18 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// callee's "I dispatched it" was handed back as the answer.
 	logTeamCallFrame("team call entered", spec.CallerTeam, spec.TeamID, map[string]any{"pending_downstream": r.hasPendingTeamCallFrom(ctx, session.ID, spec.TeamID)})
 	if r.hasPendingTeamCallFrom(ctx, session.ID, spec.TeamID) {
-		if settled := r.awaitTeamSettlement(ctx, session.ID, spec.TeamID); settled != nil {
+		// This dispatch's own round is over; it is only waiting for downstream
+		// to settle. Hand the instance slot to any task queued behind it so a
+		// message that arrived mid-flight is not held until the whole chain
+		// ends. Once another task takes the slot, stop waiting: the next
+		// conclusion belongs to that task, not to this dispatch.
+		yielded := false
+		if yield := agent.InstanceSlotYielderFromContext(ctx); yield != nil {
+			yielded = yield()
+		}
+		if yielded {
+			logTeamCallFrame("team call settlement wait yielded", spec.CallerTeam, spec.TeamID, nil)
+		} else if settled := r.awaitTeamSettlement(ctx, session.ID, spec.TeamID); settled != nil {
 			settledState := "settled"
 			if settled == nil {
 				settledState = "unsettled"
