@@ -372,12 +372,22 @@ func TestOutgoingLinksReportMissingSectionAndEmptyArrays(t *testing.T) {
 	targetLinks, err := service.Links(ctx, "target")
 	require.NoError(t, err)
 	require.Len(t, targetLinks.Backlinks, 2)
-	anchors := map[string]bool{}
+	backlinks := map[string]Backlink{}
 	for _, backlink := range targetLinks.Backlinks {
-		anchors[backlink.Anchor] = true
+		backlinks[backlink.Anchor] = backlink
 	}
-	require.True(t, anchors["Nope"])
-	require.True(t, anchors["Real"])
+	require.True(t, backlinks["Nope"].MissingSection, "backlink to a missing section must say so")
+	require.False(t, backlinks["Real"].MissingSection)
+
+	graph, err := service.Graph(ctx, GraphRequest{Topic: "guide"})
+	require.NoError(t, err)
+	require.Len(t, graph.Edges, 2, "anchored embeds stay separate edges")
+	edges := map[string]GraphEdge{}
+	for _, edge := range graph.Edges {
+		edges[edge.Anchor] = edge
+	}
+	require.True(t, edges["Nope"].MissingSection)
+	require.False(t, edges["Real"].MissingSection)
 
 	isolated := storage.NewFileStore(t.TempDir())
 	writeRawKnowledge(t, isolated, ".agents/knowledge/guide/alone.md", wikiPage(

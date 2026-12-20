@@ -151,6 +151,18 @@ func TestParseKnowledgeMarkdownRepairsModelFrontmatter(t *testing.T) {
 			wantTitle:   "X",
 			wantSummary: "when step: retry",
 		},
+		{
+			name:        "known field line missing colon does not fold into topic",
+			md:          "---\nschema_version: v1\nkind: fact\ntopic: t\ntitle Some title\nsummary: s\nconfidence: high\n---\n\n# Different heading\n\nBody",
+			wantTitle:   "Some title",
+			wantSummary: "s",
+		},
+		{
+			name:        "known field with tight colon",
+			md:          "---\nschema_version: v1\nkind: fact\ntopic:t\ntitle:Tight\nsummary:s\nconfidence:high\n---\n\nBody",
+			wantTitle:   "Tight",
+			wantSummary: "s",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,7 +176,17 @@ func TestParseKnowledgeMarkdownRepairsModelFrontmatter(t *testing.T) {
 			if draft.Entry.Summary != tc.wantSummary {
 				t.Fatalf("summary = %q, want %q", draft.Entry.Summary, tc.wantSummary)
 			}
+			if draft.Entry.Topic != "t" {
+				t.Fatalf("topic = %q, want %q", draft.Entry.Topic, "t")
+			}
 		})
+	}
+}
+
+func TestParseKnowledgeMarkdownRejectsTopicWithSeparators(t *testing.T) {
+	md := "---\nkind: fact\ntopic: \"guide title: x\"\ntitle: X\nsummary: s\nconfidence: high\n---\n\nBody"
+	if _, err := parseKnowledgeMarkdown(md, "s1"); err == nil {
+		t.Fatal("expected a topic carrying a colon to be rejected")
 	}
 }
 
