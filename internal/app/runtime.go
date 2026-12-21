@@ -173,7 +173,11 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	toolRegistry := tool.NewToolRegistry()
 	toolRegistry.Register(tool.NewReadTool(workspaceService))
 	toolRegistry.Register(tool.NewWriteTool(workspaceService))
-	toolRegistry.Register(tool.NewBashTool(workspaceService))
+	toolRegistry.Register(tool.NewBashTool(workspaceService, tool.BashOptions{
+		DefaultTimeout: time.Duration(definitions.Bash.TimeoutMS) * time.Millisecond,
+		YieldTimeout:   time.Duration(definitions.Bash.YieldTimeMS) * time.Millisecond,
+		PollTimeout:    time.Duration(definitions.Bash.PollTimeoutMS) * time.Millisecond,
+	}))
 	toolRegistry.Register(tool.NewGrepTool(workspaceService))
 	toolRegistry.Register(tool.NewGlobTool(workspaceService))
 	// WebSearch / WebFetch 的数据源来自 settings.json 的 web 段。provider 的
@@ -405,6 +409,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 			CatalogBudget: definitions.Script.CatalogBudget,
 			SpecOf: func(name string) types.ToolExecutionSpec {
 				return toolRegistry.ExecutionSpec(name)
+			},
+			Progress: func(step int, tool string) {
+				logging.Info("repl step started", map[string]any{"step": step, "tool": tool})
 			},
 		})
 		toolRegistry.Register(scriptTool)

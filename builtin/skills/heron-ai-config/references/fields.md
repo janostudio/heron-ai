@@ -300,7 +300,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 选 | `structured_output` | `{type, schema, max_output_tokens, enforce_provider_format}` |
 | 选 | `hitl` | `{enabled, timeout}` 人工审批 |
-| 选 | `hooks` | **列表**，每项 `{event, command, timeout}`；写成映射会解码失败。见 `hooks.md` |
+| 选 | `hooks` | **列表**，每项 `{event, command, timeout, async}`；写成映射会解码失败。见 `hooks.md` |
 | 选 | `skills` / `rules` | 引用的清单 |
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。

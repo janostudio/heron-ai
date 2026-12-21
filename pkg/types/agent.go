@@ -372,4 +372,8 @@ type HookConfig struct {
 	Event   string `yaml:"event" json:"event"`
 	Command string `yaml:"command" json:"command"`
 	Timeout string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	// Async 为 true 时命令在后台跑，不等它结束也不因它失败而中止当前步骤；
+	// 失败只写日志。适合 on_end / on_tool_end 这类「顺手做一次」的收口命令，
+	// 不适合 on_tool_start 这种要拦住动作的检查。
+	Async bool `yaml:"async,omitempty" json:"async,omitempty"`
 }

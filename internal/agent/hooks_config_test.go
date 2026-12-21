@@ -289,3 +289,27 @@ func TestTurnLoop_Run_ToolHooksFromConfigRunPerToolCall(t *testing.T) {
 	require.NoError(t, err, "on_tool_start from config must run")
 	assert.Contains(t, string(content), "Read")
 }
+
+// async: true 的 hook 不等它结束、失败也不中止当前步骤；它自己的执行仍在后台完成。
+func TestWithCommandHooks_AsyncDoesNotBlockOrFail(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "async-ran")
+	hooks, err := NewHookExecutor().WithCommandHooks([]types.HookConfig{
+		{Event: HookOnToolEnd, Command: "sleep 0.3; echo ran > " + marker, Async: true},
+	}, nil)
+	require.NoError(t, err)
+
+	start := time.Now()
+	require.NoError(t, hooks.Execute(context.Background(), HookOnToolEnd, types.HookPayload{}))
+	require.Less(t, time.Since(start), 200*time.Millisecond, "an async hook returns immediately")
+	assert.Eventually(t, func() bool {
+		_, statErr := os.Stat(marker)
+		return statErr == nil
+	}, 3*time.Second, 20*time.Millisecond, "the async hook still runs in the background")
+
+	failing, err := NewHookExecutor().WithCommandHooks([]types.HookConfig{
+		{Event: HookOnEnd, Command: "exit 1", Async: true},
+	}, nil)
+	require.NoError(t, err)
+	require.NoError(t, failing.Execute(context.Background(), HookOnEnd, types.HookPayload{}),
+		"a failing async hook must not abort the step")
+}

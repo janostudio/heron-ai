@@ -18,6 +18,7 @@
 | `runtime` | 编排与并发的硬上限 | 全默认 |
 | `permissions` | `Bash` / `Write` / `WebSearch` / `WebFetch` 的审批姿态 | 全 `allow` |
 | `tools.restricted_bash_phrases` | 额外需要审批的命令片段 | 内置若干条 |
+| `tools.bash` | Bash 工具的默认预算 | 宽松兜底（30 分钟 / 2 分钟让出 / 1 分钟轮询） |
 | `tools.repl` | REPL 代码模式 | 关 |
 | `tools.image` / `judge` / `speech` | 三个可选能力工具 | 全关，见 `tools.md` |
 | `web` | `WebSearch` / `WebFetch` 的数据源 | `duckduckgo`（免 key） |
@@ -110,7 +111,8 @@
 | 子段 | 字段 | 说明 |
 |---|---|---|
 | `restricted_bash_phrases` | 数组 | 额外需要审批的命令片段。**整条命令文本的子串匹配**，会扫到 heredoc、引号内、grep 模式串 |
-| `repl` | `enabled` / `timeout_ms`(60000，上限 600000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | 代码模式；`enabled` 为 `false` 时声明了 `REPL` 的 agent 连代码工具一起失去 |
+| `bash` | `timeout_ms`(1800000) / `yield_time_ms`(120000) / `poll_timeout_ms`(60000) | Bash 的三项默认预算。默认给得宽松：引擎不知道业务的合理时长；已知业务耗时更短就自己写小值 |
+| `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | 代码模式；`enabled` 为 `false` 时声明了 `REPL` 的 agent 连代码工具一起失去 |
 | `image` / `judge` | `enabled` / `model` / `size` / `noul_threshold` 等 | 需要模型目录里有对应 `type` 的条目，见 `tools.md` |
 | `speech` | `enabled` / `provider` / `base_url` / `api_key` / `model` / `voice` / `format` / `speed` / `instructions` / `timeout_ms` | 自带 endpoint，不依赖模型目录 |
 
@@ -118,10 +120,11 @@
 `https://api.openai.com/v1`，`elevenlabs` 则是 `https://api.elevenlabs.io/v1`）；
 `model` **没有默认值**，各网关命名不同，猜一个会在首次调用 404。
 
-> 这四个子段目前会被 `--check-config` 误报成 `unknown setting "tools.image"`
-> （`judge` / `speech` 同理）：它的未知键清单只登记了 `tools.repl` 与
-> `tools.restricted_bash_phrases`。配置是生效的，以紧跟其后的
-> `image tool: …` / `judge tool: …` / `speech tool: …` 一行为准。
+> `tools.image` / `tools.judge` / `tools.speech` 目前会被 `--check-config`
+> 误报成 `unknown setting "tools.image"`：它的未知键清单登记了
+> `tools.restricted_bash_phrases`、`tools.repl` 与 `tools.bash`，还没登记这三个。
+> 配置是生效的，以紧跟其后的 `image tool: …` / `judge tool: …` /
+> `speech tool: …` 一行为准。
 
 ## web
 
@@ -148,6 +151,7 @@
 | `command` + `args` | `stdio` | 启动命令 |
 | `url` + `headers` | `http` | 端点与鉴权头 |
 | `env` | 否 | 传给子进程的环境变量 |
+| `timeout_ms` | 否 | 该 server 单次 `tools/call` 的墙钟上限；不写 = 30 分钟宽松兜底 |
 
 这几点都在**建连时**才校验，不是加载期：`transport` 不认识、`stdio` 没有
 `command`、`http` 没有 `url`，报错形如

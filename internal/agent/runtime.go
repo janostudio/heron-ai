@@ -3340,7 +3340,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Bash": {
 			Name: "Bash", Type: "object",
-			Description: "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
+			Description: "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 1800000 (30 minutes).\n\n" +
 				"A foreground call waits up to yield_time_ms (default 120000 = 2 minutes) for the command to finish. If it is still running then, the call returns the output so far with a bash_id and the command keeps running: call Bash with bash_id (and optional yield_time_ms) to wait for new output or exit, or Bash with bash_id and stop=true to terminate it. Output returned by a poll is only what is new since the previous call.\n\n" +
 				"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
 				"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
@@ -3712,7 +3712,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			Properties: map[string]types.JSONProperty{
 				"code": {Type: "string", Description: t.scriptDescriber(scriptVisibleTools(agent, t.deniedTools()))},
 				"timeout_ms": {Type: "integer", Description: "Compute budget in milliseconds. Tool calls do not count against it. " +
-					"Default 60000, max 600000."},
+					"Default 300000, max 1800000."},
 			},
 			Required: []string{"code"},
 		}

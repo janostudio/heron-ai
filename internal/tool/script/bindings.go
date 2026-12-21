@@ -132,6 +132,7 @@ func (s *scriptRun) callTool(name string, args map[string]any) (*types.ToolResul
 		}
 	}
 
+	s.reportProgress(step, name)
 	end := s.beginToolCall()
 	// Tag the context so the runtime can label the tool events it emits: without
 	// this the inner call is indistinguishable from a direct one in the event
@@ -357,6 +358,7 @@ func (s *scriptRun) executeBatchCall(call batchCall) (*types.ToolResult, error) 
 		}
 	}
 
+	s.reportProgress(call.step, call.name)
 	end := s.beginToolCall()
 	callCtx := WithStep(s.ctx, s.scriptID, call.step)
 	result, execErr := s.runner.Caller.Execute(callCtx, call.name, call.args)

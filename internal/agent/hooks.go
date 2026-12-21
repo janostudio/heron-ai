@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/osenv"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -22,7 +23,11 @@ type HookFunc func(ctx context.Context, payload types.HookPayload) error
 // timeout of its own. A hook command is a shell command from agent config
 // running inside the turn: left unbounded it would hold the turn open for as
 // long as the command chooses to.
-const DefaultHookTimeout = 30 * time.Second
+//
+// The default is generous because hooks run the operator's own commands
+// (formatters, test suites, audits) whose cost the engine cannot guess; a hook
+// that needs a tighter bound writes its own `timeout`.
+const DefaultHookTimeout = 10 * time.Minute
 
 // knownHookEvents is the closed set of events an `agent.Hooks` entry may bind
 // to. It is the same five constants below and nothing else: an unknown event
@@ -151,6 +156,23 @@ func (h *HookExecutor) WithCommandHooks(cfg []types.HookConfig, run CommandHookR
 				return nil, fmt.Errorf("hook %q has a non-positive timeout %q", event, hook.Timeout)
 			}
 			timeout = parsed
+		}
+		if hook.Async {
+			derived.Register(event, func(ctx context.Context, payload types.HookPayload) error {
+				// Detach from the turn's cancellation: the hook is meant to finish
+				// (or hit its own timeout) even after the step it observes has ended.
+				hookCtx := context.WithoutCancel(ctx)
+				go func() {
+					if err := run(hookCtx, payload, command, timeout); err != nil {
+						logging.Warn("async hook failed", map[string]any{
+							"event": event,
+							"error": err.Error(),
+						})
+					}
+				}()
+				return nil
+			})
+			continue
 		}
 		derived.Register(event, func(ctx context.Context, payload types.HookPayload) error {
 			return run(ctx, payload, command, timeout)

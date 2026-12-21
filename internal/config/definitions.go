@@ -155,6 +155,7 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		Workspace: workspace,
 		Env:       l.LoadGlobalEnv(),
 		Script:    l.LoadScriptSettings(),
+		Bash:      l.LoadBashToolSettings(),
 	}, nil
 }
 
@@ -173,6 +174,35 @@ func (l *ConfigLoader) LoadScriptSettings() types.ScriptConfig {
 	}
 	if err := json.Unmarshal(data, &raw); err == nil {
 		cfg = raw.Tools.Repl
+	}
+	return cfg
+}
+
+// LoadBashToolSettings 读取 settings.json 的 tools.bash 段，并补齐默认值。
+//
+// 默认给得宽松：引擎不知道业务，编译/测试/下载的合理时长只有使用方知道；
+// 这里只负责让「没有配置」不等于「很短就杀」，需要收紧的业务自己写数值。
+func (l *ConfigLoader) LoadBashToolSettings() types.BashConfig {
+	var cfg types.BashConfig
+	data, present := l.settingsBytes()
+	if present {
+		var raw struct {
+			Tools struct {
+				Bash types.BashConfig `json:"bash"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(data, &raw); err == nil {
+			cfg = raw.Tools.Bash
+		}
+	}
+	if cfg.TimeoutMS <= 0 {
+		cfg.TimeoutMS = 1800000
+	}
+	if cfg.YieldTimeMS <= 0 {
+		cfg.YieldTimeMS = 120000
+	}
+	if cfg.PollTimeoutMS <= 0 {
+		cfg.PollTimeoutMS = 60000
 	}
 	return cfg
 }

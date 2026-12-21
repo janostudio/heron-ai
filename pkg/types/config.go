@@ -45,7 +45,7 @@ type KnowledgeConfig struct {
 // 中间结果不进上下文；写操作仍然逐次过 policy / bash gate / 审批。
 type ScriptConfig struct {
 	Enabled bool `json:"enabled"`
-	// TimeoutMS 是单次脚本的计算预算（不含工具调用耗时）。默认 60000，上限 600000。
+	// TimeoutMS 是单次脚本的计算预算（不含工具调用耗时）。默认 300000，上限 1800000。
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 	// MaxSteps 是单次脚本内层工具调用次数上限，默认 200。
 	MaxSteps int `json:"max_steps,omitempty"`
@@ -53,6 +53,20 @@ type ScriptConfig struct {
 	MaxOutputBytes int `json:"max_output_bytes,omitempty"`
 	// CatalogBudget 是注入 code 参数描述的工具目录字符预算，默认 8000。
 	CatalogBudget int `json:"catalog_budget,omitempty"`
+}
+
+// BashConfig 配置内置 Bash 工具的超时（settings.json 的 tools.bash 段）。
+//
+// 引擎不知道业务：编译、测试、下载各要多久，因此默认值给得宽松，只作为防挂起
+// 的兜底；具体环境可以在 settings.json 里按自己的业务收紧或放宽。
+type BashConfig struct {
+	// TimeoutMS 是单条命令的总墙钟上限；0 = 1800000（30 分钟）。
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// YieldTimeMS 是前台一次 Bash 调用最多等待多久后让出并把 bash_id 交给模型；
+	// 0 = 120000（2 分钟）。命令本身继续在后台运行。
+	YieldTimeMS int `json:"yield_time_ms,omitempty"`
+	// PollTimeoutMS 是模型用 bash_id 轮询时一次默认等待多久；0 = 60000（1 分钟）。
+	PollTimeoutMS int `json:"poll_timeout_ms,omitempty"`
 }
 
 // Web 工具支持的 provider。
@@ -230,6 +244,9 @@ type MCPServerConfig struct {
 	URL       string            `json:"url,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
+	// TimeoutMs 是这台 server 单次 tools/call 的墙钟上限；0 = 引擎默认（宽松
+	// 兜底）。工具各按自己的业务设定，引擎不猜。
+	TimeoutMs int `json:"timeout_ms,omitempty"`
 }
 
 // SSEEvent is the view-layer event envelope. Runtime session events are

@@ -82,6 +82,8 @@ type Execution struct {
 	// caller turns it into an approval request; the program itself is resumed later
 	// by replaying it with ApprovedStep set.
 	Paused *ApprovalRequest
+	// Elapsed is the wall clock of the run, including inner tool calls.
+	Elapsed time.Duration
 }
 
 // RunRequest is one script execution.
@@ -106,6 +108,9 @@ type RunRequest struct {
 	// A pointer, not an int: the zero value of an int is a valid step number, so a
 	// caller that forgot to set it would silently approve step 0.
 	ApprovedStep *int
+	// Progress, when set, is called as each inner tool call starts so the
+	// caller can surface what a long program is doing.
+	Progress func(step int, tool string)
 }
 
 // ErrEffectInterrupted reports a replay that found an effectful call started but
@@ -168,6 +173,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Execution, error) {
 		maxSteps:  maxSteps,
 		exec:      &ex,
 		toolNames: sortedToolNames(req.ToolNames),
+		progress:  req.Progress,
 	}
 	if err := run.installTools(); err != nil {
 		return Execution{}, err
@@ -177,6 +183,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Execution, error) {
 	cancelWatch := run.startWatchdog(start, timeout)
 	value, err := run.eval(req.Code)
 	cancelWatch()
+	ex.Elapsed = time.Since(start)
 
 	ex.Console = splitConsole(console.String())
 	if console.Overflowed() {
@@ -235,7 +242,14 @@ type scriptRun struct {
 	// "canceled" and "timed out".
 	paused *ApprovalRequest
 	// stepsMu guards exec.Steps: tools.all runs read-only members concurrently.
-	stepsMu sync.Mutex
+	stepsMu  sync.Mutex
+	progress func(step int, tool string)
+}
+
+func (s *scriptRun) reportProgress(step int, tool string) {
+	if s.progress != nil {
+		s.progress(step, tool)
+	}
 }
 
 func indexSteps(records []StepRecord) map[int]StepRecord {

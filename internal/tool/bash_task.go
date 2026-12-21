@@ -324,7 +324,11 @@ func (t *BashTool) pollBashTask(ctx context.Context, params map[string]any, id s
 	}
 	waitMS := intParam(params, "yield_time_ms")
 	if waitMS <= 0 {
-		waitMS = int(DefaultBashPollTimeout / time.Millisecond)
+		poll := t.defaultPollTimeout()
+		if poll <= 0 {
+			poll = DefaultBashPollTimeout
+		}
+		waitMS = int(poll / time.Millisecond)
 	}
 	timer := time.NewTimer(time.Duration(waitMS) * time.Millisecond)
 	defer timer.Stop()
