@@ -17,9 +17,10 @@ import (
 // ISSUE-tui-no-recovery-entry-deadlock). Rather than rely on each tool to
 // remember a timeout, the executor — the single entry point for every tool
 // call — guarantees one. A tool with its own shorter deadline (Bash's
-// timeout_ms, MCP's DefaultCallTimeout) still fires first; this is the outer
-// backstop.
-const DefaultToolTimeout = 15 * time.Minute
+// timeout_ms, MCP's per-server timeout, REPL's compute budget) still fires
+// first; this is the outer backstop, set wide because the engine cannot know
+// how long a legitimate call takes in a given deployment.
+const DefaultToolTimeout = 60 * time.Minute
 
 // MCPToolDispatcher is the slice of the MCP adapter the executor needs.
 //

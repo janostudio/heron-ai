@@ -156,3 +156,34 @@ func TestBashYieldSurvivesCallerContextCancellation(t *testing.T) {
 	require.True(t, polled.Success)
 	require.Contains(t, polled.Content, "survived")
 }
+
+// settings.json 的 tools.bash 默认值要真的作用到 BashTool：让出窗口被改短后，
+// 前台调用按新窗口返回 running。
+func TestBashYieldHonorsConfiguredBashOptions(t *testing.T) {
+	tool := NewBashTool(newTestWorkspace(t, t.TempDir()), BashOptions{
+		DefaultTimeout: 5 * time.Second,
+		YieldTimeout:   30 * time.Millisecond,
+	})
+	start := time.Now()
+	result, err := tool.Execute(context.Background(), map[string]any{"command": "sleep 5"})
+	require.NoError(t, err)
+	require.Equal(t, "running", result.Metadata["status"])
+	require.Less(t, time.Since(start), 2*time.Second, "the configured yield window bounds the foreground wait")
+	id, _ := result.Metadata["bash_id"].(string)
+	require.NotEmpty(t, id)
+	stopped, err := tool.Execute(context.Background(), map[string]any{"bash_id": id, "stop": true})
+	require.NoError(t, err)
+	require.Equal(t, "stopped", stopped.Metadata["status"])
+}
+
+// 命令总上限同样来自 tools.bash：配小了就该按那个上限 timed_out，而不是等内置的 30 分钟。
+func TestBashDeadlineHonorsConfiguredBashOptions(t *testing.T) {
+	tool := NewBashTool(newTestWorkspace(t, t.TempDir()), BashOptions{
+		DefaultTimeout: 80 * time.Millisecond,
+		YieldTimeout:   3 * time.Second,
+	})
+	result, err := tool.Execute(context.Background(), map[string]any{"command": "sleep 5"})
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.Equal(t, "timed_out", result.Metadata["status"])
+}

@@ -199,15 +199,49 @@ func (t *WriteTool) Execute(ctx context.Context, params map[string]any) (*types.
 type BashTool struct {
 	workspace workspace.Workspace
 	tasks     *BashTaskBook
+	options   BashOptions
 }
 
-func NewBashTool(ws workspace.Workspace) *BashTool {
-	return &BashTool{workspace: ws, tasks: newBashTaskBook()}
+// BashOptions overrides the Bash tool's built-in deadlines with values from
+// settings.json tools.bash. Zero fields keep the built-in defaults.
+type BashOptions struct {
+	DefaultTimeout time.Duration
+	YieldTimeout   time.Duration
+	PollTimeout    time.Duration
+}
+
+func NewBashTool(ws workspace.Workspace, opts ...BashOptions) *BashTool {
+	tool := &BashTool{workspace: ws, tasks: newBashTaskBook()}
+	if len(opts) > 0 {
+		tool.options = opts[0]
+	}
+	return tool
+}
+
+func (t *BashTool) defaultTimeout() time.Duration {
+	if t != nil && t.options.DefaultTimeout > 0 {
+		return t.options.DefaultTimeout
+	}
+	return DefaultBashTimeout
+}
+
+func (t *BashTool) defaultYieldTimeout() time.Duration {
+	if t != nil && t.options.YieldTimeout > 0 {
+		return t.options.YieldTimeout
+	}
+	return DefaultBashYieldTimeout
+}
+
+func (t *BashTool) defaultPollTimeout() time.Duration {
+	if t != nil && t.options.PollTimeout > 0 {
+		return t.options.PollTimeout
+	}
+	return DefaultBashPollTimeout
 }
 
 func (t *BashTool) Name() string { return "Bash" }
 func (t *BashTool) Description() string {
-	return "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 600000 (10 minutes).\n\n" +
+	return "Run a shell command in the workspace and return its stdout, stderr and exit code. Every command has a deadline: timeout_ms defaults to 1800000 (30 minutes).\n\n" +
 		"A foreground call waits up to yield_time_ms (default 120000 = 2 minutes) for the command to finish. If it is still running then, the call returns the output so far with a bash_id and the command keeps running: call Bash with bash_id (and optional yield_time_ms) to wait for new output or exit, or Bash with bash_id and stop=true to terminate it. Output returned by a poll is only what is new since the previous call.\n\n" +
 		"Use Bash for builds, tests, package managers, git and other terminal work. For files use the dedicated tools instead: Read to read, Write to change, Grep to search contents, Glob to find paths — not cat/head/tail, sed/awk, find/ls, or echo redirection.\n" +
 		"- Issue independent commands as separate Bash calls in one message; chain dependent steps with &&.\n" +
@@ -232,7 +266,7 @@ func (t *BashTool) Parameters() map[string]any {
 		},
 		"timeout_ms": map[string]any{
 			"type":        "integer",
-			"description": "Optional timeout in milliseconds (default 600000 = 10 minutes; a command always has a deadline)",
+			"description": "Optional timeout in milliseconds (default 1800000 = 30 minutes; a command always has a deadline)",
 			"aliases":     []string{"timeout"},
 		},
 		"max_output_bytes": map[string]any{
@@ -288,9 +322,13 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) (*types.T
 
 	yieldMS := intParam(params, "yield_time_ms")
 	if yieldMS <= 0 {
-		yieldMS = int(DefaultBashYieldTimeout / time.Millisecond)
+		yieldMS = int(defaultDuration(t.defaultYieldTimeout(), DefaultBashYieldTimeout) / time.Millisecond)
 	}
-	task := t.startBashTask(ctx, params, intParam(params, "timeout_ms"))
+	timeoutMS := intParam(params, "timeout_ms")
+	if timeoutMS <= 0 {
+		timeoutMS = int(defaultDuration(t.defaultTimeout(), DefaultBashTimeout) / time.Millisecond)
+	}
+	task := t.startBashTask(ctx, params, timeoutMS)
 	timer := time.NewTimer(time.Duration(yieldMS) * time.Millisecond)
 	defer timer.Stop()
 	select {
@@ -348,13 +386,27 @@ func toolError(err error, exitCode int, timedOut, canceled bool) string {
 // "running" forever (see ISSUE-bash-timeout-grandchild-hang and
 // ISSUE-tui-no-recovery-entry-deadlock). The model may override this per call
 // with timeout_ms, but it may not opt out of having a deadline at all.
-const DefaultBashTimeout = 10 * time.Minute
+//
+// The default is generous because the engine cannot know whether a command is
+// a two-second git status or a twenty-minute build; deployments narrow it
+// through settings.json tools.bash when they know their workload.
+const DefaultBashTimeout = 30 * time.Minute
 
 func commandContext(ctx context.Context, timeoutMS int) (context.Context, context.CancelFunc) {
 	if timeoutMS <= 0 {
 		timeoutMS = int(DefaultBashTimeout / time.Millisecond)
 	}
 	return context.WithTimeout(ctx, durationFromMilliseconds(timeoutMS))
+}
+
+// defaultDuration picks the first positive value, else the built-in default.
+func defaultDuration(values ...time.Duration) time.Duration {
+	for _, value := range values {
+		if value > 0 {
+			return value
+		}
+	}
+	return 0
 }
 
 func durationFromMilliseconds(value int) time.Duration {

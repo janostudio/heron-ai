@@ -51,6 +51,9 @@ type Options struct {
 	MaxOutput int
 	// CatalogBudget bounds the rendered catalog in the `code` description.
 	CatalogBudget int
+	// Progress receives one notification per inner tool call as it starts, so
+	// a long-running program is observable instead of silent until it ends.
+	Progress func(step int, tool string)
 	// SpecOf reports how a tool may be scheduled. The engine uses it to decide
 	// whether a call is effectful, which decides whether a replay may repeat it.
 	// When nil every call is treated as effectful, which is slower but safe.
@@ -110,7 +113,7 @@ func (t *ScriptTool) Parameters() map[string]any {
 		},
 		"timeout_ms": map[string]any{
 			"type":        "integer",
-			"description": "Compute budget in milliseconds. Tool calls do not count against it. Default 60000, max 600000.",
+			"description": "Compute budget in milliseconds. Tool calls do not count against it. Default 300000, max 1800000.",
 		},
 		// Set by the approval resume path, never by the model: the resumed turn
 		// re-issues the same program and these two values are what let it replay the
@@ -224,7 +227,7 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 	}
 
 	scriptID := scriptIDOf(code)
-	timeout := time.Duration(0)
+	timeout := t.opts.Timeout
 	if ms, ok := numberParam(params, "timeout_ms"); ok {
 		timeout = time.Duration(ms) * time.Millisecond
 	}
@@ -262,6 +265,7 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 		MaxOutput:    t.opts.MaxOutput,
 		ToolNames:    names,
 		ApprovedStep: approvedStep,
+		Progress:     t.opts.Progress,
 	})
 
 	// A pause is not a failure: the program did nothing at the gated step and will
@@ -315,6 +319,11 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 	}
 	if err != nil {
 		result.Error = err.Error()
+		if ex.TimedOut {
+			result.Error = fmt.Sprintf(
+				"script timed out after %s of compute budget (%d steps completed%s); partial console output follows",
+				ClampTimeout(timeout), len(ex.Steps), lastStepSuffix(ex.Steps))
+		}
 		result.ErrorClass = ex.ErrorClass
 		if result.ErrorClass == "" {
 			if ex.TimedOut {
@@ -355,8 +364,15 @@ func (t *ScriptTool) renderContent(ex Execution) string {
 
 // metadata is the machine-readable half: how many inner calls landed, whether
 // the run was cut short, and what the replay key was.
+func lastStepSuffix(steps []StepRecord) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	return ", last tool: " + steps[len(steps)-1].ToolName
+}
+
 func (t *ScriptTool) metadata(ex Execution) map[string]any {
-	meta := map[string]any{"steps": len(ex.Steps)}
+	meta := map[string]any{"steps": len(ex.Steps), "elapsed_ms": ex.Elapsed.Milliseconds()}
 	if ex.Canceled {
 		meta["canceled"] = true
 	}

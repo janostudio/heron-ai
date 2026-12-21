@@ -454,7 +454,8 @@ reported as denied instead of waiting forever.
 |-------|------|-------------|
 | `event` | string | Hook event: `on_start`, `on_tool_start`, `on_tool_end`, `on_error`, `on_end` |
 | `command` | string | Shell command to execute |
-| `timeout` | string | Command timeout |
+| `timeout` | string | Command timeout; default `10m` |
+| `async` | boolean | Run in the background: do not wait for it and do not abort the step on failure (failures are logged) |
 
 ### ~~handoffs~~ (not a field)
 

@@ -20,6 +20,8 @@ type Definitions struct {
 	// Script 来自 settings.json 的 tools.repl 段。零值 = 关闭：不注册
 	// REPL 工具、不采集目录，代码路径完全旁路。
 	Script ScriptConfig
+	// Bash 来自 settings.json 的 tools.bash 段（已过默认值填充）。
+	Bash BashConfig
 	// Image 来自 settings.json 的 tools.image 段。零值 = 关闭：不注册 Image
 	// 工具，模型看不到它，也就不会为一次生成付费。
 	Image ImageToolConfig

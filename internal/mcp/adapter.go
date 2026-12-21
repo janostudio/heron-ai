@@ -16,8 +16,11 @@ const (
 	// DefaultStartTimeout bounds one server's handshake: spawn the child,
 	// initialize, discover tools.
 	DefaultStartTimeout = 30 * time.Second
-	// DefaultCallTimeout bounds one tools/call.
-	DefaultCallTimeout = 120 * time.Second
+	// DefaultCallTimeout bounds one tools/call when neither the server entry
+	// nor the caller sets a shorter deadline. It is generous because a tool
+	// behind MCP can wrap a browser session, a query or a build whose cost the
+	// engine cannot know; a deployment narrows it per server with timeout_ms.
+	DefaultCallTimeout = 30 * time.Minute
 	// DefaultReconnectAttempts bounds restarts of a dead stdio server. Three
 	// covers a crash plus a reload; more than that is a loop the operator should
 	// see as a failure rather than as a slow recovery.
@@ -39,6 +42,9 @@ type MCPServer struct {
 	URL       string
 	Headers   map[string]string
 	Env       map[string]string
+	// Timeout bounds one tools/call on this server. Zero falls back to
+	// Options.CallTimeout / DefaultCallTimeout.
+	Timeout time.Duration
 }
 
 // ServerFromConfig converts the persisted config shape. It exists so the JSON
@@ -53,6 +59,7 @@ func ServerFromConfig(cfg types.MCPServerConfig) MCPServer {
 		URL:       cfg.URL,
 		Headers:   cfg.Headers,
 		Env:       cfg.Env,
+		Timeout:   time.Duration(cfg.TimeoutMs) * time.Millisecond,
 	}
 }
 
@@ -61,9 +68,8 @@ func ServerFromConfig(cfg types.MCPServerConfig) MCPServer {
 type Options struct {
 	// StartTimeout bounds the handshake for one server.
 	StartTimeout time.Duration
-	// CallTimeout bounds one tools/call. It applies only when the caller's
-	// context carries no deadline of its own, so a caller that already has one
-	// keeps it.
+	// CallTimeout bounds one tools/call for servers that declare no timeout of
+	// their own. A shorter caller deadline still wins.
 	CallTimeout time.Duration
 	// HTTPClient is used by the http transport. Nil uses http.DefaultClient.
 	HTTPClient *http.Client
@@ -399,7 +405,11 @@ func (a *MCPAdapter) CallTool(ctx context.Context, name string, args map[string]
 				"and that the agent lists it under tools.mcp", name),
 		}, nil
 	}
-	callCtx, cancel := withTimeout(ctx, a.opts.callTimeout())
+	timeout := a.opts.callTimeout()
+	if conn.cfg.Timeout > 0 {
+		timeout = conn.cfg.Timeout
+	}
+	callCtx, cancel := withTimeout(ctx, timeout)
 	defer cancel()
 	result, err := conn.client.CallTool(callCtx, name, args)
 	if err != nil {
@@ -449,13 +459,11 @@ func (a *MCPAdapter) reindex() {
 	a.issues = issues
 }
 
-// withTimeout applies a default deadline only when the caller has none. A
-// caller that already bounded the work keeps its own bound.
+// withTimeout applies timeout to ctx. context.WithTimeout keeps whichever
+// deadline is earlier, so a caller that already bounded the work more tightly
+// keeps its own bound while a longer server timeout still applies.
 func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if timeout <= 0 {
-		return ctx, func() {}
-	}
-	if _, ok := ctx.Deadline(); ok {
 		return ctx, func() {}
 	}
 	return context.WithTimeout(ctx, timeout)

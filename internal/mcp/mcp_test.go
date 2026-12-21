@@ -459,3 +459,31 @@ func TestAdapter_NilAdapterIsInert(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.Success)
 }
+
+// 每台 server 的 timeout_ms 覆盖全局默认：超时按该 server 的配置而非写死的 120s。
+func TestAdapter_Stdio_PerServerTimeoutOverridesDefault(t *testing.T) {
+	adapter := newMockAdapter(t, Options{StartTimeout: 10 * time.Second, CallTimeout: time.Hour})
+	server := mockStdioServer(mockModeSlow)
+	server.Timeout = 100 * time.Millisecond
+	require.NoError(t, adapter.Connect(context.Background(), server))
+
+	_, err := adapter.CallTool(context.Background(), "echo", map[string]any{"message": "hi"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context deadline exceeded")
+}
+
+func TestServerFromConfigCarriesTimeout(t *testing.T) {
+	server := ServerFromConfig(types.MCPServerConfig{Name: "slow", Transport: TransportStdio, Command: "x", TimeoutMs: 1500})
+	assert.Equal(t, 1500*time.Millisecond, server.Timeout)
+}
+
+// withTimeout 取更早的 deadline：调用方自己的更短上限不被更长的 server 超时放宽。
+func TestWithTimeoutKeepsEarlierDeadline(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	ctx, stop := withTimeout(parent, time.Hour)
+	defer stop()
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	assert.LessOrEqual(t, time.Until(deadline), time.Second)
+}

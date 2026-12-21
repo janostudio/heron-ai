@@ -69,6 +69,22 @@ func (e *CommandExecutor) Execute(ctx context.Context, req types.CallRequest) (t
 		Args:    args,
 		Env:     env,
 		Stdin:   req.Input,
+		OnOutput: func(stream string, chunk []byte) {
+			text := strings.TrimSpace(string(chunk))
+			if text == "" {
+				return
+			}
+			if len(text) > 2000 {
+				text = text[:2000] + "…"
+			}
+			logging.Info("command call output", map[string]any{
+				"flow_session_id": req.FlowSession.ID,
+				"team_id":         req.TeamTurn.TeamID,
+				"call_id":         req.Call.ID,
+				"stream":          stream,
+				"text":            text,
+			})
+		},
 	})
 	output := execution.Stdout
 	errorOutput := execution.Stderr

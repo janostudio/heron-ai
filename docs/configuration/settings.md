@@ -252,6 +252,7 @@ that list the server under `tools.mcp`.
 | `url` | string | http only: endpoint. |
 | `headers` | object | http only: request headers. |
 | `env` | object | stdio only: extra environment for the process. |
+| `timeout_ms` | integer | Per-server wall-clock bound for one `tools/call`. Default `1800000` (30 minutes). A shorter caller deadline still wins. |
 
 A missing `mcp` section and an empty `mcp` array mean the same thing: no
 servers. A malformed section is an error, not a silent skip.
@@ -272,6 +273,32 @@ Extra phrases merged into the builtin Bash safety floor. The list only grows —
 config cannot unblock a phrase the engine already refuses. It is a *per-command*
 backstop; the broader question ("may runs on this machine use a shell at all") is
 the `permissions` section [below](#permissions).
+
+### tools.bash
+
+Defaults for the builtin `Bash` tool's three budgets. The engine cannot know how
+long a build, test or download takes in a given deployment, so the defaults are
+generous backstops and a deployment narrows them here when it knows better.
+
+```json
+{
+  "tools": {
+    "bash": {
+      "timeout_ms": 1800000,
+      "yield_time_ms": 120000,
+      "poll_timeout_ms": 60000
+    }
+  }
+}
+```
+
+- `timeout_ms` (default `1800000` = 30 minutes): total wall clock for one command.
+- `yield_time_ms` (default `120000` = 2 minutes): how long a foreground call waits
+  before returning the output so far with a `bash_id`; the command keeps running.
+- `poll_timeout_ms` (default `60000` = 1 minute): default wait when the model polls
+  a `bash_id`.
+
+A single call can still override them with its own `timeout_ms` / `yield_time_ms`.
 
 ### tools.image
 
@@ -408,7 +435,7 @@ default**; the switch has to be explicit.
   "tools": {
     "repl": {
       "enabled": false,
-      "timeout_ms": 60000,
+      "timeout_ms": 300000,
       "max_steps": 200,
       "max_output_bytes": 102400,
       "catalog_budget": 8000
@@ -420,7 +447,7 @@ default**; the switch has to be explicit.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `enabled` | boolean | `false` | Turn the tool on. |
-| `timeout_ms` | integer | `60000` | Compute budget for one script, excluding tool call time. Cap 600000. |
+| `timeout_ms` | integer | `300000` | Compute budget for one script, excluding tool call time. Cap 1800000. |
 | `max_steps` | integer | `200` | Tool calls allowed inside one script. |
 | `max_output_bytes` | integer | `102400` | Cap on return value plus console output. |
 | `catalog_budget` | integer | `8000` | Character budget for the tool catalog injected with the `code` parameter. |

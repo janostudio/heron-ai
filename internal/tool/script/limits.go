@@ -9,13 +9,16 @@ import (
 // budgeted work, not user intent: a runaway loop must cost one timeout, not
 // the whole session.
 const (
-	// DefaultTimeout bounds one Script call when the caller passes none.
-	DefaultTimeout = 60 * time.Second
+	// DefaultTimeout bounds one Script call's compute time when neither the
+	// caller nor settings passes one. The watchdog pauses while an inner tool
+	// call is in flight, so this budgets script arithmetic, not slow tools; it
+	// is generous because the engine cannot know how much aggregation a
+	// deployment's scripts do.
+	DefaultTimeout = 5 * time.Minute
 	// MaxTimeout is the ceiling a caller can request. An AgentTurn already has
-	// DefaultToolTimeout (15m) as the outer backstop; this is tighter because a
-	// script fans out many tool calls and one slow cell should not consume the
-	// whole turn budget.
-	MaxTimeout = 600 * time.Second
+	// DefaultToolTimeout (60m) as the outer backstop; this stays below it so a
+	// runaway program still ends before the turn-level backstop.
+	MaxTimeout = 30 * time.Minute
 	// DefaultMaxSteps bounds inner tool calls per execution. This is the budget
 	// that catches "call Bash 100000 times in a loop", which the wall clock may
 	// not notice on a fast tool.

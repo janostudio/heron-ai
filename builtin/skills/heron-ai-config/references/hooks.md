@@ -7,7 +7,8 @@
 hooks:
   - event: on_tool_start
     command: 'test -z "$(git status --porcelain)" || exit 1'
-    timeout: "10s"          # Go duration；不写 30s
+    timeout: "10s"          # Go duration；不写 10m（宽松默认）
+    async: false            # true = 后台跑，不等它、失败也不中止步骤
 ```
 
 | `event` | 什么时候跑 |
@@ -44,6 +45,9 @@ hooks:
 - 失败语义分两档：`on_start` 与 `on_tool_start` 的失败**中止该步骤**；`on_end`、
   `on_tool_end`、`on_error` 的失败只记录。
 - 超时会向整个进程组发 SIGTERM，再 SIGKILL，不会留下占着管道的子进程。
+- 默认超时 10 分钟（宽松兜底，引擎不知道你的命令要跑多久）；需要收紧就写 `timeout`。
+- `async: true` 的命令在后台执行，不阻塞当前步骤，失败只写日志——适合 `on_end` /
+  `on_tool_end` 的收口命令，不适合要拦住动作的 `on_tool_start`。
 
 ## 它不属于模型面
 
