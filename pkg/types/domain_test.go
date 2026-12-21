@@ -369,3 +369,20 @@ calls:
 		t.Fatal("expected direct webhook URL to be decoded")
 	}
 }
+
+func TestCallAllowFailureParsed(t *testing.T) {
+	var call Call
+	if err := yaml.Unmarshal([]byte("id: verify_write\ntype: command\ncommand: echo ok\nallow_failure: true\n"), &call); err != nil {
+		t.Fatal(err)
+	}
+	if !call.AllowFailure {
+		t.Fatal("allow_failure: true must parse onto the call")
+	}
+	var plain Call
+	if err := yaml.Unmarshal([]byte("id: other\ntype: command\ncommand: echo ok\n"), &plain); err != nil {
+		t.Fatal(err)
+	}
+	if plain.AllowFailure {
+		t.Fatal("allow_failure defaults to false")
+	}
+}

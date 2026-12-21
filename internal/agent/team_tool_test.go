@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -82,6 +83,23 @@ func TestTeamToolReportsRunnerError(t *testing.T) {
 	require.False(t, result.Success)
 	require.Contains(t, result.Content, "owner could not complete the task")
 	require.Contains(t, result.Content, "缺少日志索引")
+}
+
+// A failed call appends every completed call's reply; that text has to stay
+// bounded so one turn event cannot carry tens of kilobytes of command output.
+func TestTeamOutcomeResultTruncatesLongContent(t *testing.T) {
+	reply := strings.Repeat("x", 20000)
+	result := teamOutcomeResult("coding", types.TeamCallOutcome{
+		Status: "failed",
+		Error:  "verify_write failed",
+		Reply:  reply,
+	})
+
+	require.False(t, result.Success)
+	require.LessOrEqual(t, len([]rune(result.Content)), teamOutcomeContentLimit+64)
+	require.Contains(t, result.Content, "coding could not complete the task")
+	require.Contains(t, result.Content, "verify_write failed")
+	require.Contains(t, result.Content, "chars omitted")
 }
 
 // TeamRun 是内部任务名，模型不能直接调用；dispatcher 把它路由到 Team 工具。

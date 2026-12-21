@@ -264,6 +264,7 @@ func teamOutcomeResult(teamID string, outcome types.TeamCallOutcome) *types.Tool
 		}
 		content += ")"
 	}
+	content = truncateTeamOutcomeContent(content)
 	metadata := map[string]any{"status": outcome.Status, "team_id": teamID}
 	if outcome.TaskKey != "" {
 		metadata["task_key"] = outcome.TaskKey
@@ -280,6 +281,24 @@ func teamOutcomeResult(teamID string, outcome types.TeamCallOutcome) *types.Tool
 		Error:    outcome.Error,
 		Metadata: metadata,
 	}
+}
+
+// teamOutcomeContentLimit bounds the text a Team call hands back to its caller:
+// a failed call appends every completed call's reply, and an unbounded one put
+// tens of kilobytes of command output into a single turn event. The head and
+// the tail are kept — the failure sentence is at the front, the handle footer
+// at the end — with the middle dropped and counted.
+const teamOutcomeContentLimit = 4096
+
+func truncateTeamOutcomeContent(text string) string {
+	runes := []rune(text)
+	if len(runes) <= teamOutcomeContentLimit {
+		return text
+	}
+	head := teamOutcomeContentLimit * 3 / 4
+	tail := teamOutcomeContentLimit - head
+	omitted := len(runes) - teamOutcomeContentLimit
+	return string(runes[:head]) + fmt.Sprintf("\n… (%d chars omitted) …\n", omitted) + string(runes[len(runes)-tail:])
 }
 
 // teamCallSpecFromContext fills the caller coordinates from the turn's identity.
