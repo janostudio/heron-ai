@@ -14,7 +14,8 @@ import { sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { openPreviewBrowser } from "./preview.js";
 import { currentSessionID, fail } from "../core/router.js";
 import { syncSidebarTitle } from "./sidebar.js";
-import { indexCallAgents, renderChat } from "./turns.js";
+import { indexCallAgents, renderChatShell } from "./turns.js";
+import { teardownAnswerBar } from "./answer-bar.js";
 
 /* ---------- record ---------- */
 /* The heading of a conversation is the question that started it. The product
@@ -1035,6 +1036,7 @@ export function selectMode(mode) {
 export function showMode(body, mode) {
   if (!body || !currentRecord) { return; }
   setCurrentMode(mode);
+  teardownAnswerBar();
   clear(body);
   /* Every view but the transcript draws the turns that are loaded. Saying so
    * keeps a waterfall of the last ten turns from reading like a session that
@@ -1074,7 +1076,7 @@ export function showMode(body, mode) {
     attachSessionStream(body);
     return;
   }
-  body.appendChild(renderChat(currentRecord));
+  body.appendChild(renderChatShell(currentRecord));
   attachSessionStream(body);
 }
 

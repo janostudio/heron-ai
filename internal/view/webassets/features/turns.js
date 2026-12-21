@@ -10,6 +10,7 @@ import { followChat, recordPane } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize, writeDraft } from "./composer.js";
 import { HISTORY_PAGE_TURNS, dropEmptyHint, oldestSeqOf } from "./live.js";
+import { answerBar, syncAnswerBar } from "./answer-bar.js";
 import { openPreview, previewBaseName } from "./preview.js";
 import { fetchRecordPage, loadTurnEvents, mergeRecordEvents, recordSessionID, reloadRecord, rememberHistory, syncRefreshNotice } from "./record.js";
 import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, sessionOfEvent, teamTurnIndex, verdictOf } from "./session-tree.js";
@@ -418,6 +419,7 @@ export function renderChat(record) {
         wrap.insertBefore(fragment, wrap.firstChild);
         // Inserting above the viewport must not move what the reader is looking at.
         if (pane) { pane.scrollTop = pane.scrollHeight - keepFromBottom; }
+        syncAnswerBar();
       })
       .catch(function (error) {
         if (error && error.unauthorized) { return; }
@@ -457,6 +459,18 @@ export function renderChat(record) {
   setAskSlot(el("div", { class: "ask-slot" }));
   renderAskInto(askSlot, record);
   return wrap;
+}
+
+/* The chat view the record page mounts: the transcript plus the pinned answers
+ * bar above it. The bar is a sibling of .chat rather than a child because the
+ * transcript rebuilds its own children from the record; keeping the bar outside
+ * leaves that rendering untouched. */
+export function renderChatShell(record) {
+  var shell = el("div", { class: "chat-shell" });
+  var chat = renderChat(record);
+  shell.appendChild(answerBar(chat));
+  shell.appendChild(chat);
+  return shell;
 }
 
 /* A folded turn arrives without its agent events, so the sum the transcript
@@ -1181,6 +1195,16 @@ function progressNode(split) {
 }
 
 function answerNode(turn) {
+  /* A failed turn carries the engine's error text in `reply`; painting it
+     under the answer's check mark would read it as a conclusion. Show the
+     same error box the flat turn view gives the turn's `error`. */
+  if (turn.error && turn.stopReason !== "cancelled") {
+    return el("div", { class: "msg from-agent ut-answer failed" },
+      el("div", { class: "who" }, "\u7b54\u590d", stamp(turn.endedAt)),
+      el("div", { class: "body" },
+        el("div", { class: "error-box" }, friendlyErrorText(turn.error))),
+      messageCopyButton(turn.error));
+  }
   return el("div", { class: "msg from-agent ut-answer" },
     el("div", { class: "who" }, "\u7b54\u590d", stamp(turn.endedAt)),
     el("div", { class: "body markdown" }, renderMarkdown(turn.reply)),
@@ -1981,7 +2005,10 @@ function refreshBlocks() {
   /* Repaints happen 150ms after the event that caused them, so following at
    * event time scrolls against the old height and the new output lands below
    * the fold. Follow once the new height is in the DOM instead. */
-  if (changed) { followChat(); }
+  if (changed) {
+    syncAnswerBar();
+    followChat();
+  }
 }
 
 /* A running row's clock ticks without waiting for the next event: a call that

@@ -67,6 +67,9 @@ const files = {
   // A turn that was stopped: the terminal event says stop_reason=cancelled, so
   // the turn has to read as stopped rather than as one that never ended.
   cancelled: JSON.parse(await readFile(path.join(fixtures, "record-cancelled.json"), "utf8")),
+  // Three answered questions in one transcript, the last one failed: what the
+  // answers bar indexes and what a failed answer looks like.
+  answers: JSON.parse(await readFile(path.join(fixtures, "record-answers.json"), "utf8")),
   // A turn still running with two Teams working at once: what the page has to
   // show while the work is happening, not after it.
   process: JSON.parse(await readFile(path.join(fixtures, "record-process.json"), "utf8")),
@@ -294,6 +297,19 @@ async function openTimeline(page) {
     await next.click();
   }
   await page.waitForTimeout(250);
+}
+
+/* A jump scrolls smoothly; assertions read a settled position, so sample the
+ * pane until two reads agree. */
+async function settleScroll(page) {
+  let last = -1;
+  for (let round = 0; round < 40; round += 1) {
+    const top = await page.evaluate(() => Math.round(document.getElementById("record-body").scrollTop));
+    if (top === last) { return top; }
+    last = top;
+    await page.waitForTimeout(80);
+  }
+  return last;
 }
 
 /* ---------- mock API ---------- */
@@ -995,6 +1011,7 @@ function apiRouter(options = {}) {
         : id === "fs_mermaid" ? files.mermaid
         : id === "fs_recall_calls" ? recalledRecord()
         : id === "fs_cancelled" ? files.cancelled
+        : id === "fs_answers" ? files.answers
         : id === "fs_process" ? files.process
         : id === "fs_repl_calls" ? files.repl
         : id === "fs_formats_demo" ? files.formats
@@ -3879,6 +3896,83 @@ await run("cancelled: the turn says how it ended", async () => {
   check("写清结束原因是取消", outcome.includes("已取消"), outcome);
   checkEqual("取消的调用不算失败", await page.locator(".chat .cs-state.bad").count(), 0);
   checkEqual("不把取消当错误弹红框", await page.locator(".chat .turn .error-box").count(), 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- a failed answer ---------- */
+await run("failed answer: the error is a failure, not a conclusion", async () => {
+  // A failed turn's `reply` is the engine's error text: it has to read as a
+  // failure (error box), not as an answer.
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_answers`);
+  await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
+
+  checkEqual("三块三个答复", await page.locator(".chat .ut-answer").count(), 3);
+  checkEqual("失败答复单独标出", await page.locator(".chat .ut-answer.failed").count(), 1);
+  const failed = page.locator(".chat .ut-answer.failed");
+  checkEqual("失败答复用错误框而不是正文", await failed.locator(".error-box").count(), 1);
+  checkEqual("失败答复不按 markdown 正文渲染", await failed.locator(".body.markdown").count(), 0);
+  const errorText = await failed.locator(".error-box").innerText();
+  check("错误框写出原因", errorText.includes("verify_write"), errorText.slice(0, 80));
+  check("不把引擎前缀当结论", !errorText.includes("The request could not be completed"), errorText.slice(0, 80));
+  checkEqual("正常答复不受影响", await page.locator(".chat .ut-answer:not(.failed) .body.markdown").count(), 2);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- the pinned answers bar ---------- */
+await run("answers bar: every answer is one click away", async () => {
+  // Each answer sits at the bottom of its block; the bar lists them pinned to
+  // the top of the transcript column so one click reaches any of them.
+  const { context, page, errors } = await newPage(browser, { viewport: { width: 1280, height: 600 } });
+  await page.goto(`${base}/s/fs_answers`);
+  await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
+
+  const items = page.locator(".answer-bar .ab-item");
+  checkEqual("答复栏列出每个答复", await items.count(), 3);
+  const titles = await items.allInnerTexts();
+  check("条目带编号与摘要",
+    titles[0].includes("1") && titles[0].includes("结论一") && titles[1].includes("结论二"), titles.join(" | "));
+  checkEqual("失败答复在栏里有标记", await page.locator(".answer-bar .ab-item.failed").count(), 1);
+  check("答复栏是吸附的", await page.locator(".answer-bar").evaluate((node) => {
+    return getComputedStyle(node).position === "sticky";
+  }));
+
+  const started = await page.evaluate(() => {
+    const pane = document.getElementById("record-body");
+    return { scrollable: pane.scrollHeight - pane.clientHeight > 200, top: Math.round(pane.scrollTop) };
+  });
+  check("页面可以滚动", started.scrollable, JSON.stringify(started));
+
+  await items.nth(0).click();
+  await settleScroll(page);
+
+  const landed = await page.evaluate(() => {
+    const pane = document.getElementById("record-body");
+    const answers = document.querySelectorAll(".chat .ut-answer");
+    const offsetOf = (node) => Math.round(node.getBoundingClientRect().top - pane.getBoundingClientRect().top);
+    return {
+      firstOffset: offsetOf(answers[0]),
+      flash: answers[0].classList.contains("flash"),
+      current: document.querySelector(".answer-bar .ab-item[aria-current='true']")?.textContent || "",
+    };
+  });
+  check("点第一条落在第一个答复上", landed.firstOffset >= 30 && landed.firstOffset < 80, JSON.stringify(landed));
+  check("落点答复被闪标", landed.flash, JSON.stringify(landed));
+  check("当前条目跟着走", landed.current.startsWith("1"), landed.current);
+
+  await items.nth(2).click();
+  await settleScroll(page);
+  const bottom = await page.evaluate(() => {
+    const answers = document.querySelectorAll(".chat .ut-answer");
+    return {
+      flash: answers[2].classList.contains("flash"),
+      current: document.querySelector(".answer-bar .ab-item[aria-current='true']")?.textContent || "",
+    };
+  });
+  check("点失败答复落到块底并闪标", bottom.flash, JSON.stringify(bottom));
+  check("最后一条成为当前条目", bottom.current.startsWith("3"), bottom.current);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

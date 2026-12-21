@@ -562,6 +562,37 @@ body { overflow: hidden; }
    every edge on the page lines up; the wide views (waterfall, tree, raw) keep
    the full width because they are data panels, not prose. */
 .chat { max-width: 42rem; margin: 0 auto; }
+/* The answers bar: the answers of the loaded blocks, listed at the top of the
+   transcript column and stuck there while the reader scrolls. A block can run
+   for pages of process before its answer lands at the bottom, and several
+   blocks stack in one page, so this keeps every answer one click away.
+   It shares the 42rem axis with the transcript instead of adding a second
+   column or floating over the prose. */
+.chat-shell { width: 100%; }
+.answer-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
+  max-width: 42rem; margin: 0 auto var(--s2); padding: 6px 0; background: var(--bg);
+  border-bottom: 1px solid var(--border); }
+.answer-bar[hidden] { display: none; }
+.ab-label { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-3); }
+.ab-list { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; scrollbar-width: none; }
+.ab-list::-webkit-scrollbar { display: none; }
+.ab-item { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: baseline; gap: 4px;
+  max-width: 16rem; padding: 2px 7px; border: 0; border-radius: var(--r-pill); cursor: pointer;
+  background: var(--bg-subtle); color: var(--text-2); font: inherit; font-size: var(--fs-xs);
+  line-height: 20px; }
+.ab-item:hover { background: var(--bg-hover); color: var(--text); }
+.ab-item[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
+.ab-no { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-time { flex: 0 0 auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ab-item[aria-current="true"] .ab-time { color: inherit; }
+.ab-item.failed .ab-no { color: var(--danger); }
+@media (max-width: 640px) {
+  /* A phone cannot fit the excerpt: the number and the time still make a
+     usable bookmark. */
+  .ab-text { display: none; }
+}
 .app > .top,
 .app > .modes { width: 100%; max-width: 42rem; margin-left: auto; margin-right: auto; }
 /* Floating "jump to newest": only while there is something below the fold, so
@@ -1906,6 +1937,14 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 
 .ut-answer { margin-top: var(--s3); margin-bottom: 0; }
 .ut-answer .who::before { content: "\2713"; color: var(--ok, var(--accent)); margin-right: 4px; }
+/* A failed turn's answer is the engine's error text: the same red box the flat
+   turn view gives it, under a cross instead of a tick. */
+.ut-answer.failed .who::before { content: "\2717"; color: var(--danger); }
+.ut-answer .error-box { margin-bottom: 0; }
+/* Where an answers-bar jump landed. */
+.ut-answer.flash { outline: 2px solid var(--accent); outline-offset: 4px;
+  border-radius: var(--r-ctl); animation: answer-flash 1.6s var(--ease) forwards; }
+@keyframes answer-flash { from { outline-color: var(--accent); } to { outline-color: transparent; } }
 
 
 
