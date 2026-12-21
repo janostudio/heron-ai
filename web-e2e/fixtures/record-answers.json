@@ -1,0 +1,1014 @@
+{
+  "session": {
+    "id": "fs_answers",
+    "status": "idle",
+    "created_at": "2026-11-05T07:00:00.000Z"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T07:00:00.000Z",
+      "payload": {
+        "input": "任务一：查日志",
+        "turn": {
+          "id": "ft_ans_one",
+          "flow_session_id": "fs_answers",
+          "attempt": 1,
+          "input": "任务一：查日志",
+          "status": "waiting_input",
+          "started_at": "2026-11-05T07:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:00.500Z",
+      "payload": {
+        "input": "任务一：查日志",
+        "team_turn": {
+          "id": "tt_one",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "tt_one:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:01.000Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "tt_one:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:02.000Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "tail -n 20 app.log"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "tt_one:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:03.000Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "content": "no errors in last 20 lines"
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "tt_one:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:04.000Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "结论一：日志里没有异常。\n\n- 看了最后 20 行",
+        "text": "{\"reply\": \"结论一：日志里没有异常。\"}",
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 60
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "tt_one:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:05.000Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 8,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "tt_one",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:00:06.000Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_one",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_ans_one",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T07:00:07.000Z",
+      "payload": {
+        "reply": "结论一：日志里没有异常。\n\n- 看了最后 20 行",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 10,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T07:01:00.000Z",
+      "payload": {
+        "input": "任务二：跑全量测试",
+        "turn": {
+          "id": "ft_ans_two",
+          "flow_session_id": "fs_answers",
+          "attempt": 1,
+          "input": "任务二：跑全量测试",
+          "status": "waiting_input",
+          "started_at": "2026-11-05T07:01:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.100Z",
+      "payload": {
+        "input": "任务二：跑全量测试",
+        "team_turn": {
+          "id": "tt_two",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 13,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.302Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p1/..."
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.301Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p1  0.02s"
+      }
+    },
+    {
+      "seq": 15,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.304Z",
+      "payload": {
+        "tool_call_id": "c2",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p2/..."
+        }
+      }
+    },
+    {
+      "seq": 16,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.301Z",
+      "payload": {
+        "tool_call_id": "c2",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p2  0.02s"
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.306Z",
+      "payload": {
+        "tool_call_id": "c3",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p3/..."
+        }
+      }
+    },
+    {
+      "seq": 18,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.301Z",
+      "payload": {
+        "tool_call_id": "c3",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p3  0.02s"
+      }
+    },
+    {
+      "seq": 19,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.308Z",
+      "payload": {
+        "tool_call_id": "c4",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p4/..."
+        }
+      }
+    },
+    {
+      "seq": 20,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.301Z",
+      "payload": {
+        "tool_call_id": "c4",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p4  0.02s"
+      }
+    },
+    {
+      "seq": 21,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.310Z",
+      "payload": {
+        "tool_call_id": "c5",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p5/..."
+        }
+      }
+    },
+    {
+      "seq": 22,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.311Z",
+      "payload": {
+        "tool_call_id": "c5",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p5  0.02s"
+      }
+    },
+    {
+      "seq": 23,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.312Z",
+      "payload": {
+        "tool_call_id": "c6",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p6/..."
+        }
+      }
+    },
+    {
+      "seq": 24,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.311Z",
+      "payload": {
+        "tool_call_id": "c6",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p6  0.02s"
+      }
+    },
+    {
+      "seq": 25,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.314Z",
+      "payload": {
+        "tool_call_id": "c7",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p7/..."
+        }
+      }
+    },
+    {
+      "seq": 26,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.311Z",
+      "payload": {
+        "tool_call_id": "c7",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p7  0.02s"
+      }
+    },
+    {
+      "seq": 27,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.316Z",
+      "payload": {
+        "tool_call_id": "c8",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p8/..."
+        }
+      }
+    },
+    {
+      "seq": 28,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.311Z",
+      "payload": {
+        "tool_call_id": "c8",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p8  0.02s"
+      }
+    },
+    {
+      "seq": 29,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.318Z",
+      "payload": {
+        "tool_call_id": "c9",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p9/..."
+        }
+      }
+    },
+    {
+      "seq": 30,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.311Z",
+      "payload": {
+        "tool_call_id": "c9",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p9  0.02s"
+      }
+    },
+    {
+      "seq": 31,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.320Z",
+      "payload": {
+        "tool_call_id": "c10",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p10/..."
+        }
+      }
+    },
+    {
+      "seq": 32,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.321Z",
+      "payload": {
+        "tool_call_id": "c10",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p10  0.02s"
+      }
+    },
+    {
+      "seq": 33,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.322Z",
+      "payload": {
+        "tool_call_id": "c11",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p11/..."
+        }
+      }
+    },
+    {
+      "seq": 34,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.321Z",
+      "payload": {
+        "tool_call_id": "c11",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p11  0.02s"
+      }
+    },
+    {
+      "seq": 35,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.324Z",
+      "payload": {
+        "tool_call_id": "c12",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p12/..."
+        }
+      }
+    },
+    {
+      "seq": 36,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.321Z",
+      "payload": {
+        "tool_call_id": "c12",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p12  0.02s"
+      }
+    },
+    {
+      "seq": 37,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.326Z",
+      "payload": {
+        "tool_call_id": "c13",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p13/..."
+        }
+      }
+    },
+    {
+      "seq": 38,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.321Z",
+      "payload": {
+        "tool_call_id": "c13",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p13  0.02s"
+      }
+    },
+    {
+      "seq": 39,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.328Z",
+      "payload": {
+        "tool_call_id": "c14",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p14/..."
+        }
+      }
+    },
+    {
+      "seq": 40,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.321Z",
+      "payload": {
+        "tool_call_id": "c14",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p14  0.02s"
+      }
+    },
+    {
+      "seq": 41,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.330Z",
+      "payload": {
+        "tool_call_id": "c15",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p15/..."
+        }
+      }
+    },
+    {
+      "seq": 42,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.331Z",
+      "payload": {
+        "tool_call_id": "c15",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p15  0.02s"
+      }
+    },
+    {
+      "seq": 43,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.332Z",
+      "payload": {
+        "tool_call_id": "c16",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p16/..."
+        }
+      }
+    },
+    {
+      "seq": 44,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.331Z",
+      "payload": {
+        "tool_call_id": "c16",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p16  0.02s"
+      }
+    },
+    {
+      "seq": 45,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.334Z",
+      "payload": {
+        "tool_call_id": "c17",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p17/..."
+        }
+      }
+    },
+    {
+      "seq": 46,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.331Z",
+      "payload": {
+        "tool_call_id": "c17",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p17  0.02s"
+      }
+    },
+    {
+      "seq": 47,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.336Z",
+      "payload": {
+        "tool_call_id": "c18",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p18/..."
+        }
+      }
+    },
+    {
+      "seq": 48,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.331Z",
+      "payload": {
+        "tool_call_id": "c18",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p18  0.02s"
+      }
+    },
+    {
+      "seq": 49,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.338Z",
+      "payload": {
+        "tool_call_id": "c19",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p19/..."
+        }
+      }
+    },
+    {
+      "seq": 50,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.331Z",
+      "payload": {
+        "tool_call_id": "c19",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p19  0.02s"
+      }
+    },
+    {
+      "seq": 51,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.340Z",
+      "payload": {
+        "tool_call_id": "c20",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "go test ./pkg/p20/..."
+        }
+      }
+    },
+    {
+      "seq": 52,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:01:00.341Z",
+      "payload": {
+        "tool_call_id": "c20",
+        "tool_name": "Bash",
+        "content": "ok  demo/pkg/p20  0.02s"
+      }
+    },
+    {
+      "seq": 53,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:02:30.000Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "结论二：全量测试通过，42 个用例。",
+        "text": "{\"reply\": \"结论二：全量测试通过，42 个用例。\"}",
+        "usage": {
+          "prompt_tokens": 4000,
+          "completion_tokens": 80
+        }
+      }
+    },
+    {
+      "seq": 54,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "tt_two:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:02:31.000Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 55,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "tt_two",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-05T07:02:32.000Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_two",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 56,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_ans_two",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T07:02:33.000Z",
+      "payload": {
+        "reply": "结论二：全量测试通过，42 个用例。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 57,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T07:03:00.000Z",
+      "payload": {
+        "input": "任务三：改代码",
+        "turn": {
+          "id": "ft_ans_three",
+          "flow_session_id": "fs_answers",
+          "attempt": 1,
+          "input": "任务三：改代码",
+          "status": "waiting_input",
+          "started_at": "2026-11-05T07:03:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 58,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "tt_three",
+      "call_turn_id": "",
+      "team_id": "coding",
+      "created_at": "2026-11-05T07:03:00.100Z",
+      "payload": {
+        "input": "任务三：改代码",
+        "team_turn": {
+          "id": "tt_three",
+          "team_id": "coding",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 59,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "tt_three",
+      "call_turn_id": "tt_three:fixer",
+      "team_id": "coding",
+      "created_at": "2026-11-05T07:03:00.200Z",
+      "payload": {
+        "call": "fixer"
+      }
+    },
+    {
+      "seq": 60,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "tt_three",
+      "call_turn_id": "tt_three:fixer",
+      "team_id": "coding",
+      "created_at": "2026-11-05T07:03:00.300Z",
+      "payload": {
+        "tool_call_id": "c_fail",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "check_write.sh"
+        }
+      }
+    },
+    {
+      "seq": 61,
+      "type": "session.tool_call.failed",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "tt_three",
+      "call_turn_id": "tt_three:fixer",
+      "team_id": "coding",
+      "created_at": "2026-11-05T07:03:00.400Z",
+      "payload": {
+        "tool_call_id": "c_fail",
+        "tool_name": "Bash",
+        "content": "exit status 2"
+      }
+    },
+    {
+      "seq": 62,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "tt_three",
+      "call_turn_id": "tt_three:fixer",
+      "team_id": "coding",
+      "created_at": "2026-11-05T07:03:00.500Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 63,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "tt_three",
+      "call_turn_id": "",
+      "team_id": "coding",
+      "created_at": "2026-11-05T07:03:00.600Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_three",
+            "team_id": "coding",
+            "stop_reason": "failed"
+          }
+        }
+      }
+    },
+    {
+      "seq": 64,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_ans_three",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T07:03:00.700Z",
+      "payload": {
+        "reply": "The request could not be completed: dispatched team \"coding\" could not complete the task: call \"verify_write\" failed: exit status 2\n\nWhat it completed before failing:\n[info] no worktree in the report\n",
+        "error": "dispatched team \"coding\" could not complete the task: call \"verify_write\" failed: exit status 2\n\nWhat it completed before failing:\n[info] no worktree in the report\n",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "failed",
+        "awaiting": ""
+      }
+    }
+  ],
+  "nodes": [],
+  "facts": {
+    "turns": 3,
+    "team_turns": 3,
+    "calls": 3,
+    "tool_calls": 22,
+    "tool_failures": 1,
+    "input_tokens": 5000,
+    "output_tokens": 140,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 0
+  },
+  "latest_seq": 64,
+  "after_seq": 0,
+  "truncated": 0
+}
