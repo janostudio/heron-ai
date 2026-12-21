@@ -279,6 +279,39 @@ func TestSourceRejectsAsyncConstructs(t *testing.T) {
 	}
 }
 
+func TestSourceCheckIgnoresLiteralsAndComments(t *testing.T) {
+	cases := []struct {
+		name string
+		code string
+	}{
+		{"grepPattern", `const r = tools.Bash({command: "grep -rn 'setInterval' . --include=*.js"}); return r.content;`},
+		{"grepTimeout", `const r = tools.Bash({command: "grep -n timeout | sed -n 1,10p"}); return r.content;`},
+		{"awaitInString", `return "await tools.Read({file: 'x'})";`},
+		{"goSourceInString", "return `package flow\nimport (\n\t\"context\"\n)`;"},
+		{"lineComment", "// setTimeout(() => {}, 1); require('fs')\nreturn 1;"},
+		{"blockComment", "/* await Promise import('x') */ return 1;"},
+		{"regexpLiteral", `const re = /setTimeout|await|Promise/; return re.test("x");`},
+		{"division", `const a = 4 / 2; const b = a / 2; return b;`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, CheckSource(tc.code))
+		})
+	}
+
+	stillRejected := []string{
+		`const x = await tools.Read({file: "a"}); return x;`,
+		`setTimeout(() => {}, 1); return 1;`,
+		`const fs = require("fs"); return 1;`,
+		`const m = import("x"); return m;`,
+		`return new Date().getTime();`,
+		`return Promise.resolve(1);`,
+	}
+	for _, code := range stillRejected {
+		require.Error(t, CheckSource(code))
+	}
+}
+
 func TestStepBudgetStopsRunawayToolCalls(t *testing.T) {
 	caller := newFakeCaller()
 	r := newRunner(caller)
