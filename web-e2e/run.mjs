@@ -93,6 +93,15 @@ const files = {
   // One more thought for the long call body of fs_formats_demo: the repaint it
   // triggers must keep the reader's place inside that body.
   streamFormatsLong: await readFile(path.join(fixtures, "stream-formats-long.txt"), "utf8"),
+  // A run board opened against a topology snapshot that says a Team is running,
+  // then a stream that ends that Team: the snapshot must not keep it lit.
+  runLive: JSON.parse(await readFile(path.join(fixtures, "record-run-live.json"), "utf8")),
+  streamRunLive: await readFile(path.join(fixtures, "stream-run-live.txt"), "utf8"),
+  // The same board for a Team whose instance id carries its ordinal: the Call
+  // row has to find its Team by the Team id, not by the id's last segment.
+  runIsolated: JSON.parse(await readFile(path.join(fixtures, "record-run-isolated.json"), "utf8")),
+  streamRunIsolated: await readFile(path.join(fixtures, "stream-run-isolated.txt"), "utf8"),
+  topologyRunIsolated: JSON.parse(await readFile(path.join(fixtures, "topology-run-isolated.json"), "utf8")),
   // Workspace state stream: a snapshot of the list, then one row that moved.
   stateStream: await readFile(path.join(fixtures, "state-stream.txt"), "utf8"),
 };
@@ -212,6 +221,8 @@ const server = createServer(async (req, res) => {
     const streamText = subscribedID === "fs_open_turn" ? files.streamOpenTurn
       : subscribedID === "fs_live_call" ? files.streamLiveCall
       : subscribedID === "fs_live_refresh" ? files.streamLiveRefresh
+      : subscribedID === "fs_run_live" ? files.streamRunLive
+      : subscribedID === "fs_run_isolated" ? files.streamRunIsolated
       : subscribedID === "fs_formats_demo" ? files.streamFormatsLong
       : files.stream;
     // Honour Last-Event-ID like the real endpoint: a subscriber that resumes
@@ -680,6 +691,7 @@ function apiRouter(options = {}) {
       const graph = graphID === "fs_multi_agent" ? files.topologyMulti
         : graphID === "fs_at_instances" ? files.topologyAtInstances
         : graphID === "fs_at_continuable" ? files.topologyAtContinuable
+        : graphID === "fs_run_isolated" ? files.topologyRunIsolated
         : files.topology;
       return route.fulfill({
         status: 200,
@@ -986,6 +998,8 @@ function apiRouter(options = {}) {
         : id === "fs_multi_agent" ? files.multi
         : id === "fs_at_instances" ? emptyRecord(id)
         : id === "fs_at_continuable" ? emptyRecord(id)
+        : id === "fs_run_live" ? files.runLive
+        : id === "fs_run_isolated" ? files.runIsolated
         : id === "fs_created_from_ui" ? emptyRecord(id)
         : id === "fs_stale_status" ? files.staleStatus
         : id === "fs_live_turn" ? files.liveTurn
@@ -2501,6 +2515,78 @@ await run("run board: configured graph", async () => {
     JSON.stringify(canvas));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
+});
+
+/* ---------- run board: a repaint patches the nodes instead of rebuilding them ---------- */
+await run("run board: a streamed event patches the board in place", async () => {
+  // The topology snapshot was read when the tab opened and still says planner is
+  // running. The stream ends it: the node has to go dark, and it has to be the
+  // same DOM node as before — replacing it replayed run-in on every event and
+  // read as the whole board flickering.
+  streamStartDelayMs = 900;
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_run_live`);
+    await page.waitForSelector(".composer", { timeout: 5000 });
+    await page.click('.seg button[data-mode="run"]');
+    await page.waitForSelector('.run-node[data-team="planner"].running', { timeout: 5000 });
+    await page.evaluate(() => {
+      window.__runNodes = [...document.querySelectorAll(".run-canvas .run-node")];
+      window.__runCanvas = document.querySelector(".run-canvas");
+    });
+
+    await page.waitForFunction(() => {
+      const node = document.querySelector('.run-node[data-team="planner"]');
+      return Boolean(node) && !node.classList.contains("running");
+    }, null, { timeout: 8000 });
+
+    const kept = await page.evaluate(() => {
+      const nodes = [...document.querySelectorAll(".run-canvas .run-node")];
+      return {
+        sameNodes: nodes.length === window.__runNodes.length &&
+          nodes.every((node, index) => node === window.__runNodes[index]),
+        sameCanvas: document.querySelector(".run-canvas") === window.__runCanvas,
+        toolbar: document.querySelector(".run-toolbar").innerText,
+        calls: document.querySelector('.run-node[data-team="planner"] .run-node-calls').textContent,
+        activeEdges: document.querySelectorAll(".run-edge.active").length,
+      };
+    });
+    check("节点是同一批元素，没有整块重建", kept.sameNodes && kept.sameCanvas, JSON.stringify(kept));
+    check("已结束的 team 不再标运行中", !kept.toolbar.includes("运行中 1 个 team"), kept.toolbar);
+    check("节点正文改回组成说明", !kept.calls.includes("运行中"), kept.calls);
+    checkEqual("高亮连线随之熄灭", kept.activeEdges, 0);
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
+  }
+});
+
+/* ---------- run board: an isolated instance finds its Call row ---------- */
+await run("run board: an isolated instance lights its Team's Call", async () => {
+  // An isolated Team's team_session_id reads <session>:<team>:<ordinal>. The
+  // Call row used to look for the id's last segment as the Team name, so the
+  // ordinal matched nothing and the Call stayed idle while the instance ran.
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_run_isolated`);
+    await page.waitForSelector(".composer", { timeout: 5000 });
+    await page.click('.seg button[data-mode="run"]');
+    await page.waitForFunction(() => {
+      const node = document.querySelector('.run-node[data-team="planner"]');
+      return Boolean(node) && node.classList.contains("running") &&
+        node.textContent.includes("运行中：plan");
+    }, null, { timeout: 8000 });
+    const running = await page.locator('.run-node[data-team="planner"]').innerText();
+    check("isolated 实例点亮所属 team 的 call", running.includes("运行中：plan"), running);
+    await page.locator('.run-node[data-team="planner"]').click();
+    await page.waitForSelector(".run-detail", { timeout: 5000 });
+    const detailRunning = await page.locator(".run-detail .team-node.running").count();
+    checkEqual("详情里同一个 call 也标运行中", detailRunning, 1);
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+  }
 });
 
 /* ---------- layout regressions ---------- */

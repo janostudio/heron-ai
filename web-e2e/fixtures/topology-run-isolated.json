@@ -1,0 +1,76 @@
+{
+  "flow_id": "demo_flow",
+  "entry": "desk",
+  "teams": [
+    {
+      "name": "desk",
+      "team_id": "desk",
+      "goal": "answer the user and route the work",
+      "entry": true,
+      "lifecycle": "shared",
+      "can_activate": [
+        "planner"
+      ],
+      "calls": [
+        {
+          "name": "reception",
+          "type": "agent",
+          "agent": "receptionist"
+        }
+      ],
+      "status": "idle",
+      "call_status": {
+        "reception": "idle"
+      },
+      "instances": 1
+    },
+    {
+      "name": "planner",
+      "team_id": "planner",
+      "goal": "turn the request into a plan",
+      "entry": false,
+      "lifecycle": "isolated",
+      "can_activate": [
+        "fixer",
+        "checker"
+      ],
+      "calls": [
+        {
+          "name": "plan",
+          "type": "agent",
+          "agent": "planner"
+        }
+      ],
+      "status": "never",
+      "call_status": {
+        "plan": "never"
+      },
+      "instances": 0
+    },
+    {
+      "name": "fixer",
+      "team_id": "fixer",
+      "goal": "apply the smallest change",
+      "entry": false,
+      "lifecycle": "isolated",
+      "calls": [
+        {
+          "name": "patch",
+          "type": "agent",
+          "agent": "fixer",
+          "responsibility": "按计划改代码"
+        },
+        {
+          "name": "slot",
+          "type": "command",
+          "depends_on": [
+            "patch"
+          ],
+          "responsibility": "分配一个 worktree 槽位"
+        }
+      ],
+      "status": "never",
+      "instances": 0
+    }
+  ]
+}

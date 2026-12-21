@@ -1,0 +1,6 @@
+id: 2
+data: {"seq": 2, "type": "session.team_session.updated", "flow_turn_id": "ft_run_live", "team_id": "planner", "team_session_id": "fs_run_live:planner", "created_at": "2026-11-05T02:00:04.000Z", "payload": {"team_session": {"id": "fs_run_live:planner", "team_id": "planner", "flow_session_id": "fs_run_live", "status": "completed"}}}
+
+id: 3
+data: {"seq": 3, "type": "session.team_turn.ended", "flow_turn_id": "ft_run_live", "team_id": "planner", "team_session_id": "fs_run_live:planner", "created_at": "2026-11-05T02:00:04.500Z", "payload": {"team_result": {"turn": {"id": "tt_run_live", "team_id": "planner"}}}}
+

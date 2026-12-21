@@ -19,8 +19,25 @@ export var runState = { teams: [], agents: [] };
 
 export function resetRunState(record) {
   runState = { teams: [], agents: [] };
-  ((record && record.events) || []).forEach(applyRunEvent);
+  // The record is history: a Team that finished a past round has its terminal
+  // event there, while the topology snapshot may rightly say that Team is
+  // running another round now. Only an event arriving after the page opened
+  // can retire a snapshot's running state, so those are marked apart.
+  foldingRecord = true;
+  try {
+    ((record && record.events) || []).forEach(applyRunEvent);
+  } finally {
+    foldingRecord = false;
+  }
   inferDispatchParents(record);
+}
+
+/* True while resetRunState replays the record's own events. */
+var foldingRecord = false;
+
+/* Marks an entry as last written by a live event rather than by the record. */
+function markLive(entry) {
+  if (entry && !foldingRecord) { entry.live = true; }
 }
 
 export function runEntry(group, key) {
@@ -60,6 +77,7 @@ export function applyRunEvent(event) {
       turnEntry.status = "idle";
       turnEntry.endedAt = event.created_at || "";
     }
+    markLive(turnEntry);
     return;
   }
 
@@ -75,6 +93,7 @@ export function applyRunEvent(event) {
       teamEntry.startedAt = teamSession.created_at || "";
     }
     teamEntry.status = teamSession.status || teamEntry.status;
+    markLive(teamEntry);
     return;
   }
 
@@ -82,16 +101,20 @@ export function applyRunEvent(event) {
     var agentSession = payload.agent_session || {};
     var agentKey = agentSession.id || "";
     if (!agentKey) { return; }
-    // team_session_id reads "fs_x:default" — the tail is the team's name.
+    // team_session_id reads "fs_x:default" for a shared Team and
+    // "fs_x:default:2" for one instance of an isolated Team: the Team name is
+    // the segment after the flow session, never the tail.
     var parts = (agentSession.team_session_id || "").split(":");
     var agentEntry = upsertRunEntry("agents", agentKey,
-      agentSession.agent_id || agentSession.call_id || "?", parts[parts.length - 1] || "");
+      agentSession.agent_id || agentSession.call_id || "?",
+      event.team_id || (parts.length > 1 ? parts[1] : ""));
     agentEntry.teamSessionKey = agentSession.team_session_id || "";
     agentEntry.call = agentSession.call_id || agentEntry.call || "";
     if (type === "session.agent_session.created") {
       agentEntry.startedAt = agentSession.created_at || "";
     }
     agentEntry.status = agentSession.status || agentEntry.status;
+    markLive(agentEntry);
   }
 }
 
@@ -160,9 +183,12 @@ export function runnerItems() {
   // fold would hide the instance that is still executing.
   var liveTeams = {};
   var liveRunningTeams = {};
+  var liveTeamsByName = {};
   runState.teams.forEach(function (team) {
     liveTeams[team.name] = team;
     if (team.status === "running") { liveRunningTeams[team.name] = team; }
+    if (!liveTeamsByName[team.name]) { liveTeamsByName[team.name] = []; }
+    liveTeamsByName[team.name].push(team);
   });
   Object.keys(liveRunningTeams).forEach(function (name) { liveTeams[name] = liveRunningTeams[name]; });
 
@@ -185,14 +211,31 @@ export function runnerItems() {
   var agents = [];
   visible.forEach(function (team) {
     var live = liveTeams[team.name];
-    var status = team.status || "never";
+    var snapshotStatus = team.status || "never";
+    var status = snapshotStatus;
     if (live && live.status === "running") { status = "running"; }
+    // The topology snapshot is read once, when the page opens. An instance
+    // that ended since then has its terminal event in the live fold, so a
+    // snapshot that still says running must not outlive it: when the fold
+    // knows this Team and none of its instances is running, it is not running.
+    var entries = liveTeamsByName[team.name] || [];
+    // Only a live event retires a snapshot reading: the record's own terminal
+    // events describe a past round, not the one the snapshot is reporting.
+    var liveEntries = entries.filter(function (entry) { return entry.live; });
+    var foldIdle = liveEntries.length > 0 &&
+      !entries.some(function (entry) { return entry.status === "running"; });
+    if (foldIdle && status === "running") { status = "idle"; }
     // Call status is the merged one (topology + live fold), so the node's
     // "运行中：…" list and its instance count cannot come from a stale snapshot.
     var calls = (team.calls || []).map(function (call) {
       var liveCall = liveCalls[team.name + "\u0000" + call.name];
       var callStatus = (team.call_status && team.call_status[call.name]) || "never";
       if (liveCall && liveCall.status === "running") { callStatus = "running"; }
+      // Same rule as the Team: once live events retired every instance of it,
+      // a snapshot that still says this Call is running is stale.
+      if (callStatus === "running" && foldIdle) {
+        callStatus = (liveCall && liveCall.status) || "idle";
+      }
       return {
         name: call.name, type: call.type || "agent", agent: call.agent || "", status: callStatus,
         dependsOn: call.depends_on || [], responsibility: call.responsibility || ""
@@ -213,7 +256,11 @@ export function runnerItems() {
       canActivate: team.can_activate || [],
       entry: !!team.entry,
       instances: team.instances || 0,
-      runningInstances: Math.max(team.running_instances || 0, liveInstances),
+      // A snapshot's running count is stale for the same reason; only a Team
+      // that is running now keeps its count.
+      runningInstances: status === "running"
+        ? Math.max(team.running_instances || 0, liveInstances)
+        : (snapshotStatus === "running" ? 0 : (team.running_instances || 0)),
       calls: calls,
       runningCalls: runningCalls
     });
@@ -638,11 +685,14 @@ export function renderRunners() {
     // all of it on the board turned the picture into a paragraph.
     node.setAttribute("role", "button");
     node.setAttribute("tabindex", "0");
-    node.addEventListener("click", function () { showTeamDetail(detail, team); });
+    // The node is reused across refreshes, so the handler reads the Team it
+    // was last painted with instead of closing over the first render's copy.
+    node.runTeam = team;
+    node.addEventListener("click", function () { showTeamDetail(detail, node.runTeam); });
     node.addEventListener("keydown", function (event) {
       if (event.key !== "Enter" && event.key !== " ") { return; }
       event.preventDefault();
-      showTeamDetail(detail, team);
+      showTeamDetail(detail, node.runTeam);
     });
     canvas.appendChild(node);
   });
@@ -655,10 +705,117 @@ export function renderRunners() {
   return wrap;
 }
 
+/* Repaints one already-drawn node from the latest Team reading. The node
+ * itself stays in place: replacing it would replay the enter animation and
+ * reset the detail slot on every streamed event. */
+function paintRunNode(node, team, layout) {
+  var spot = layout.position[team.name];
+  var calls = (team.calls || []).map(function (call) { return call.name; }).join(" · ");
+  var running = team.status === "running";
+  node.runTeam = team;
+  if (spot) {
+    node.style.left = spot.x + "px";
+    node.style.top = spot.y + "px";
+    node.style.width = layout.nodeW + "px";
+    node.style.height = layout.nodeH + "px";
+  }
+  var nextClass = "run-node " + team.status + (team.entry ? " entry" : "");
+  if (node.className !== nextClass) { node.className = nextClass; }
+  node.setAttribute("title", team.name + (team.entry ? "（入口）" : "") +
+    (calls ? "：" + calls : ""));
+
+  var dot = node.querySelector(".run-dot");
+  if (dot) {
+    var nextDot = "run-dot " + team.status;
+    if (dot.className !== nextDot) { dot.className = nextDot; }
+  }
+  var body = node.querySelector(".run-node-calls");
+  if (body) {
+    body.textContent = running && team.runningCalls && team.runningCalls.length
+      ? "运行中：" + team.runningCalls.join(" · ")
+      : compositionLabel(team.calls);
+  }
+  var badge = node.querySelector(".run-parallel");
+  var wanted = running && team.runningInstances > 1 ? "×" + team.runningInstances : "";
+  if (!wanted) {
+    if (badge) { badge.remove(); }
+    return;
+  }
+  if (badge) {
+    badge.textContent = wanted;
+    return;
+  }
+  var head = node.querySelector(".run-node-head");
+  if (head) {
+    head.appendChild(el("span", { class: "run-badge run-parallel", title: "并发的 isolated 实例数" }, wanted));
+  }
+}
+
+/* Patches the board that is already on screen. Returns false when the shape
+ * changed (a Team or an edge appeared or vanished), which needs a full redraw. */
+function patchRunView(body) {
+  var wrap = body.querySelector(".runboard");
+  if (!wrap) { return false; }
+  var canvas = wrap.querySelector(".run-canvas");
+  var svg = wrap.querySelector(".run-links");
+  if (!canvas || !svg) { return false; }
+  var items = runnerItems();
+  // Without a topology the board lists event entries by name, which need not be
+  // unique: let the full redraw handle that shape.
+  if (!items.configured || !items.teams.length) { return false; }
+  var layout = runGraphLayout(items.teams);
+
+  var nodes = {};
+  var nodeList = canvas.querySelectorAll(".run-node");
+  if (nodeList.length !== items.teams.length) { return false; }
+  Array.prototype.forEach.call(nodeList, function (node) {
+    nodes[node.getAttribute("data-run-key")] = node;
+  });
+  for (var index = 0; index < items.teams.length; index += 1) {
+    if (!nodes["cfg:" + items.teams[index].name]) { return false; }
+  }
+  var drawable = layout.edges.filter(function (edge) {
+    return layout.position[edge.from] && layout.position[edge.to];
+  });
+  var paths = svg.querySelectorAll(".run-edge");
+  if (paths.length !== drawable.length) { return false; }
+
+  var runningTeams = items.teams.filter(function (team) { return team.status === "running"; });
+  var runningInstances = items.teams.reduce(function (sum, team) {
+    return sum + (team.runningInstances || 0);
+  }, 0);
+  if (!runningInstances) { runningInstances = runningTeams.length; }
+
+  var toolbar = wrap.querySelector(".run-toolbar");
+  if (toolbar) {
+    toolbar.replaceWith(runToolbar(items, runningTeams, runningInstances,
+      activeSessionID ? sessionRuntime(activeSessionID) : ""));
+  }
+  canvas.style.width = layout.width + "px";
+  canvas.style.height = layout.height + "px";
+  var runningNames = {};
+  runningTeams.forEach(function (team) { runningNames[team.name] = true; });
+  drawable.forEach(function (edge, edgeIndex) {
+    var nextClass = runningNames[edge.to] ? "run-edge active" : "run-edge";
+    if (paths[edgeIndex].getAttribute("class") !== nextClass) {
+      paths[edgeIndex].setAttribute("class", nextClass);
+    }
+  });
+  items.teams.forEach(function (team) {
+    paintRunNode(nodes["cfg:" + team.name], team, layout);
+  });
+  // The detail slot names a Team from the previous reading; it is dropped for
+  // the same reason a redraw dropped it.
+  var detail = wrap.querySelector(".run-detail-slot");
+  if (detail) { clear(detail); }
+  return true;
+}
+
 export function refreshRunView() {
   if (currentMode !== "run") { return; }
   var body = document.getElementById("record-body");
   if (!body) { return; }
+  if (patchRunView(body)) { return; }
   clear(body);
   body.appendChild(renderRunners());
 }
