@@ -3593,7 +3593,7 @@ await run("record: a long call body is capped and keeps its scroll across repain
 
     const capped = await page.evaluate(() => {
       const body = document.querySelector(".chat .cs-node[open] .cs-body");
-      const limit = Math.min(window.innerHeight * 0.7, 640);
+      const limit = Math.min(window.innerHeight * 0.5, 480);
       return {
         client: Math.round(body.clientHeight), scroll: Math.round(body.scrollHeight),
         limit: Math.round(limit), overflow: getComputedStyle(body).overflowY,
@@ -4151,39 +4151,46 @@ await run("call body: an opened call fits one screen with its row header", async
   // leave room for the page chrome and the row header above it: otherwise
   // opening a call pushes the row header — the only control that folds it
   // again — out of the viewport.
-  const { context, page, errors } = await newPage(browser, { viewport: { width: 1280, height: 600 } });
-  await page.goto(`${base}/s/fs_call_height`);
-  await page.waitForSelector(".chat .cs-row", { timeout: 5000 });
+  const viewports = [
+    ["桌面", { viewport: { width: 1280, height: 600 } }],
+    ["手机", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+  ];
+  for (const [label, options] of viewports) {
+    const { context, page, errors } = await newPage(browser, options);
+    await page.goto(`${base}/s/fs_call_height`);
+    await page.waitForSelector(".chat .cs-row", { timeout: 5000 });
 
-  const call = page.locator(".chat .cs-node").first();
-  await call.locator("> summary").click();
-  await call.locator(".cs-body .think-text").waitFor({ state: "attached", timeout: 5000 });
-  await call.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    const call = page.locator(".chat .cs-node").first();
+    await call.locator("> summary").click();
+    await call.locator(".cs-body .think-text").waitFor({ state: "attached", timeout: 5000 });
+    await call.evaluate((node) => node.scrollIntoView({ block: "start" }));
 
-  const fit = await page.evaluate(() => {
-    const pane = document.getElementById("record-body");
-    const node = document.querySelector(".chat .cs-node[open]");
-    const row = node.querySelector(".cs-row");
-    const body = node.querySelector(".cs-body");
-    const pr = pane.getBoundingClientRect();
-    return {
-      viewport: innerHeight,
-      paneHeight: pane.clientHeight,
-      nodeHeight: Math.round(node.getBoundingClientRect().height),
-      rowTop: Math.round(row.getBoundingClientRect().top - pr.top),
-      rowBottom: Math.round(row.getBoundingClientRect().bottom - pr.top),
-      bodyHeight: Math.round(body.getBoundingClientRect().height),
-      bodyScrollHeight: body.scrollHeight,
-      bodyMaxHeight: getComputedStyle(body).maxHeight,
-    };
-  });
+    const fit = await page.evaluate(() => {
+      const pane = document.getElementById("record-body");
+      const node = document.querySelector(".chat .cs-node[open]");
+      const row = node.querySelector(".cs-row");
+      const body = node.querySelector(".cs-body");
+      const pr = pane.getBoundingClientRect();
+      return {
+        viewport: innerHeight,
+        paneHeight: pane.clientHeight,
+        nodeHeight: Math.round(node.getBoundingClientRect().height),
+        rowTop: Math.round(row.getBoundingClientRect().top - pr.top),
+        rowBottom: Math.round(row.getBoundingClientRect().bottom - pr.top),
+        bodyHeight: Math.round(body.getBoundingClientRect().height),
+        bodyScrollHeight: body.scrollHeight,
+        bodyMaxHeight: getComputedStyle(body).maxHeight,
+      };
+    });
 
-  check("调用体内容超过高度上限", fit.bodyScrollHeight > fit.bodyHeight + 50, JSON.stringify(fit));
-  check("调用体高度上限不超过半屏", parseFloat(fit.bodyMaxHeight) <= fit.viewport * 0.5 + 1, JSON.stringify(fit));
-  check("展开的调用连同行头能在一屏内放下", fit.nodeHeight <= fit.paneHeight, JSON.stringify(fit));
-  check("行头留在可视区内", fit.rowTop >= -1 && fit.rowBottom <= fit.paneHeight, JSON.stringify(fit));
-  check("无 console error", errors.length === 0, errors.join(" | "));
-  await context.close();
+    check(`${label}：调用体内容超过高度上限`, fit.bodyScrollHeight > fit.bodyHeight + 50, JSON.stringify(fit));
+    check(`${label}：调用体高度上限不超过半屏`,
+      parseFloat(fit.bodyMaxHeight) <= fit.viewport * 0.5 + 1, JSON.stringify(fit));
+    check(`${label}：展开的调用连同行头能在一屏内放下`, fit.nodeHeight <= fit.paneHeight, JSON.stringify(fit));
+    check(`${label}：行头留在可视区内`, fit.rowTop >= -1 && fit.rowBottom <= fit.paneHeight, JSON.stringify(fit));
+    check(`${label}：无 console error`, errors.length === 0, errors.join(" | "));
+    await context.close();
+  }
 });
 
 /* ---------- what a running turn shows while it runs ---------- */

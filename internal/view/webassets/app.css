@@ -1920,7 +1920,8 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
    room for the page chrome and the row: an opened call and its row header fit
    on one screen, so folding it again never needs a scroll. */
 .cs-body { margin: 4px 0 var(--s3) 12px; padding-left: 12px; border-left: 2px solid var(--bg-sunken);
-  padding-right: 4px; max-height: min(50vh, 480px); overflow-y: auto; overscroll-behavior: contain; }
+  padding-right: 4px; max-height: min(50vh, 480px); max-height: min(50dvh, 480px);
+  overflow-y: auto; overscroll-behavior: contain; }
 .cs-body .tool-group { margin: 6px 0; }
 .cs-result-block { margin: 8px 0 4px; }
 .cs-result-title { font-size: var(--fs-xs); color: var(--text-4); margin-bottom: 2px; }
