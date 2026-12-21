@@ -1,0 +1,173 @@
+{
+  "session": {
+    "id": "fs_call_height",
+    "status": "idle",
+    "created_at": "2026-11-05T08:00:00.000Z"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T08:00:00.000Z",
+      "payload": {
+        "input": "排查一次接口超时",
+        "turn": {
+          "id": "ft_height",
+          "flow_session_id": "fs_call_height",
+          "attempt": 1,
+          "input": "排查一次接口超时",
+          "status": "waiting_input",
+          "started_at": "2026-11-05T08:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.100Z",
+      "payload": {
+        "input": "排查一次接口超时",
+        "team_turn": {
+          "id": "tt_height",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "tt_height:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "tt_height:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.300Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "tail -n 20 app.log"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "tt_height:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.400Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "content": "no errors in last 20 lines"
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "tt_height:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reasoning": "思考第 1 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 2 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 3 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 4 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 5 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 6 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 7 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 8 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 9 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 10 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 11 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 12 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 13 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 14 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 15 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 16 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 17 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 18 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 19 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 20 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 21 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 22 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 23 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 24 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 25 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 26 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 27 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 28 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 29 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 30 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 31 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 32 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 33 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 34 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 35 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 36 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 37 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 38 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 39 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 40 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 41 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 42 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 43 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 44 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 45 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 46 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 47 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 48 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 49 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 50 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 51 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 52 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 53 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 54 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 55 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 56 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 57 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 58 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 59 段：先核对调用里看到的事实，再决定下一步怎么走。\n\n思考第 60 段：先核对调用里看到的事实，再决定下一步怎么走。",
+        "reply": "结论：日志里没有异常。",
+        "text": "{\"reply\": \"结论：日志里没有异常。\"}",
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 60
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "tt_height:work",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 8,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "tt_height",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-05T08:00:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_height",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_height",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-05T08:00:00.800Z",
+      "payload": {
+        "reply": "结论：日志里没有异常。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    }
+  ],
+  "nodes": [],
+  "facts": {
+    "turns": 1,
+    "team_turns": 1,
+    "calls": 1,
+    "tool_calls": 1,
+    "tool_failures": 0,
+    "input_tokens": 1000,
+    "output_tokens": 60,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 0
+  },
+  "latest_seq": 9,
+  "after_seq": 0,
+  "truncated": 0
+}

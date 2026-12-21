@@ -70,6 +70,8 @@ const files = {
   // Three answered questions in one transcript, the last one failed: what the
   // answers bar indexes and what a failed answer looks like.
   answers: JSON.parse(await readFile(path.join(fixtures, "record-answers.json"), "utf8")),
+  // One call whose thought is long enough to overflow its body cap.
+  callHeight: JSON.parse(await readFile(path.join(fixtures, "record-call-height.json"), "utf8")),
   // A turn still running with two Teams working at once: what the page has to
   // show while the work is happening, not after it.
   process: JSON.parse(await readFile(path.join(fixtures, "record-process.json"), "utf8")),
@@ -1033,6 +1035,7 @@ function apiRouter(options = {}) {
         : id === "fs_recall_calls" ? recalledRecord()
         : id === "fs_cancelled" ? files.cancelled
         : id === "fs_answers" ? files.answers
+        : id === "fs_call_height" ? files.callHeight
         : id === "fs_process" ? files.process
         : id === "fs_repl_calls" ? files.repl
         : id === "fs_formats_demo" ? files.formats
@@ -3590,7 +3593,7 @@ await run("record: a long call body is capped and keeps its scroll across repain
 
     const capped = await page.evaluate(() => {
       const body = document.querySelector(".chat .cs-node[open] .cs-body");
-      const limit = Math.min(window.innerHeight * 0.7, 640);
+      const limit = Math.min(window.innerHeight * 0.5, 480);
       return {
         client: Math.round(body.clientHeight), scroll: Math.round(body.scrollHeight),
         limit: Math.round(limit), overflow: getComputedStyle(body).overflowY,
@@ -4141,6 +4144,53 @@ await run("answers bar: every answer is one click away", async () => {
   check("最后一条成为当前条目", bottom.current.startsWith("3"), bottom.current);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
+});
+
+await run("call body: an opened call fits one screen with its row header", async () => {
+  // A call body longer than its cap scrolls inside itself. That cap has to
+  // leave room for the page chrome and the row header above it: otherwise
+  // opening a call pushes the row header — the only control that folds it
+  // again — out of the viewport.
+  const viewports = [
+    ["桌面", { viewport: { width: 1280, height: 600 } }],
+    ["手机", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+  ];
+  for (const [label, options] of viewports) {
+    const { context, page, errors } = await newPage(browser, options);
+    await page.goto(`${base}/s/fs_call_height`);
+    await page.waitForSelector(".chat .cs-row", { timeout: 5000 });
+
+    const call = page.locator(".chat .cs-node").first();
+    await call.locator("> summary").click();
+    await call.locator(".cs-body .think-text").waitFor({ state: "attached", timeout: 5000 });
+    await call.evaluate((node) => node.scrollIntoView({ block: "start" }));
+
+    const fit = await page.evaluate(() => {
+      const pane = document.getElementById("record-body");
+      const node = document.querySelector(".chat .cs-node[open]");
+      const row = node.querySelector(".cs-row");
+      const body = node.querySelector(".cs-body");
+      const pr = pane.getBoundingClientRect();
+      return {
+        viewport: innerHeight,
+        paneHeight: pane.clientHeight,
+        nodeHeight: Math.round(node.getBoundingClientRect().height),
+        rowTop: Math.round(row.getBoundingClientRect().top - pr.top),
+        rowBottom: Math.round(row.getBoundingClientRect().bottom - pr.top),
+        bodyHeight: Math.round(body.getBoundingClientRect().height),
+        bodyScrollHeight: body.scrollHeight,
+        bodyMaxHeight: getComputedStyle(body).maxHeight,
+      };
+    });
+
+    check(`${label}：调用体内容超过高度上限`, fit.bodyScrollHeight > fit.bodyHeight + 50, JSON.stringify(fit));
+    check(`${label}：调用体高度上限不超过半屏`,
+      parseFloat(fit.bodyMaxHeight) <= fit.viewport * 0.5 + 1, JSON.stringify(fit));
+    check(`${label}：展开的调用连同行头能在一屏内放下`, fit.nodeHeight <= fit.paneHeight, JSON.stringify(fit));
+    check(`${label}：行头留在可视区内`, fit.rowTop >= -1 && fit.rowBottom <= fit.paneHeight, JSON.stringify(fit));
+    check(`${label}：无 console error`, errors.length === 0, errors.join(" | "));
+    await context.close();
+  }
 });
 
 /* ---------- what a running turn shows while it runs ---------- */
