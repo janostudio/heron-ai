@@ -562,36 +562,70 @@ body { overflow: hidden; }
    every edge on the page lines up; the wide views (waterfall, tree, raw) keep
    the full width because they are data panels, not prose. */
 .chat { max-width: 42rem; margin: 0 auto; }
-/* The answers bar: the answers of the loaded blocks, listed at the top of the
-   transcript column and stuck there while the reader scrolls. A block can run
-   for pages of process before its answer lands at the bottom, and several
-   blocks stack in one page, so this keeps every answer one click away.
-   It shares the 42rem axis with the transcript instead of adding a second
-   column or floating over the prose. */
+/* The answers bar: every answer of the loaded blocks, one click away from the
+   top of the transcript column. The trigger is one line — the position of the
+   answer in view — and the answers open in a panel: the bar is one row wide,
+   and a session with many answers would squeeze the chips down to unreadable
+   fragments. It shares the 42rem axis with the transcript instead of adding
+   a second column or floating over the prose. The panel is mounted on the body
+   so its overlay is not painted inside the bar's stacking order. */
 .chat-shell { width: 100%; }
-.answer-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
+.answer-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center;
   max-width: 42rem; margin: 0 auto var(--s2); padding: 6px 0; background: var(--bg);
   border-bottom: 1px solid var(--border); }
 .answer-bar[hidden] { display: none; }
-.ab-label { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-3); }
-.ab-list { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px;
-  overflow-x: auto; scrollbar-width: none; }
-.ab-list::-webkit-scrollbar { display: none; }
-.ab-item { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: baseline; gap: 4px;
-  max-width: 16rem; padding: 2px 7px; border: 0; border-radius: var(--r-pill); cursor: pointer;
+.ab-trigger { display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--r-pill);
   background: var(--bg-subtle); color: var(--text-2); font: inherit; font-size: var(--fs-xs);
-  line-height: 20px; }
-.ab-item:hover { background: var(--bg-hover); color: var(--text); }
+  line-height: 20px; cursor: pointer; }
+.ab-trigger:hover { background: var(--bg-hover); color: var(--text); }
+.ab-label { color: var(--text-3); }
+.ab-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ab-caret { color: var(--text-3); font-size: 10px; }
+.ab-overlay { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center;
+  justify-content: center; padding: 16px;
+  background: color-mix(in srgb, #000 34%, transparent); }
+.ab-overlay.hidden { display: none; }
+.ab-panel { display: flex; flex-direction: column; width: min(34rem, 100%);
+  max-height: min(70vh, 560px); border: 1px solid var(--border-strong);
+  border-radius: var(--r-surface); background: var(--bg); box-shadow: var(--shadow-pop);
+  overflow: hidden; }
+[data-theme="dark"] .ab-panel { background: var(--bg-subtle); }
+.ab-panel-head { display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.ab-panel-title { flex: 0 0 auto; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.ab-search { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 9px; border: 0;
+  border-radius: var(--r-ctl); font: inherit; font-size: var(--fs-sm); color: var(--text);
+  background: var(--bg-subtle); }
+.ab-search::placeholder { color: var(--text-3); }
+.ab-search:focus { background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent); }
+[data-theme="dark"] .ab-search { background: var(--bg); }
+.ab-close { flex: 0 0 auto; width: 28px; height: 28px; padding: 0; border: 0;
+  border-radius: var(--r-ctl); background: transparent; color: var(--text-3);
+  font-size: 16px; line-height: 1; cursor: pointer; }
+.ab-close:hover { background: var(--bg-hover); color: var(--text); }
+.ab-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+  gap: 2px; padding: 6px; }
+.ab-empty { padding: 12px 8px; font-size: var(--fs-sm); color: var(--text-3); text-align: center; }
+.ab-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 8px;
+  border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text-2);
+  font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.ab-item:hover { background: var(--bg-subtle); color: var(--text); }
 .ab-item[aria-current="true"] { background: var(--accent-soft); color: var(--accent); }
-.ab-no { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ab-time { flex: 0 0 auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.ab-item[aria-current="true"] .ab-time { color: inherit; }
+.ab-no { flex: 0 0 auto; min-width: 1.5em; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text-3); }
+.ab-item[aria-current="true"] .ab-no { color: inherit; }
 .ab-item.failed .ab-no { color: var(--danger); }
+.ab-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.ab-time { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.ab-item[aria-current="true"] .ab-time { color: inherit; }
 @media (max-width: 640px) {
-  /* A phone cannot fit the excerpt: the number and the time still make a
-     usable bookmark. */
-  .ab-text { display: none; }
+  /* A phone opens the list from the bottom: full width, no side margins. */
+  .ab-overlay { align-items: flex-end; padding: 0; }
+  .ab-panel { width: 100%; max-height: 80dvh; border-radius: var(--r-surface) var(--r-surface) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px); }
 }
 .app > .top,
 .app > .modes { width: 100%; max-width: 42rem; margin-left: auto; margin-right: auto; }
@@ -1960,7 +1994,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
    a component's own font-size must not win over the floor. */
 @media (pointer: coarse) {
   .composer-input, .side-search, .config-input, .config-model-select, .combo-search,
-  .token-input, .ask-input, .p-input {
+  .token-input, .ask-input, .p-input, .ab-search {
     font-size: max(16px, var(--fs-base));
   }
 }

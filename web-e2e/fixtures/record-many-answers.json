@@ -1,0 +1,2946 @@
+{
+  "session": {
+    "id": "fs_many_answers",
+    "status": "idle",
+    "created_at": "2026-11-06T07:00:00.000Z"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:00:00.000Z",
+      "payload": {
+        "input": "第 1 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_01",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 1 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:00:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.100Z",
+      "payload": {
+        "input": "第 1 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_01",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "tt_many_01:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 4,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "tt_many_01:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.300Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 1"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "tt_many_01:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.400Z",
+      "payload": {
+        "tool_call_id": "c1",
+        "tool_name": "Bash",
+        "content": "1"
+      }
+    },
+    {
+      "seq": 6,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "tt_many_01:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 1 条答复：处理完成。",
+        "text": "{\"reply\": \"第 1 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "tt_many_01:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 8,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "tt_many_01",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:00:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_01",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_01",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:00:00.800Z",
+      "payload": {
+        "reply": "第 1 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 10,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:01:00.000Z",
+      "payload": {
+        "input": "第 2 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_02",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 2 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:01:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.100Z",
+      "payload": {
+        "input": "第 2 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_02",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "tt_many_02:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 13,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "tt_many_02:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.300Z",
+      "payload": {
+        "tool_call_id": "c2",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 2"
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "tt_many_02:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.400Z",
+      "payload": {
+        "tool_call_id": "c2",
+        "tool_name": "Bash",
+        "content": "2"
+      }
+    },
+    {
+      "seq": 15,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "tt_many_02:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 2 条答复：处理完成。",
+        "text": "{\"reply\": \"第 2 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 16,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "tt_many_02:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 17,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "tt_many_02",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:01:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_02",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 18,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_02",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:01:00.800Z",
+      "payload": {
+        "reply": "第 2 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 19,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:02:00.000Z",
+      "payload": {
+        "input": "第 3 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_03",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 3 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:02:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 20,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.100Z",
+      "payload": {
+        "input": "第 3 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_03",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "tt_many_03:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 22,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "tt_many_03:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.300Z",
+      "payload": {
+        "tool_call_id": "c3",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 3"
+        }
+      }
+    },
+    {
+      "seq": 23,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "tt_many_03:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.400Z",
+      "payload": {
+        "tool_call_id": "c3",
+        "tool_name": "Bash",
+        "content": "3"
+      }
+    },
+    {
+      "seq": 24,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "tt_many_03:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 3 条答复：处理完成。",
+        "text": "{\"reply\": \"第 3 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 25,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "tt_many_03:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 26,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "tt_many_03",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:02:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_03",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 27,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_03",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:02:00.800Z",
+      "payload": {
+        "reply": "第 3 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 28,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:03:00.000Z",
+      "payload": {
+        "input": "第 4 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_04",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 4 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:03:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 29,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.100Z",
+      "payload": {
+        "input": "第 4 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_04",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 30,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "tt_many_04:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 31,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "tt_many_04:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.300Z",
+      "payload": {
+        "tool_call_id": "c4",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 4"
+        }
+      }
+    },
+    {
+      "seq": 32,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "tt_many_04:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.400Z",
+      "payload": {
+        "tool_call_id": "c4",
+        "tool_name": "Bash",
+        "content": "4"
+      }
+    },
+    {
+      "seq": 33,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "tt_many_04:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 4 条答复：处理完成。",
+        "text": "{\"reply\": \"第 4 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 34,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "tt_many_04:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 35,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "tt_many_04",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:03:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_04",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 36,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_04",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:03:00.800Z",
+      "payload": {
+        "reply": "第 4 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 37,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:04:00.000Z",
+      "payload": {
+        "input": "第 5 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_05",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 5 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:04:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 38,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.100Z",
+      "payload": {
+        "input": "第 5 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_05",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 39,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "tt_many_05:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 40,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "tt_many_05:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.300Z",
+      "payload": {
+        "tool_call_id": "c5",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 5"
+        }
+      }
+    },
+    {
+      "seq": 41,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "tt_many_05:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.400Z",
+      "payload": {
+        "tool_call_id": "c5",
+        "tool_name": "Bash",
+        "content": "5"
+      }
+    },
+    {
+      "seq": 42,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "tt_many_05:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 5 条答复：处理完成。",
+        "text": "{\"reply\": \"第 5 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 43,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "tt_many_05:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 44,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "tt_many_05",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:04:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_05",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 45,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_05",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:04:00.800Z",
+      "payload": {
+        "reply": "第 5 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 46,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:05:00.000Z",
+      "payload": {
+        "input": "第 6 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_06",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 6 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:05:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 47,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.100Z",
+      "payload": {
+        "input": "第 6 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_06",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 48,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "tt_many_06:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 49,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "tt_many_06:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.300Z",
+      "payload": {
+        "tool_call_id": "c6",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 6"
+        }
+      }
+    },
+    {
+      "seq": 50,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "tt_many_06:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.400Z",
+      "payload": {
+        "tool_call_id": "c6",
+        "tool_name": "Bash",
+        "content": "6"
+      }
+    },
+    {
+      "seq": 51,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "tt_many_06:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 6 条答复：处理完成。",
+        "text": "{\"reply\": \"第 6 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 52,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "tt_many_06:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 53,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "tt_many_06",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:05:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_06",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 54,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_06",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:05:00.800Z",
+      "payload": {
+        "reply": "第 6 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 55,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:06:00.000Z",
+      "payload": {
+        "input": "第 7 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_07",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 7 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:06:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 56,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.100Z",
+      "payload": {
+        "input": "第 7 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_07",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 57,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "tt_many_07:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 58,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "tt_many_07:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.300Z",
+      "payload": {
+        "tool_call_id": "c7",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 7"
+        }
+      }
+    },
+    {
+      "seq": 59,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "tt_many_07:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.400Z",
+      "payload": {
+        "tool_call_id": "c7",
+        "tool_name": "Bash",
+        "content": "7"
+      }
+    },
+    {
+      "seq": 60,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "tt_many_07:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 7 条答复：处理完成。",
+        "text": "{\"reply\": \"第 7 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 61,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "tt_many_07:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 62,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "tt_many_07",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:06:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_07",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 63,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_07",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:06:00.800Z",
+      "payload": {
+        "reply": "第 7 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 64,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:07:00.000Z",
+      "payload": {
+        "input": "第 8 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_08",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 8 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:07:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 65,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.100Z",
+      "payload": {
+        "input": "第 8 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_08",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 66,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "tt_many_08:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 67,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "tt_many_08:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.300Z",
+      "payload": {
+        "tool_call_id": "c8",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 8"
+        }
+      }
+    },
+    {
+      "seq": 68,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "tt_many_08:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.400Z",
+      "payload": {
+        "tool_call_id": "c8",
+        "tool_name": "Bash",
+        "content": "8"
+      }
+    },
+    {
+      "seq": 69,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "tt_many_08:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 8 条答复：处理完成。",
+        "text": "{\"reply\": \"第 8 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 70,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "tt_many_08:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 71,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "tt_many_08",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:07:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_08",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 72,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_08",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:07:00.800Z",
+      "payload": {
+        "reply": "第 8 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 73,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:08:00.000Z",
+      "payload": {
+        "input": "第 9 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_09",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 9 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:08:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 74,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.100Z",
+      "payload": {
+        "input": "第 9 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_09",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 75,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "tt_many_09:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 76,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "tt_many_09:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.300Z",
+      "payload": {
+        "tool_call_id": "c9",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 9"
+        }
+      }
+    },
+    {
+      "seq": 77,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "tt_many_09:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.400Z",
+      "payload": {
+        "tool_call_id": "c9",
+        "tool_name": "Bash",
+        "content": "9"
+      }
+    },
+    {
+      "seq": 78,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "tt_many_09:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 9 条答复：处理完成。",
+        "text": "{\"reply\": \"第 9 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 79,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "tt_many_09:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 80,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "tt_many_09",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:08:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_09",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 81,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_09",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:08:00.800Z",
+      "payload": {
+        "reply": "第 9 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 82,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:09:00.000Z",
+      "payload": {
+        "input": "第 10 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_10",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 10 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:09:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 83,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.100Z",
+      "payload": {
+        "input": "第 10 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_10",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 84,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "tt_many_10:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 85,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "tt_many_10:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.300Z",
+      "payload": {
+        "tool_call_id": "c10",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 10"
+        }
+      }
+    },
+    {
+      "seq": 86,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "tt_many_10:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.400Z",
+      "payload": {
+        "tool_call_id": "c10",
+        "tool_name": "Bash",
+        "content": "10"
+      }
+    },
+    {
+      "seq": 87,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "tt_many_10:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 10 条答复：处理完成。",
+        "text": "{\"reply\": \"第 10 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 88,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "tt_many_10:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 89,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "tt_many_10",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:09:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_10",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 90,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_10",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:09:00.800Z",
+      "payload": {
+        "reply": "第 10 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 91,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:10:00.000Z",
+      "payload": {
+        "input": "第 11 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_11",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 11 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:10:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 92,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.100Z",
+      "payload": {
+        "input": "第 11 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_11",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 93,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "tt_many_11:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 94,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "tt_many_11:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.300Z",
+      "payload": {
+        "tool_call_id": "c11",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 11"
+        }
+      }
+    },
+    {
+      "seq": 95,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "tt_many_11:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.400Z",
+      "payload": {
+        "tool_call_id": "c11",
+        "tool_name": "Bash",
+        "content": "11"
+      }
+    },
+    {
+      "seq": 96,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "tt_many_11:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 11 条答复：处理完成。",
+        "text": "{\"reply\": \"第 11 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 97,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "tt_many_11:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 98,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "tt_many_11",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:10:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_11",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 99,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_11",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:10:00.800Z",
+      "payload": {
+        "reply": "第 11 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 100,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:11:00.000Z",
+      "payload": {
+        "input": "第 12 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_12",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 12 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:11:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 101,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.100Z",
+      "payload": {
+        "input": "第 12 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_12",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 102,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "tt_many_12:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 103,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "tt_many_12:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.300Z",
+      "payload": {
+        "tool_call_id": "c12",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 12"
+        }
+      }
+    },
+    {
+      "seq": 104,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "tt_many_12:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.400Z",
+      "payload": {
+        "tool_call_id": "c12",
+        "tool_name": "Bash",
+        "content": "12"
+      }
+    },
+    {
+      "seq": 105,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "tt_many_12:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 12 条答复：处理完成。",
+        "text": "{\"reply\": \"第 12 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 106,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "tt_many_12:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 107,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "tt_many_12",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:11:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_12",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 108,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_12",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:11:00.800Z",
+      "payload": {
+        "reply": "第 12 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 109,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:12:00.000Z",
+      "payload": {
+        "input": "第 13 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_13",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 13 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:12:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 110,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.100Z",
+      "payload": {
+        "input": "第 13 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_13",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 111,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "tt_many_13:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 112,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "tt_many_13:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.300Z",
+      "payload": {
+        "tool_call_id": "c13",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 13"
+        }
+      }
+    },
+    {
+      "seq": 113,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "tt_many_13:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.400Z",
+      "payload": {
+        "tool_call_id": "c13",
+        "tool_name": "Bash",
+        "content": "13"
+      }
+    },
+    {
+      "seq": 114,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "tt_many_13:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 13 条答复：处理完成。",
+        "text": "{\"reply\": \"第 13 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 115,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "tt_many_13:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 116,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "tt_many_13",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:12:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_13",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 117,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_13",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:12:00.800Z",
+      "payload": {
+        "reply": "第 13 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 118,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:13:00.000Z",
+      "payload": {
+        "input": "第 14 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_14",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 14 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:13:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 119,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.100Z",
+      "payload": {
+        "input": "第 14 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_14",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 120,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "tt_many_14:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 121,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "tt_many_14:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.300Z",
+      "payload": {
+        "tool_call_id": "c14",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 14"
+        }
+      }
+    },
+    {
+      "seq": 122,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "tt_many_14:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.400Z",
+      "payload": {
+        "tool_call_id": "c14",
+        "tool_name": "Bash",
+        "content": "14"
+      }
+    },
+    {
+      "seq": 123,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "tt_many_14:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 14 条答复：处理完成。",
+        "text": "{\"reply\": \"第 14 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 124,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "tt_many_14:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 125,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "tt_many_14",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:13:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_14",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 126,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_14",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:13:00.800Z",
+      "payload": {
+        "reply": "第 14 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 127,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:14:00.000Z",
+      "payload": {
+        "input": "第 15 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_15",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 15 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:14:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 128,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.100Z",
+      "payload": {
+        "input": "第 15 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_15",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 129,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "tt_many_15:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 130,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "tt_many_15:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.300Z",
+      "payload": {
+        "tool_call_id": "c15",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 15"
+        }
+      }
+    },
+    {
+      "seq": 131,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "tt_many_15:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.400Z",
+      "payload": {
+        "tool_call_id": "c15",
+        "tool_name": "Bash",
+        "content": "15"
+      }
+    },
+    {
+      "seq": 132,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "tt_many_15:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 15 条答复：处理完成。",
+        "text": "{\"reply\": \"第 15 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 133,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "tt_many_15:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 134,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "tt_many_15",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:14:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_15",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 135,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_15",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:14:00.800Z",
+      "payload": {
+        "reply": "第 15 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 136,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:15:00.000Z",
+      "payload": {
+        "input": "第 16 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_16",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 16 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:15:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 137,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.100Z",
+      "payload": {
+        "input": "第 16 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_16",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 138,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "tt_many_16:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 139,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "tt_many_16:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.300Z",
+      "payload": {
+        "tool_call_id": "c16",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 16"
+        }
+      }
+    },
+    {
+      "seq": 140,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "tt_many_16:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.400Z",
+      "payload": {
+        "tool_call_id": "c16",
+        "tool_name": "Bash",
+        "content": "16"
+      }
+    },
+    {
+      "seq": 141,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "tt_many_16:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 16 条答复：处理完成。",
+        "text": "{\"reply\": \"第 16 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 142,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "tt_many_16:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 143,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "tt_many_16",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:15:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_16",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 144,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_16",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:15:00.800Z",
+      "payload": {
+        "reply": "第 16 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 145,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:16:00.000Z",
+      "payload": {
+        "input": "第 17 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_17",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 17 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:16:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 146,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.100Z",
+      "payload": {
+        "input": "第 17 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_17",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 147,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "tt_many_17:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 148,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "tt_many_17:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.300Z",
+      "payload": {
+        "tool_call_id": "c17",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 17"
+        }
+      }
+    },
+    {
+      "seq": 149,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "tt_many_17:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.400Z",
+      "payload": {
+        "tool_call_id": "c17",
+        "tool_name": "Bash",
+        "content": "17"
+      }
+    },
+    {
+      "seq": 150,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "tt_many_17:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 17 条答复：处理完成。",
+        "text": "{\"reply\": \"第 17 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 151,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "tt_many_17:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 152,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "tt_many_17",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:16:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_17",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 153,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_17",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:16:00.800Z",
+      "payload": {
+        "reply": "第 17 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 154,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:17:00.000Z",
+      "payload": {
+        "input": "第 18 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_18",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 18 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:17:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 155,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.100Z",
+      "payload": {
+        "input": "第 18 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_18",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 156,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "tt_many_18:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 157,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "tt_many_18:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.300Z",
+      "payload": {
+        "tool_call_id": "c18",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 18"
+        }
+      }
+    },
+    {
+      "seq": 158,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "tt_many_18:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.400Z",
+      "payload": {
+        "tool_call_id": "c18",
+        "tool_name": "Bash",
+        "content": "18"
+      }
+    },
+    {
+      "seq": 159,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "tt_many_18:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 18 条答复：处理完成。",
+        "text": "{\"reply\": \"第 18 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 160,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "tt_many_18:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 161,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "tt_many_18",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:17:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_18",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 162,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_18",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:17:00.800Z",
+      "payload": {
+        "reply": "第 18 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 163,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:18:00.000Z",
+      "payload": {
+        "input": "第 19 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_19",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 19 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:18:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 164,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.100Z",
+      "payload": {
+        "input": "第 19 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_19",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 165,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "tt_many_19:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 166,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "tt_many_19:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.300Z",
+      "payload": {
+        "tool_call_id": "c19",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 19"
+        }
+      }
+    },
+    {
+      "seq": 167,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "tt_many_19:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.400Z",
+      "payload": {
+        "tool_call_id": "c19",
+        "tool_name": "Bash",
+        "content": "19"
+      }
+    },
+    {
+      "seq": 168,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "tt_many_19:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 19 条答复：处理完成。",
+        "text": "{\"reply\": \"第 19 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 169,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "tt_many_19:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 170,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "tt_many_19",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:18:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_19",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 171,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_19",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:18:00.800Z",
+      "payload": {
+        "reply": "第 19 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    },
+    {
+      "seq": 172,
+      "type": "session.turn.started",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:19:00.000Z",
+      "payload": {
+        "input": "第 20 问：这一步怎么样？",
+        "turn": {
+          "id": "ft_many_20",
+          "flow_session_id": "fs_many_answers",
+          "attempt": 1,
+          "input": "第 20 问：这一步怎么样？",
+          "status": "waiting_input",
+          "started_at": "2026-11-06T07:19:00.000Z"
+        }
+      }
+    },
+    {
+      "seq": 173,
+      "type": "session.team_turn.started",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.100Z",
+      "payload": {
+        "input": "第 20 问：这一步怎么样？",
+        "team_turn": {
+          "id": "tt_many_20",
+          "team_id": "solo",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "seq": 174,
+      "type": "session.agent_turn.started",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "tt_many_20:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.200Z",
+      "payload": {
+        "call": "work"
+      }
+    },
+    {
+      "seq": 175,
+      "type": "session.tool_call.started",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "tt_many_20:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.300Z",
+      "payload": {
+        "tool_call_id": "c20",
+        "tool_name": "Bash",
+        "arguments": {
+          "command": "echo 20"
+        }
+      }
+    },
+    {
+      "seq": 176,
+      "type": "session.tool_call.completed",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "tt_many_20:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.400Z",
+      "payload": {
+        "tool_call_id": "c20",
+        "tool_name": "Bash",
+        "content": "20"
+      }
+    },
+    {
+      "seq": 177,
+      "type": "session.agent.model_response",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "tt_many_20:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.500Z",
+      "payload": {
+        "finish_reason": "stop",
+        "model": "demo-model",
+        "round": 0,
+        "structured": true,
+        "reply": "第 20 条答复：处理完成。",
+        "text": "{\"reply\": \"第 20 条答复：处理完成。\"}",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "seq": 178,
+      "type": "session.agent_turn.completed",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "tt_many_20:work",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.600Z",
+      "payload": {
+        "call_result": {}
+      }
+    },
+    {
+      "seq": 179,
+      "type": "session.team_turn.ended",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "tt_many_20",
+      "call_turn_id": "",
+      "team_id": "solo",
+      "created_at": "2026-11-06T07:19:00.700Z",
+      "payload": {
+        "team_result": {
+          "turn": {
+            "id": "tt_many_20",
+            "team_id": "solo",
+            "stop_reason": "end_turn"
+          }
+        }
+      }
+    },
+    {
+      "seq": 180,
+      "type": "session.turn.ended",
+      "flow_turn_id": "ft_many_20",
+      "team_turn_id": "",
+      "call_turn_id": "",
+      "team_id": "",
+      "created_at": "2026-11-06T07:19:00.800Z",
+      "payload": {
+        "reply": "第 20 条答复：处理完成。",
+        "origin": "user",
+        "intermediate": false,
+        "stop_reason": "end_turn",
+        "awaiting": ""
+      }
+    }
+  ],
+  "nodes": [],
+  "facts": {
+    "turns": 20,
+    "team_turns": 20,
+    "calls": 20,
+    "tool_calls": 20,
+    "tool_failures": 0,
+    "input_tokens": 2000,
+    "output_tokens": 400,
+    "models": [
+      "demo-model"
+    ],
+    "internal_turns": 0
+  },
+  "latest_seq": 180,
+  "after_seq": 0,
+  "truncated": 0
+}
