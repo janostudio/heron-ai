@@ -1423,11 +1423,15 @@ tr.hidden { display: none; }
 /* Target suggestions pop above the field they complete: the list is a layer, not
    part of the layout, so opening it must not push the conversation up. */
 .composer-targets { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px);
-  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; z-index: 5;
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; z-index: 5;
+  box-sizing: border-box; max-height: 6rem; overflow-y: auto;
   background: var(--bg); border: 1px solid var(--border-strong);
   border-radius: var(--r-surface); box-shadow: var(--shadow-pop); }
 [data-theme="dark"] .composer-targets { background: var(--bg-subtle); }
 .composer-targets[hidden] { display: none; }
+/* One row per Team, so a Team with many instances still reads as one thing
+   instead of pushing the rest of the list out of sight. */
+.composer-target-group { display: flex; flex-wrap: wrap; gap: 6px; }
 .composer-target { padding: 2px 9px; border-radius: var(--r-pill); cursor: pointer;
   border: 1px solid var(--border); background: var(--bg-subtle);
   font-family: inherit; font-size: var(--fs-xs); color: var(--text-2); }

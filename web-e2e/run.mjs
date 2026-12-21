@@ -75,6 +75,9 @@ const files = {
   process: JSON.parse(await readFile(path.join(fixtures, "record-process.json"), "utf8")),
   topology: JSON.parse(await readFile(path.join(fixtures, "topology.json"), "utf8")),
   topologyMulti: JSON.parse(await readFile(path.join(fixtures, "topology-multi.json"), "utf8")),
+  // Topology answers that carry instances, for the @ menu's candidate list.
+  topologyAtInstances: JSON.parse(await readFile(path.join(fixtures, "topology-at-instances.json"), "utf8")),
+  topologyAtContinuable: JSON.parse(await readFile(path.join(fixtures, "topology-at-continuable.json"), "utf8")),
   stream: await readFile(path.join(fixtures, "stream.txt"), "utf8"),
   streamOpenTurn: await readFile(path.join(fixtures, "stream-open-turn.txt"), "utf8"),
   // A folded question whose call summary already says one call is running: the
@@ -702,6 +705,8 @@ function apiRouter(options = {}) {
       // the multi-agent session gets its own fixture.
       const graphID = decodeURIComponent(topologyPath[1]);
       const graph = graphID === "fs_multi_agent" ? files.topologyMulti
+        : graphID === "fs_at_instances" ? files.topologyAtInstances
+        : graphID === "fs_at_continuable" ? files.topologyAtContinuable
         : graphID === "fs_run_isolated" ? files.topologyRunIsolated
         : files.topology;
       return route.fulfill({
@@ -1007,6 +1012,8 @@ function apiRouter(options = {}) {
         : id === "fs_no_answer_done" ? noAnswerRecord()
         : id === "fs_team_tree" ? files.teamSessions
         : id === "fs_multi_agent" ? files.multi
+        : id === "fs_at_instances" ? emptyRecord(id)
+        : id === "fs_at_continuable" ? emptyRecord(id)
         : id === "fs_run_live" ? files.runLive
         : id === "fs_run_isolated" ? files.runIsolated
         : id === "fs_created_from_ui" ? emptyRecord(id)
@@ -2704,8 +2711,8 @@ await run("composer: @ names a Team after the message is written", async () => {
   await input.fill("先看这个问题 @f");
   await page.waitForSelector(".composer-target", { timeout: 3000 });
   checkEqual("按名字匹配到 isolated 模板", await page.locator(".composer-target").count(), 1);
-  checkEqual("isolated 模板写明新建",
-    await page.locator(".composer-target").first().innerText(), "@fixer · 新建");
+  checkEqual("isolated 模板写明 new",
+    await page.locator(".composer-target").first().innerText(), "@fixer · new");
   await page.locator(".composer-target[data-new-instance]").first().click();
   checkEqual("选模板只替换 @ 处的词", await input.inputValue(), "先看这个问题 @fixer ");
   await input.press("Enter");
@@ -2730,6 +2737,79 @@ await run("composer: @ names a Team after the message is written", async () => {
     JSON.stringify(state.sent && state.sent.body));
   checkEqual("手打的下一条不带 team", state.sent && state.sent.body && (state.sent.body.team || ""), "");
   check("提示条收起", await page.locator(".composer-targets").isHidden(), true);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- composer: @ groups the instances and offers the continuable ones ---------- */
+await run("composer: @ groups instances under their Team", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_at_instances`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  const input = page.locator(".composer-input");
+
+  await input.fill("先说一句 @");
+  await page.waitForSelector(".composer-target-group", { timeout: 3000 });
+  // One row per Team, in the Flow's own binding order: the entry row first, its
+  // instances after it. An isolated Team holds them; a flat list interleaved
+  // them with the other Teams' entries.
+  checkEqual("每个 team 一行", await page.locator(".composer-target-group").count(), 2);
+  checkEqual("行的顺序跟 Flow 绑定一致",
+    (await page.locator(".composer-target-group").evaluateAll((rows) => rows.map((row) => row.dataset.team))).join("|"),
+    "desk|fixer");
+  check("desk 行只有自己的入口",
+    await page.locator('.composer-target-group[data-team="desk"] .composer-target').count() === 1);
+
+  const fixer = page.locator('.composer-target-group[data-team="fixer"] .composer-target');
+  checkEqual("fixer 行是模板加三个实例", await fixer.count(), 4);
+  checkEqual("模板排在行首", await fixer.first().innerText(), "@fixer · new");
+  checkEqual("实例按 running → 可继续 → closed 排序",
+    (await fixer.evaluateAll((nodes) => nodes.slice(1).map((node) => node.dataset.taskKey))).join("|"),
+    "task-running|task-idle|task-closed");
+
+  // A row per Team only helps if the list stops growing tall: it is capped and
+  // scrolls, so no instance becomes unreachable.
+  const box = await page.locator(".composer-targets").evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { overflow: style.overflowY, max: style.maxHeight };
+  });
+  check("候选区限高并在框内滚动", box.overflow === "auto" && box.max !== "none", JSON.stringify(box));
+
+  // Clicking an instance carries its task identity to the send, the same way
+  // the template does.
+  await fixer.nth(1).click();
+  checkEqual("点实例只替换 @ 处的词", await input.inputValue(), "先说一句 @fixer ");
+  await input.press("Enter");
+  await page.waitForTimeout(300);
+  checkEqual("发送带 team", state.sent && state.sent.body && state.sent.body.team, "fixer");
+  checkEqual("发送带 task_key", state.sent && state.sent.body && state.sent.body.task_key, "task-running");
+  check("送实例不带 new_instance",
+    state.sent && state.sent.body && !state.sent.body.new_instance,
+    JSON.stringify(state.sent && state.sent.body));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+await run("composer: @ offers the instances the server says can be continued", async () => {
+  // Who may be continued is the engine's rule, not the client's reading of the
+  // dispatcher: the flow may allow continuing a task a Team dispatched, and a
+  // server that predates the field only ever meant "started here".
+  const { context, page, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_at_continuable`);
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
+  const input = page.locator(".composer-input");
+
+  await input.fill("@f");
+  await page.waitForSelector(".composer-target", { timeout: 3000 });
+  const keys = await page.locator('.composer-target-group[data-team="fixer"] .composer-target')
+    .evaluateAll((nodes) => nodes.slice(1).map((node) => node.dataset.taskKey));
+  checkEqual("列出 continuable 的实例，旧的 is_mine 兜底",
+    keys.join("|"), "team-task|legacy-mine");
+  check("不列 continuable=false 的候选", !keys.includes("mine-only") && !keys.includes("foreign"),
+    keys.join("|"));
+  checkEqual("模板仍在行首",
+    await page.locator('.composer-target-group[data-team="fixer"] .composer-target').first().innerText(),
+    "@fixer · new");
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

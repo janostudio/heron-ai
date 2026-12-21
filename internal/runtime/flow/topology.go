@@ -86,13 +86,18 @@ func (r *Runtime) Topology(ctx context.Context, sessionID string) (types.FlowTop
 		}
 		if sessionID != "" {
 			for _, instance := range instances {
+				isMine := dispatchedByID(instance) == sessionID
 				team.InstanceList = append(team.InstanceList, types.TopologyInstance{
 					TaskKey:       instance.TaskKey,
 					Instance:      instance.ID,
 					Status:        instance.Status,
 					DispatchedBy:  dispatchedByID(instance),
 					DispatchCount: instance.DispatchCount,
-					IsMine:        dispatchedByID(instance) == sessionID,
+					IsMine:        isMine,
+					// Same condition resolveTaskDispatch applies to a message the
+					// person sent: a task_key is what names an instance, and the
+					// flow may allow continuing one a Team dispatched.
+					Continuable: instance.TaskKey != "" && (isMine || defs.Flow.AllowUserTaskContinue),
 				})
 			}
 		}

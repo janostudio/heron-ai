@@ -148,9 +148,70 @@ func TestUserAtIsolatedStartsANewInstance(t *testing.T) {
 		require.Len(t, team.InstanceList, 1)
 		require.Equal(t, first.TaskKey, team.InstanceList[0].TaskKey)
 		require.True(t, team.InstanceList[0].IsMine)
+		require.True(t, team.InstanceList[0].Continuable, "an instance the person started is theirs to continue")
 		found = true
 	}
 	require.True(t, found, "the isolated binding has an instance_list entry")
+}
+
+// TestTopologyContinuableFollowsTheFlowSetting: an instance a Team dispatched is
+// continuable only while the flow allows a person to continue other Teams'
+// tasks. This is the condition resolveTaskDispatch applies to a message the
+// person sent, so a client offering candidates reads the same answer the
+// message will get.
+func TestTopologyContinuableFollowsTheFlowSetting(t *testing.T) {
+	for _, allow := range []bool{true, false} {
+		writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+		defs := isolatedDefinitions()
+		defs.Flow.AllowUserTaskContinue = allow
+		rt := newTestRuntime(defs, &fakeTeamRuntime{}, writer, nil)
+		ctx := context.Background()
+		session := seedMailboxSession(t, rt, "fs-topo-continuable", types.SessionIdle)
+
+		require.Equal(t, "done", dispatchTask(t, rt, session.ID, "repoA-143", "fs:default").Status)
+
+		topology, err := rt.Topology(ctx, session.ID)
+		require.NoError(t, err)
+		found := false
+		for _, team := range topology.Teams {
+			if team.Name != "dev" {
+				continue
+			}
+			require.Len(t, team.InstanceList, 1)
+			require.Equal(t, "repoA-143", team.InstanceList[0].TaskKey)
+			require.False(t, team.InstanceList[0].IsMine, "a Team dispatched it, not the person")
+			require.Equal(t, allow, team.InstanceList[0].Continuable,
+				"allow_user_task_continue=%v decides whether the person may continue it", allow)
+			found = true
+		}
+		require.True(t, found, "the isolated binding has an instance_list entry")
+	}
+}
+
+// TestTopologyContinuableNeedsATaskKey: an instance without a task_key cannot
+// be named by any message, so it is not offered as a candidate even when the
+// person started it.
+func TestTopologyContinuableNeedsATaskKey(t *testing.T) {
+	fileStore := storage.NewFileStore(t.TempDir())
+	rt := newTestRuntime(twoInstanceDefinitions(), &fakeTeamRuntime{},
+		storage.NewJSONLSessionWriter(fileStore), nil)
+	ctx := context.Background()
+	const sessionID = "fs_topo_nokey"
+
+	appendTeamSession(t, rt, sessionID, sessionID+":work:1", "work", 1, types.SessionClosed)
+
+	topology, err := rt.Topology(ctx, sessionID)
+	require.NoError(t, err)
+	for _, team := range topology.Teams {
+		if team.Name != "work" {
+			continue
+		}
+		require.Len(t, team.InstanceList, 1)
+		require.Empty(t, team.InstanceList[0].TaskKey)
+		require.False(t, team.InstanceList[0].Continuable)
+		return
+	}
+	t.Fatal("team work missing from topology")
 }
 
 // TestUserAtIsolatedContinuesTheSameInstance is AC-2: the same task_key returns
