@@ -422,6 +422,64 @@ function paintRowState(sessionID, state) {
 
 onSessionRuntimeChange(function (sessionID, state) { paintRowState(sessionID, state); });
 
+/* The listed fold cannot see an unfinished Team/call execution from an older
+ * turn; /recovery can. The rail asks it per row and keeps the answer until the
+ * row's cursor advances, at which point the fold is authoritative again. */
+export var recoveryAsked = {};
+export var recoveryDecided = {};
+export var recoveryQueue = [];
+export var recoveryRunning = 0;
+export var RECOVERY_PROBE_CONCURRENCY = 3;
+
+function recoveryMatters(session) {
+  if (!session || !session.id || session.archived) { return false; }
+  if (session.state === "running" || session.state === "waiting") { return false; }
+  if (session.id === activeSessionID || session.id === currentSessionID()) { return false; }
+  return true;
+}
+
+export function probeListedRecovery(sessions) {
+  (sessions || []).forEach(function (session) {
+    if (!recoveryMatters(session)) { return; }
+    if (recoveryAsked[session.id]) { return; }
+    recoveryAsked[session.id] = true;
+    recoveryQueue.push(session.id);
+  });
+  drainRecoveryProbes();
+}
+
+function drainRecoveryProbes() {
+  while (recoveryRunning < RECOVERY_PROBE_CONCURRENCY && recoveryQueue.length) {
+    var id = recoveryQueue.shift();
+    recoveryRunning += 1;
+    askRecoveryProbe(id).then(function () {
+      recoveryRunning -= 1;
+      drainRecoveryProbes();
+    });
+  }
+}
+
+function askRecoveryProbe(sessionID) {
+  return apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery")
+    .then(function (response) {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    })
+    .then(function (status) {
+      if (!status) { return; }
+      if (status.running === true) {
+        applyRowState(sessionID, "running");
+        return;
+      }
+      if ((status.interrupted || []).length > 0) {
+        var known = sessionIndex[sessionID] || {};
+        recoveryDecided[sessionID] = { seq: known.latest_seq || 0 };
+        applyRowState(sessionID, "interrupted");
+      }
+    })
+    .catch(function () { delete recoveryAsked[sessionID]; });
+}
+
 /* ---------- keeping the rows current ----------
  * The sidebar is the only place work the reader is not looking at shows its
  * state, so its rows have to keep up with sessions running elsewhere. The
@@ -852,8 +910,16 @@ function applyServerRow(row, full) {
     merged.tokens = row.tokens;
     merged.updated_at = row.updated_at;
   }
+  var nextState = merged.state || "done";
+  var decided = recoveryDecided[row.id];
+  if (decided) {
+    if ((merged.latest_seq || 0) > decided.seq) { delete recoveryDecided[row.id]; }
+    else if (nextState === "done") { nextState = "interrupted"; }
+  }
+  merged.state = nextState;
   sessionIndex[row.id] = merged;
-  setSessionRuntime(row.id, merged.state || "done");
+  setSessionRuntime(row.id, nextState);
+  if (nextState === "done") { probeListedRecovery([merged]); }
   if (!sidebarRows) { return true; }
   if (!sidebarRows.querySelector('.row[data-id="' + row.id + '"]')) { return false; }
   patchSessionRow(merged);
@@ -932,6 +998,7 @@ export function refreshSidebar() {
       applySidebarFilter(sidebarRows, sidebarSearch);
       updateArchiveCount();
       syncRowPollFromSidebar();
+      probeListedRecovery(active);
       settleSidebarRefresh();
     })
     .catch(function (error) {
@@ -1068,6 +1135,7 @@ export function renderSidebar(activeID) {
       applySidebarFilter(archiveRows, sidebarSearch);
       updateArchiveCount();
       syncRowPollFromSidebar();
+      probeListedRecovery(sessions);
     })
     .catch(function (error) {
       if (error && error.unauthorized) { return; }
