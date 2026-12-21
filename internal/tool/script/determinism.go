@@ -85,7 +85,7 @@ func stripNonCode(src string) string {
 		case c == '/' && i+1 < len(src) && src[i+1] == '*':
 			start := i
 			i += 2
-			for i < len(src) && !(src[i] == '*' && i+1 < len(src) && src[i+1] == '/') {
+			for i < len(src) && (src[i] != '*' || i+1 >= len(src) || src[i+1] != '/') {
 				i++
 			}
 			if i < len(src) {
