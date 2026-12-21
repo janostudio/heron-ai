@@ -920,7 +920,8 @@ export function paintRecord(sessionID, record, topology) {
       modeButton("run", "\u8fd0\u884c", false),
       modeButton("waterfall", "\u65f6\u5e8f", false),
       modeButton("tree", "\u7ed3\u6784", false),
-      modeButton("raw", "\u539f\u59cb", false))));
+      modeButton("raw", "\u539f\u59cb", false)),
+    el("div", { class: "modes-slot" })));
 
   var body = el("div", { id: "record-body" });
   app.appendChild(body);

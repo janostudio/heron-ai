@@ -4094,31 +4094,32 @@ await run("failed answer: the error is a failure, not a conclusion", async () =>
   await context.close();
 });
 
-/* ---------- the pinned answers bar ---------- */
+/* ---------- the answers menu in the view-switch row ---------- */
 await run("answers bar: every answer is one click away", async () => {
-  // Each answer sits at the bottom of its block. The sticky bar shows the
-  // position of the answer in view and opens the index in a panel, so every
-  // loaded answer stays one click away without squeezing the entries into a
-  // single row.
+  // Each answer sits at the bottom of its block. The menu lives at the right
+  // end of the view-switch row instead of on its own row above the
+  // transcript, and lists the loaded answers newest first.
   const { context, page, errors } = await newPage(browser, { viewport: { width: 1280, height: 600 } });
   await page.goto(`${base}/s/fs_answers`);
   await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
 
-  const trigger = page.locator(".answer-bar .ab-trigger");
-  check("答复栏是吸附的", await page.locator(".answer-bar").evaluate((node) => {
-    return getComputedStyle(node).position === "sticky";
-  }));
+  const trigger = page.locator(".modes .ab-trigger");
+  check("入口在视图切换行右侧",
+    await trigger.evaluate((node) => Boolean(node.closest(".modes .modes-slot"))));
+  checkEqual("对话列不再被答复栏占一行", await page.locator(".chat-shell > .answer-bar").count(), 0);
   check("入口显示总数", (await trigger.innerText()).includes("3"), await trigger.innerText());
-  checkEqual("弹窗默认关着", await page.locator(".ab-overlay.hidden").count(), 1);
+  checkEqual("下拉默认关着", await page.locator(".ab-menu.hidden").count(), 1);
 
   await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
-  const items = page.locator(".ab-panel .ab-item");
-  checkEqual("弹窗列出每个答复", await items.count(), 3);
+  await page.waitForSelector(".ab-menu:not(.hidden)", { state: "visible", timeout: 3000 });
+  const items = page.locator(".ab-menu .ab-item");
+  checkEqual("菜单列出每个答复", await items.count(), 3);
   const titles = await items.allInnerTexts();
-  check("条目带编号与摘要",
-    titles[0].includes("1") && titles[0].includes("结论一") && titles[1].includes("结论二"), titles.join(" | "));
-  checkEqual("失败答复在弹窗里有标记", await page.locator(".ab-panel .ab-item.failed").count(), 1);
+  check("最新的在最上面",
+    (await items.first().getAttribute("data-index")) === "2" &&
+    (await items.last().getAttribute("data-index")) === "0" &&
+    titles[0].includes("3") && titles[2].includes("结论一"), titles.join(" | "));
+  checkEqual("失败答复在菜单里有标记", await page.locator(".ab-menu .ab-item.failed").count(), 1);
 
   const started = await page.evaluate(() => {
     const pane = document.getElementById("record-body");
@@ -4126,7 +4127,7 @@ await run("answers bar: every answer is one click away", async () => {
   });
   check("页面可以滚动", started.scrollable, JSON.stringify(started));
 
-  await items.nth(0).click();
+  await page.locator('.ab-menu .ab-item[data-index="0"]').click();
   await settleScroll(page);
 
   const landed = await page.evaluate(() => {
@@ -4136,24 +4137,24 @@ await run("answers bar: every answer is one click away", async () => {
     return {
       firstOffset: offsetOf(answers[0]),
       flash: answers[0].classList.contains("flash"),
-      current: document.querySelector(".answer-bar .ab-count")?.textContent || "",
-      closed: !!document.querySelector(".ab-overlay.hidden"),
+      current: document.querySelector(".modes .ab-count")?.textContent || "",
+      closed: !!document.querySelector(".ab-menu.hidden"),
     };
   });
-  check("点第一条落在第一个答复上", landed.firstOffset >= 30 && landed.firstOffset < 80, JSON.stringify(landed));
+  check("点第 1 条落在第一个答复上", landed.firstOffset >= 0 && landed.firstOffset < 40, JSON.stringify(landed));
   check("落点答复被闪标", landed.flash, JSON.stringify(landed));
-  check("跳转后弹窗关闭", landed.closed, JSON.stringify(landed));
+  check("跳转后下拉关闭", landed.closed, JSON.stringify(landed));
   check("当前条目跟着走", landed.current === "1/3", landed.current);
 
   await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
-  await page.locator(".ab-panel .ab-item").nth(2).click();
+  await page.waitForSelector(".ab-menu:not(.hidden)", { state: "visible", timeout: 3000 });
+  await page.locator('.ab-menu .ab-item[data-index="2"]').click();
   await settleScroll(page);
   const bottom = await page.evaluate(() => {
     const answers = document.querySelectorAll(".chat .ut-answer");
     return {
       flash: answers[2].classList.contains("flash"),
-      current: document.querySelector(".answer-bar .ab-count")?.textContent || "",
+      current: document.querySelector(".modes .ab-count")?.textContent || "",
     };
   });
   check("点失败答复落到块底并闪标", bottom.flash, JSON.stringify(bottom));
@@ -4163,103 +4164,97 @@ await run("answers bar: every answer is one click away", async () => {
 });
 
 await run("answers bar: a long list scrolls, filters and closes", async () => {
-  // Twenty answers do not fit a single row; the panel scrolls and filters by
-  // text or number, and Escape closes it with focus back on the trigger.
+  // Twenty answers do not fit an unconstrained dropdown: the menu is capped in
+  // height and its list scrolls, filters by text or number, closes on Escape or
+  // a click outside, and keeps the newest answer at the top.
   const { context, page, errors } = await newPage(browser, { viewport: { width: 1280, height: 600 } });
   await page.goto(`${base}/s/fs_many_answers`);
   await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
 
-  const trigger = page.locator(".answer-bar .ab-trigger");
+  const trigger = page.locator(".modes .ab-trigger");
   check("入口显示当前/总数", (await trigger.innerText()).includes("/20"), await trigger.innerText());
   await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
+  await page.waitForSelector(".ab-menu:not(.hidden)", { state: "visible", timeout: 3000 });
 
-  checkEqual("弹窗列出全部 20 条", await page.locator(".ab-panel .ab-item").count(), 20);
-  check("弹窗内可以滚动", await page.locator(".ab-panel .ab-list").evaluate((box) =>
+  checkEqual("菜单列出全部 20 条", await page.locator(".ab-menu .ab-item").count(), 20);
+  check("最新的一条在最上面",
+    (await page.locator(".ab-menu .ab-item").first().getAttribute("data-index")) === "19" &&
+    (await page.locator(".ab-menu .ab-item").first().innerText()).includes("第 20 条"),
+    await page.locator(".ab-menu .ab-item").first().innerText());
+
+  const cap = await page.locator(".ab-menu").evaluate((node) => ({
+    maxHeight: getComputedStyle(node).maxHeight,
+    height: Math.round(node.getBoundingClientRect().height),
+    vh: innerHeight,
+  }));
+  const limit = Number.isFinite(parseFloat(cap.maxHeight)) ? parseFloat(cap.maxHeight) : cap.vh * 0.6;
+  check("下拉有最大高度", cap.maxHeight !== "none" && limit <= cap.vh * 0.6 + 1 && cap.height <= limit + 1,
+    JSON.stringify(cap));
+  check("列表在下拉里滚动", await page.locator(".ab-list").evaluate((box) =>
     box.scrollHeight > box.clientHeight + 100));
-  check("弹窗有搜索框", await page.locator(".ab-panel .ab-search").isVisible());
+  check("菜单有搜索框", await page.locator(".ab-menu .ab-search").isVisible());
 
-  await page.locator(".ab-panel .ab-search").fill("第 17 条");
-  checkEqual("搜索过滤到一条", await page.locator(".ab-panel .ab-item").count(), 1);
-  check("过滤结果带编号与摘要", (await page.locator(".ab-panel .ab-item").innerText()).includes("17") &&
-    (await page.locator(".ab-panel .ab-item").innerText()).includes("处理完成"),
-    await page.locator(".ab-panel .ab-item").innerText());
-  await page.locator(".ab-panel .ab-search").fill("");
-  checkEqual("清空恢复全部", await page.locator(".ab-panel .ab-item").count(), 20);
+  await page.locator(".ab-menu .ab-search").fill("第 17 条");
+  checkEqual("搜索过滤到一条", await page.locator(".ab-menu .ab-item").count(), 1);
+  check("过滤结果带编号与摘要",
+    (await page.locator(".ab-menu .ab-item").getAttribute("data-index")) === "16" &&
+    (await page.locator(".ab-menu .ab-item").innerText()).includes("处理完成"),
+    await page.locator(".ab-menu .ab-item").innerText());
+  await page.locator(".ab-menu .ab-search").fill("");
+  checkEqual("清空恢复全部", await page.locator(".ab-menu .ab-item").count(), 20);
 
   await page.keyboard.press("Escape");
-  checkEqual("Escape 关闭弹窗", await page.locator(".ab-overlay.hidden").count(), 1);
-  check("焦点回到入口", await page.evaluate(() => document.activeElement?.classList.contains("ab-trigger")));
-
-  // Close button and backdrop close it too, returning focus to the trigger.
-  await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
-  await page.locator(".ab-panel .ab-close").click();
-  checkEqual("关闭按钮关闭弹窗", await page.locator(".ab-overlay.hidden").count(), 1);
-  check("关闭按钮后焦点回到入口",
-    await page.evaluate(() => document.activeElement?.classList.contains("ab-trigger")));
+  checkEqual("Escape 关闭菜单", await page.locator(".ab-menu.hidden").count(), 1);
+  check("焦点回到入口", await page.evaluate(() =>
+    document.activeElement?.classList.contains("ab-trigger")));
 
   await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
-  await page.mouse.click(8, 8);
-  checkEqual("点遮罩关闭弹窗", await page.locator(".ab-overlay.hidden").count(), 1);
-  check("遮罩关闭后焦点回到入口",
-    await page.evaluate(() => document.activeElement?.classList.contains("ab-trigger")));
-
-  // Tab stays inside the panel: forward from the last row to the search box,
-  // and back from the search box to the last row.
-  await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
-  await page.keyboard.press("Tab");
-  check("Tab 从最后一行回到搜索框",
-    await page.evaluate(() => document.activeElement?.classList.contains("ab-search")));
-  await page.keyboard.press("Shift+Tab");
-  check("Shift+Tab 从搜索框回到最后一行",
-    await page.evaluate(() => document.activeElement?.classList.contains("ab-item") &&
-      document.activeElement?.getAttribute("data-index") === "19"));
-  await page.keyboard.press("Escape");
+  await page.waitForSelector(".ab-menu:not(.hidden)", { state: "visible", timeout: 3000 });
+  await page.mouse.click(400, 300);
+  checkEqual("点外面关闭菜单", await page.locator(".ab-menu.hidden").count(), 1);
 
   await trigger.click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
-  await page.locator(".ab-panel .ab-item").last().click();
+  await page.waitForSelector(".ab-menu:not(.hidden)", { state: "visible", timeout: 3000 });
+  await page.locator('.ab-menu .ab-item[data-index="19"]').click();
   await settleScroll(page);
   const ended = await page.evaluate(() => {
     const answers = document.querySelectorAll(".chat .ut-answer");
     return {
       flash: answers[19].classList.contains("flash"),
-      current: document.querySelector(".answer-bar .ab-count")?.textContent || "",
-      closed: !!document.querySelector(".ab-overlay.hidden"),
+      current: document.querySelector(".modes .ab-count")?.textContent || "",
+      closed: !!document.querySelector(".ab-menu.hidden"),
     };
   });
   check("跳到第 20 条并闪标", ended.flash, JSON.stringify(ended));
   check("当前条目是 20/20", ended.current === "20/20", ended.current);
-  check("跳转后弹窗关闭", ended.closed, JSON.stringify(ended));
+  check("跳转后菜单关闭", ended.closed, JSON.stringify(ended));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
-await run("answers bar: on a phone the list opens from the bottom", async () => {
+await run("answers bar: the menu fits a phone screen", async () => {
   const { context, page, errors } = await newPage(browser, {
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
   await page.goto(`${base}/s/fs_many_answers`);
   await page.waitForSelector(".chat .ut-answer", { timeout: 5000 });
-  await page.locator(".answer-bar .ab-trigger").click();
-  await page.waitForSelector(".ab-panel", { state: "visible", timeout: 3000 });
+  await page.locator(".modes .ab-trigger").click();
+  await page.waitForSelector(".ab-menu:not(.hidden)", { state: "visible", timeout: 3000 });
 
-  const panel = await page.locator(".ab-panel").evaluate((node) => {
+  const box = await page.locator(".ab-menu").evaluate((node) => {
     const rect = node.getBoundingClientRect();
+    const trigger = document.querySelector(".ab-trigger").getBoundingClientRect();
     return {
-      width: Math.round(rect.width),
-      top: Math.round(rect.top),
-      bottom: Math.round(rect.bottom),
-      vw: innerWidth, vh: innerHeight,
+      left: Math.round(rect.left), right: Math.round(rect.right),
+      top: Math.round(rect.top), bottom: Math.round(rect.bottom),
+      triggerBottom: Math.round(trigger.bottom), vw: innerWidth, vh: innerHeight,
       rows: node.querySelectorAll(".ab-item").length,
     };
   });
-  check("手机弹层铺满宽度", panel.width === panel.vw, JSON.stringify(panel));
-  check("手机弹层贴着底部", Math.abs(panel.bottom - panel.vh) <= 1 && panel.top > 0, JSON.stringify(panel));
-  check("手机也列出全部答复", panel.rows === 20, JSON.stringify(panel));
+  check("手机上下拉不超出视口", box.left >= 0 && box.right <= box.vw && box.bottom <= box.vh, JSON.stringify(box));
+  check("下拉在入口下面", box.top >= box.triggerBottom, JSON.stringify(box));
+  check("手机上也列出全部答复", box.rows === 20, JSON.stringify(box));
+  checkEqual("手机上没有遮罩弹层", await page.locator(".ab-overlay, .ab-panel").count(), 0);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

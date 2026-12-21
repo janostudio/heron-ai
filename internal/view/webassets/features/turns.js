@@ -461,14 +461,13 @@ export function renderChat(record) {
   return wrap;
 }
 
-/* The chat view the record page mounts: the transcript plus the pinned answers
- * bar above it. The bar is a sibling of .chat rather than a child because the
- * transcript rebuilds its own children from the record; keeping the bar outside
- * leaves that rendering untouched. */
+/* The chat view the record page mounts. The answers entry lives in the
+ * view-switch row instead of above the transcript, so it costs no height from
+ * the chat column. */
 export function renderChatShell(record) {
   var shell = el("div", { class: "chat-shell" });
   var chat = renderChat(record);
-  shell.appendChild(answerBar(chat));
+  answerBar(chat);
   shell.appendChild(chat);
   return shell;
 }
