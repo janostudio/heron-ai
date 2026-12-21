@@ -29,6 +29,7 @@ Config(section=flow|teams|agents, name=…)              # 这件事发生时，
 | 该走的下一步没走 | `next_action` 是 `return` 还是 `proceed`；binding 有没有写 `on_proceed` | 路由 |
 | 永远落 `default` | 分支读的 record 里有没有 `verdict`；`from_record` 与产出名是否同名 | 路由 |
 | record not found / not among call inputs | 产出方有没有 `output.record`；消费方 `inputs` 名字是否对齐 | 输入 |
+| 下游 Agent 空转、自己翻 `.agents/data/` 找任务（首条 user 是 `Continue from the state above...`） | `team_turn.started.input` 是否非空；该 call 的 `inputs` 有没有 `user_message: true`（Flow binding 只保证 team 层）；有无对应的 `session.record.consumed` | 输入：call 级缺 `user_message`，或跨轮 record 被时间窗过滤 |
 | Team 起不来，提示缺依赖 | 依赖在这一会话有没有产出过 | 输入 |
 | 一轮明显变慢 | `trace.totals`：`model_ms` 大还是 `tool_ms` 大；两者都小则是 `orchestration_ms`（调度/压缩/审批等待） | 执行 |
 | `stop_reason=max_rounds` | 任务真大，还是提示词不收口 | 执行 |

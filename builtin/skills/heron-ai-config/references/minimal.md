@@ -141,6 +141,7 @@ output:
 - `can_activate` 写了才有边界：`Team` 的 `subagent_type` 只给这几个 key，越界被拒；不写则 Flow 里任意 Team 都收得到派发。派活的参数与结果回传见 `handoff.md`。
 - 被激活的 team 结束后**回到激活它的 team**，不是回到用户。
 - 入口 team 不能 `isolated`。
+- `inputs.user_message: true` 要写两处：Flow binding 与 team yml 里每个 agent call。只写 Flow 一处时 team 收到派发文本、call 的 agent 拿到空输入（首条 user 是 `Continue from the state above...`），只能自己翻 `.agents/data/` 找任务。
 
 ---
 

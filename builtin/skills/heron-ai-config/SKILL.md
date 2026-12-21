@@ -117,7 +117,7 @@ tools:
 
 - **`models.json` 是唯一必需文件**：缺它启动直接失败；`models` 为空时只有配了 `providers[].discovery` 并从目录拿到模型才不失败（合并后仍为空同样失败）。
 - **`workspace.read_roots`**：只读扩展根，相对**进程 cwd** 解析；条目失效被跳过（不报错），代价是那一刻读不到。
-- **`lifecycle: isolated`** 必须同时 `inputs.user_message: true`，否则加载报错。
+- **`lifecycle: isolated`** 必须同时 `inputs.user_message: true`，否则加载报错。这条只保证 Flow/Team 层通过加载：**每个 agent call 的 `inputs` 也要自己写一次 `user_message: true`**，否则派发文本进不了 agent——team 层收到了，call 拿到的是空输入（见 `references/fields.md` 的 inputs 节）。
 - **`settings.json` 的 `permissions`**：全局权限，`bash` / `write` / `websearch` / `webfetch` 各取 `allow`/`ask`/`deny`，缺省 `allow`，本运行时所有 Flow / Agent 继承。字段名即工具名，不覆盖只读工具；内置底线（受限 shell 短语、写 `.env`）删不掉；`REPL` 无单独权限配置：程序内某一步命中 `ask` 就地暂停（回合进入 waiting_approval），批准后重放已完成步骤、从该步继续。完整字段见 `references/settings.md`。
 - **`settings.json` 的 `tools.restricted_bash_phrases`**：只增不减，命中变"需审批"，是逐条命令的兜底。
 
