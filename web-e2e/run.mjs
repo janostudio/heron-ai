@@ -459,7 +459,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set() };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {} };
   // A session created from the UI is in the real index the moment it is
   // created; the fixture list has to grow the same way, or the sidebar
   // assertions would be checking a list the server would never return.
@@ -656,13 +656,14 @@ function apiRouter(options = {}) {
         }),
       });
     }
-    // The page asks whether the session has an interrupted execution; the
-    // fixtures carry none, so the banner stays out of every existing scenario.
+    // Fixtures report no interrupted execution unless a test names the session.
     const recoveryPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/recovery$/);
     if (recoveryPath && request.method() === "GET") {
+      const sessionID = decodeURIComponent(recoveryPath[1]);
+      const interrupted = (state.recoveryInterrupted && state.recoveryInterrupted[sessionID]) || [];
       return route.fulfill({
         status: 200, contentType: "application/json",
-        body: JSON.stringify({ session: null, interrupted: [] }),
+        body: JSON.stringify({ session: null, interrupted }),
       });
     }
     if (url.pathname === "/api/preview/roots") {
@@ -3795,6 +3796,40 @@ await run("sidebar: workspace stream pushes row changes without polling", async 
   check("行计数跟着推送更新", after.meta.includes("2 \u8f6e"), after.meta);
   check("连接状态流后不再轮询状态接口", state.stateRequests === 0,
     `state 请求 ${state.stateRequests}`);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- sidebar: an interrupted row is marked without opening it ---------- */
+await run("sidebar: rows show interrupted without opening the session", async () => {
+  // A row the list folds as done but /recovery reports interrupted is marked
+  // from the rail's own recovery check.
+  const { context, page, state, errors } = await newPage(browser, {});
+  state.recoveryInterrupted = { fs_single_agent: [{ kind: "team_turn", team_turn_id: "tt_x" }] };
+  await page.goto(`${base}/`);
+  await page.waitForSelector('.side-rows .row[data-id="fs_single_agent"]', { timeout: 8000 });
+
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.side-rows .row[data-id="fs_single_agent"]');
+    const badge = row && row.querySelector(".row-state");
+    return Boolean(row) && row.getAttribute("data-state") === "interrupted" &&
+      Boolean(badge) && badge.textContent.includes("\u5df2\u4e2d\u65ad");
+  }, null, { timeout: 8000 });
+
+  const rows = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll(".side-rows .row").forEach((row) => {
+      out[row.getAttribute("data-id")] = {
+        state: row.getAttribute("data-state"),
+        badge: (row.querySelector(".row-state") || {}).textContent || "",
+      };
+    });
+    return out;
+  });
+  checkEqual("侧栏行标成已中断", rows.fs_single_agent.state, "interrupted");
+  check("行上写出已中断", rows.fs_single_agent.badge.includes("\u5df2\u4e2d\u65ad"), rows.fs_single_agent.badge);
+  check("其它行保持原状态",
+    rows.fs_ask.state === "waiting" && rows.fs_multi_agent.state !== "interrupted", JSON.stringify(rows));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
