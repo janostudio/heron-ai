@@ -285,6 +285,21 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 				continue
 			}
 			if callResult.Status != types.TurnCompleted {
+				if callAllowsFailure(req.Team, name) {
+					// The call's record still carries its verdict; the turn goes
+					// on so work the earlier calls already produced is not
+					// reported as a failed Team turn.
+					state.complete(name)
+					allReply = append(allReply, fmt.Sprintf("%s failed: %s", name, callResult.Error))
+					logging.Warn("team call failed but is allowed to", map[string]any{
+						"flow_session_id": req.FlowSession.ID,
+						"team_id":         req.Team.ID,
+						"team_turn_id":    req.TeamTurn.ID,
+						"call_id":         name,
+						"error":           callResult.Error,
+					})
+					continue
+				}
 				result.Error = fmt.Sprintf("call %q failed: %s", name, callResult.Error)
 				result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
 				result.Turn.StopReason = types.StopFailed
@@ -1388,6 +1403,13 @@ func routeActionPriority(action types.NextAction) int {
 // Team route. Severity decides; the name-ordered walk only breaks ties
 // between two equally severe routes, so renaming a call cannot change which
 // route the Team takes.
+// callAllowsFailure reports whether a failed call is a report for the caller
+// rather than a failure of the Team turn.
+func callAllowsFailure(team types.Team, name string) bool {
+	call, ok := team.Calls[name]
+	return ok && call.AllowFailure
+}
+
 func resolveNext(results map[string]types.CallResult) *types.Route {
 	var best *types.Route
 	var bestPriority int

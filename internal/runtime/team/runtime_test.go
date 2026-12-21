@@ -549,3 +549,47 @@ func TestRuntimeKeepsCompletedCallsWhenALaterCallFails(t *testing.T) {
 	require.Equal(t, "ChangeSet", result.Records[0].Name)
 	require.Equal(t, "已提交并创建 PR #306", result.CallResults["fix"].Reply)
 }
+
+// A call that only reports a verdict must not turn work already done into a
+// failed Team turn: with allow_failure the failure stays in CallResults and the
+// reply names it, while the turn ends normally.
+func TestRuntimeToleratesFailureWhenCallAllowsIt(t *testing.T) {
+	registry := call.NewRegistry()
+	require.NoError(t, registry.Register(&partialFailingExecutor{}))
+	runtime := newTestRuntime(registry, nil)
+
+	result, err := runtime.Run(context.Background(), types.TeamTurnRequest{
+		FlowSession: types.FlowSession{ID: "fs-1"},
+		FlowTurn:    types.FlowTurn{ID: "ft-1"},
+		TeamSession: types.TeamSession{ID: "ts-1"},
+		TeamTurn:    types.TeamTurn{ID: "tt-1", TeamID: "coding"},
+		Team: types.Team{
+			ID: "coding",
+			Calls: map[string]types.Call{
+				"fix": {
+					ID:      "fix",
+					Type:    types.CallCommand,
+					Command: &types.CommandSpec{Command: "fix"},
+					Output:  types.OutputSpec{Record: "ChangeSet"},
+				},
+				"verify_write": {
+					ID:           "verify_write",
+					Type:         types.CallCommand,
+					Command:      &types.CommandSpec{Command: "verify"},
+					DependsOn:    []string{"fix"},
+					AllowFailure: true,
+				},
+			},
+			Output: types.OutputSpec{From: "fix", Record: "ChangeSet"},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, types.StopEndTurn, result.Turn.StopReason)
+	require.Empty(t, result.Error)
+	require.Equal(t, types.TurnFailed, result.CallResults["verify_write"].Status)
+	require.Contains(t, result.Reply, "已提交并创建 PR #306")
+	require.Contains(t, result.Reply, "verify_write failed")
+	require.Len(t, result.Records, 1)
+	require.Equal(t, "ChangeSet", result.Records[0].Name)
+}

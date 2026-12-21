@@ -213,6 +213,11 @@ type Call struct {
 	Output         OutputSpec    `yaml:"output,omitempty" json:"output,omitempty"`
 	Responsibility string        `yaml:"responsibility,omitempty" json:"responsibility,omitempty"`
 	Timeout        string        `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	// AllowFailure keeps a failed call from failing the whole Team turn: the
+	// call still records its failure for the caller to route on. For a gate
+	// command whose verdict travels in its record, a failed check is a report,
+	// not a reason to discard work the earlier calls already produced.
+	AllowFailure bool `yaml:"allow_failure,omitempty" json:"allow_failure,omitempty"`
 }
 
 // UnmarshalYAML accepts the documented direct webhook form:
@@ -247,6 +252,7 @@ func (c *Call) UnmarshalYAML(node *yaml.Node) error {
 		Output         OutputSpec         `yaml:"output"`
 		Responsibility string             `yaml:"responsibility"`
 		Timeout        string             `yaml:"timeout"`
+		AllowFailure   bool               `yaml:"allow_failure"`
 	}
 	if err := node.Decode(&raw); err != nil {
 		return err
@@ -321,6 +327,7 @@ func (c *Call) UnmarshalYAML(node *yaml.Node) error {
 		Output:         raw.Output,
 		Responsibility: raw.Responsibility,
 		Timeout:        raw.Timeout,
+		AllowFailure:   raw.AllowFailure,
 	}
 	if c.Webhook == nil && strings.TrimSpace(raw.URL) != "" {
 		c.Webhook = &WebhookSpec{
