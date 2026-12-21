@@ -575,29 +575,13 @@ func (r *Runtime) deleteRecalledCheckpoints(ctx context.Context, callTurnIDs []s
 	if r.checkpoints == nil || len(callTurnIDs) == 0 {
 		return nil
 	}
-	owned := make(map[string]bool, len(callTurnIDs))
+	// A checkpoint's id is its agent turn id, which for a Team call is the
+	// call_turn_id "<team_turn_id>:<call name>"; older checkpoints joined the
+	// same two fields into agent_turn_id. Deleting by id therefore finds them
+	// without listing a directory whose size the recalled turn does not bound.
 	for _, id := range callTurnIDs {
-		owned[id] = true
-	}
-	checkpoints, err := r.checkpoints.List(ctx)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	for _, checkpoint := range checkpoints {
-		// A checkpoint predates the call_turn_id field on the same object: it
-		// carries team_turn_id and call_id apart, and its agent_turn_id is the
-		// joined form. Either spelling belongs to the recalled turn.
-		joined := checkpoint.TeamTurnID
-		if checkpoint.CallID != "" {
-			joined = joined + ":" + checkpoint.CallID
-		}
-		if !owned[checkpoint.AgentTurnID] && !owned[joined] {
-			continue
-		}
-		if delErr := r.checkpoints.Delete(ctx, checkpoint.ID); delErr != nil && !errors.Is(delErr, storage.ErrNotFound) {
+		if delErr := r.checkpoints.Delete(ctx, id); delErr != nil &&
+			!errors.Is(delErr, agent.ErrCheckpointNotFound) && !errors.Is(delErr, storage.ErrNotFound) {
 			return delErr
 		}
 	}
