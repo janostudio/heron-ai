@@ -152,6 +152,14 @@
 | `url` + `headers` | `http` | 端点与鉴权头 |
 | `env` | 否 | 传给子进程的环境变量 |
 | `timeout_ms` | 否 | 该 server 单次 `tools/call` 的墙钟上限；不写 = 30 分钟宽松兜底 |
+| `yield_time_ms` | 否 | 同步等多久后把仍在跑的调用移交后台任务并回任务句柄；不写 = 120000（2 分钟），负值 = 不让出 |
+| `idle_timeout_ms` | 否 | 无响应且无进度通知多久判卡住并取消；不写 = 不启用（只按 `timeout_ms`） |
+
+运行中的 `tools/call` 若收到 server 的 `notifications/progress` 会记一条
+`mcp tool progress` 日志（server/tool/progress/message）；超过 `yield_time_ms`
+仍在跑的调用转成持久后台任务，模型拿到任务句柄后用 `Collect(handles=[id],
+wait_ms=...)` 取结果；让出窗口内完成的调用直接返回结果。声明了 MCP 工具的 agent
+会自动获得 `Collect`。
 
 这几点都在**建连时**才校验，不是加载期：`transport` 不认识、`stdio` 没有
 `command`、`http` 没有 `url`，报错形如

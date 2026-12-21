@@ -42,6 +42,13 @@ const (
 	// is what a crashed-and-restarted child looks like from the client's side.
 	// The marker file records that the crash already happened.
 	mockModeCrashOnce = "crash-once"
+	// mockModeProgress emits one notifications/progress before answering a
+	// tools/call; mockModeProgressSlow keeps emitting progress while it works.
+	mockModeProgress     = "progress"
+	mockModeProgressSlow = "progress-slow"
+	// mockModeSlowCall answers the handshake immediately and sleeps only on
+	// tools/call, so an idle-timeout test does not wait for the handshake.
+	mockModeSlowCall = "slow-call"
 )
 
 // envMockCrashMarker names the file whose absence means "crash now".
@@ -119,8 +126,25 @@ func runMockServer() {
 					os.Exit(7)
 				}
 			}
-			if mode == mockModeSlow {
+			if mode == mockModeSlow || mode == mockModeSlowCall {
 				time.Sleep(mockSlowDelay)
+			}
+			if mode == mockModeProgress || mode == mockModeProgressSlow {
+				if token := mockProgressToken(req.Params); token != "" {
+					if mode == mockModeProgress {
+						writeMockNotification(out, "notifications/progress", map[string]any{
+							"progressToken": token, "progress": 50, "total": 100, "message": "half way",
+						})
+					} else {
+						for i := 1; i <= 5; i++ {
+							writeMockNotification(out, "notifications/progress", map[string]any{
+								"progressToken": token, "progress": i * 20, "total": 100,
+								"message": "step " + strconv.Itoa(i),
+							})
+							time.Sleep(120 * time.Millisecond)
+						}
+					}
+				}
 			}
 			body, rpcErr := mockToolsCallResult(req.Params)
 			if rpcErr != nil {
@@ -208,6 +232,27 @@ func mockToolsCallResult(raw json.RawMessage) (map[string]any, *ErrorObject) {
 		}, nil
 	}
 	return nil, &ErrorObject{Code: -32602, Message: "unknown tool: " + params.Name}
+}
+
+func mockProgressToken(raw json.RawMessage) string {
+	var params struct {
+		Meta struct {
+			ProgressToken any `json:"progressToken"`
+		} `json:"_meta"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return ""
+	}
+	return progressTokenString(params.Meta.ProgressToken)
+}
+
+func writeMockNotification(out *bufio.Writer, method string, params any) {
+	raw, err := json.Marshal(map[string]any{"jsonrpc": jsonrpcVersion, "method": method, "params": params})
+	if err != nil {
+		return
+	}
+	_, _ = out.Write(append(raw, '\n'))
+	_ = out.Flush()
 }
 
 func writeMockResult(out *bufio.Writer, id int64, result any) {

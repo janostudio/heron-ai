@@ -253,6 +253,20 @@ that list the server under `tools.mcp`.
 | `headers` | object | http only: request headers. |
 | `env` | object | stdio only: extra environment for the process. |
 | `timeout_ms` | integer | Per-server wall-clock bound for one `tools/call`. Default `1800000` (30 minutes). A shorter caller deadline still wins. |
+| `yield_time_ms` | integer | How long a synchronous `tools/call` waits before it is handed to a durable background task and the model gets a task handle. Default `120000` (2 minutes); negative disables the hand-off (the call blocks until `timeout_ms`). |
+| `idle_timeout_ms` | integer | Cancel a call that produced no response and no progress notification for this long. Default `0` (off; only `timeout_ms` applies). |
+
+Long-running MCP calls are observable and do not block the turn indefinitely:
+
+- When a server sends `notifications/progress` for a call (the client attaches a
+  progress token in `params._meta`), each update is logged as
+  `mcp tool progress` with server, tool, progress and message.
+- A call that outlives `yield_time_ms` keeps running as a background task in the
+  durable task store; the model gets a receipt with the task id and waits for the
+  result with `Collect(handles=[task_id], wait_ms=...)`. An agent that declares
+  MCP tools is advertised `Collect` automatically for this.
+- A call that completes inside the yield window returns its result directly, so
+  fast calls look synchronous.
 
 A missing `mcp` section and an empty `mcp` array mean the same thing: no
 servers. A malformed section is an error, not a silent skip.

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -60,12 +61,33 @@ func TestReadSSEMessageWaitsForMatchingID(t *testing.T) {
 		"",
 	}, "\n")
 
-	msg, err := readSSEMessage(strings.NewReader(body), 7)
+	msg, err := readSSEMessage(strings.NewReader(body), 7, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(7), msg.ID)
 	require.JSONEq(t, `{"ok":true}`, string(msg.Result))
 
-	_, err = readSSEMessage(strings.NewReader(body), 8)
+	_, err = readSSEMessage(strings.NewReader(body), 8, nil)
 	require.Error(t, err, "a reply for another id must not be returned")
 	require.Contains(t, err.Error(), "request 8")
+}
+
+// 流式响应里的 notifications/progress 要交给通知处理器，再等真正的响应。
+func TestReadSSEMessageDeliversProgressNotification(t *testing.T) {
+	body := strings.Join([]string{
+		`data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"progress-1","progress":50,"total":100,"message":"half way"}}`,
+		"",
+		`data: {"jsonrpc":"2.0","id":7,"result":{"ok":true}}`,
+		"",
+	}, "\n")
+
+	var gotMethod string
+	var gotParams string
+	msg, err := readSSEMessage(strings.NewReader(body), 7, func(method string, params json.RawMessage) {
+		gotMethod = method
+		gotParams = string(params)
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(7), msg.ID)
+	require.Equal(t, "notifications/progress", gotMethod)
+	require.Contains(t, gotParams, "progress-1")
 }

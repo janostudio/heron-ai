@@ -247,6 +247,12 @@ type MCPServerConfig struct {
 	// TimeoutMs 是这台 server 单次 tools/call 的墙钟上限；0 = 引擎默认（宽松
 	// 兜底）。工具各按自己的业务设定，引擎不猜。
 	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// YieldTimeMs 是同步等待多久后把仍在跑的调用移交后台任务并给模型一个句柄；
+	// 0 = 120000（2 分钟）；负值 = 关闭移交（一直同步等到结束或 timeout_ms）。
+	YieldTimeMs int `json:"yield_time_ms,omitempty"`
+	// IdleTimeoutMs 是无响应且无进度通知多久后判定调用卡住并取消；0 = 不启用
+	// （只按 timeout_ms 等总上限）。
+	IdleTimeoutMs int `json:"idle_timeout_ms,omitempty"`
 }
 
 // SSEEvent is the view-layer event envelope. Runtime session events are

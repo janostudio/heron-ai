@@ -56,6 +56,13 @@ type Client struct {
 	tools   []ToolDefinition
 	server  ServerInfo
 	version string
+
+	// progress maps a tools/call progressToken to the callback waiting for it.
+	// notifications/progress arrives on the transport without a request id, so
+	// the token is the only way to route it back to the call that asked.
+	progressMu  sync.Mutex
+	progress    map[string]func(progress, total float64, message string)
+	progressSeq atomic.Int64
 }
 
 // ServerInfo is what a server reports about itself in the handshake. It is
@@ -97,6 +104,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	if c == nil || c.transport == nil {
 		return errors.New("mcp client: no transport")
 	}
+	c.bindNotifications(c.transport)
 	if err := c.transport.Start(ctx); err != nil {
 		return err
 	}
@@ -222,20 +230,49 @@ func (c *Client) ProtocolVersion() string {
 // CallTool invokes tools/call and converts the MCP result into the engine's
 // ToolResult.
 func (c *Client) CallTool(ctx context.Context, name string, args map[string]any) (*types.ToolResult, error) {
+	return c.CallToolWithProgress(ctx, name, args, nil)
+}
+
+// CallToolWithProgress sends tools/call and reports notifications/progress for
+// that one request to onProgress. A per-request progress token is attached in
+// params._meta per the MCP spec; a server that emits no progress simply never
+// calls the handler. Concurrent calls each get their own token.
+func (c *Client) CallToolWithProgress(
+	ctx context.Context,
+	name string,
+	args map[string]any,
+	onProgress func(progress, total float64, message string),
+) (*types.ToolResult, error) {
 	if c == nil || c.transport == nil {
 		return nil, errors.New("mcp client: not connected")
 	}
 	if args == nil {
 		args = map[string]any{}
 	}
+	params := map[string]any{"name": name, "arguments": args}
+	if onProgress != nil {
+		token := fmt.Sprintf("progress-%d", c.progressSeq.Add(1))
+		params["_meta"] = map[string]any{"progressToken": token}
+		c.progressMu.Lock()
+		if c.progress == nil {
+			c.progress = make(map[string]func(progress, total float64, message string))
+		}
+		c.progress[token] = onProgress
+		c.progressMu.Unlock()
+		defer func() {
+			c.progressMu.Lock()
+			delete(c.progress, token)
+			c.progressMu.Unlock()
+		}()
+	}
 	transport := c.currentTransport()
-	res, err := c.send(ctx, transport, "tools/call", map[string]any{"name": name, "arguments": args})
+	res, err := c.send(ctx, transport, "tools/call", params)
 	if err != nil && c.canReconnect() && isTransportGone(err) {
 		if recErr := c.reconnectServer(ctx, transport); recErr != nil {
 			return nil, fmt.Errorf("mcp server %q: %w (reconnect failed: %v)", c.name, err, recErr)
 		}
 		transport = c.currentTransport()
-		res, err = c.send(ctx, transport, "tools/call", map[string]any{"name": name, "arguments": args})
+		res, err = c.send(ctx, transport, "tools/call", params)
 	}
 	if err != nil {
 		return nil, err
@@ -245,6 +282,67 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 		return nil, fmt.Errorf("mcp server %q: decode tools/call result: %w", c.name, err)
 	}
 	return out.toToolResult(c.name), nil
+}
+
+// bindNotifications routes server notifications from the transport to this
+// client. Transports that have no server-initiated messages ignore it.
+func (c *Client) bindNotifications(transport Transport) {
+	if c == nil || transport == nil {
+		return
+	}
+	receiver, ok := transport.(NotificationReceiver)
+	if !ok {
+		return
+	}
+	receiver.SetNotificationHandler(c.handleNotification)
+}
+
+// notificationProgress is the notifications/progress payload shape.
+type notificationProgress struct {
+	ProgressToken any     `json:"progressToken"`
+	Progress      float64 `json:"progress"`
+	Total         float64 `json:"total"`
+	Message       string  `json:"message"`
+}
+
+func (c *Client) handleNotification(method string, params json.RawMessage) {
+	if method != "notifications/progress" {
+		return
+	}
+	var note notificationProgress
+	if err := json.Unmarshal(params, &note); err != nil {
+		return
+	}
+	token := progressTokenString(note.ProgressToken)
+	if token == "" {
+		return
+	}
+	c.progressMu.Lock()
+	callback := c.progress[token]
+	c.progressMu.Unlock()
+	if callback != nil {
+		callback(note.Progress, note.Total, note.Message)
+	}
+}
+
+// progressTokenString accepts both forms the spec allows (string or integer);
+// the client sends strings, but a server may echo a numeric token.
+func progressTokenString(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case float64:
+		if typed == float64(int64(typed)) {
+			return fmt.Sprintf("%d", int64(typed))
+		}
+		return fmt.Sprintf("%v", typed)
+	case int64:
+		return fmt.Sprintf("%d", typed)
+	case int:
+		return fmt.Sprintf("%d", typed)
+	default:
+		return ""
+	}
 }
 
 // Close shuts the transport down. For a stdio server this reaps the child.
@@ -315,6 +413,7 @@ func (c *Client) reconnectServer(ctx context.Context, failed Transport) error {
 			lastErr = err
 			continue
 		}
+		c.bindNotifications(transport)
 		if err := transport.Start(ctx); err != nil {
 			_ = transport.Close()
 			lastErr = err

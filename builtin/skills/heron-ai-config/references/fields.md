@@ -241,7 +241,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **`CodeNav` 不给能力保证**：只有装了 `codels` 才有类型化查询，否则调用就失败（引擎不会替它降级），模型得自己换 Read/Grep。给它配上时别当默认手段。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
-- **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写。
+- **`Collect` 自动授予**：声明了 `Team`、`Spawn` 或 MCP 工具（`mcp` 非空）时引擎自动加入允许清单，不用手写。
 - **派活类工具怎么调**：`Team` / `ListTeams` / `Collect` / `TeamSession` / `Spawn` 的参数、返回与"结果怎么回来"见 `handoff.md`。
 - **声明 `REPL` 就是代码模式**：`Bash` / `Read` / `Write` / `Grep` / `Glob` 自动进沙箱（引擎常量，不必列），模型面只留 `builtin` 里剩下的工具（`Team`、`TodoWrite`、`WebSearch`…）。"模型只有 REPL"因此是一行：`builtin: [REPL, Team, TeamSession, …]`。
 - **`REPL` 同时授予那五个工具**：只写 `[REPL]` 也能跑 shell，所以 `builtin` 不再逐项等于权限清单；把 `Bash` 写在 `REPL` 旁边是多余的（加载时打一条提示，运行时照样移进沙箱）。
