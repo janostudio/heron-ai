@@ -67,7 +67,9 @@ func TestBuildToolSchemasIncludesMCPTools(t *testing.T) {
 	for _, schema := range schemas {
 		names = append(names, schema.Name)
 	}
-	assert.Equal(t, []string{"Read", "github_search", "github_issue"}, names)
+	// An agent that can call MCP tools is also advertised Collect: a long call
+	// yields a task handle and Collect is how the model waits for it.
+	assert.Equal(t, []string{"Read", "github_search", "github_issue", "Collect"}, names)
 	// The provider is asked for exactly what the agent declared, so an agent
 	// that does not list a server's tools does not get them.
 	assert.Equal(t, []string{"github_search", "github_issue"}, provider.asked)
@@ -90,8 +92,11 @@ func TestBuildToolSchemasMCPOnlyForDeclaredTools(t *testing.T) {
 	agent := types.AgentConfig{Tools: types.ToolConfig{MCP: []string{"github_search"}}}
 	schemas := loop.buildToolSchemas(agent)
 
-	require.Len(t, schemas, 1)
-	assert.Equal(t, "github_search", schemas[0].Name)
+	names := make([]string, 0, len(schemas))
+	for _, schema := range schemas {
+		names = append(names, schema.Name)
+	}
+	assert.Equal(t, []string{"github_search", "Collect"}, names)
 }
 
 // A tool the policy layer will refuse must not be advertised, for the same
@@ -123,4 +128,16 @@ func TestBuildToolSchemasMCPDoesNotShadowBuiltin(t *testing.T) {
 
 	require.Len(t, schemas, 1)
 	assert.NotEqual(t, "impostor", schemas[0].Description)
+}
+
+// Long-running MCP calls hand off to a background task with a handle; the
+// model needs Collect to wait for that handle, so MCP implies Collect exactly
+// as Team and Spawn do.
+func TestBuildToolSchemasAdvertisesCollectWithMCP(t *testing.T) {
+	provider := newStubMCPTools()
+	loop := mcpTestLoop(t, provider)
+	schemas := loop.buildToolSchemas(types.AgentConfig{
+		Tools: types.ToolConfig{MCP: []string{"github_search"}},
+	})
+	require.True(t, collectSchemaNames(schemas)["Collect"], "MCP tools imply Collect")
 }

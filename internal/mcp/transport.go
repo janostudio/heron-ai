@@ -54,6 +54,15 @@ type Transport interface {
 	Close() error
 }
 
+// NotificationReceiver is implemented by transports that deliver
+// server-initiated JSON-RPC notifications (for example notifications/progress)
+// which are not the answer to any request. The client installs one handler per
+// transport; a transport without server notifications simply does not
+// implement it.
+type NotificationReceiver interface {
+	SetNotificationHandler(handler func(method string, params json.RawMessage))
+}
+
 // tailBuffer keeps the last bytes a child wrote to stderr.
 //
 // A server that fails to start almost always says why on stderr and exits
@@ -91,15 +100,30 @@ type StdioTransport struct {
 	// 并入子进程环境：被 Env（per-server 配置）和进程环境覆盖的同名项除外。
 	GlobalEnv map[string]string
 
-	mu        sync.Mutex
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	pending   map[int64]chan *Response
-	done      chan struct{}
-	once      sync.Once
-	closeErr  error
-	writeMu   sync.Mutex
-	stderrBuf *tailBuffer
+	mu             sync.Mutex
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	pending        map[int64]chan *Response
+	done           chan struct{}
+	once           sync.Once
+	closeErr       error
+	writeMu        sync.Mutex
+	stderrBuf      *tailBuffer
+	notifyMu       sync.RWMutex
+	onNotification func(method string, params json.RawMessage)
+}
+
+// SetNotificationHandler installs the sink for server notifications.
+func (t *StdioTransport) SetNotificationHandler(handler func(method string, params json.RawMessage)) {
+	t.notifyMu.Lock()
+	t.onNotification = handler
+	t.notifyMu.Unlock()
+}
+
+func (t *StdioTransport) notificationHandler() func(method string, params json.RawMessage) {
+	t.notifyMu.RLock()
+	defer t.notifyMu.RUnlock()
+	return t.onNotification
 }
 
 // NewStdioTransport builds a transport for `command args...`.
@@ -215,9 +239,14 @@ func (t *StdioTransport) readLoop(stdout io.Reader) {
 			continue
 		}
 		if resp.ID == 0 {
-			// A server-to-client request or notification. This client
-			// implements no server-initiated method, so it is dropped rather
+			// A server-to-client notification. Only notifications with a method
+			// are delivered (progress updates); anything else is dropped rather
 			// than answered with "method not found".
+			if resp.Method != "" {
+				if handler := t.notificationHandler(); handler != nil {
+					handler(resp.Method, resp.Params)
+				}
+			}
 			continue
 		}
 		t.deliver(resp.ID, &resp)
@@ -407,6 +436,23 @@ type HTTPTransport struct {
 	mu        sync.Mutex
 	sessionID string
 	closed    bool
+
+	notifyMu       sync.RWMutex
+	onNotification func(method string, params json.RawMessage)
+}
+
+// SetNotificationHandler installs the sink for notifications that arrive on a
+// streamable-HTTP response stream.
+func (t *HTTPTransport) SetNotificationHandler(handler func(method string, params json.RawMessage)) {
+	t.notifyMu.Lock()
+	t.onNotification = handler
+	t.notifyMu.Unlock()
+}
+
+func (t *HTTPTransport) notificationHandler() func(method string, params json.RawMessage) {
+	t.notifyMu.RLock()
+	defer t.notifyMu.RUnlock()
+	return t.onNotification
 }
 
 // NewHTTPTransport builds a transport for an MCP HTTP endpoint.
@@ -458,7 +504,7 @@ func (t *HTTPTransport) Send(ctx context.Context, req Request) (*Response, error
 			req.Method, t.URL, res.Status, readSnippet(res.Body))
 	}
 	t.rememberSession(res)
-	msg, err := readResponseMessage(res, req.ID)
+	msg, err := readResponseMessage(res, req.ID, t.notificationHandler())
 	if err != nil {
 		return nil, err
 	}
@@ -539,10 +585,10 @@ func (t *HTTPTransport) isClosed() bool {
 
 // readResponseMessage decodes one JSON-RPC message from a response body,
 // accepting either a plain JSON body or an SSE-framed one.
-func readResponseMessage(res *http.Response, expectedID int64) (*Response, error) {
+func readResponseMessage(res *http.Response, expectedID int64, onNotification func(method string, params json.RawMessage)) (*Response, error) {
 	body := io.LimitReader(res.Body, maxHTTPBodyBytes)
 	if strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
-		return readSSEMessage(body, expectedID)
+		return readSSEMessage(body, expectedID, onNotification)
 	}
 	var msg Response
 	if err := json.NewDecoder(body).Decode(&msg); err != nil {
@@ -559,24 +605,36 @@ func readResponseMessage(res *http.Response, expectedID int64) (*Response, error
 // streamable-HTTP rule that a POST may answer `Content-Type:
 // text/event-stream` with one or more `data:` events, which every server
 // built on the current SDKs does.
-func readSSEMessage(r io.Reader, expectedID int64) (*Response, error) {
+func readSSEMessage(r io.Reader, expectedID int64, onNotification func(method string, params json.RawMessage)) (*Response, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxHTTPBodyBytes)
 	var event bytes.Buffer
+	handle := func(raw []byte) (*Response, bool) {
+		var msg Response
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return nil, false
+		}
+		if msg.ID == expectedID {
+			return &msg, true
+		}
+		// Not the reply to this request: a notification on the same stream is
+		// delivered to the handler; anything else is skipped (handing its empty
+		// Result back as the response made the call fail while decoding a
+		// payload that was never an answer).
+		if onNotification != nil && msg.ID == 0 && msg.Method != "" {
+			onNotification(msg.Method, msg.Params)
+		}
+		return nil, false
+	}
 	for scanner.Scan() {
 		line := strings.TrimRight(scanner.Text(), "\r")
 		if line == "" {
 			if event.Len() == 0 {
 				continue
 			}
-			var msg Response
-			if err := json.Unmarshal(event.Bytes(), &msg); err == nil && msg.ID == expectedID {
-				return &msg, nil
+			if msg, ok := handle(event.Bytes()); ok {
+				return msg, nil
 			}
-			// Not the reply to this request: a server-initiated notification or
-			// request on the same stream. Handing its empty Result back as the
-			// response made the call fail while decoding a payload that was
-			// never an answer.
 			event.Reset()
 			continue
 		}
@@ -586,9 +644,8 @@ func readSSEMessage(r io.Reader, expectedID int64) (*Response, error) {
 		}
 	}
 	if event.Len() > 0 {
-		var msg Response
-		if err := json.Unmarshal(event.Bytes(), &msg); err == nil && msg.ID == expectedID {
-			return &msg, nil
+		if msg, ok := handle(event.Bytes()); ok {
+			return msg, nil
 		}
 	}
 	return nil, fmt.Errorf("mcp http transport: no JSON-RPC response for request %d in SSE body", expectedID)

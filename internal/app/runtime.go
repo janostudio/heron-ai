@@ -566,7 +566,19 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// aborting startup: a broken MCP server should not make the engine
 	// unusable, but it must not be silent either, so every failure is logged
 	// with the server name and the reason.
-	mcpAdapter := mcp.NewMCPAdapter(mcp.Options{GlobalEnv: injectEnv})
+	mcpAdapter := mcp.NewMCPAdapter(mcp.Options{
+		GlobalEnv: injectEnv,
+		OnProgress: func(server, tool string, progress, total float64, message string) {
+			logging.Info("mcp tool progress", map[string]any{
+				"server":   server,
+				"tool":     tool,
+				"progress": progress,
+				"total":    total,
+				"message":  message,
+			})
+		},
+		Background: mcpBackgroundRunner(taskRunner),
+	})
 	mcpConfigs, mcpConfigErr := config.NewConfigLoader(workspaceRoot).LoadMCPServers()
 	switch {
 	case mcpConfigErr != nil:

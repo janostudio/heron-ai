@@ -34,7 +34,8 @@ func NewCollectTool(runner *AsyncToolExecutor) *CollectTool {
 func (t *CollectTool) Name() string { return "Collect" }
 
 func (t *CollectTool) Description() string {
-	return "Collect results of spawned children from asynchronous Spawn calls (wait=false, deliver=parent). " +
+	return "Collect results of spawned children from asynchronous Spawn calls (wait=false, deliver=parent) " +
+		"and of long-running MCP tool calls that returned a task handle. " +
 		"Team calls run in the background too, but their results are delivered automatically as a tool result: do not call Collect to wait for a Team. " +
 		"Pending entries are returned instead of blocking when handles are still running; wait_ms bounds how long to wait (default 5s, max 30s). Failed children are reported per handle."
 }

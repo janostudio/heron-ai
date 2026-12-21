@@ -37,11 +37,18 @@ type Notification struct {
 
 // Response is a JSON-RPC 2.0 response. Exactly one of Result and Error is set
 // for a well-formed server.
+//
+// A server-initiated message (a notification such as notifications/progress)
+// is decoded into the same envelope: ID 0 and Method/Params carry it. The
+// transports route those to the notification handler instead of a caller, so a
+// response never has Method set.
 type Response struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      int64           `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *ErrorObject    `json:"error,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
 }
 
 // ErrorObject is the JSON-RPC 2.0 error member. It implements error so a

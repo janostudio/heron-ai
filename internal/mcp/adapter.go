@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -21,6 +22,10 @@ const (
 	// behind MCP can wrap a browser session, a query or a build whose cost the
 	// engine cannot know; a deployment narrows it per server with timeout_ms.
 	DefaultCallTimeout = 30 * time.Minute
+	// DefaultYieldTimeout is how long a synchronous tools/call waits before the
+	// call is handed to a background task and the model gets a handle. The call
+	// keeps running; only the waiting stops.
+	DefaultYieldTimeout = 2 * time.Minute
 	// DefaultReconnectAttempts bounds restarts of a dead stdio server. Three
 	// covers a crash plus a reload; more than that is a loop the operator should
 	// see as a failure rather than as a slow recovery.
@@ -45,6 +50,24 @@ type MCPServer struct {
 	// Timeout bounds one tools/call on this server. Zero falls back to
 	// Options.CallTimeout / DefaultCallTimeout.
 	Timeout time.Duration
+	// Yield is how long a synchronous call waits before it is handed to a
+	// background task. Zero uses DefaultYieldTimeout; negative disables the
+	// hand-off (the call blocks until Timeout).
+	Yield time.Duration
+	// Idle cancels a call that produced neither a response nor a progress
+	// notification for this long. Zero leaves only Timeout in force.
+	Idle time.Duration
+}
+
+// yieldTimeout is the effective hand-off window; zero means disabled.
+func (s MCPServer) yieldTimeout() time.Duration {
+	if s.Yield < 0 {
+		return 0
+	}
+	if s.Yield > 0 {
+		return s.Yield
+	}
+	return DefaultYieldTimeout
 }
 
 // ServerFromConfig converts the persisted config shape. It exists so the JSON
@@ -60,6 +83,8 @@ func ServerFromConfig(cfg types.MCPServerConfig) MCPServer {
 		Headers:   cfg.Headers,
 		Env:       cfg.Env,
 		Timeout:   time.Duration(cfg.TimeoutMs) * time.Millisecond,
+		Yield:     time.Duration(cfg.YieldTimeMs) * time.Millisecond,
+		Idle:      time.Duration(cfg.IdleTimeoutMs) * time.Millisecond,
 	}
 }
 
@@ -78,6 +103,58 @@ type Options struct {
 	// ReconnectAttempts bounds restarts of a dead stdio server. Zero uses the
 	// default; negative disables reconnection.
 	ReconnectAttempts int
+	// OnProgress is called when a server reports progress for a tools/call that
+	// is still running (notifications/progress). Diagnostic only: it makes a
+	// long MCP call observable without changing its result.
+	OnProgress func(server, tool string, progress, total float64, message string)
+	// Background, when set, turns a call that outlives the server's yield window
+	// into a durable background task and returns its handle instead of blocking.
+	// Nil keeps every call synchronous.
+	Background BackgroundFunc
+}
+
+// BackgroundFunc runs one MCP tool call as a durable background task and waits
+// up to yield for it to finish. It returns the finished result when the call
+// completed in time, or the task id with a nil result while it is still
+// running.
+type BackgroundFunc func(ctx context.Context, name string, args map[string]any, yield time.Duration) (*types.ToolResult, string, error)
+
+// directExecutionArg marks the inner execution of a call that was handed to a
+// background task: the task runner re-enters CallTool with it so that call runs
+// directly instead of yielding a second task.
+const directExecutionArg = "__heron_mcp_direct"
+
+// WithDirectExecution returns a copy of args marked for the background task's
+// inner execution. The marker is consumed by CallTool and never reaches the
+// MCP server.
+func WithDirectExecution(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args)+1)
+	for key, value := range args {
+		out[key] = value
+	}
+	out[directExecutionArg] = true
+	return out
+}
+
+// consumeDirectExecution strips the marker (if present) from args and reports
+// whether this call is the inner half of a background task.
+func consumeDirectExecution(args map[string]any) (map[string]any, bool) {
+	if args == nil {
+		return nil, false
+	}
+	raw, present := args[directExecutionArg]
+	if !present {
+		return args, false
+	}
+	flag, _ := raw.(bool)
+	clean := make(map[string]any, len(args))
+	for key, value := range args {
+		if key == directExecutionArg {
+			continue
+		}
+		clean[key] = value
+	}
+	return clean, flag
 }
 
 func (o Options) startTimeout() time.Duration {
@@ -405,17 +482,98 @@ func (a *MCPAdapter) CallTool(ctx context.Context, name string, args map[string]
 				"and that the agent lists it under tools.mcp", name),
 		}, nil
 	}
+	args, inner := consumeDirectExecution(args)
+	if inner || a.opts.Background == nil || conn.cfg.yieldTimeout() == 0 {
+		return a.callToolDirect(ctx, ref, conn, name, args)
+	}
+	yield := conn.cfg.yieldTimeout()
+	result, taskID, err := a.opts.Background(ctx, name, args, yield)
+	if err != nil {
+		return nil, fmt.Errorf("MCP tool %q on server %q: %w", name, ref.server, err)
+	}
+	if result != nil {
+		return result, nil
+	}
+	return runningMCPReceipt(name, ref.server, taskID, yield), nil
+}
+
+// callToolDirect executes one tools/call: wall-clock timeout, optional idle
+// watchdog (nothing answers and no progress arrives for Idle), and progress
+// forwarded to Options.OnProgress.
+func (a *MCPAdapter) callToolDirect(ctx context.Context, ref toolRef, conn *connection, name string, args map[string]any) (*types.ToolResult, error) {
 	timeout := a.opts.callTimeout()
 	if conn.cfg.Timeout > 0 {
 		timeout = conn.cfg.Timeout
 	}
 	callCtx, cancel := withTimeout(ctx, timeout)
 	defer cancel()
-	result, err := conn.client.CallTool(callCtx, name, args)
+
+	var lastActivity atomic.Int64
+	lastActivity.Store(time.Now().UnixNano())
+	var idleExceeded atomic.Bool
+	if idle := conn.cfg.Idle; idle > 0 {
+		idleCtx, cancelIdle := context.WithCancel(callCtx)
+		defer cancelIdle()
+		callCtx = idleCtx
+		interval := idle / 4
+		if interval < 50*time.Millisecond {
+			interval = 50 * time.Millisecond
+		}
+		if interval > 5*time.Second {
+			interval = 5 * time.Second
+		}
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-idleCtx.Done():
+					return
+				case <-ticker.C:
+					if time.Since(time.Unix(0, lastActivity.Load())) >= idle {
+						idleExceeded.Store(true)
+						cancelIdle()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	onProgress := func(progress, total float64, message string) {
+		lastActivity.Store(time.Now().UnixNano())
+		if a.opts.OnProgress != nil {
+			a.opts.OnProgress(ref.server, name, progress, total, message)
+		}
+	}
+	result, err := conn.client.CallToolWithProgress(callCtx, name, args, onProgress)
 	if err != nil {
+		if idleExceeded.Load() {
+			return nil, fmt.Errorf("MCP tool %q on server %q: no response or progress for %s: %w",
+				name, ref.server, conn.cfg.Idle, err)
+		}
 		return nil, fmt.Errorf("MCP tool %q on server %q: %w", name, ref.server, err)
 	}
 	return result, nil
+}
+
+// runningMCPReceipt is what the model sees when a call outlived the synchronous
+// yield window: the call is still running as a background task and its result
+// is collected later instead of lost.
+func runningMCPReceipt(name, server, taskID string, yield time.Duration) *types.ToolResult {
+	return &types.ToolResult{
+		Success: true,
+		Content: fmt.Sprintf(
+			"MCP tool %q is still running after %s. It continues in the background as task %q: "+
+				"wait for its result with Collect(handles=[%q], wait_ms=...) or continue other work and collect it later; "+
+				"the result stays in the durable task store.",
+			name, yield, taskID, taskID),
+		Metadata: map[string]any{
+			"status":  "running",
+			"task_id": taskID,
+			"server":  server,
+		},
+	}
 }
 
 // Issues returns the non-fatal problems found while connecting, currently only

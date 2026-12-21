@@ -2116,6 +2116,11 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 	if _, spawns := allowed["Spawn"]; spawns {
 		allowed["Collect"] = struct{}{}
 	}
+	// A long-running MCP tool call yields a task handle that the model collects
+	// with Collect; the same pairing rule applies as for Team/Spawn.
+	if len(agent.Tools.MCP) > 0 {
+		allowed["Collect"] = struct{}{}
+	}
 	filtered := make([]types.ToolCall, len(calls))
 	copy(filtered, calls)
 	// Why a call never reaches the executor, keyed by position in the batch.
@@ -3472,7 +3477,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Collect": {
 			Name: "Collect", Type: "object",
-			Description: "Collect results of spawned children from asynchronous Spawn calls (wait=false). Team results are delivered automatically as a tool result — do not call Collect to wait for a Team. Running handles return pending entries instead of blocking; wait_ms bounds the wait (default 5000, max 30000). Failed children are reported per handle.",
+			Description: "Collect results of spawned children from asynchronous Spawn calls (wait=false) and of long-running MCP tool calls that returned a task handle. Team results are delivered automatically as a tool result — do not call Collect to wait for a Team. Running handles return pending entries instead of blocking; wait_ms bounds the wait (default 5000, max 30000). Failed children are reported per handle.",
 			Properties: map[string]types.JSONProperty{
 				"handles": {Type: "array", Description: "Handles (task ids) returned by asynchronous Spawn calls; not for Team tasks"},
 				"wait_ms": {Type: "integer", Description: "Maximum milliseconds to wait for running Spawn children (default 5000, max 30000); 0 returns pending states immediately. Team handles never wait."},
@@ -3787,6 +3792,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			}
 		}
 	}
+	mcpAdvertised := false
 	if t.mcpTools != nil && len(agent.Tools.MCP) > 0 {
 		for _, schema := range t.mcpTools.ToolSchemas(agent.Tools.MCP) {
 			if schema.Name == "" {
@@ -3803,6 +3809,16 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			}
 			seen[schema.Name] = struct{}{}
 			schemas = append(schemas, schema)
+			mcpAdvertised = true
+		}
+	}
+	// A long-running MCP call yields a task handle that the model collects with
+	// Collect; the schema travels with the capability the same way it does for
+	// Team and Spawn.
+	if mcpAdvertised {
+		if _, already := seen["Collect"]; !already {
+			seen["Collect"] = struct{}{}
+			schemas = append(schemas, builtinSchemas["Collect"])
 		}
 	}
 	// A Team may hand work only to the targets its Flow binding declares. That
