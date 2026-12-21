@@ -38,13 +38,162 @@ var forbiddenPatterns = []struct {
 // CheckSource rejects code that cannot run deterministically. It runs before
 // the runtime exists so the model gets a sentence it can act on instead of a
 // ReferenceError or, worse, a Promise that never settles.
+//
+// Patterns are matched against code with literals and comments blanked out: a
+// grep pattern or a quoted snippet that mentions a forbidden word does not use
+// the construct.
 func CheckSource(code string) error {
+	stripped := stripNonCode(code)
 	for _, p := range forbiddenPatterns {
-		if loc := p.re.FindStringIndex(code); loc != nil {
+		if loc := p.re.FindStringIndex(stripped); loc != nil {
 			return fmt.Errorf("%s", p.msg)
 		}
 	}
 	return nil
+}
+
+// stripNonCode replaces comments, string literals, template literals and
+// regexp literals with spaces, keeping newlines and the length of src.
+//
+// Regexp-vs-division needs the previous significant token: `/` starts a regexp
+// only where an expression may start (after an operator, `(`, `,` or a keyword
+// that takes an expression); after an operand it is division.
+func stripNonCode(src string) string {
+	out := []byte(src)
+	blank := func(from, to int) {
+		if to > len(out) {
+			to = len(out)
+		}
+		for i := from; i < to; i++ {
+			if out[i] != '\n' {
+				out[i] = ' '
+			}
+		}
+	}
+
+	regexAllowed := true
+	i := 0
+	for i < len(src) {
+		c := src[i]
+		switch {
+		case c == '/' && i+1 < len(src) && src[i+1] == '/':
+			start := i
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			blank(start, i)
+		case c == '/' && i+1 < len(src) && src[i+1] == '*':
+			start := i
+			i += 2
+			for i < len(src) && !(src[i] == '*' && i+1 < len(src) && src[i+1] == '/') {
+				i++
+			}
+			if i < len(src) {
+				i += 2
+			}
+			blank(start, i)
+		case c == '\'' || c == '"':
+			start := i
+			quote := c
+			i++
+			for i < len(src) {
+				if src[i] == '\\' {
+					i += 2
+					continue
+				}
+				if src[i] == quote {
+					i++
+					break
+				}
+				if src[i] == '\n' {
+					break
+				}
+				i++
+			}
+			blank(start, i)
+			regexAllowed = false
+		case c == '`':
+			start := i
+			i++
+			for i < len(src) {
+				if src[i] == '\\' {
+					i += 2
+					continue
+				}
+				if src[i] == '`' {
+					i++
+					break
+				}
+				i++
+			}
+			blank(start, i)
+			regexAllowed = false
+		case c == '/' && regexAllowed:
+			start := i
+			i++
+			inClass := false
+			for i < len(src) {
+				if src[i] == '\\' {
+					i += 2
+					continue
+				}
+				if src[i] == '\n' {
+					break
+				}
+				if src[i] == '[' {
+					inClass = true
+				} else if src[i] == ']' {
+					inClass = false
+				} else if src[i] == '/' && !inClass {
+					i++
+					break
+				}
+				i++
+			}
+			for i < len(src) && isScriptIdentChar(src[i]) {
+				i++
+			}
+			blank(start, i)
+			regexAllowed = false
+		case isScriptIdentStart(c):
+			start := i
+			for i < len(src) && isScriptIdentChar(src[i]) {
+				i++
+			}
+			switch src[start:i] {
+			case "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "do", "else", "case", "throw", "yield", "await":
+				regexAllowed = true
+			default:
+				regexAllowed = false
+			}
+		case c >= '0' && c <= '9':
+			for i < len(src) && (isScriptIdentChar(src[i]) || src[i] == '.') {
+				i++
+			}
+			regexAllowed = false
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			i++
+		case c == ')' || c == ']':
+			regexAllowed = false
+			i++
+		case c == '(' || c == ',' || c == '=' || c == ':' || c == '[' || c == '!' || c == '&' || c == '|' ||
+			c == '?' || c == '{' || c == '}' || c == ';' || c == '+' || c == '-' || c == '*' || c == '%' ||
+			c == '<' || c == '>' || c == '~' || c == '^':
+			regexAllowed = true
+			i++
+		default:
+			i++
+		}
+	}
+	return string(out)
+}
+
+func isScriptIdentStart(c byte) bool {
+	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isScriptIdentChar(c byte) bool {
+	return isScriptIdentStart(c) || (c >= '0' && c <= '9')
 }
 
 // escapeSurfaces are globals that either expose host capabilities or create
