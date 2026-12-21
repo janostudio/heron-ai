@@ -58,6 +58,7 @@
 有一组组合在写文件时就要排掉，它不会在 `AGENT.md` 里报任何错，只在任务跑到一半时失败：
 
 - **私有 knowledge + 能跑 shell 的工具**：`.agents/agents/<agent>/knowledge/` 里有可加载条目时，该 agent 的 `Bash`（以及 `REPL` 隐含的那个）在运行期被直接禁用——shell 绕得开路径隔离，两者只能留一个。要它跑 shell，就把材料放 `.agents/knowledge/`；材料必须私有，就别给它 `Bash` / `REPL`。`--check-config` 对这种组合给 warning。
+- **派发文本只写在 Flow binding，call 的 `inputs` 没写 `user_message: true`**：team 初始化收得到派发文本，但每个 agent call 建输入时会按自己声明的 `inputs` 取，没写就拿空串——agent 的第一条 user 消息是 `Continue from the state above...`，只能自己去 `.agents/data/` 里翻任务，表现为空转、轮次暴涨。创建/改造 team 时逐个 call 核对 `inputs.user_message: true`；`lifecycle: isolated` 同样要在 Flow binding 与 call 两处各写一份。
 
 ## 4. 交付前三件事
 

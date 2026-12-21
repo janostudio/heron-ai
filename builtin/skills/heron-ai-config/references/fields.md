@@ -153,9 +153,11 @@ command 不读对话，只能靠 `inputs` 声明 + 模板取值（`internal/runt
 
 | 写法 | 匹配范围 | 什么时候用 |
 |---|---|---|
-| `user_message: true` | 用户本轮原始输入 | 需要用户输入的 call |
+| `user_message: true` | 用户本轮原始输入（派发文本） | 需要用户输入的 call；**Flow binding 与 call 两处都要写** |
 | `flow_records: [X]` | **Flow 级** record 集合 | 引用其他 team 的产出，或已提升为 flow 的 record |
 | `records: [{from, record}]` | **指定 call 的产出**（含同 team 内） | 同 team 内的顺序依赖 |
+
+**`user_message: true` 要写两遍**：Flow 里该 team 的 binding（`flows/*.yml` 的 `teams.<team>.inputs`）和每个 agent call（`teams/*.yml` 的 `calls.<name>.inputs`）。只写 Flow 一处时，team 层收得到派发文本，但 call 的 agent 拿到的是空输入（首条 user 消息是 `Continue from the state above...`），只能自己去 `.agents/data/` 翻任务；只写 call 一处时 classify 路径会报 `state_from "user_message" resolved to an empty input`。
 
 `flow_records` 与 `team_records` 都只在 Flow 级集合里按名匹配，所以**同 team 内"前一个 call 刚产出、后一个要引用"必须用 `records` + `from`**：
 

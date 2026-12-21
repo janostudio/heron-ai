@@ -40,6 +40,7 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 | 模型输出为空 | 是否读了 `payload.text`；是否有 `session.agent.feedback` | 纯工具轮正常；有 feedback 是结构化重试，看 `raw_text` |
 | command call 无输出 | `team.jsonl` 的 `session.command_turn.*` | 看退出码与 stderr |
 | record 产出了但下游读不到 | `session.record.consumed` 有无对应事件 | 没有 → 下游 `inputs` 没声明或时间窗不对；有 → 看下游注入 |
+| 下游 agent 说找不到任务、自己翻 `.agents/data/`；首条 user 是 `Continue from the state above...` | 该 call 的 `inputs` 有没有 `user_message: true`（Flow binding 只保证 team 层拿到派发文本，call 层要另写一份）；跨轮 record 有没有被时间窗过滤 | 补 call 级 `user_message: true`；跨轮 record 会被 `scopeSince` 窗口过滤，上游派发 prompt 要自带结论要点 |
 | 子 agent 返回 `needs_input` | 派发文本是否给了完整目标 | 补目标；不要让它自己反查环境 |
 | 一轮迟迟不结束 | `runtime.max_team_turns` 与路由是否成环 | 先确认不是成环，再考虑调高兜底 |
 | 用户消息为什么到了某个 Team / 为什么没直达已有任务 | `flow.jsonl` 的 `session.user_input.routed`（`target_team`/`task_key`/`reason`）与 `GET /api/sessions/{id}/tasks` | `reason=entry` 且本该续派 → 检查 `allow_user_task_continue`、`task_key` 是否整词命中或是否多个等待任务；`reason=explicit_target` 看消息 `@` 前缀/请求 `team` 字段 |

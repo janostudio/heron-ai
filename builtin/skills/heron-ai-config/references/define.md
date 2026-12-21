@@ -102,6 +102,8 @@ bind:                              # 绑定进当前 flow（省略则不绑定�
 > **`bind` 没有 `lifecycle` 键**：Define 建不出 `isolated` 绑定（写了也会被忽略，
 > 最终是 `shared`）。确实需要 `isolated`，只能手写 flow 文件——而且它要求同时声明
 > `inputs.user_message: true`，否则加载期报错。
+>
+> `bind.inputs` 与 `spec.calls.<name>.inputs` 是两层：`user_message: true` 在两层各要写一次。只写 `bind.inputs` 时 team 层拿得到派发文本，但 call 的 agent 拿到空输入；只写 call 一侧时 classify 路径报 `state_from "user_message" resolved to an empty input`。
 
 ## create 与 upsert
 
