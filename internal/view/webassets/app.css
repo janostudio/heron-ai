@@ -562,18 +562,13 @@ body { overflow: hidden; }
    every edge on the page lines up; the wide views (waterfall, tree, raw) keep
    the full width because they are data panels, not prose. */
 .chat { max-width: 42rem; margin: 0 auto; }
-/* The answers bar: every answer of the loaded blocks, one click away from the
-   top of the transcript column. The trigger is one line — the position of the
-   answer in view — and the answers open in a panel: the bar is one row wide,
-   and a session with many answers would squeeze the chips down to unreadable
-   fragments. It shares the 42rem axis with the transcript instead of adding
-   a second column or floating over the prose. The panel is mounted on the body
-   so its overlay is not painted inside the bar's stacking order. */
+/* The answers menu: every answer of the loaded blocks in a dropdown at the
+   right end of the view-switch row, newest first. Sitting beside the tabs
+   costs the transcript no height; the panel has a cap and scrolls so a
+   session with many answers grows inside it instead of on the page. */
 .chat-shell { width: 100%; }
-.answer-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center;
-  max-width: 42rem; margin: 0 auto var(--s2); padding: 6px 0; background: var(--bg);
-  border-bottom: 1px solid var(--border); }
-.answer-bar[hidden] { display: none; }
+.modes-slot { margin-left: auto; position: relative; }
+.ab-wrap { position: relative; }
 .ab-trigger { display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
   padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--r-pill);
   background: var(--bg-subtle); color: var(--text-2); font: inherit; font-size: var(--fs-xs);
@@ -582,31 +577,25 @@ body { overflow: hidden; }
 .ab-label { color: var(--text-3); }
 .ab-count { font-weight: 600; font-variant-numeric: tabular-nums; }
 .ab-caret { color: var(--text-3); font-size: 10px; }
-.ab-overlay { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center;
-  justify-content: center; padding: 16px;
-  background: color-mix(in srgb, #000 34%, transparent); }
-.ab-overlay.hidden { display: none; }
-.ab-panel { display: flex; flex-direction: column; width: min(34rem, 100%);
-  max-height: min(70vh, 560px); border: 1px solid var(--border-strong);
-  border-radius: var(--r-surface); background: var(--bg); box-shadow: var(--shadow-pop);
-  overflow: hidden; }
-[data-theme="dark"] .ab-panel { background: var(--bg-subtle); }
-.ab-panel-head { display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
-  padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.ab-panel-title { flex: 0 0 auto; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
-.ab-search { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 9px; border: 0;
-  border-radius: var(--r-ctl); font: inherit; font-size: var(--fs-sm); color: var(--text);
+.ab-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  display: flex; flex-direction: column; width: min(26rem, calc(100vw - 32px));
+  max-height: min(60vh, 440px); max-height: min(60dvh, 440px); padding: 6px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-surface);
+  background: var(--bg); box-shadow: var(--shadow-pop); }
+[data-theme="dark"] .ab-menu { background: var(--bg-subtle); }
+.ab-menu.hidden { display: none; }
+.ab-menu-head { display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  padding: 2px 4px 6px; border-bottom: 1px solid var(--border); }
+.ab-panel-title { flex: 0 0 auto; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+.ab-search { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 8px; border: 0;
+  border-radius: var(--r-ctl); font: inherit; font-size: var(--fs-xs); color: var(--text);
   background: var(--bg-subtle); }
 .ab-search::placeholder { color: var(--text-3); }
 .ab-search:focus { background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent); }
 [data-theme="dark"] .ab-search { background: var(--bg); }
-.ab-close { flex: 0 0 auto; width: 28px; height: 28px; padding: 0; border: 0;
-  border-radius: var(--r-ctl); background: transparent; color: var(--text-3);
-  font-size: 16px; line-height: 1; cursor: pointer; }
-.ab-close:hover { background: var(--bg-hover); color: var(--text); }
 .ab-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
-  gap: 2px; padding: 6px; }
-.ab-empty { padding: 12px 8px; font-size: var(--fs-sm); color: var(--text-3); text-align: center; }
+  gap: 2px; padding: 4px 0 0; }
+.ab-empty { padding: 10px 8px; font-size: var(--fs-sm); color: var(--text-3); text-align: center; }
 .ab-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 8px;
   border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--text-2);
   font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
@@ -621,12 +610,6 @@ body { overflow: hidden; }
 .ab-time { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-3);
   font-variant-numeric: tabular-nums; }
 .ab-item[aria-current="true"] .ab-time { color: inherit; }
-@media (max-width: 640px) {
-  /* A phone opens the list from the bottom: full width, no side margins. */
-  .ab-overlay { align-items: flex-end; padding: 0; }
-  .ab-panel { width: 100%; max-height: 80dvh; border-radius: var(--r-surface) var(--r-surface) 0 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px); }
-}
 .app > .top,
 .app > .modes { width: 100%; max-width: 42rem; margin-left: auto; margin-right: auto; }
 /* Floating "jump to newest": only while there is something below the fold, so
