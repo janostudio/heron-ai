@@ -236,8 +236,13 @@ export function renderComposer(sessionID) {
     return teamBindingsRequest;
   }
 
-  /* Instances the person started in this session, read from the topology the
-   * board draws from. A missing or older topology simply offers none. */
+  /* Instances that exist in this session, read from the topology the board
+   * draws from. A missing or older topology simply offers none.
+   *
+   * Which of them a message may name is the server's answer (continuable):
+   * the flow can allow continuing a task a Team dispatched, so "started by
+   * this session" is not the rule. An older server has no such field, and
+   * then is_mine is the only thing it can mean. */
   function loadTeamInstances() {
     if (teamInstancesRequest) { return teamInstancesRequest; }
     teamInstancesRequest = apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/topology")
@@ -246,8 +251,18 @@ export function renderComposer(sessionID) {
         var out = [];
         ((topology && topology.teams) || []).forEach(function (team) {
           (team.instance_list || []).forEach(function (instance) {
-            if (!instance.task_key || !instance.is_mine) { return; }
-            out.push({ name: team.name, taskKey: instance.task_key });
+            if (!instance.task_key) { return; }
+            var continuable = instance.continuable === undefined
+              ? instance.is_mine
+              : instance.continuable;
+            if (!continuable) { return; }
+            out.push({
+              name: team.name,
+              taskKey: instance.task_key,
+              status: instance.status || "",
+              dispatchCount: instance.dispatch_count || 0,
+              instance: instance.instance || ""
+            });
           });
         });
         return out;
@@ -257,6 +272,24 @@ export function renderComposer(sessionID) {
         return [];
       });
     return teamInstancesRequest;
+  }
+
+  /* Instances of one Team, most relevant first: one executing now, then those
+   * that can still be continued, then the closed ones; among equal states the
+   * most dispatched, then the newest instance. */
+  function instanceRank(status) {
+    if (status === "running") { return 0; }
+    if (status === "closed") { return 2; }
+    return 1;
+  }
+
+  function instanceOrder(a, b) {
+    var rank = instanceRank(a.status) - instanceRank(b.status);
+    if (rank) { return rank; }
+    if (a.dispatchCount !== b.dispatchCount) { return b.dispatchCount - a.dispatchCount; }
+    var aTail = Number((a.instance.match(/:(\d+)$/) || [0, 0])[1]) || 0;
+    var bTail = Number((b.instance.match(/:(\d+)$/) || [0, 0])[1]) || 0;
+    return bTail - aTail;
   }
 
   /* The @-token under the caret, anywhere in the box.
@@ -289,47 +322,74 @@ export function renderComposer(sessionID) {
         /* The person kept typing while the list was being fetched: what is about
          * to be drawn belongs to a token that no longer sits at the caret. */
         if (!now || now.start !== token.start || now.end !== token.end) { return; }
-        var picks = [];
+        /* One row per Team: its own entry first (talk to it, or start a new
+         * instance), then the instances that already exist. Every row is laid
+         * out along the Flow's own bindings order, so where a Team sits does
+         * not move as instances come and go. */
+        var groups = [];
+        var byName = {};
+        function groupFor(name) {
+          if (!byName[name]) { byName[name] = { name: name, picks: [] }; groups.push(byName[name]); }
+          return byName[name];
+        }
         bindings.forEach(function (binding) {
           if (binding.name.indexOf(now.prefix) !== 0) { return; }
+          var group = groupFor(binding.name);
           if (binding.lifecycle === "isolated") {
-            picks.push({ name: binding.name, label: "@" + binding.name + " · 新建", newInstance: true });
+            group.picks.push({ name: binding.name, label: "@" + binding.name + " · new", newInstance: true });
           } else {
-            picks.push({ name: binding.name, label: "@" + binding.name });
+            group.picks.push({ name: binding.name, label: "@" + binding.name });
           }
         });
         instances.forEach(function (instance) {
           if (instance.name.indexOf(now.prefix) !== 0) { return; }
-          picks.push({ name: instance.name, label: "@" + instance.name + " · " + instance.taskKey, taskKey: instance.taskKey });
+          groupFor(instance.name).picks.push({
+            name: instance.name,
+            label: "@" + instance.name + " · " + instance.taskKey,
+            taskKey: instance.taskKey,
+            instanceInfo: instance
+          });
+        });
+        groups.forEach(function (group) {
+          /* The entry stays on top; an old Team whose instances carry no entry
+             row of their own still gets a last group rather than losing them. */
+          var entry = group.picks.filter(function (choice) { return !choice.taskKey; });
+          var rest = group.picks.filter(function (choice) { return choice.taskKey; });
+          rest.sort(function (a, b) { return instanceOrder(a.instanceInfo, b.instanceInfo); });
+          group.picks = entry.concat(rest);
         });
         clear(targetHints);
-        targetHints.hidden = picks.length === 0;
-        picks.forEach(function (choice) {
-          var attrs = { type: "button", class: "composer-target" };
-          if (choice.taskKey) {
-            attrs["data-task-key"] = choice.taskKey;
-          } else if (choice.newInstance) {
-            attrs["data-new-instance"] = "1";
-          }
-          var pick = el("button", attrs, choice.label);
-          pick.addEventListener("click", function () {
-            /* Replace the token where it stands, not the whole box: the text
-               around it is the message the reader already wrote. */
-            var at = targetToken() || token;
-            var value = input.value;
-            var caret = at.start + choice.name.length + 2;
-            input.value = value.slice(0, at.start) + "@" + choice.name + " " + value.slice(at.end);
-            pickedTarget = {
-              team: choice.name,
-              taskKey: choice.taskKey || "",
-              newInstance: !choice.taskKey && choice.newInstance === true
-            };
-            targetHints.hidden = true;
-            autosize();
-            input.focus();
-            input.setSelectionRange(caret, caret);
+        targetHints.hidden = groups.length === 0;
+        groups.forEach(function (group) {
+          var row = el("div", { class: "composer-target-group", "data-team": group.name });
+          group.picks.forEach(function (choice) {
+            var attrs = { type: "button", class: "composer-target" };
+            if (choice.taskKey) {
+              attrs["data-task-key"] = choice.taskKey;
+            } else if (choice.newInstance) {
+              attrs["data-new-instance"] = "1";
+            }
+            var pick = el("button", attrs, choice.label);
+            pick.addEventListener("click", function () {
+              /* Replace the token where it stands, not the whole box: the text
+                 around it is the message the reader already wrote. */
+              var at = targetToken() || token;
+              var value = input.value;
+              var caret = at.start + choice.name.length + 2;
+              input.value = value.slice(0, at.start) + "@" + choice.name + " " + value.slice(at.end);
+              pickedTarget = {
+                team: choice.name,
+                taskKey: choice.taskKey || "",
+                newInstance: !choice.taskKey && choice.newInstance === true
+              };
+              targetHints.hidden = true;
+              autosize();
+              input.focus();
+              input.setSelectionRange(caret, caret);
+            });
+            row.appendChild(pick);
           });
-          targetHints.appendChild(pick);
+          targetHints.appendChild(row);
         });
       });
     });

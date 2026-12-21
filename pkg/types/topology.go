@@ -68,9 +68,12 @@ type TopologyInstance struct {
 	Status        SessionStatus `json:"status"`
 	DispatchedBy  string        `json:"dispatched_by,omitempty"`
 	DispatchCount int           `json:"dispatch_count,omitempty"`
-	// IsMine reports whether the person in this session dispatched it, which is
-	// what decides whether they may continue it at all.
+	// IsMine reports whether the person in this session dispatched it.
 	IsMine bool `json:"is_mine,omitempty"`
+	// Continuable reports whether a message naming this task_key is accepted
+	// here. It is the engine's own rule rather than a second reading of the
+	// fields above: the flow may allow continuing a task a Team dispatched.
+	Continuable bool `json:"continuable"`
 }
 
 // TopologyCall is one execution item of a Team.
