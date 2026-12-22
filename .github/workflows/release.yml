@@ -15,6 +15,7 @@ jobs:
       # 第二个发布目标（另一个 npm 账号下的独立包名）用的 token；
       # secret 未配置时为空，相关步骤跳过，只发原包。
       MIRROR_NPM_TOKEN: ${{ secrets.JJW_TEST_AI }}
+      JJWORKS_NPM_TOKEN: ${{ secrets.JJWORKS_NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v5
 
@@ -107,3 +108,33 @@ jobs:
       - name: Mirror publish skipped
         if: ${{ !cancelled() && env.MIRROR_NPM_TOKEN == '' }}
         run: echo "::warning::未配置 JJW_TEST_AI，跳过 jjw-test-ai 的发布"
+
+      - name: Build jjworks npm packages
+        # 单独成 step 并带 !cancelled()：构建失败不得连带跳过上面的原包/镜像发布步骤。
+        if: ${{ !cancelled() }}
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/v}
+          node npm/make-platform-packages.js --dist dist --out npm-dist-jjworks --version "$VERSION" --package-name @jjworks/heron-ai
+
+      - name: Publish jjworks packages to npm
+        # 平台包与主包放在同一步内顺序发布：bash 的 -e 让任一平台包失败即中止，
+        # 主包（optionalDependencies 指向这些平台包）不会在平台包缺失时发上 latest。
+        if: ${{ !cancelled() && env.JJWORKS_NPM_TOKEN != '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.JJWORKS_NPM_TOKEN }}
+        run: |
+          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
+          npm whoami || { echo "::error::JJWORKS_NPM_TOKEN 无效或已过期（npm whoami 失败）；请重新生成限 @jjworks scope 的 publish token 并更新仓库 secret JJWORKS_NPM_TOKEN"; exit 1; }
+          VERSION=${GITHUB_REF#refs/tags/v}
+          for dir in npm-dist-jjworks/platform-*; do
+            key="${dir#npm-dist-jjworks/platform-}"
+            echo "::group::publish jjworks ${key}"
+            ( cd "$dir" && npm publish --access public --tag "platform-${VERSION}-${key}" )
+            echo "::endgroup::"
+          done
+          cd npm-dist-jjworks/main
+          npm publish --access public
+
+      - name: Jjworks publish skipped
+        if: ${{ !cancelled() && env.JJWORKS_NPM_TOKEN == '' }}
+        run: echo "::warning::未配置 JJWORKS_NPM_TOKEN，跳过 @jjworks/heron-ai 的发布"
