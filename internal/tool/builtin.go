@@ -72,9 +72,15 @@ func (t *ReadTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
+	content := data.Content
+	if data.Truncated && intParam(params, "max_bytes") == 0 {
+		content += fmt.Sprintf(
+			"\n\n[file truncated at %d bytes: showing lines %d-%d of %d (%d of %d bytes); pass line_start/line_end or max_bytes to read more]",
+			workspace.DefaultReadMaxBytes, data.LineStart, data.LineEnd, data.TotalLines, len(data.Content), data.TotalBytes)
+	}
 	return &types.ToolResult{
 		Success: true,
-		Content: data.Content,
+		Content: content,
 		Metadata: map[string]any{
 			"file":        file,
 			"revision":    data.Revision,

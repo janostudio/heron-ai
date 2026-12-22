@@ -323,6 +323,28 @@ func TestAwaitKeywordIsIgnored(t *testing.T) {
 	assert.Equal(t, "ok:Read", ex.Value)
 }
 
+func TestPromiseAllIsSynchronous(t *testing.T) {
+	caller := newFakeCaller()
+	r := newRunner(caller)
+	ex, err := r.Run(context.Background(), RunRequest{
+		ScriptID:  "s-promise-all",
+		Code:      `const rs = await Promise.all([tools.Read({file: "a"}), tools.Read({file: "b"})]); return rs.length;`,
+		ToolNames: []string{"Read"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, caller.callCount())
+	assert.Equal(t, "2", ex.Value)
+}
+
+func TestRewritePromiseAllLeavesLiteralsAndProperties(t *testing.T) {
+	require.Equal(t,
+		`const rs = __syncAll([tools.Read({file: "a"})]);`,
+		rewritePromiseAll(`const rs = Promise.all([tools.Read({file: "a"})]);`),
+	)
+	require.Equal(t, `return "Promise.all"`, rewritePromiseAll(`return "Promise.all"`))
+	require.Equal(t, `return o.Promise.all`, rewritePromiseAll(`return o.Promise.all`))
+}
+
 func TestStripAwaitLeavesNamesAndLiterals(t *testing.T) {
 	code := `const o = {}; o.await = 1; const t = "await tools.Read"; return t + o.await;`
 	require.Equal(t, code, stripAwait(code))

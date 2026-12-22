@@ -2,6 +2,7 @@ package tool_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -155,4 +156,45 @@ func TestScriptSurfacesToolFailure(t *testing.T) {
 	require.True(t, result.Success, "script failed: %s", result.Error)
 	assert.Contains(t, result.Content, "ToolCallError")
 	assert.Contains(t, result.Content, "Read")
+}
+
+// Large REPL results keep a head/tail preview for the model, save the full text
+// for log/replay consumers, and can be paged back with tools.ReadResult.
+func TestScriptSpillsLargeResultAndReadsSlices(t *testing.T) {
+	scriptTool, _, _ := newScriptFixture(t)
+
+	result, err := scriptTool.Execute(context.Background(), map[string]any{
+		"code": `return "x".repeat(40000);`,
+	})
+	require.NoError(t, err)
+	require.True(t, result.Success, "script failed: %s", result.Error)
+	assert.Contains(t, result.Content, "output truncated")
+	assert.Contains(t, result.Content, "tools.ReadResult")
+	assert.Less(t, len(result.Content), 16*1024+2048)
+	assert.Equal(t, true, result.Metadata["result_truncated"])
+	assert.Equal(t, len(result.LogContent), result.Metadata["result_bytes"])
+	assert.GreaterOrEqual(t, len(result.LogContent), 40000)
+
+	ref, _ := result.Metadata["result_ref"].(string)
+	require.NotEmpty(t, ref)
+
+	code := fmt.Sprintf(
+		`const r = tools.ReadResult({ref: %q, offset: 0, max_bytes: 100}); return r.content.length + ":" + r.total_bytes + ":" + r.has_more;`,
+		ref,
+	)
+	page, err := scriptTool.Execute(context.Background(), map[string]any{"code": code})
+	require.NoError(t, err)
+	require.True(t, page.Success, "read failed: %s", page.Error)
+	assert.Equal(t, fmt.Sprintf("100:%d:true", len(result.LogContent)), page.Content)
+}
+
+func TestScriptReadResultRejectsPathsOutsideResultDirectory(t *testing.T) {
+	scriptTool, _, _ := newScriptFixture(t)
+
+	result, err := scriptTool.Execute(context.Background(), map[string]any{
+		"code": `return tools.ReadResult({ref: "a.txt", offset: 0, max_bytes: 10}).content;`,
+	})
+	require.NoError(t, err)
+	assert.False(t, result.Success)
+	assert.Contains(t, result.Error, "invalid result ref")
 }

@@ -86,10 +86,13 @@ func ClassifyToolError(message string) ToolErrorClass {
 
 // ToolResult represents the result of a tool execution
 type ToolResult struct {
-	Success  bool           `json:"success"`
-	Content  string         `json:"content"`
-	Error    string         `json:"error,omitempty"`
-	Metadata map[string]any `json:"metadata,omitempty"`
+	Success bool   `json:"success"`
+	Content string `json:"content"`
+	// LogContent is the full text recorded in session events when Content had
+	// to be shortened for the model.
+	LogContent string         `json:"log_content,omitempty"`
+	Error      string         `json:"error,omitempty"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
 	// ErrorClass labels a failed call for the runtime and the event stream.
 	// Producers may leave it empty; the executor fills it in at the single
 	// boundary every tool call passes through.

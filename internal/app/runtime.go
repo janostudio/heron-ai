@@ -379,7 +379,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// which applies the agent's policy, bash gate and approvals. A tool listed
 	// but not permitted is refused there with a readable error.
 	if definitions.Script.Enabled {
-		stepStore := script.NewFileStepStore(files, "scripts")
+		stepStore := script.NewFileStepStore(files, ".agents/data/scripts")
 		// names is the agent's whitelist, published per turn by the runtime. A
 		// nil slice means "not narrowed", which only happens outside a turn.
 		catalog := func(names []string) []script.CatalogTool {

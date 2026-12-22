@@ -60,6 +60,13 @@ type Options struct {
 	SpecOf func(name string) types.ToolExecutionSpec
 }
 
+// ResultStore persists a script's full output when the model-facing preview is
+// capped, and serves bounded slices of it back to the program.
+type ResultStore interface {
+	WriteResult(ctx context.Context, id, body string) (ref string, lines int, err error)
+	ReadResult(ctx context.Context, ref string, offset, maxBytes int) (text string, totalBytes int, nextOffset int, err error)
+}
+
 // specAdapter turns the injected lookup into the engine's SpecProvider.
 type specAdapter func(name string) types.ToolExecutionSpec
 
@@ -181,16 +188,19 @@ func (t *ScriptTool) contractText() string {
 	var b strings.Builder
 	b.WriteString("JavaScript program body, synchronous only. It runs as a function body, so `return` is allowed and top-level declarations are local.\n")
 	b.WriteString("Contract:\n")
-	b.WriteString("- SYNC ONLY: tools are synchronous — call `const r = tools.Read({file: \"x\"})` directly; a leading `await` is ignored, but there are no Promises, async functions or timers.\n")
+	b.WriteString("- SYNC ONLY: tools are synchronous — call `const r = tools.Read({file: \"x\"})` directly; a leading `await` and `Promise.all([...])` are accepted as synchronous no-ops, but there are no real Promises, async functions or timers.\n")
 	b.WriteString("- The tools bound here are this Agent's sandbox tools: the ones it may not call directly. A tool offered as a direct call is not bound here, and vice versa.\n")
 	b.WriteString("- Worth a program: several calls of the same kind (a loop over files/rows), or intermediate output large enough that only the conclusion matters. " +
-		"A single call with a small result is cheaper done directly — a program costs one parse and one extra hop.\n")
+		"If a tool is also offered as a direct call, a single small call is cheaper there; inside a program it costs one parse and one extra hop.\n")
 	b.WriteString("- Every tool returns {ok, content, metadata?}; failures throw a ToolCallError you can catch.\n")
-	b.WriteString("- Only the returned value and console.log output are sent back. Filter and aggregate before returning; never console.log or return a whole large tool result.\n")
+	b.WriteString("- Only the returned value and console.log output are sent back. Return a small answer, e.g. `return {count: hits.length, files: hits.slice(0, 20)}`; never console.log or return a whole large tool result.\n")
+	b.WriteString("- Results larger than the output budget keep a head/tail preview; the full text is saved under `.agents/data/tool-results/` and can be read in slices with `tools.ReadResult({ref, offset, max_bytes})`.\n")
 	b.WriteString("- Batch independent calls with `tools.all([{name, args}, ...])`: read-only members run concurrently, results come back in the same order. Never batch calls that depend on each other.\n")
 	b.WriteString("- No require, no fs, no fetch. All side effects go through tools.\n")
 	b.WriteString("- Date.now() and Math.random() are pinned so a rerun takes the same path. Do not use new Date().\n")
 	b.WriteString("- Write an existing file with mode \"edit\" (old_text + base_revision from Read); mode \"replace\" overwrites the whole file.\n")
+	b.WriteString("- Use template literals or escape newlines in multi-line shell commands; a literal newline inside a double-quoted string is a JavaScript syntax error.\n")
+	b.WriteString("- Do not read engine runtime files under `.agents/data/` with Read or Bash; use TeamSession and flow records for task state, and tools.ReadResult for saved results.\n")
 	return b.String()
 }
 
@@ -256,13 +266,29 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 		}
 	}
 
+	modelLimit := t.opts.MaxOutput
+	if modelLimit <= 0 {
+		modelLimit = MaxOutputBytes
+	}
+	captureLimit := MaxCaptureBytes
+	if modelLimit > captureLimit {
+		captureLimit = modelLimit
+	}
+	var readResult func(ref string, offset, maxBytes int) (string, int, int, error)
+	if store, ok := t.store.(ResultStore); ok {
+		readResult = func(ref string, offset, maxBytes int) (string, int, int, error) {
+			return store.ReadResult(ctx, ref, offset, maxBytes)
+		}
+	}
+
 	runner := &Runner{Caller: composedCaller{call: caller, spec: spec}, Store: t.store}
 	ex, err := runner.Run(ctx, RunRequest{
 		ScriptID:     scriptID,
 		Code:         code,
 		Timeout:      timeout,
 		MaxSteps:     t.opts.MaxSteps,
-		MaxOutput:    t.opts.MaxOutput,
+		MaxOutput:    captureLimit,
+		ReadResult:   readResult,
 		ToolNames:    names,
 		ApprovedStep: approvedStep,
 		Progress:     t.opts.Progress,
@@ -336,7 +362,80 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 			result.Content = err.Error()
 		}
 	}
+	resultID := scriptID
+	if scope, ok := types.ToolScopeFromContext(ctx); ok {
+		parts := make([]string, 0, 3)
+		for _, part := range []string{scope.FlowSessionID, scope.TeamID, scope.AgentID} {
+			if strings.TrimSpace(part) != "" {
+				parts = append(parts, part)
+			}
+		}
+		if len(parts) > 0 {
+			resultID = strings.Join(parts, "-") + "-" + scriptID
+		}
+	}
+	t.applyModelCap(ctx, result, resultID, modelLimit)
 	return result, nil
+}
+
+// applyModelCap keeps the model-facing content within limit; the full text is
+// saved to the result store and referenced so it can be read back in slices.
+func (t *ScriptTool) applyModelCap(ctx context.Context, result *types.ToolResult, id string, limit int) {
+	if result == nil || limit <= 0 || len(result.Content) <= limit {
+		return
+	}
+	full := result.Content
+	ref := ""
+	lines := 0
+	if store, ok := t.store.(ResultStore); ok {
+		if written, n, err := store.WriteResult(ctx, id, full); err == nil {
+			ref, lines = written, n
+		}
+	}
+	preview, omitted := truncatePreview(full, limit, ref)
+	result.Content = preview
+	result.LogContent = full
+	if result.Metadata == nil {
+		result.Metadata = map[string]any{}
+	}
+	result.Metadata["result_truncated"] = true
+	result.Metadata["result_bytes"] = len(full)
+	result.Metadata["result_lines"] = lines
+	result.Metadata["result_omitted_bytes"] = omitted
+	if ref != "" {
+		result.Metadata["result_ref"] = ref
+	}
+}
+
+// truncatePreview keeps the head and tail of full, with a notice naming the
+// spilled ref and how to page it when one exists.
+func truncatePreview(full string, limit int, ref string) (string, int) {
+	if limit <= 0 || len(full) <= limit {
+		return full, 0
+	}
+	headLimit := limit * 2 / 3
+	tailLimit := limit - headLimit
+	head, _ := truncateText(full, headLimit)
+	tailStart := len(full) - tailLimit
+	if tailStart < 0 {
+		tailStart = 0
+	}
+	for tailStart < len(full) && !utf8Start(full[tailStart]) {
+		tailStart++
+	}
+	tail := full[tailStart:]
+	omitted := len(full) - len(head) - len(tail)
+	if omitted < 0 {
+		omitted = 0
+	}
+	notice := fmt.Sprintf("\n[output truncated: %d bytes omitted", omitted)
+	if ref != "" {
+		notice += fmt.Sprintf(
+			"; full result saved at %s; read it in slices with tools.ReadResult({ref: %q, offset: 0, max_bytes: %d})",
+			ref, ref, DefaultResultReadBytes)
+	}
+	notice += "]\n"
+	return head + notice + tail, omitted
 }
 
 // renderContent is what the model reads. The returned value comes first because

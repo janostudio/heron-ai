@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,6 +259,26 @@ func TestReadTool(t *testing.T) {
 	result, err = tool.Execute(context.Background(), map[string]any{"file": "nonexistent.txt"})
 	require.NoError(t, err)
 	assert.False(t, result.Success)
+}
+
+func TestReadToolCapsLargeFileByDefault(t *testing.T) {
+	dir := t.TempDir()
+	body := strings.Repeat("line of text\n", 3000)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.txt"), []byte(body), 0644))
+	tool := NewReadTool(newTestWorkspace(t, dir))
+
+	result, err := tool.Execute(context.Background(), map[string]any{"file": "large.txt"})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, true, result.Metadata["truncated"])
+	assert.Contains(t, result.Content, "file truncated")
+	assert.Contains(t, result.Content, "line_start/line_end")
+	assert.Less(t, len(result.Content), len(body))
+
+	explicit, err := tool.Execute(context.Background(), map[string]any{"file": "large.txt", "max_bytes": 20000})
+	require.NoError(t, err)
+	require.True(t, explicit.Success)
+	assert.Greater(t, len(explicit.Content), 16384)
 }
 
 func TestReadToolSupportsLineRangeByteLimitAndRevision(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -36,6 +37,45 @@ var forbiddenPatterns = []struct {
 
 // awaitKeyword locates the await keyword outside literals/comments.
 var awaitKeyword = regexp.MustCompile(`\bawait\b`)
+
+// promiseAllPattern locates Promise.all outside literals/comments.
+var promiseAllPattern = regexp.MustCompile(`\bPromise\s*\.\s*all\b`)
+
+// rewritePromiseAll turns Promise.all(...) into a call to the synchronous helper
+// __syncAll. Every tool returns its result synchronously, so Promise.all over
+// those values is just the array of them; accepting this common batching
+// spelling removes a failed call without pretending an event loop exists.
+func rewritePromiseAll(code string) string {
+	stripped := stripNonCode(code)
+	locs := promiseAllPattern.FindAllStringIndex(stripped, -1)
+	if len(locs) == 0 {
+		return code
+	}
+	type span struct{ start, end int }
+	var spans []span
+	for _, loc := range locs {
+		prev := loc[0] - 1
+		for prev >= 0 && isSpaceByte(stripped[prev]) {
+			prev--
+		}
+		if prev >= 0 && stripped[prev] == '.' {
+			continue
+		}
+		spans = append(spans, span{loc[0], loc[1]})
+	}
+	if len(spans) == 0 {
+		return code
+	}
+	var b strings.Builder
+	last := 0
+	for _, sp := range spans {
+		b.WriteString(code[last:sp.start])
+		b.WriteString("__syncAll")
+		last = sp.end
+	}
+	b.WriteString(code[last:])
+	return b.String()
+}
 
 // stripAwait removes the await keyword from code. Every tool returns its
 // result synchronously, so `await expr` and `expr` are the same value; accepting
@@ -271,6 +311,15 @@ func installDeterminism(rt *goja.Runtime, scriptID string, baseMillis int64) err
 				return fmt.Errorf("pin Date.toString: %w", err)
 			}
 		}
+	}
+
+	if err := rt.Set("__syncAll", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return goja.Undefined()
+		}
+		return call.Argument(0)
+	}); err != nil {
+		return fmt.Errorf("install __syncAll: %w", err)
 	}
 
 	perf := rt.NewObject()

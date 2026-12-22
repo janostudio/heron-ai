@@ -81,7 +81,7 @@ func (t *TeamTool) Parameters() map[string]any {
 		},
 		"subagent_type": map[string]any{
 			"type":        "string",
-			"description": "The Team to hand the work to",
+			"description": "The Team to hand the work to; the enum lists every target this Agent may activate",
 		},
 		"task_key": map[string]any{
 			"type":        "string",
@@ -652,7 +652,8 @@ func (t *ListTeamsTool) Name() string { return ListTeamsToolName }
 
 func (t *ListTeamsTool) Description() string {
 	return "List the Teams you may hand work to, with what each is for, what it can read " +
-		"and what record it produces. Call this before choosing a team_id for Team."
+		"and what record it produces. Optional: the Team tool's subagent_type enum already " +
+		"lists the target names; call this when you need to compare responsibilities before choosing."
 }
 
 func (t *ListTeamsTool) Parameters() map[string]any {

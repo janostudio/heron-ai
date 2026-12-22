@@ -2,6 +2,8 @@ package script
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -74,6 +76,72 @@ func (s *FileStepStore) Append(_ context.Context, scriptID string, rec StepRecor
 		return err
 	}
 	return s.files.Append(s.filePath(scriptID), append(raw, '\n'))
+}
+
+// resultDirectory holds full script outputs that were too large to return to
+// the model inline. It lives under the engine's runtime data directory, which
+// path-scoped file tools deny; tools.ReadResult is the only reader.
+const resultDirectory = ".agents/data/tool-results"
+
+// WriteResult saves body under id and returns its ref and line count.
+func (s *FileStepStore) WriteResult(_ context.Context, id, body string) (string, int, error) {
+	if s.files == nil {
+		return "", 0, fmt.Errorf("result store is not configured")
+	}
+	digest := sha256.Sum256([]byte(body))
+	name := sanitizeSegment(id) + "-" + hex.EncodeToString(digest[:6]) + ".txt"
+	ref := path.Join(resultDirectory, name)
+	if err := s.files.Write(ref, []byte(body)); err != nil {
+		return "", 0, err
+	}
+	lines := 0
+	if body != "" {
+		lines = strings.Count(body, "\n") + 1
+		if strings.HasSuffix(body, "\n") {
+			lines--
+		}
+	}
+	return ref, lines, nil
+}
+
+// ReadResult returns one bounded slice of a saved result. Refs are validated to
+// stay inside resultDirectory; offsets are snapped to UTF-8 boundaries.
+func (s *FileStepStore) ReadResult(_ context.Context, ref string, offset, maxBytes int) (string, int, int, error) {
+	clean := path.Clean(strings.TrimSpace(ref))
+	if !strings.HasPrefix(clean, resultDirectory+"/") || clean == resultDirectory {
+		return "", 0, 0, fmt.Errorf("invalid result ref %q", ref)
+	}
+	if s.files == nil {
+		return "", 0, 0, fmt.Errorf("result store is not configured")
+	}
+	data, err := s.files.Read(clean)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	total := len(data)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	for offset < total && !utf8Start(data[offset]) {
+		offset++
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultResultReadBytes
+	}
+	if maxBytes > MaxResultReadBytes {
+		maxBytes = MaxResultReadBytes
+	}
+	end := offset + maxBytes
+	if end > total {
+		end = total
+	}
+	for end < total && end > offset && !utf8Start(data[end]) {
+		end--
+	}
+	return string(data[offset:end]), total, end, nil
 }
 
 // sanitizeSegment keeps a script id from becoming a path. Ids are generated from
