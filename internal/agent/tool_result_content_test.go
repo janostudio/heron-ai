@@ -47,3 +47,24 @@ func TestToolResultContentFallsBackToError(t *testing.T) {
 		t.Fatalf("content = %q, want empty", got)
 	}
 }
+
+// Content is what the model sees; LogContent is the full text kept in the
+// session event when the model-facing preview was capped.
+func TestToolResultContentAndEventFieldsUseSeparateCopies(t *testing.T) {
+	result := &types.ToolResult{
+		Success:    true,
+		Content:    "preview",
+		LogContent: "preview + full body",
+		Metadata:   map[string]any{"result_ref": ".agents/data/tool-results/s.txt"},
+	}
+	if got := toolResultContent(result); !strings.Contains(got, "preview") || strings.Contains(got, "full body") {
+		t.Fatalf("model content = %q, want only the preview", got)
+	}
+	fields := toolResultEventFields(result)
+	if fields["content"] != result.LogContent {
+		t.Fatalf("event content = %v, want the full LogContent", fields["content"])
+	}
+	if fields["result_ref"] != ".agents/data/tool-results/s.txt" {
+		t.Fatalf("event metadata missing result_ref: %v", fields)
+	}
+}

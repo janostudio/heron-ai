@@ -451,7 +451,7 @@ default**; the switch has to be explicit.
       "enabled": false,
       "timeout_ms": 300000,
       "max_steps": 200,
-      "max_output_bytes": 102400,
+      "max_output_bytes": 16384,
       "catalog_budget": 8000
     }
   }
@@ -463,7 +463,7 @@ default**; the switch has to be explicit.
 | `enabled` | boolean | `false` | Turn the tool on. |
 | `timeout_ms` | integer | `300000` | Compute budget for one script, excluding tool call time. Cap 1800000. |
 | `max_steps` | integer | `200` | Tool calls allowed inside one script. |
-| `max_output_bytes` | integer | `102400` | Cap on return value plus console output. |
+| `max_output_bytes` | integer | `16384` | Cap on the model-facing return value plus console output. Larger results keep a head/tail preview and the full text is saved under `.agents/data/tool-results/`, readable with `tools.ReadResult` |
 | `catalog_budget` | integer | `8000` | Character budget for the tool catalog injected with the `code` parameter. |
 
 ### When it is worth a program

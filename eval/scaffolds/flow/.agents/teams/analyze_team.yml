@@ -1,0 +1,16 @@
+id: analyze_team
+goal: Investigate a failure and report its root cause.
+
+calls:
+  work:
+    type: agent
+    agent: analyst
+    responsibility: Inspect the workspace, reproduce or locate the failure, and report the root cause.
+    inputs:
+      user_message: true
+    output:
+      record: DiagnosisReport
+
+output:
+  from: work
+  record: DiagnosisReport

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -40,6 +41,11 @@ func (s *scriptRun) installTools() error {
 	}); err != nil {
 		return fmt.Errorf("bind tools.all: %w", err)
 	}
+	if s.readResult != nil {
+		if err := obj.Set("ReadResult", s.invokeReadResult); err != nil {
+			return fmt.Errorf("bind tools.ReadResult: %w", err)
+		}
+	}
 	// Tools the Agent owns but this runtime's permissions refuse are bound as
 	// refusals rather than left undefined. Left undefined, "tools.Bash is not a
 	// function" reads like a missing feature and the model retries variations;
@@ -54,6 +60,48 @@ func (s *scriptRun) installTools() error {
 		}
 	}
 	return s.rt.Set("tools", obj)
+}
+
+// invokeReadResult pages a spilled Script result without going through the
+// workspace path filter: the ref is restricted to the result directory by the
+// store, so the model can only read slices of results the tool wrote itself.
+func (s *scriptRun) invokeReadResult(call goja.FunctionCall) goja.Value {
+	raw := call.Argument(0)
+	if raw == nil || goja.IsUndefined(raw) || goja.IsNull(raw) {
+		panic(s.rt.NewTypeError("tools.ReadResult requires an object {ref, offset, max_bytes}"))
+	}
+	params, ok := raw.Export().(map[string]any)
+	if !ok {
+		panic(s.rt.NewTypeError("tools.ReadResult expects an object"))
+	}
+	ref, _ := params["ref"].(string)
+	if strings.TrimSpace(ref) == "" {
+		panic(s.rt.NewTypeError("tools.ReadResult requires ref"))
+	}
+	offset := 0
+	if value, ok := numberParam(params, "offset"); ok {
+		offset = int(value)
+	}
+	maxBytes := 0
+	if value, ok := numberParam(params, "max_bytes"); ok {
+		maxBytes = int(value)
+	}
+	text, total, next, err := s.readResult(ref, offset, maxBytes)
+	if err != nil {
+		panic(s.toolError("ReadResult", err.Error(), nil))
+	}
+	start := next - len(text)
+	if start < 0 {
+		start = 0
+	}
+	return s.rt.ToValue(map[string]any{
+		"ok":          true,
+		"content":     text,
+		"offset":      start,
+		"next_offset": next,
+		"total_bytes": total,
+		"has_more":    next < total,
+	})
 }
 
 // invoke runs one tool call, replaying a recorded result when it matches.

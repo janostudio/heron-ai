@@ -39,7 +39,7 @@ var (
 )
 
 const (
-	DefaultReadMaxBytes     = 256 * 1024
+	DefaultReadMaxBytes     = 16 * 1024
 	DefaultSearchMaxBytes   = 1024 * 1024
 	DefaultSearchMaxChars   = 64 * 1024
 	DefaultSearchMaxResults = 500

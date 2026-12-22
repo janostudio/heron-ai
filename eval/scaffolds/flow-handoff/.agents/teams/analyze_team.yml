@@ -1,0 +1,16 @@
+id: analyze_team
+goal: Diagnose the failing module and publish a DiagnosisReport.
+
+calls:
+  work:
+    type: agent
+    agent: analyst
+    responsibility: Inspect the workspace and record a DiagnosisReport.
+    inputs:
+      user_message: true
+    output:
+      record: DiagnosisReport
+
+output:
+  from: work
+  record: DiagnosisReport

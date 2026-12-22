@@ -4,9 +4,13 @@ entry: front
 teams:
   front:
     team: front_team
-    can_activate: [coding]
+    can_activate: [analyze, coding]
     inputs:
       user_message: true
+
+  analyze:
+    team: analyze_team
+    inputs: {}
 
   coding:
     team: coding_team

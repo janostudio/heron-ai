@@ -1,0 +1,16 @@
+id: coding_team
+goal: Use the DiagnosisReport to fix the failing module.
+
+calls:
+  fix:
+    type: agent
+    agent: fixer
+    responsibility: Fix the failing module using the DiagnosisReport.
+    inputs:
+      flow_records: [DiagnosisReport]
+    output:
+      record: TaskResult
+
+output:
+  from: fix
+  record: TaskResult

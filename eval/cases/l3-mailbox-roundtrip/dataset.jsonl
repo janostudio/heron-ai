@@ -1,0 +1,1 @@
+{"id": "l3-mailbox-roundtrip", "input": "Delegate a background task to the analyze team to find why the nightly report job exits non-zero, wait for its result, and report the root cause.", "metadata": {"heron": {"scaffold": "flow"}, "workspace_template": "l3-mailbox-roundtrip/fixtures/repo", "checks": [{"mailbox_roundtrip": {"team": "analyze"}}, {"turn_status": "completed"}]}}

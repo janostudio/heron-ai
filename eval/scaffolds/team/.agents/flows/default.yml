@@ -1,8 +1,8 @@
 id: eval
-entry: main
+entry: analyze
 
 teams:
-  main:
+  analyze:
     team: eval_team
     inputs:
       user_message: true

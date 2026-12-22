@@ -2128,10 +2128,19 @@ func (t *TurnLoop) executeToolCalls(ctx context.Context, agent types.AgentConfig
 	// Arguments, which made the reason unreadable without reverse-engineering
 	// the arguments and rewrote the call the model made: the tool_call event is
 	// supposed to show the arguments as sent.
+	availableNames := make([]string, 0, len(allowed))
+	for name := range allowed {
+		availableNames = append(availableNames, name)
+	}
+	sort.Strings(availableNames)
+	notAllowedMsg := "tool is not allowed for this Agent; tools it can call: " + strings.Join(availableNames, ", ")
+	if _, canDelegate := allowed[TeamToolName]; canDelegate {
+		notAllowedMsg += "; delegate work that needs other tools with Team"
+	}
 	rejected := make(map[int]string, len(calls))
 	for i, call := range filtered {
 		if _, ok := allowed[call.Name]; !ok {
-			rejected[i] = "tool is not allowed for this Agent"
+			rejected[i] = notAllowedMsg
 		}
 	}
 	// A tool the definition moved into the sandbox is callable only from inside a
@@ -2669,8 +2678,12 @@ func toolResultContent(result *types.ToolResult) string {
 // the model), it exposes Metadata keys as top-level fields so analysis tools
 // can query them structurally (e.g. jq '.exit_code', '.stdout', '.file').
 func toolResultEventFields(result *types.ToolResult) map[string]any {
+	content := result.Content
+	if result.LogContent != "" {
+		content = result.LogContent
+	}
 	fields := map[string]any{
-		"content": result.Content,
+		"content": content,
 	}
 	for key, value := range result.Metadata {
 		fields[key] = value
@@ -3451,7 +3464,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"ListTeams": {
 			Name: "ListTeams", Type: "object",
-			Description: "List the Teams you may hand work to: what each is for, what it can read, what record it produces.",
+			Description: "List the Teams you may hand work to: what each is for, what it can read, what record it produces. Optional when the Team tool's subagent_type enum already names the targets.",
 			Properties:  map[string]types.JSONProperty{},
 		},
 		"Team": {
@@ -3460,7 +3473,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			Properties: map[string]types.JSONProperty{
 				"description":       {Type: "string", Description: "A short (3-5 word) description of the task, shown to the user while it runs"},
 				"prompt":            {Type: "string", Description: "The task for the Team to perform: goal, evidence, scope, acceptance criteria, authorization"},
-				"subagent_type":     {Type: "string", Description: "The Team to hand the work to"},
+				"subagent_type":     {Type: "string", Description: "The Team to hand the work to; the enum lists every target this Agent may activate"},
 				"task_key":          {Type: "string", Description: "Business key of this task (e.g. repoA-143). Required when the target Team uses lifecycle isolated: the same key continues the same Team instance later."},
 				"run_in_background": {Type: "boolean", Description: "Run the Team without blocking this turn (default true)"},
 			},

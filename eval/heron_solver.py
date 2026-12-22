@@ -181,12 +181,56 @@ def _copy_latest_session(workspace: Path, run_dir: Path) -> None:
         pass
 
 
+def _send_turn(proc: subprocess.Popen, request_id: int, session_id: str, prompt: str) -> None:
+    assert proc.stdin is not None
+    request = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "turn",
+        "params": {"session_id": session_id, "input": prompt, "follow_async": True},
+    }
+    proc.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
+    proc.stdin.flush()
+
+
+def _wait_for_wakeup(workspace: Path, session_id: str, deadline: float) -> str:
+    """Wait for a scheduled wake-up turn to end; returns fired/none/timeout."""
+    path = workspace / ".agents" / "data" / "sessions" / session_id / "flow.jsonl"
+    seen_created = False
+    while time.time() < deadline:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if not seen_created:
+            if "session.wakeup.created" in text:
+                seen_created = True
+            else:
+                return "none"
+        for line in text.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") != "session.turn.ended":
+                continue
+            payload = event.get("payload") or {}
+            turn = payload.get("turn") or {}
+            origin = str(turn.get("origin") or payload.get("origin") or "")
+            if origin == "wakeup":
+                time.sleep(0.2)
+                return "fired"
+        time.sleep(0.5)
+    return "timeout"
+
+
 def _run_turn(
     workspace: Path,
-    prompt: str,
+    prompts: list[str],
     timeout: float,
     stream_path: Path,
     stderr_path: Path,
+    wait_wakeup: bool = False,
 ) -> tuple[dict | None, bool]:
     heron_bin = _heron_bin()
     command = [heron_bin, "--json-rpc", "--flow", ".agents/flows/default.yml"]
@@ -215,20 +259,19 @@ def _run_turn(
                 lines.put(None)
 
         threading.Thread(target=_reader, daemon=True).start()
+        prompt_index = 0
+        current_id = 1
+        session_id = ""
         try:
-            assert proc.stdin is not None
-            request = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "turn",
-                "params": {"session_id": "", "input": prompt},
-            }
-            proc.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
-            proc.stdin.flush()
+            _send_turn(proc, current_id, "", prompts[prompt_index])
         except (BrokenPipeError, OSError):
             pass
 
         deadline = time.time() + timeout
+        initial_turn = ""
+        awaiting_async = False
+        turn_completed = False
+        wakeup_seen = False
         while True:
             remaining = deadline - time.time()
             if remaining <= 0:
@@ -248,8 +291,60 @@ def _run_turn(
                 message = json.loads(line)
             except ValueError:
                 continue
-            if message.get("id") == 1:
+            if message.get("id") == current_id and (
+                message.get("result") is not None or message.get("error") is not None
+            ):
                 response = message
+                result = message.get("result") or {}
+                if result.get("session_id"):
+                    session_id = str(result["session_id"])
+                if message.get("error") is not None:
+                    turn_completed = True
+                elif result.get("intermediate"):
+                    # A dispatch turn answers "handed off"; the real reply
+                    # arrives on a later FlowTurn carried by progress frames.
+                    awaiting_async = True
+                    initial_turn = str(result.get("flow_turn_id") or "")
+                    continue
+                else:
+                    turn_completed = True
+            elif awaiting_async and message.get("method") == "progress":
+                params = message.get("params") or {}
+                if (
+                    params.get("type") == "status"
+                    and str(params.get("flow_turn_id") or "") != initial_turn
+                    and not params.get("intermediate")
+                ):
+                    turn_completed = True
+                    if wait_wakeup and params.get("origin") == "wakeup":
+                        wakeup_seen = True
+            elif wait_wakeup and message.get("method") == "progress":
+                params = message.get("params") or {}
+                if params.get("type") == "status" and params.get("origin") == "wakeup":
+                    wakeup_seen = True
+                    turn_completed = True
+
+            if turn_completed:
+                if wait_wakeup and not wakeup_seen and prompt_index + 1 >= len(prompts):
+                    outcome = _wait_for_wakeup(workspace, session_id, deadline)
+                    if outcome == "fired":
+                        wakeup_seen = True
+                    elif outcome == "none":
+                        break
+                    else:
+                        break
+                    turn_completed = True
+                if prompt_index + 1 < len(prompts):
+                    prompt_index += 1
+                    current_id += 1
+                    try:
+                        _send_turn(proc, current_id, session_id, prompts[prompt_index])
+                    except (BrokenPipeError, OSError):
+                        break
+                    awaiting_async = False
+                    turn_completed = False
+                    initial_turn = ""
+                    continue
                 break
 
         _stop_process(proc)
@@ -317,12 +412,17 @@ def _run_sample(
         result["invalid_reasons"].extend(invalid)
 
         if not invalid:
+            prompts = [str(state.input_text)]
+            turns = heron_cfg.get("turns")
+            if isinstance(turns, list) and turns:
+                prompts = [str(item) for item in turns]
             response, timed_out = _run_turn(
                 workspace,
-                state.input_text,
+                prompts,
                 timeout,
                 run_dir / "stream.jsonl",
                 run_dir / "heron.stderr",
+                wait_wakeup=bool(heron_cfg.get("wait_wakeup")),
             )
             if timed_out:
                 result["invalid_reasons"].append(f"timeout after {timeout:g}s")

@@ -26,9 +26,19 @@ const (
 	// MaxCodeBytes caps the submitted source. The model writes orchestration,
 	// not a program with embedded data blobs.
 	MaxCodeBytes = 64 * 1024
-	// MaxOutputBytes caps returned value plus console output together. The full
-	// text is spilled to a blob store and referenced, never silently dropped.
-	MaxOutputBytes = 100 * 1024
+	// MaxOutputBytes caps the model-facing result: returned value plus console
+	// output. Larger output gets a head/tail preview and the full text is
+	// saved by the Script tool so it can be read in slices.
+	MaxOutputBytes = 16 * 1024
+	// MaxCaptureBytes is the largest output kept in memory before spilling. It
+	// bounds console capture and the saved full text; over it the result itself
+	// is marked truncated.
+	MaxCaptureBytes = 256 * 1024
+	// DefaultResultReadBytes is the page size of tools.ReadResult when the
+	// caller does not ask for max_bytes.
+	DefaultResultReadBytes = 16 * 1024
+	// MaxResultReadBytes caps one tools.ReadResult page.
+	MaxResultReadBytes = 64 * 1024
 	// watchDogInterval is how often a running cell checks whether it should be
 	// interrupted. goja's Interrupt is cooperative: it lands on the next
 	// interruptible point, so this value sets latency, not a hard deadline.

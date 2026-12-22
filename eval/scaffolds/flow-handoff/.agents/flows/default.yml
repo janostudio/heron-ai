@@ -1,0 +1,16 @@
+id: eval
+entry: diagnose
+
+teams:
+  diagnose:
+    team: analyze_team
+    inputs:
+      user_message: true
+    on_proceed: [coding]
+
+  coding:
+    team: coding_team
+    depends_on: [diagnose]
+    inputs:
+      - from: diagnose
+        record: DiagnosisReport

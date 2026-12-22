@@ -1,11 +1,11 @@
 id: front_team
-goal: Decide whether the task is coding work and hand it to the coding team.
+goal: Route investigation work to the analyze team and implementation work to the coding team.
 
 calls:
   front:
     type: agent
     agent: frontdesk
-    responsibility: Understand the request and hand coding work to the coding team.
+    responsibility: Read the request, hand investigation work to the analyze team and coding work to the coding team, then summarize the returned conclusion.
     inputs:
       user_message: true
     output:

@@ -93,6 +93,9 @@ type RunRequest struct {
 	Timeout   time.Duration
 	MaxSteps  int
 	MaxOutput int
+	// ReadResult reads one slice of a spilled Script result. Nil disables the
+	// tools.ReadResult binding.
+	ReadResult func(ref string, offset, maxBytes int) (text string, totalBytes int, nextOffset int, err error)
 	// ToolNames are the tools the script may call. The caller decides this set
 	// (agent tool whitelist ∩ deny rules); the engine has no registry of its
 	// own, so the visible set has exactly one source.
@@ -127,10 +130,11 @@ type Runner struct {
 
 // Run executes one script.
 func (r *Runner) Run(ctx context.Context, req RunRequest) (Execution, error) {
-	if err := CheckSource(req.Code); err != nil {
+	code := rewritePromiseAll(req.Code)
+	if err := CheckSource(code); err != nil {
 		return Execution{}, err
 	}
-	code := stripAwait(req.Code)
+	code = stripAwait(code)
 	if len(req.Code) > MaxCodeBytes {
 		return Execution{}, fmt.Errorf("script is %d bytes, limit is %d", len(req.Code), MaxCodeBytes)
 	}
@@ -166,15 +170,16 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Execution, error) {
 
 	ex := Execution{}
 	run := &scriptRun{
-		rt:        rt,
-		runner:    r,
-		ctx:       ctx,
-		scriptID:  req.ScriptID,
-		recorded:  indexSteps(recorded),
-		maxSteps:  maxSteps,
-		exec:      &ex,
-		toolNames: sortedToolNames(req.ToolNames),
-		progress:  req.Progress,
+		rt:         rt,
+		runner:     r,
+		ctx:        ctx,
+		scriptID:   req.ScriptID,
+		recorded:   indexSteps(recorded),
+		maxSteps:   maxSteps,
+		exec:       &ex,
+		toolNames:  sortedToolNames(req.ToolNames),
+		readResult: req.ReadResult,
+		progress:   req.Progress,
 	}
 	if err := run.installTools(); err != nil {
 		return Execution{}, err
@@ -225,14 +230,15 @@ var (
 // scriptRun is the mutable state of a single execution. It exists as a struct
 // so the tool bindings can capture it without capturing the caller's stack.
 type scriptRun struct {
-	rt        *goja.Runtime
-	runner    *Runner
-	ctx       context.Context
-	scriptID  string
-	recorded  map[int]StepRecord
-	maxSteps  int
-	exec      *Execution
-	toolNames []string
+	rt         *goja.Runtime
+	runner     *Runner
+	ctx        context.Context
+	scriptID   string
+	recorded   map[int]StepRecord
+	maxSteps   int
+	exec       *Execution
+	toolNames  []string
+	readResult func(ref string, offset, maxBytes int) (text string, totalBytes int, nextOffset int, err error)
 
 	step        int
 	inflight    int32

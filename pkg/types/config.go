@@ -49,7 +49,7 @@ type ScriptConfig struct {
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 	// MaxSteps 是单次脚本内层工具调用次数上限，默认 200。
 	MaxSteps int `json:"max_steps,omitempty"`
-	// MaxOutputBytes 限制返回值加 console 输出，默认 100KB。
+	// MaxOutputBytes 限制模型可见的返回值加 console 输出，默认 16KB；超出会保存完整结果并用 ReadResult 分段读。
 	MaxOutputBytes int `json:"max_output_bytes,omitempty"`
 	// CatalogBudget 是注入 code 参数描述的工具目录字符预算，默认 8000。
 	CatalogBudget int `json:"catalog_budget,omitempty"`
