@@ -1,24 +1,21 @@
-/* The answers bar: a sticky entry to every answer in the loaded transcript.
+/* The answers menu: a dropdown at the right end of the view-switch row listing
+ * the answers of the loaded transcript, newest first.
  *
  * A block can run for pages of process before its answer lands at the bottom,
  * and a session running several tasks at once stacks several such blocks in
- * one page. The bar keeps one line above the chat column with the current
- * position ("答复 5/12"); opening it lists every loaded answer by number,
- * excerpt and time, so the list can grow without squeezing the excerpts away.
- * A click scrolls to the answer, and the entry for the answer in view stays
+ * one page. The menu keeps every answer one click away without spending a row
+ * of the transcript's height: the trigger sits beside the view tabs, its panel
+ * has a height cap and scrolls, and the entry for the answer in view stays
  * marked.
- *
- * The panel is appended to the body: the bar is sticky inside the transcript
- * scroll box, and a fixed child of a sticky ancestor is painted inside that
- * ancestor's stacking order.
  */
 import { clear, el } from "../core/dom.js";
 import { recordPane } from "../core/shell.js";
 
 var FLASH_MS = 1600;
 var EXCERPT_CHARS = 60;
+var JUMP_GAP = 8;
 
-/* The bar currently mounted: the transcript repaints from several places
+/* The menu currently mounted: the transcript repaints from several places
  * (stream refresh, older pages), and each has to refresh the same list. */
 var current = null;
 
@@ -30,8 +27,18 @@ export function teardownAnswerBar() {
   if (current) { current.destroy(); }
 }
 
+function mountSlot() {
+  var slot = document.querySelector(".modes .modes-slot");
+  if (slot) { return slot; }
+  var modes = document.querySelector(".modes");
+  if (!modes) { return null; }
+  slot = el("div", { class: "modes-slot" });
+  modes.appendChild(slot);
+  return slot;
+}
+
 export function answerBar(chat) {
-  var bar = el("nav", { class: "answer-bar", "aria-label": "答复导航", hidden: true });
+  var wrap = el("div", { class: "ab-wrap", hidden: true });
   var count = el("span", { class: "ab-count" }, "");
   var trigger = el("button", {
     type: "button",
@@ -42,7 +49,6 @@ export function answerBar(chat) {
     el("span", { class: "ab-label" }, "\u7b54\u590d"),
     count,
     el("span", { class: "ab-caret", "aria-hidden": "true" }, "\u25be"));
-  bar.appendChild(trigger);
 
   var search = el("input", {
     class: "ab-search",
@@ -51,17 +57,18 @@ export function answerBar(chat) {
     "aria-label": "\u641c\u7d22\u7b54\u590d",
   });
   var panelTitle = el("span", { class: "ab-panel-title" });
-  var closeButton = el("button", { type: "button", class: "ab-close", "aria-label": "\u5173\u95ed" }, "\u00d7");
   var listBox = el("div", { class: "ab-list" });
-  var panel = el("div", {
-    class: "ab-panel",
+  var menu = el("div", {
+    class: "ab-menu hidden",
     role: "dialog",
-    "aria-modal": "true",
     "aria-label": "\u7b54\u590d\u5bfc\u822a",
   },
-    el("div", { class: "ab-panel-head" }, panelTitle, search, closeButton),
+    el("div", { class: "ab-menu-head" }, panelTitle, search),
     listBox);
-  var overlay = el("div", { class: "ab-overlay hidden" }, panel);
+  wrap.appendChild(trigger);
+  wrap.appendChild(menu);
+  var slot = mountSlot();
+  if (slot) { slot.appendChild(wrap); }
 
   var entries = [];
   var activeNode = null;
@@ -112,12 +119,6 @@ export function answerBar(chat) {
     });
   }
 
-  /* A jump lands the answer under the sticky bar, not behind it. */
-  function barOffset() {
-    var height = bar.getBoundingClientRect().height;
-    return height ? height + 8 : 0;
-  }
-
   function rowOf(node) {
     return Array.prototype.find.call(listBox.querySelectorAll(".ab-item"), function (row) {
       var entry = entries[Number(row.getAttribute("data-index"))];
@@ -139,16 +140,16 @@ export function answerBar(chat) {
     });
   }
 
-  /* The entry the reader is at: the last answer whose top has passed the bar.
-   * On a page already at its bottom that is the last answer, which stays
-   * current even when the page cannot scroll it up to the bar. */
+  /* The entry the reader is at: the last answer whose top has passed the top of
+   * the transcript. On a page already at its bottom that is the last answer,
+   * which stays current even when the page cannot scroll it to the top. */
   function syncActive() {
     if (!pane || !entries.length) { activeNode = null; paintCurrent(); return; }
     var scrollable = pane.scrollHeight > pane.clientHeight + 2;
     var atBottom = scrollable && pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 2;
     var found = entries[entries.length - 1];
     if (!atBottom) {
-      var line = pane.getBoundingClientRect().top + barOffset();
+      var line = pane.getBoundingClientRect().top + JUMP_GAP;
       found = entries[0];
       entries.forEach(function (entry) {
         if (entry.node.getBoundingClientRect().top <= line) { found = entry; }
@@ -161,7 +162,7 @@ export function answerBar(chat) {
   function jump(node) {
     if (!pane || !node.isConnected) { return; }
     var delta = node.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-    var top = Math.max(0, pane.scrollTop + delta - barOffset());
+    var top = Math.max(0, pane.scrollTop + delta - JUMP_GAP);
     var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (pane.scrollTo) {
       pane.scrollTo({ top: top, behavior: reduce ? "auto" : "smooth" });
@@ -186,10 +187,11 @@ export function answerBar(chat) {
     return entry.short.toLowerCase().indexOf(query) >= 0;
   }
 
+  /* Rows are drawn newest first: the answer the reader just got is at the top
+   * of the list, not at the bottom past a hundred older ones. */
   function fillList() {
     var query = String(search.value || "").trim().toLowerCase();
     var asNumber = /^\d+$/.test(query) ? Number(query) : 0;
-    var kept = listBox.scrollTop;
     var focusedIndex = document.activeElement && listBox.contains(document.activeElement)
       ? document.activeElement.getAttribute("data-index") : null;
     var items = entries.filter(function (entry) { return matches(entry, query, asNumber); });
@@ -198,7 +200,7 @@ export function answerBar(chat) {
     if (!items.length) {
       listBox.appendChild(el("div", { class: "ab-empty" }, "\u6ca1\u6709\u5339\u914d\u7684\u7b54\u590d"));
     }
-    items.forEach(function (entry) {
+    items.slice().reverse().forEach(function (entry) {
       var row = el("button", {
         type: "button",
         class: "ab-item" + (entry.failed ? " failed" : ""),
@@ -210,13 +212,12 @@ export function answerBar(chat) {
         el("span", { class: "ab-time" }, entry.time));
       if (entry.node === activeNode) { row.setAttribute("aria-current", "true"); }
       row.addEventListener("click", function () {
-        closePanel();
+        closeMenu();
         jump(entry.node);
         trigger.focus({ preventScroll: true });
       });
       listBox.appendChild(row);
     });
-    listBox.scrollTop = kept;
     if (focusedIndex !== null) {
       var again = listBox.querySelector('.ab-item[data-index="' + focusedIndex + '"]');
       if (again) { again.focus({ preventScroll: true }); }
@@ -232,19 +233,16 @@ export function answerBar(chat) {
     listBox.scrollTop += Math.round(rect.top - box.top - (box.height - rect.height) / 2);
   }
 
-  function panelFocusables() {
-    return [search, closeButton].concat(Array.prototype.slice.call(listBox.querySelectorAll(".ab-item")));
-  }
-
   function onKey(event) {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      closePanel();
+      closeMenu();
       trigger.focus({ preventScroll: true });
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!wrap.contains(event.target)) { return; }
       var rows = Array.prototype.slice.call(listBox.querySelectorAll(".ab-item"));
       if (!rows.length) { return; }
       var at = rows.indexOf(document.activeElement);
@@ -255,61 +253,41 @@ export function answerBar(chat) {
       event.preventDefault();
       rows[next].focus();
       centerRow(rows[next]);
-      return;
-    }
-    if (event.key === "Tab") {
-      var focusables = panelFocusables();
-      var idx = focusables.indexOf(document.activeElement);
-      if (idx < 0) {
-        event.preventDefault();
-        focusables[0].focus();
-        return;
-      }
-      var target = idx + (event.shiftKey ? -1 : 1);
-      if (target >= 0 && target < focusables.length) { return; }
-      event.preventDefault();
-      var wrap = target < 0 ? focusables[focusables.length - 1] : focusables[0];
-      wrap.focus();
-      if (wrap.classList.contains("ab-item")) { centerRow(wrap); }
     }
   }
 
-  function openPanel() {
+  /* A click anywhere outside the trigger and its menu folds it away, as does
+   * picking an entry. */
+  function onOutside(event) {
+    if (wrap.contains(event.target)) { return; }
+    closeMenu();
+  }
+
+  function openMenu() {
     if (!entries.length || open) { return; }
     open = true;
     search.value = "";
-    overlay.classList.remove("hidden");
-    trigger.setAttribute("aria-expanded", "true");
     fillList();
+    listBox.scrollTop = 0;
+    menu.classList.remove("hidden");
+    trigger.setAttribute("aria-expanded", "true");
+    document.addEventListener("mousedown", onOutside, true);
     document.addEventListener("keydown", onKey, true);
-    var target = rowOf(activeNode) || listBox.querySelector(".ab-item");
-    if (target) {
-      target.focus({ preventScroll: true });
-      centerRow(target);
-    }
   }
 
-  function closePanel() {
+  function closeMenu() {
     if (!open) { return; }
     open = false;
-    overlay.classList.add("hidden");
+    menu.classList.add("hidden");
     trigger.setAttribute("aria-expanded", "false");
+    document.removeEventListener("mousedown", onOutside, true);
     document.removeEventListener("keydown", onKey, true);
   }
 
   trigger.addEventListener("click", function () {
-    if (open) { closePanel(); } else { openPanel(); }
-  });
-  closeButton.addEventListener("click", function () {
-    closePanel();
-    trigger.focus({ preventScroll: true });
+    if (open) { closeMenu(); } else { openMenu(); }
   });
   search.addEventListener("input", function () { fillList(); });
-  overlay.addEventListener("click", function (event) {
-    if (event.target !== overlay) { return; }
-    closePanel();
-    trigger.focus({ preventScroll: true });
-  });
 
   function sync() {
     var nodes = answers();
@@ -332,8 +310,8 @@ export function answerBar(chat) {
         }
       });
     }
-    bar.hidden = entries.length === 0;
-    if (!entries.length && open) { closePanel(); }
+    wrap.hidden = entries.length === 0;
+    if (!entries.length && open) { closeMenu(); }
     if (open && changed) { fillList(); }
     syncActive();
   }
@@ -342,18 +320,19 @@ export function answerBar(chat) {
 
   /* renderChat has already built the blocks when the bar is created, so the
    * list is filled here rather than on a first change. */
-  document.body.appendChild(overlay);
   sync();
   if (pane) { pane.addEventListener("scroll", onScroll); }
   current = {
     sync: sync,
-    bar: bar,
+    bar: wrap,
     destroy: function () {
       if (pane) { pane.removeEventListener("scroll", onScroll); }
+      if (flashTimer) { clearTimeout(flashTimer); flashTimer = 0; }
+      document.removeEventListener("mousedown", onOutside, true);
       document.removeEventListener("keydown", onKey, true);
-      if (overlay.parentNode) { overlay.parentNode.removeChild(overlay); }
-      if (current && current.bar === bar) { current = null; }
+      if (wrap.parentNode) { wrap.parentNode.removeChild(wrap); }
+      if (current && current.bar === wrap) { current = null; }
     },
   };
-  return bar;
+  return wrap;
 }
