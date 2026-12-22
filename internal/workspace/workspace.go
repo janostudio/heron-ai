@@ -456,7 +456,7 @@ func (s *localWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResu
 			return WriteResult{}, errors.New("old_text is required for edit mode")
 		}
 		if req.BaseRevision == "" {
-			return WriteResult{}, errors.New("base_revision is required for edit mode")
+			return WriteResult{}, errors.New("base_revision is required for edit mode: Read the file first and pass the revision it returns, or use mode \"replace\"")
 		}
 		if req.BaseRevision != currentRevision {
 			return WriteResult{}, fmt.Errorf("%w: %s", ErrRevisionConflict, relative)

@@ -17,6 +17,9 @@ import (
 func pointerFixture(t *testing.T) (*KnowledgePointer, storage.FileStore) {
 	t.Helper()
 	files := storage.NewFileStore(t.TempDir())
+	// The shared tree is advertised only when it holds entries; a workspace
+	// with an empty index (or no directory) must not be sent to search it.
+	writeEntry(t, files, ".agents/knowledge/shared.md", "shared")
 	pointer := NewKnowledgePointer(files, ".agents/knowledge", ".agents")
 	return pointer, files
 }
@@ -164,6 +167,21 @@ func TestPointerBlockOmittedWhenNoKnowledge(t *testing.T) {
 	t.Run("nil pointer", func(t *testing.T) {
 		var pointer *KnowledgePointer
 		require.Empty(t, pointer.Text(ctx, "agent-a", "team-a"))
+	})
+
+	t.Run("workspace without a knowledge directory", func(t *testing.T) {
+		files := storage.NewFileStore(t.TempDir())
+		pointer := NewKnowledgePointer(files, ".agents/knowledge", ".agents")
+		require.Empty(t, pointer.Text(ctx, "agent-a", "team-a"),
+			"a workspace with no .agents/knowledge must not be told to read its index.md")
+	})
+
+	t.Run("shared tree holding only index.md", func(t *testing.T) {
+		files := storage.NewFileStore(t.TempDir())
+		require.NoError(t, files.Write(".agents/knowledge/index.md", []byte("# Knowledge Index\n")))
+		pointer := NewKnowledgePointer(files, ".agents/knowledge", ".agents")
+		require.Empty(t, pointer.Text(ctx, "agent-a", "team-a"),
+			"an empty shared tree has nothing to find, so advertising it only costs calls")
 	})
 }
 

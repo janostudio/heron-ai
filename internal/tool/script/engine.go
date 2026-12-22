@@ -130,6 +130,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Execution, error) {
 	if err := CheckSource(req.Code); err != nil {
 		return Execution{}, err
 	}
+	code := stripAwait(req.Code)
 	if len(req.Code) > MaxCodeBytes {
 		return Execution{}, fmt.Errorf("script is %d bytes, limit is %d", len(req.Code), MaxCodeBytes)
 	}
@@ -181,7 +182,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Execution, error) {
 
 	start := time.Now()
 	cancelWatch := run.startWatchdog(start, timeout)
-	value, err := run.eval(req.Code)
+	value, err := run.eval(code)
 	cancelWatch()
 	ex.Elapsed = time.Since(start)
 
