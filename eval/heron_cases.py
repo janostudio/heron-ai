@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 SCAFFOLDS = ("agent", "team", "flow")
-ARMS = ("heron", "heron-lite")
+# Arms are named after the single switch each one sets: tools.repl.enabled.
+ARMS = ("repl-on", "repl-off")
 
 SAMPLE_KEYS = {"id", "input", "metadata"}
 METADATA_KEYS = {"heron", "workspace_template", "checks"}
@@ -65,6 +66,14 @@ def _validate_check(check: Any, where: str) -> None:
         )
     elif name == "no_failed_tool_calls":
         _require(isinstance(arg, bool), f"{where}: no_failed_tool_calls takes a boolean")
+    elif name == "survives_compaction":
+        _require(isinstance(arg, dict), f"{where}: survives_compaction takes an object")
+        unknown = set(arg) - {"text"}
+        _require(not unknown, f"{where}: survives_compaction has unknown keys {sorted(unknown)}")
+        _require(
+            isinstance(arg.get("text"), str) and bool(arg["text"].strip()),
+            f"{where}: survives_compaction.text must be a non-empty string",
+        )
     else:
         raise CaseError(f"{where}: unknown check {name!r}")
 

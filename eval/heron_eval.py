@@ -53,7 +53,7 @@ def heron_eval(
     cases: str = "eval/cases",
     output: str = "eval/runs",
     timeout: float = 600.0,
-    arm: str = "heron",
+    arm: str = "repl-on",
     model: str = "",
 ) -> Task:
     if arm not in ARMS:

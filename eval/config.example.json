@@ -1,0 +1,10 @@
+{
+  "model": "gpt-4o-mini",
+  "base_url": "https://api.openai.com/v1",
+  "protocol": "openai_chat",
+  "api_key": "sk-your-key",
+  "arm": "repl-on",
+  "epochs": 1,
+  "timeout": 600,
+  "output": "eval/runs"
+}

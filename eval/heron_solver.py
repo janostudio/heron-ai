@@ -8,6 +8,7 @@ with the reason attached, so one broken sample cannot abort a batch.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import queue
@@ -41,6 +42,10 @@ RESULT_LIFECYCLE_KEYS = (
     "tokens",
     "model_rounds",
     "tool_calls",
+    "top_level_tool_calls",
+    "script_steps",
+    "prompt_tokens_per_round",
+    "cache_hit_tokens",
     "stop_reason",
     "session_id",
 )
@@ -66,9 +71,9 @@ def _apply_arm(workspace: Path, arm: str) -> None:
         meta = yaml.safe_load(match.group(1)) or {}
         tools = meta.setdefault("tools", {})
         builtin = list(tools.get("builtin") or [])
-        if arm == "heron" and CODE_TOOLS & set(builtin):
+        if arm == "repl-on" and CODE_TOOLS & set(builtin):
             tools["builtin"] = [name for name in builtin if name not in CODE_TOOLS] + ["REPL"]
-        elif arm == "heron-lite":
+        elif arm == "repl-off":
             tools["builtin"] = [name for name in builtin if name != "REPL"]
         dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()
         agent_md.write_text(f"---\n{dumped}\n---\n\n{match.group(2)}", encoding="utf-8")
@@ -85,24 +90,30 @@ def _prepare_workspace(workspace: Path, scaffold: str, arm: str, model: str) -> 
     if not base_url or not api_key:
         reasons.append("missing model endpoint: set HERON_EVAL_BASE_URL and HERON_EVAL_API_KEY")
     else:
-        _write_json(
-            workspace / ".agents" / "models.json",
-            {
-                "model": model,
-                "models": [
-                    {
-                        "id": model,
-                        "name": model,
-                        "protocol": os.environ.get("HERON_EVAL_PROTOCOL", "openai_chat"),
-                        "base_url": base_url,
-                        "api_key": api_key,
-                    }
-                ],
-            },
-        )
+        entry: dict = {
+            "id": model,
+            "name": model,
+            "protocol": os.environ.get("HERON_EVAL_PROTOCOL", "openai_chat"),
+            "base_url": base_url,
+            "api_key": api_key,
+        }
+        raw_entry = os.environ.get("HERON_EVAL_MODEL_ENTRY", "").strip()
+        if raw_entry:
+            try:
+                extra = json.loads(raw_entry)
+            except ValueError:
+                extra = None
+            if isinstance(extra, dict):
+                entry = dict(extra)
+                entry.setdefault("id", model)
+                entry["name"] = model
+                entry["protocol"] = os.environ.get("HERON_EVAL_PROTOCOL", "openai_chat")
+                entry["base_url"] = base_url
+                entry["api_key"] = api_key
+        _write_json(workspace / ".agents" / "models.json", {"model": model, "models": [entry]})
     _write_json(
         workspace / ".agents" / "settings.json",
-        {"tools": {"repl": {"enabled": arm == "heron"}}},
+        {"tools": {"repl": {"enabled": arm == "repl-on"}}},
     )
     return reasons
 
@@ -127,6 +138,49 @@ def _stop_process(proc: subprocess.Popen) -> None:
             pass
 
 
+def _heron_bin() -> str:
+    """Return the binary under test.
+
+    Harness evaluation must run against the engine built from the checkout
+    being evaluated. Falling back to `heron` on PATH would silently evaluate
+    whichever global install happens to be there.
+    """
+    heron_bin = os.environ.get("HERON_EVAL_BIN", "").strip()
+    if not heron_bin:
+        raise RuntimeError(
+            "HERON_EVAL_BIN is not set: harness evaluation runs against the binary built "
+            "from the repository under test (invoke `heron eval run`, which builds it)"
+        )
+    return heron_bin
+
+
+@functools.lru_cache(maxsize=4)
+def _binary_version(binary: str) -> str:
+    try:
+        proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10)
+        return (proc.stdout or proc.stderr).strip()
+    except Exception:  # noqa: BLE001 — a missing version line must not hide the real result
+        return ""
+
+
+def _copy_latest_session(workspace: Path, run_dir: Path) -> None:
+    """Keep the session logs a failed/timed-out run already wrote, for diagnosis."""
+    target = run_dir / "session"
+    if target.exists():
+        return
+    sessions_root = workspace / ".agents" / "data" / "sessions"
+    if not sessions_root.is_dir():
+        return
+    candidates = [p for p in sessions_root.iterdir() if p.is_dir()]
+    if not candidates:
+        return
+    latest = max(candidates, key=lambda p: p.stat().st_mtime)
+    try:
+        shutil.copytree(latest, target)
+    except OSError:
+        pass
+
+
 def _run_turn(
     workspace: Path,
     prompt: str,
@@ -134,7 +188,7 @@ def _run_turn(
     stream_path: Path,
     stderr_path: Path,
 ) -> tuple[dict | None, bool]:
-    heron_bin = os.environ.get("HERON_EVAL_BIN") or "heron"
+    heron_bin = _heron_bin()
     command = [heron_bin, "--json-rpc", "--flow", ".agents/flows/default.yml"]
     response: dict | None = None
     timed_out = False
@@ -230,10 +284,14 @@ def _run_sample(
     workspace = run_dir / "workspace"
     started_at = time.time()
 
+    heron_bin = os.environ.get("HERON_EVAL_BIN", "").strip()
+    heron_version = _binary_version(heron_bin) if heron_bin else ""
     result: dict = {
         "sample_id": sample_id,
         "arm": arm,
         "model": model,
+        "heron_bin": heron_bin,
+        "heron_version": heron_version,
         "epoch": epoch,
         "run_id": run_id,
         "execution_valid": False,
@@ -244,6 +302,10 @@ def _run_sample(
         "tokens": {},
         "model_rounds": 0,
         "tool_calls": 0,
+        "top_level_tool_calls": 0,
+        "script_steps": 0,
+        "prompt_tokens_per_round": 0.0,
+        "cache_hit_tokens": 0,
         "stop_reason": "",
         "session_id": "",
     }
@@ -300,11 +362,25 @@ def _run_sample(
                 result["tokens"] = obs.usage
                 result["model_rounds"] = len(obs.model_responses)
                 result["tool_calls"] = len(obs.tool_calls)
+                result["top_level_tool_calls"] = len(obs.top_level_calls)
+                result["script_steps"] = len(obs.script_steps)
+                prompt_tokens = int((obs.usage or {}).get("prompt_tokens") or 0)
+                result["prompt_tokens_per_round"] = round(
+                    prompt_tokens / max(1, len(obs.model_responses)), 1
+                )
+                cache_hit = (
+                    obs.usage.get("prompt_cache_hit_tokens")
+                    or obs.usage.get("cache_read_input_tokens")
+                    or 0
+                )
+                result["cache_hit_tokens"] = int(cache_hit)
                 result["stop_reason"] = obs.stop_reason
                 try:
                     state.messages = build_messages(state.input_text, obs)
                 except Exception:
                     pass
+        if not (run_dir / "session").exists():
+            _copy_latest_session(workspace, run_dir)
     except Exception as exc:  # noqa: BLE001 — one broken sample must not abort the batch
         result["invalid_reasons"].append(f"solver error: {type(exc).__name__}: {exc}")
 
@@ -322,6 +398,8 @@ def _run_sample(
             "scaffold": scaffold,
             "timeout": timeout,
             "workspace_template": template_rel,
+            "heron_bin": heron_bin,
+            "heron_version": heron_version,
         },
     )
 

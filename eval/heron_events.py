@@ -26,6 +26,8 @@ class ToolCall:
     error_class: str = ""
     exit_code: int | None = None
     content: str = ""
+    script_call_id: str = ""
+    script_step: int | None = None
 
 
 @dataclass
@@ -51,21 +53,51 @@ class Observation:
     error: str = ""
     reply: str = ""
     status: str = ""
+    user_input: str = ""
     records: list[str] = field(default_factory=list)
     compactions: int = 0
+    compaction_summaries: list[str] = field(default_factory=list)
     team_turns: list[str] = field(default_factory=list)
 
     @property
+    def top_level_calls(self) -> list[ToolCall]:
+        return [call for call in self.tool_calls if not call.script_call_id]
+
+    @property
+    def script_steps(self) -> list[ToolCall]:
+        return [call for call in self.tool_calls if call.script_call_id]
+
+    def failed_calls(self) -> list[ToolCall]:
+        """Failed calls without double-counting a script wrapper and its failing step.
+
+        When an inner step of a REPL program fails, the runtime records the
+        failing step and the outer script call (whose error is "script error:
+        ToolCallError: ..."). Counting both inflates one failure into two.
+        """
+        failed = [call for call in self.tool_calls if call.ok is False]
+        failed_steps = [call for call in failed if call.script_call_id]
+        if not failed_steps:
+            return failed
+        return [
+            call
+            for call in failed
+            if call.script_call_id
+            or not (
+                call.name.upper() == "REPL"
+                and ("ToolCallError" in call.error or "script error" in call.error)
+            )
+        ]
+
+    @property
     def failed_tool_calls(self) -> int:
-        return sum(1 for call in self.tool_calls if call.ok is False)
+        return len(self.failed_calls())
 
     @property
     def tool_failure_classes(self) -> dict[str, int]:
         counts: dict[str, int] = {}
-        for call in self.tool_calls:
-            if call.ok is False:
-                key = call.error_class or "unknown"
-                counts[key] = counts.get(key, 0) + 1
+        for call in self.failed_calls():
+            key = call.error_class or "unknown"
+            counts[key] = counts.get(key, 0) + 1
         return counts
 
 
@@ -105,6 +137,7 @@ def observe(session_dir: str | Path) -> Observation:
         if etype == "session.turn.started":
             turn = payload.get("turn") or {}
             obs.origin = str(turn.get("origin") or obs.origin)
+            obs.user_input = str(payload.get("input") or turn.get("input") or obs.user_input)
         elif etype == "session.turn.ended":
             obs.stop_reason = str(payload.get("stop_reason") or "")
             obs.awaiting = str(payload.get("awaiting") or "")
@@ -120,6 +153,7 @@ def observe(session_dir: str | Path) -> Observation:
                 obs.records.append(str(name))
         elif etype == "session.context.compacted":
             obs.compactions += 1
+            obs.compaction_summaries.append(str(payload.get("summary") or ""))
         elif etype == "session.team_turn.started":
             team_id = event.get("team_id")
             if team_id:
@@ -137,11 +171,14 @@ def observe(session_dir: str | Path) -> Observation:
             _add_usage(obs.usage, response.usage)
         elif etype == "session.tool_call.started":
             call_id = str(payload.get("tool_call_id") or "")
+            script_step = payload.get("script_step")
             call = ToolCall(
                 tool_call_id=call_id,
                 name=str(payload.get("tool_name") or ""),
                 arguments=dict(payload.get("arguments") or {}),
                 round=int(payload.get("round") or 0),
+                script_call_id=str(payload.get("script_call_id") or ""),
+                script_step=int(script_step) if isinstance(script_step, int) else None,
             )
             calls[call_id] = call
             order.append(call_id)
@@ -149,7 +186,14 @@ def observe(session_dir: str | Path) -> Observation:
             call_id = str(payload.get("tool_call_id") or "")
             call = calls.get(call_id)
             if call is None:
-                call = ToolCall(tool_call_id=call_id, name=str(payload.get("tool_name") or ""), arguments={})
+                script_step = payload.get("script_step")
+                call = ToolCall(
+                    tool_call_id=call_id,
+                    name=str(payload.get("tool_name") or ""),
+                    arguments={},
+                    script_call_id=str(payload.get("script_call_id") or ""),
+                    script_step=int(script_step) if isinstance(script_step, int) else None,
+                )
                 calls[call_id] = call
                 order.append(call_id)
             if not call.name:
@@ -184,13 +228,17 @@ def summary(obs: Observation) -> dict:
         "origin": obs.origin,
         "error": obs.error,
         "reply": obs.reply,
+        "user_input": obs.user_input,
         "model_rounds": len(obs.model_responses),
         "tool_calls": len(obs.tool_calls),
+        "top_level_tool_calls": len(obs.top_level_calls),
+        "script_steps": len(obs.script_steps),
         "tool_failures": obs.failed_tool_calls,
         "tool_failure_classes": obs.tool_failure_classes,
         "usage": obs.usage,
         "records": obs.records,
         "compactions": obs.compactions,
+        "compaction_summaries": obs.compaction_summaries,
         "team_turns": obs.team_turns,
         "tools": [
             {
@@ -200,6 +248,7 @@ def summary(obs: Observation) -> dict:
                 "ok": call.ok,
                 "error_class": call.error_class,
                 "exit_code": call.exit_code,
+                "script_step": call.script_step,
             }
             for call in obs.tool_calls
         ],

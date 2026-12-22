@@ -52,7 +52,7 @@ func TestEvalMissingRunner(t *testing.T) {
 	}
 }
 
-func TestEvalForwardsArgsAndEnv(t *testing.T) {
+func TestEvalForwardsArgs(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "heron_cli.py")
 	if err := os.WriteFile(script, []byte(""), 0o644); err != nil {
@@ -76,15 +76,6 @@ func TestEvalForwardsArgsAndEnv(t *testing.T) {
 	want := []string{"fake-python", script, "check", "cases"}
 	if strings.Join(got.Args, " ") != strings.Join(want, " ") {
 		t.Fatalf("args = %v, want %v", got.Args, want)
-	}
-	found := false
-	for _, entry := range got.Env {
-		if strings.HasPrefix(entry, "HERON_EVAL_BIN=") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("HERON_EVAL_BIN not set on forwarded command")
 	}
 }
 

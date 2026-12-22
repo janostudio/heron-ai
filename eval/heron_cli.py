@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +33,190 @@ def _cmd_check(args) -> int:
     return 0
 
 
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def _git_value(root: Path, args: list[str]) -> str:
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def build_repo_binary(output: Path) -> str:
+    """Build the engine from this checkout so harness evaluation runs against the
+    code being evaluated rather than whichever `heron` is on PATH."""
+    root = repo_root()
+    if not (root / "go.mod").is_file() or not (root / "cmd" / "server").is_dir():
+        raise RuntimeError(
+            f"eval runner at {root} is not inside a heron-ai checkout; "
+            "set HERON_EVAL_BIN to the binary to evaluate"
+        )
+    commit = _git_value(root, ["rev-parse", "--short", "HEAD"]) or "unknown"
+    dirty = bool(_git_value(root, ["status", "--porcelain"]))
+    suffix = "-dirty" if dirty else ""
+    version = f"eval-{commit}{suffix}"
+    build_dir = output / ".heron-eval" / "bin"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    binary = build_dir / f"heron-{commit}{suffix}"
+    try:
+        proc = subprocess.run(
+            [
+                "go", "build", "-trimpath",
+                "-ldflags", f"-X main.version={version} -X main.commit={commit}{suffix}",
+                "-o", str(binary), "./cmd/server",
+            ],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("go toolchain not found: harness evaluation builds the engine from the repo") from exc
+    if proc.returncode != 0:
+        raise RuntimeError("go build failed: " + (proc.stderr or proc.stdout).strip()[-2000:])
+    return str(binary)
+
+
+
+CONFIG_REL = Path("eval") / "config.local.json"
+WORKSPACE_MODELS_REL = Path(".agents") / "models.json"
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def find_config_path(explicit: str | None = None) -> Path | None:
+    """Locate the uncommitted eval config.
+
+    Order: --config, HERON_EVAL_CONFIG, <repo>/eval/config.local.json,
+    <cwd>/eval/config.local.json, <cwd>/.agents/models.json (heron's own
+    uncommitted model registry, accepted when the eval config is absent).
+    """
+    if explicit:
+        path = Path(explicit).expanduser()
+        if not path.is_file():
+            raise ValueError(f"config file not found: {path}")
+        return path
+    from_env = os.environ.get("HERON_EVAL_CONFIG", "").strip()
+    if from_env:
+        path = Path(from_env).expanduser()
+        if not path.is_file():
+            raise ValueError(f"config file not found (HERON_EVAL_CONFIG): {path}")
+        return path
+    candidates = [
+        repo_root() / CONFIG_REL,
+        Path.cwd() / CONFIG_REL,
+        Path.cwd() / WORKSPACE_MODELS_REL,
+    ]
+    seen: set[Path] = set()
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if resolved.is_file():
+            return resolved
+    return None
+
+
+def load_config(explicit: str | None = None) -> tuple[dict, str]:
+    path = find_config_path(explicit)
+    if path is None:
+        return {}, ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read eval config {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"eval config {path} must be a JSON object")
+    return data, str(path)
+
+
+def _expand_env_refs(value: str, env) -> str:
+    def replace(match: re.Match) -> str:
+        name = match.group(1)
+        if not env.get(name):
+            raise ValueError(f"environment variable {name} referenced by eval config is not set")
+        return env[name]
+
+    return _ENV_REF.sub(replace, value)
+
+
+def resolve_model(config: dict, model_arg: str | None, env) -> tuple[str, dict]:
+    """Pick the model id and its endpoint from CLI/env/config.
+
+    Precedence: --model > HERON_EVAL_MODEL > config "model"; endpoint fields
+    from the config entry with HERON_EVAL_* env vars overriding them.
+    """
+    model = (model_arg or env.get("HERON_EVAL_MODEL") or str(config.get("model") or "")).strip()
+    entry = None
+    if "models" in config:
+        models = config.get("models")
+        if not isinstance(models, list) or not models:
+            raise ValueError('eval config "models" must be a non-empty list')
+        if model:
+            for item in models:
+                if not isinstance(item, dict):
+                    raise ValueError("eval config models[] entries must be objects")
+                names = {str(item.get("name") or ""), str(item.get("id") or "")}
+                if model in names:
+                    entry = item
+                    break
+            if entry is None:
+                raise ValueError(f"model {model!r} is not listed in the eval config's models")
+        else:
+            raise ValueError(
+                'model is required: pass --model, set HERON_EVAL_MODEL, or set "model" in eval config'
+            )
+        base_url = str(entry.get("base_url") or "")
+        api_key = str(entry.get("api_key") or "")
+        protocol = str(entry.get("protocol") or "openai_chat")
+    else:
+        if not model:
+            raise ValueError(
+                'model is required: pass --model, set HERON_EVAL_MODEL, or set "model" in eval config'
+            )
+        base_url = str(config.get("base_url") or "")
+        api_key = str(config.get("api_key") or "")
+        protocol = str(config.get("protocol") or "openai_chat")
+
+    base_url = _expand_env_refs(env.get("HERON_EVAL_BASE_URL") or base_url, env).strip()
+    api_key = _expand_env_refs(env.get("HERON_EVAL_API_KEY") or api_key, env).strip()
+    protocol = (env.get("HERON_EVAL_PROTOCOL") or protocol).strip() or "openai_chat"
+    if not base_url or not api_key:
+        raise ValueError(
+            "missing model endpoint: set HERON_EVAL_BASE_URL / HERON_EVAL_API_KEY, "
+            "or base_url / api_key in eval/config.local.json (see eval/config.example.json)"
+        )
+    return model, {
+        "base_url": base_url,
+        "api_key": api_key,
+        "protocol": protocol,
+        "entry": dict(entry) if entry else None,
+    }
+
+
+def resolve_run_defaults(config: dict, arm: str | None, epochs: int | None, timeout: float | None, output: str | None) -> dict:
+    resolved_arm = arm if arm is not None else str(config.get("arm") or "repl-on")
+    if resolved_arm not in ARMS:
+        raise ValueError(f"arm must be one of {list(ARMS)}, got {resolved_arm!r}")
+    resolved_epochs = epochs if epochs is not None else config.get("epochs", 1)
+    if not isinstance(resolved_epochs, int) or isinstance(resolved_epochs, bool) or resolved_epochs < 1:
+        raise ValueError(f"epochs must be a positive integer, got {resolved_epochs!r}")
+    resolved_timeout = timeout if timeout is not None else config.get("timeout", 600.0)
+    if (
+        not isinstance(resolved_timeout, (int, float))
+        or isinstance(resolved_timeout, bool)
+        or resolved_timeout <= 0
+    ):
+        raise ValueError(f"timeout must be a positive number, got {resolved_timeout!r}")
+    resolved_output = output or str(config.get("output") or "eval/runs")
+    return {
+        "arm": resolved_arm,
+        "epochs": int(resolved_epochs),
+        "timeout": float(resolved_timeout),
+        "output": resolved_output,
+    }
+
+
 def collect_results(run_dir: str) -> dict:
     root = Path(run_dir)
     results: list[dict] = []
@@ -44,7 +230,9 @@ def collect_results(run_dir: str) -> dict:
     by_arm: dict[str, dict] = {}
     for item in results:
         arm = str(item.get("arm") or "unknown")
-        bucket = by_arm.setdefault(arm, {"total": 0, "valid": 0, "passed": 0, "tokens": 0})
+        bucket = by_arm.setdefault(
+            arm, {"total": 0, "valid": 0, "passed": 0, "tokens": 0, "prompt_tokens": 0, "rounds": 0}
+        )
         bucket["total"] += 1
         if item.get("execution_valid"):
             bucket["valid"] += 1
@@ -52,6 +240,8 @@ def collect_results(run_dir: str) -> dict:
                 bucket["passed"] += 1
         tokens = item.get("tokens") or {}
         bucket["tokens"] += int(tokens.get("total_tokens") or 0)
+        bucket["prompt_tokens"] += int(tokens.get("prompt_tokens") or 0)
+        bucket["rounds"] += int(item.get("model_rounds") or 0)
 
     arms = {}
     for arm, bucket in sorted(by_arm.items()):
@@ -62,6 +252,9 @@ def collect_results(run_dir: str) -> dict:
             "passed": bucket["passed"],
             "pass_at_1": (bucket["passed"] / valid) if valid else 0.0,
             "total_tokens": bucket["tokens"],
+            "prompt_tokens_per_round": (
+                round(bucket["prompt_tokens"] / bucket["rounds"], 1) if bucket["rounds"] else 0.0
+            ),
         }
     return {
         "run_dir": str(root),
@@ -111,25 +304,49 @@ def _cmd_run(args) -> int:
 
     from heron_eval import heron_eval
 
-    missing = [name for name in ("HERON_EVAL_BASE_URL", "HERON_EVAL_API_KEY") if not os.environ.get(name)]
-    if missing:
-        print(f"error: missing model endpoint env: {', '.join(missing)}", file=sys.stderr)
+    try:
+        config, config_path = load_config(args.config)
+        model, endpoint = resolve_model(config, args.model, os.environ)
+        defaults = resolve_run_defaults(config, args.arm, args.epochs, args.timeout, args.output)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
+    if config_path:
+        print(f"config: {config_path}", file=sys.stderr)
 
-    output = Path(args.output).resolve()
+    os.environ["HERON_EVAL_BASE_URL"] = endpoint["base_url"]
+    os.environ["HERON_EVAL_API_KEY"] = endpoint["api_key"]
+    os.environ["HERON_EVAL_PROTOCOL"] = endpoint["protocol"]
+    if endpoint.get("entry"):
+        os.environ["HERON_EVAL_MODEL_ENTRY"] = json.dumps(endpoint["entry"], ensure_ascii=False)
+    else:
+        os.environ.pop("HERON_EVAL_MODEL_ENTRY", None)
+
+    output = Path(defaults["output"]).resolve()
     output.mkdir(parents=True, exist_ok=True)
+
+    heron_bin = os.environ.get("HERON_EVAL_BIN", "").strip()
+    if heron_bin:
+        os.environ["HERON_EVAL_BIN"] = str(Path(heron_bin).expanduser().resolve())
+    else:
+        try:
+            os.environ["HERON_EVAL_BIN"] = build_repo_binary(output)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+
     task = heron_eval(
         cases=str(Path(args.cases).resolve()),
         output=str(output),
-        timeout=float(args.timeout),
-        arm=args.arm,
-        model=args.model,
+        timeout=defaults["timeout"],
+        arm=defaults["arm"],
+        model=model,
     )
     try:
         inspect_eval(
             task,
             model="mockllm/model",
-            epochs=int(args.epochs),
+            epochs=defaults["epochs"],
             log_dir=str(output / "inspect-logs"),
             display="none",
         )
@@ -151,11 +368,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run cases through Inspect")
     run.add_argument("cases")
-    run.add_argument("--model", required=True, help="model id used in each run's models.json")
-    run.add_argument("--arm", choices=list(ARMS), default="heron")
-    run.add_argument("--epochs", type=int, default=1)
-    run.add_argument("--timeout", type=float, default=600.0, help="per-sample turn timeout in seconds")
-    run.add_argument("--output", default="eval/runs")
+    run.add_argument("--model", default=None, help='model id; defaults to config "model" or HERON_EVAL_MODEL')
+    run.add_argument("--arm", choices=list(ARMS), default=None, help='defaults to config "arm" or repl-on')
+    run.add_argument("--epochs", type=int, default=None, help='defaults to config "epochs" or 1')
+    run.add_argument("--timeout", type=float, default=None, help='defaults to config "timeout" or 600')
+    run.add_argument("--output", default=None, help='defaults to config "output" or eval/runs')
+    run.add_argument(
+        "--config",
+        default=None,
+        help="path to an uncommitted eval config (default: eval/config.local.json, then .agents/models.json)",
+    )
     run.set_defaults(func=_cmd_run)
 
     results = sub.add_parser("results", help="aggregate result.json under a run dir")

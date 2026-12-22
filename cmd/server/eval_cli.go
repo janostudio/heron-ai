@@ -101,11 +101,5 @@ func evalScriptPath() (string, error) {
 }
 
 func evalCommand(python, script string, args []string) *exec.Cmd {
-	cmd := exec.Command(python, append([]string{script}, args...)...)
-	env := os.Environ()
-	if exe, err := os.Executable(); err == nil {
-		env = append(env, "HERON_EVAL_BIN="+exe)
-	}
-	cmd.Env = env
-	return cmd
+	return exec.Command(python, append([]string{script}, args...)...)
 }

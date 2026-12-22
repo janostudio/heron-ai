@@ -6,6 +6,7 @@ of applicable checks that passed; a check that cannot apply reports
 """
 from __future__ import annotations
 
+import json
 import subprocess
 from typing import Any
 
@@ -77,17 +78,60 @@ def check_tool_call_streak(arg: dict, obs: Observation) -> dict:
     limit = int(arg.get("max", 0))
     longest = 0
     current = 0
+    previous = None
     for call in obs.tool_calls:
-        if call.name.lower() == tool:
-            current += 1
-            longest = max(longest, current)
-        else:
+        if call.name.lower() != tool:
             current = 0
+            previous = None
+            continue
+        key = json.dumps(call.arguments or {}, sort_keys=True, ensure_ascii=False)
+        if key == previous:
+            current += 1
+        else:
+            current = 1
+            previous = key
+        longest = max(longest, current)
     passed = longest <= limit
     return result(
         "tool_call_streak",
         passed,
-        f"longest consecutive run of {arg.get('tool')}: {longest} (max {limit})",
+        f"longest consecutive repeat of {arg.get('tool')} with identical arguments: {longest} (max {limit})",
+    )
+
+
+def check_survives_compaction(arg: dict, obs: Observation) -> dict:
+    text = str(arg.get("text") or "").strip()
+    if not text:
+        return result("survives_compaction", False, "check requires a non-empty text")
+    if obs.compactions == 0:
+        return result(
+            "survives_compaction",
+            False,
+            "no session.context.compacted event recorded (compaction not triggered)",
+            applicable=False,
+        )
+    needle = " ".join(text.lower().split())
+    # The first user message is the anchor layer: heron keeps it out of
+    # compaction, so the constraint lives in the retained user input even when
+    # the summary paraphrases it.
+    if needle and needle in " ".join(obs.user_input.lower().split()):
+        return result(
+            "survives_compaction",
+            True,
+            f"text present in retained user input ({obs.compactions} compaction event(s))",
+        )
+    for summary in obs.compaction_summaries:
+        haystack = " ".join(summary.lower().split())
+        if needle and needle in haystack:
+            return result(
+                "survives_compaction",
+                True,
+                f"text present in compaction summary ({obs.compactions} compaction event(s))",
+            )
+    return result(
+        "survives_compaction",
+        False,
+        f"text missing from retained user input and {obs.compactions} compaction summary(ies)",
     )
 
 
@@ -119,6 +163,8 @@ def evaluate(
             results.append(check_tool_call_streak(arg, obs))
         elif name == "no_failed_tool_calls":
             results.append(check_no_failed_tool_calls(bool(arg), obs))
+        elif name == "survives_compaction":
+            results.append(check_survives_compaction(arg, obs))
         else:
             raise ValueError(f"unknown check {name!r}")
     return results
