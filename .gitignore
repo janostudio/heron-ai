@@ -53,3 +53,8 @@ heron-connect.toml
 
 # npm 分发包产物（平台二进制包 + 主包）
 npm-dist/
+
+# Eval runner cache and default run output
+__pycache__/
+*.pyc
+/eval/runs/

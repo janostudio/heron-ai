@@ -1,0 +1,16 @@
+id: front_team
+goal: Decide whether the task is coding work and hand it to the coding team.
+
+calls:
+  front:
+    type: agent
+    agent: frontdesk
+    responsibility: Understand the request and hand coding work to the coding team.
+    inputs:
+      user_message: true
+    output:
+      record: FrontReply
+
+output:
+  from: front
+  record: FrontReply

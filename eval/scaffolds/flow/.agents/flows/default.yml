@@ -1,0 +1,13 @@
+id: eval
+entry: front
+
+teams:
+  front:
+    team: front_team
+    can_activate: [coding]
+    inputs:
+      user_message: true
+
+  coding:
+    team: coding_team
+    inputs: {}

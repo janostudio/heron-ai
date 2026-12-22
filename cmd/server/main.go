@@ -74,6 +74,11 @@ func main() {
 		runSessionsCLI(os.Args[2:])
 		return
 	}
+	// eval delegates to the Python runner in eval/ and resolves no Flow config.
+	if len(os.Args) > 1 && os.Args[1] == "eval" {
+		runEvalCLI(os.Args[2:])
+		return
+	}
 
 	prompt := flag.String("prompt", "", "Run one FlowTurn and exit")
 	flow := flag.String("flow", "", "Flow config path (default: .agents/flows/default.yml)")
