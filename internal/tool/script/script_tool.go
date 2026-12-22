@@ -179,14 +179,14 @@ func (t *ScriptTool) codeDescription(names []string) string {
 // that calls the catalog would recurse through the registry.
 func (t *ScriptTool) contractText() string {
 	var b strings.Builder
-	b.WriteString("JavaScript program body. It runs as a function body, so `return` is allowed and top-level declarations are local.\n")
+	b.WriteString("JavaScript program body, synchronous only. It runs as a function body, so `return` is allowed and top-level declarations are local.\n")
 	b.WriteString("Contract:\n")
+	b.WriteString("- SYNC ONLY: tools are synchronous — call `const r = tools.Read({file: \"x\"})` directly; a leading `await` is ignored, but there are no Promises, async functions or timers.\n")
 	b.WriteString("- The tools bound here are this Agent's sandbox tools: the ones it may not call directly. A tool offered as a direct call is not bound here, and vice versa.\n")
 	b.WriteString("- Worth a program: several calls of the same kind (a loop over files/rows), or intermediate output large enough that only the conclusion matters. " +
 		"A single call with a small result is cheaper done directly — a program costs one parse and one extra hop.\n")
-	b.WriteString("- Tools are synchronous: `const r = tools.Read({file: \"x\"})`; there is no async, no Promise, no setTimeout.\n")
 	b.WriteString("- Every tool returns {ok, content, metadata?}; failures throw a ToolCallError you can catch.\n")
-	b.WriteString("- Only the returned value and console.log output are sent back. Filter and aggregate before returning.\n")
+	b.WriteString("- Only the returned value and console.log output are sent back. Filter and aggregate before returning; never console.log or return a whole large tool result.\n")
 	b.WriteString("- Batch independent calls with `tools.all([{name, args}, ...])`: read-only members run concurrently, results come back in the same order. Never batch calls that depend on each other.\n")
 	b.WriteString("- No require, no fs, no fetch. All side effects go through tools.\n")
 	b.WriteString("- Date.now() and Math.random() are pinned so a rerun takes the same path. Do not use new Date().\n")

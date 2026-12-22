@@ -1,0 +1,16 @@
+id: coding_team
+goal: Complete the coding task in the workspace.
+
+calls:
+  work:
+    type: agent
+    agent: coder
+    responsibility: Complete the coding task in the workspace.
+    inputs:
+      user_message: true
+    output:
+      record: TaskResult
+
+output:
+  from: work
+  record: TaskResult

@@ -237,6 +237,11 @@ func (t *BashTool) finalBashResult(task *bashTask) *types.ToolResult {
 	}
 	success := runErr == nil && result.ExitCode == 0 && !result.TimedOut && !result.Canceled
 	errorText := toolError(runErr, result.ExitCode, result.TimedOut, result.Canceled)
+	if errorText != "" && !success {
+		if tail := errorDetailTail(errOut); tail != "" {
+			errorText += ": " + tail
+		}
+	}
 	status := "completed"
 	switch {
 	case stopRequested && result.Canceled:
@@ -269,6 +274,22 @@ func (t *BashTool) finalBashResult(task *bashTask) *types.ToolResult {
 		Metadata:     message,
 		WorkspaceOps: []types.WorkspaceOperation{result.Operation},
 	}
+}
+
+// errorDetailTail keeps the end of stderr next to the exit code so a failed
+// command says why it failed; the model gets a reason it can act on instead of
+// a bare number.
+func errorDetailTail(stderr string) string {
+	trimmed := strings.TrimSpace(stderr)
+	if trimmed == "" {
+		return ""
+	}
+	runes := []rune(trimmed)
+	const limit = 300
+	if len(runes) > limit {
+		runes = runes[len(runes)-limit:]
+	}
+	return strings.TrimSpace(string(runes))
 }
 
 func (t *BashTool) runningBashResult(task *bashTask) *types.ToolResult {

@@ -27,6 +27,9 @@ Thumbs.db
 **/.agents/data/
 .agents/knowledge/
 **/.agents/knowledge/
+# Eval scaffold fixtures carry an empty knowledge index (matches `heron init`)
+!/eval/scaffolds/*/.agents/knowledge/
+!/eval/scaffolds/*/.agents/knowledge/**
 
 # Local model registry / credentials
 .agents/models.json
@@ -53,3 +56,10 @@ heron-connect.toml
 
 # npm 分发包产物（平台二进制包 + 主包）
 npm-dist/
+
+# Eval runner cache and default run output
+__pycache__/
+*.pyc
+/eval/runs*/
+# Eval local config (may hold API keys)
+/eval/config.local.json

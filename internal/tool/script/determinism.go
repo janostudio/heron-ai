@@ -26,13 +26,52 @@ var forbiddenPatterns = []struct {
 	re  *regexp.Regexp
 	msg string
 }{
-	{regexp.MustCompile(`\bawait\b`), "await is not available: this runtime has no async. Call tools directly and use the returned value"},
 	{regexp.MustCompile(`\basync\b`), "async functions are not available: every tool call returns its result synchronously"},
-	{regexp.MustCompile(`\bPromise\b`), "Promise is not available: there is no event loop, so a Promise would never settle"},
+	{regexp.MustCompile(`\bPromise\b`), "Promise is not available: there is no event loop, so a Promise would never settle. Batch read-only calls with tools.all([{name, args}, ...]) instead"},
 	{regexp.MustCompile(`\bsetTimeout\b|\bsetInterval\b`), "timers are not available: they make execution order time-dependent, which replay cannot reproduce"},
 	{regexp.MustCompile(`\bnew\s+Date\s*\(`), "new Date() reads the wall clock and breaks replay. Date.now() is pinned to the start of this script; use that instead"},
 	{regexp.MustCompile(`\brequire\s*\(`), "require is not available: this sandbox has no module system"},
 	{regexp.MustCompile(`\bimport\s*\(`), "dynamic import is not available: tools are pre-bound on the tools object"},
+}
+
+// awaitKeyword locates the await keyword outside literals/comments.
+var awaitKeyword = regexp.MustCompile(`\bawait\b`)
+
+// stripAwait removes the await keyword from code. Every tool returns its
+// result synchronously, so `await expr` and `expr` are the same value; accepting
+// the natural async-style spelling avoids a failed call without implying there
+// is an event loop. Property access (`.await`) and object keys keep their name.
+func stripAwait(code string) string {
+	stripped := stripNonCode(code)
+	locs := awaitKeyword.FindAllStringIndex(stripped, -1)
+	if len(locs) == 0 {
+		return code
+	}
+	out := []byte(code)
+	for _, loc := range locs {
+		prev := loc[0] - 1
+		for prev >= 0 && isSpaceByte(stripped[prev]) {
+			prev--
+		}
+		if prev >= 0 && stripped[prev] == '.' {
+			continue
+		}
+		next := loc[1]
+		for next < len(stripped) && isSpaceByte(stripped[next]) {
+			next++
+		}
+		if next < len(stripped) && stripped[next] == ':' {
+			continue
+		}
+		for i := loc[0]; i < loc[1]; i++ {
+			out[i] = ' '
+		}
+	}
+	return string(out)
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 // CheckSource rejects code that cannot run deterministically. It runs before

@@ -263,7 +263,6 @@ func TestSourceRejectsAsyncConstructs(t *testing.T) {
 		code string
 		want string
 	}{
-		{"await", `const x = await tools.Read({file: "a"}); return x;`, "await is not available"},
 		{"promise", `return Promise.resolve(1);`, "Promise is not available"},
 		{"timer", `setTimeout(() => {}, 1); return 1;`, "timers are not available"},
 		{"newDate", `return new Date().getTime();`, "new Date()"},
@@ -300,7 +299,6 @@ func TestSourceCheckIgnoresLiteralsAndComments(t *testing.T) {
 	}
 
 	stillRejected := []string{
-		`const x = await tools.Read({file: "a"}); return x;`,
 		`setTimeout(() => {}, 1); return 1;`,
 		`const fs = require("fs"); return 1;`,
 		`const m = import("x"); return m;`,
@@ -310,6 +308,25 @@ func TestSourceCheckIgnoresLiteralsAndComments(t *testing.T) {
 	for _, code := range stillRejected {
 		require.Error(t, CheckSource(code))
 	}
+}
+
+func TestAwaitKeywordIsIgnored(t *testing.T) {
+	caller := newFakeCaller()
+	r := newRunner(caller)
+	ex, err := r.Run(context.Background(), RunRequest{
+		ScriptID:  "s-await",
+		Code:      `const x = await tools.Read({file: "a"}); return x.content;`,
+		ToolNames: []string{"Read"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, caller.callCount())
+	assert.Equal(t, "ok:Read", ex.Value)
+}
+
+func TestStripAwaitLeavesNamesAndLiterals(t *testing.T) {
+	code := `const o = {}; o.await = 1; const t = "await tools.Read"; return t + o.await;`
+	require.Equal(t, code, stripAwait(code))
+	require.Contains(t, stripAwait(`const x = await tools.Read({file: "a"});`), `x =       tools.Read`)
 }
 
 func TestStepBudgetStopsRunawayToolCalls(t *testing.T) {

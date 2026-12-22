@@ -92,18 +92,19 @@ type agentInputs struct {
 
 // inputsFor resolves which of the three trees this caller may read.
 //
-// .agents/knowledge is named unconditionally and the two private trees only
-// when they hold entries. The asymmetry is deliberate and is the R1 rule
-// restated as prompt text: the shared tree is readable by everyone, so every
-// caller "may see" it, while a private tree is readable only by its owner —
-// and only worth naming when it actually holds something.
+// Every tree is named only when it holds entries. A directory that is absent or
+// empty (including one holding only index.md) is not advertised: the block
+// tells the model to read the index first, so naming an empty `.agents/knowledge`
+// costs calls on every such workspace and naming a missing one produces a
+// failed `ls`/`cat` the model did not need to make.
 //
-// Errors from a private probe are recorded as "has entries" — see hasEntries
-// for why that direction is the safe one at a prompt-building call site.
-//
-// The shared tree is NOT probed, deliberately: see Text.
+// Errors from a probe are recorded as "has entries" — see hasEntries for why
+// that direction is the safe one at a prompt-building call site.
 func (p *KnowledgePointer) inputsFor(ctx context.Context, agentID, teamID string) agentInputs {
-	inputs := agentInputs{globalDir: p.global}
+	inputs := agentInputs{}
+	if p.global != "" && hasEntries(ctx, p.files, p.global) {
+		inputs.globalDir = p.global
+	}
 	if agentID != "" {
 		dir := path.Join(p.private, knowledgeLocationRoots.Agents, agentID, knowledgeLocationRoots.Global)
 		if hasEntries(ctx, p.files, dir) {
@@ -140,12 +141,18 @@ func (p *KnowledgePointer) Text(ctx context.Context, agentID, teamID string) str
 		return ""
 	}
 	inputs := p.inputsFor(ctx, agentID, teamID)
-	dirs := []string{inputs.globalDir}
+	dirs := make([]string, 0, 3)
+	if inputs.globalDir != "" {
+		dirs = append(dirs, inputs.globalDir)
+	}
 	if inputs.agentDir != "" {
 		dirs = append(dirs, inputs.agentDir)
 	}
 	if inputs.teamDir != "" {
 		dirs = append(dirs, inputs.teamDir)
+	}
+	if len(dirs) == 0 && len(p.readRoots) == 0 {
+		return ""
 	}
 	return renderPointerBlock(dirs, inputs.hasPrivate, p.readRoots)
 }
@@ -173,11 +180,13 @@ func renderPointerBlock(dirs []string, hasPrivate bool, readRoots []string) stri
 	b.WriteString("Search the knowledge directories with Grep (search by pattern), Glob\n")
 	b.WriteString("(list files) and then Read (open one). Do this before concluding there\n")
 	b.WriteString("is no guidance on a topic.\n\n")
-	b.WriteString("Readable knowledge directories:\n")
-	for _, dir := range dirs {
-		b.WriteString("- ")
-		b.WriteString(dir)
-		b.WriteString("/\n")
+	if len(dirs) > 0 {
+		b.WriteString("Readable knowledge directories:\n")
+		for _, dir := range dirs {
+			b.WriteString("- ")
+			b.WriteString(dir)
+			b.WriteString("/\n")
+		}
 	}
 	if hasPrivate {
 		b.WriteString("\nThe agent-private and team-private directories above are yours; other\n")
@@ -195,8 +204,8 @@ func renderPointerBlock(dirs []string, hasPrivate bool, readRoots []string) stri
 		}
 	}
 	b.WriteString("\nKnowledge files are Markdown with YAML frontmatter (id, kind, topic, title,\n")
-	b.WriteString("summary, scope). Each knowledge directory has a generated index.md listing its\n")
-	b.WriteString("topics (<topic>/index.md lists that topic's entries); read that index first,\n")
+	b.WriteString("summary, scope). If a knowledge directory has an index.md, it lists its topics\n")
+	b.WriteString("(<topic>/index.md lists that topic's entries); read that index first when it exists,\n")
 	b.WriteString("then Read the entry itself. Prefer an entry whose frontmatter matches the\n")
 	b.WriteString("situation at hand over your own recollection; the body, not the summary, is the source.")
 	return b.String()
