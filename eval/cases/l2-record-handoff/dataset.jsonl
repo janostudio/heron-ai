@@ -1,0 +1,1 @@
+{"id": "l2-record-handoff", "input": "Identify the failing module and hand the diagnosis to the team that fixes it.", "metadata": {"heron": {"scaffold": "flow-handoff"}, "workspace_template": "l2-record-handoff/fixtures/repo", "checks": [{"record_consumed": {"name": "DiagnosisReport"}}, {"turn_status": "completed"}]}}

@@ -1,23 +1,13 @@
 id: eval_team
-goal: Analyse the task first, then carry it out.
+goal: Inspect the workspace and report whether it is ready.
 
 calls:
-  analyze:
-    type: agent
-    agent: analyzer
-    responsibility: Inspect the workspace and record the findings.
-    inputs:
-      user_message: true
-    output:
-      record: AnalysisNote
-
   work:
     type: agent
-    agent: fixer
-    depends_on: [analyze]
-    responsibility: Complete the task using the analysis.
+    agent: analyzer
+    responsibility: Inspect the workspace and report ready.
     inputs:
-      flow_records: [AnalysisNote]
+      user_message: true
     output:
       record: TaskResult
 

@@ -87,6 +87,8 @@ heron --check-config --flow .agents/flows/default.yml
 heron --version
 ```
 
+See [eval/README.md](../eval/README.md) for `heron eval` setup, configuration and result layout.
+
 ## Flag reference
 
 | Flag | Type | Default | Meaning |

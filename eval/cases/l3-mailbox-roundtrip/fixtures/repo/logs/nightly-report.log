@@ -1,0 +1,6 @@
+2026-01-01 02:00:03 nightly_report.sh start
+Traceback (most recent call last):
+  File "scripts/report.py", line 12, in main
+    total += int(row[2])
+ValueError: invalid literal for int() with base 10: ''
+2026-01-01 02:00:03 nightly_report.sh exit 1

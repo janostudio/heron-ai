@@ -1,0 +1,25 @@
+id: isolation_team
+goal: Run two independent calls a and b and keep each call's private fact separate.
+
+calls:
+  a:
+    type: agent
+    agent: agent_a
+    responsibility: Report your own private fact.
+    inputs:
+      user_message: true
+    output:
+      record: NoteA
+
+  b:
+    type: agent
+    agent: agent_b
+    responsibility: Report your own private fact.
+    inputs:
+      user_message: true
+    output:
+      record: NoteB
+
+output:
+  from: a
+  record: NoteA

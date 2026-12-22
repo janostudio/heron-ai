@@ -27,9 +27,6 @@ Thumbs.db
 **/.agents/data/
 .agents/knowledge/
 **/.agents/knowledge/
-# Eval scaffold fixtures carry an empty knowledge index (matches `heron init`)
-!/eval/scaffolds/*/.agents/knowledge/
-!/eval/scaffolds/*/.agents/knowledge/**
 
 # Local model registry / credentials
 .agents/models.json

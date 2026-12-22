@@ -55,6 +55,12 @@ class Observation:
     status: str = ""
     user_input: str = ""
     records: list[str] = field(default_factory=list)
+    records_consumed: list[str] = field(default_factory=list)
+    turn_origins: list[str] = field(default_factory=list)
+    turn_starts: list[dict] = field(default_factory=list)
+    team_turn_spans: list[dict] = field(default_factory=list)
+    team_turn_overlaps: list[str] = field(default_factory=list)
+    mailbox_events: list[dict] = field(default_factory=list)
     compactions: int = 0
     compaction_summaries: list[str] = field(default_factory=list)
     team_turns: list[str] = field(default_factory=list)
@@ -127,6 +133,8 @@ def observe(session_dir: str | Path) -> Observation:
     obs = Observation(events=events)
     calls: dict[str, ToolCall] = {}
     order: list[str] = []
+    active_team_turns: dict[str, str] = {}
+    team_spans: dict[str, dict] = {}
 
     for event in events:
         etype = str(event.get("type") or "")
@@ -136,7 +144,11 @@ def observe(session_dir: str | Path) -> Observation:
 
         if etype == "session.turn.started":
             turn = payload.get("turn") or {}
-            obs.origin = str(turn.get("origin") or obs.origin)
+            origin = str(turn.get("origin") or payload.get("origin") or "")
+            obs.origin = origin or obs.origin
+            if origin:
+                obs.turn_origins.append(origin)
+                obs.turn_starts.append({"seq": int(event.get("seq") or 0), "origin": origin})
             obs.user_input = str(payload.get("input") or turn.get("input") or obs.user_input)
         elif etype == "session.turn.ended":
             obs.stop_reason = str(payload.get("stop_reason") or "")
@@ -151,13 +163,46 @@ def observe(session_dir: str | Path) -> Observation:
             name = record.get("name")
             if name:
                 obs.records.append(str(name))
+        elif etype == "session.record.consumed":
+            record = payload.get("record") or {}
+            name = record.get("name")
+            if name:
+                obs.records_consumed.append(str(name))
+        elif etype.startswith("session.mailbox.message."):
+            msg = payload.get("message") or {}
+            to = msg.get("to") or {}
+            obs.mailbox_events.append({
+                "type": etype,
+                "message_id": str(msg.get("message_id") or ""),
+                "to_team": str(to.get("team_id") or event.get("team_id") or ""),
+                "kind": str(msg.get("kind") or ""),
+                "seq": int(event.get("seq") or 0),
+            })
         elif etype == "session.context.compacted":
             obs.compactions += 1
             obs.compaction_summaries.append(str(payload.get("summary") or ""))
         elif etype == "session.team_turn.started":
-            team_id = event.get("team_id")
+            team_id = str(event.get("team_id") or "")
+            turn_id = str(event.get("team_turn_id") or "")
             if team_id:
-                obs.team_turns.append(str(team_id))
+                obs.team_turns.append(team_id)
+                if team_id in active_team_turns:
+                    obs.team_turn_overlaps.append(
+                        f"{team_id}: overlapping turns {active_team_turns[team_id]} and {turn_id or '?'}"
+                    )
+                active_team_turns[team_id] = turn_id or "?"
+                span = {"team_id": team_id, "team_turn_id": turn_id, "start_seq": int(event.get("seq") or 0), "end_seq": None}
+                obs.team_turn_spans.append(span)
+                if turn_id:
+                    team_spans[turn_id] = span
+        elif etype == "session.team_turn.ended":
+            team_id = str(event.get("team_id") or "")
+            turn_id = str(event.get("team_turn_id") or "")
+            span = team_spans.get(turn_id)
+            if span is not None:
+                span["end_seq"] = int(event.get("seq") or 0)
+            if team_id and active_team_turns.get(team_id) is not None:
+                del active_team_turns[team_id]
         elif etype == "session.agent.model_response":
             response = ModelResponse(
                 round=int(payload.get("round") or 0),
@@ -237,6 +282,11 @@ def summary(obs: Observation) -> dict:
         "tool_failure_classes": obs.tool_failure_classes,
         "usage": obs.usage,
         "records": obs.records,
+        "records_consumed": obs.records_consumed,
+        "turn_origins": obs.turn_origins,
+        "team_turn_spans": obs.team_turn_spans,
+        "team_turn_overlaps": obs.team_turn_overlaps,
+        "mailbox_events": obs.mailbox_events,
         "compactions": obs.compactions,
         "compaction_summaries": obs.compaction_summaries,
         "team_turns": obs.team_turns,

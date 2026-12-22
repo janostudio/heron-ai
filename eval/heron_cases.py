@@ -11,13 +11,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-SCAFFOLDS = ("agent", "team", "flow")
+SCAFFOLDS = ("agent", "team", "team-isolation", "flow", "flow-route", "flow-handoff")
 # Arms are named after the single switch each one sets: tools.repl.enabled.
 ARMS = ("repl-on", "repl-off")
 
 SAMPLE_KEYS = {"id", "input", "metadata"}
 METADATA_KEYS = {"heron", "workspace_template", "checks"}
-HERON_KEYS = {"scaffold"}
+HERON_KEYS = {"scaffold", "turns", "wait_wakeup"}
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -32,6 +32,28 @@ def eval_dir() -> Path:
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise CaseError(message)
+
+
+def _validate_counted_entity(arg: Any, where: str, check_name: str, key: str) -> None:
+    _require(isinstance(arg, dict), f"{where}: {check_name} takes an object")
+    unknown = set(arg) - {key, "times"}
+    _require(not unknown, f"{where}: {check_name} has unknown keys {sorted(unknown)}")
+    _require(
+        isinstance(arg.get(key), str) and bool(arg[key].strip()),
+        f"{where}: {check_name}.{key} must be a non-empty string",
+    )
+    if "times" in arg:
+        times = arg["times"]
+        _require(isinstance(times, dict), f"{where}: {check_name}.times takes an object")
+        unknown = set(times) - {"min", "max"}
+        _require(not unknown, f"{where}: {check_name}.times has unknown keys {sorted(unknown)}")
+        for bound in ("min", "max"):
+            if bound in times:
+                value = times[bound]
+                _require(
+                    isinstance(value, int) and not isinstance(value, bool) and value >= 0,
+                    f"{where}: {check_name}.times.{bound} must be a non-negative integer",
+                )
 
 
 def _validate_check(check: Any, where: str) -> None:
@@ -65,7 +87,29 @@ def _validate_check(check: Any, where: str) -> None:
             f"{where}: tool_call_streak.max must be a non-negative integer",
         )
     elif name == "no_failed_tool_calls":
-        _require(isinstance(arg, bool), f"{where}: no_failed_tool_calls takes a boolean")
+        _require(
+            isinstance(arg, bool) or isinstance(arg, dict),
+            f"{where}: no_failed_tool_calls takes a boolean or an object",
+        )
+        if isinstance(arg, dict):
+            unknown = set(arg) - {"max", "ignore_classes"}
+            _require(
+                not unknown,
+                f"{where}: no_failed_tool_calls has unknown keys {sorted(unknown)}",
+            )
+            if "max" in arg:
+                value = arg["max"]
+                _require(
+                    isinstance(value, int) and not isinstance(value, bool) and value >= 0,
+                    f"{where}: no_failed_tool_calls.max must be a non-negative integer",
+                )
+            if "ignore_classes" in arg:
+                classes = arg["ignore_classes"]
+                _require(
+                    isinstance(classes, list)
+                    and all(isinstance(item, str) and item.strip() for item in classes),
+                    f"{where}: no_failed_tool_calls.ignore_classes must be a list of strings",
+                )
     elif name == "survives_compaction":
         _require(isinstance(arg, dict), f"{where}: survives_compaction takes an object")
         unknown = set(arg) - {"text"}
@@ -73,6 +117,73 @@ def _validate_check(check: Any, where: str) -> None:
         _require(
             isinstance(arg.get("text"), str) and bool(arg["text"].strip()),
             f"{where}: survives_compaction.text must be a non-empty string",
+        )
+    elif name == "tool_called":
+        _validate_counted_entity(arg, where, "tool_called", "name")
+    elif name == "team_activated":
+        _validate_counted_entity(arg, where, "team_activated", "team")
+    elif name == "record_consumed":
+        _require(isinstance(arg, dict), f"{where}: record_consumed takes an object")
+        unknown = set(arg) - {"name"}
+        _require(not unknown, f"{where}: record_consumed has unknown keys {sorted(unknown)}")
+        _require(
+            isinstance(arg.get("name"), str) and bool(arg["name"].strip()),
+            f"{where}: record_consumed.name must be a non-empty string",
+        )
+    elif name == "transcript_isolated":
+        _require(isinstance(arg, dict), f"{where}: transcript_isolated takes an object")
+        unknown = set(arg) - {"calls", "markers"}
+        _require(not unknown, f"{where}: transcript_isolated has unknown keys {sorted(unknown)}")
+        calls = arg.get("calls")
+        _require(
+            isinstance(calls, list) and len(calls) >= 2
+            and all(isinstance(item, str) and item.strip() for item in calls),
+            f"{where}: transcript_isolated.calls must be a list of at least two strings",
+        )
+        if "markers" in arg:
+            markers = arg["markers"]
+            _require(
+                isinstance(markers, list) and len(markers) == len(calls)
+                and all(isinstance(item, str) and item.strip() for item in markers),
+                f"{where}: transcript_isolated.markers must be a list of strings matching calls",
+            )
+    elif name == "no_parallel_team_turn":
+        _require(isinstance(arg, bool), f"{where}: no_parallel_team_turn takes a boolean")
+    elif name == "turn_origin":
+        _require(isinstance(arg, dict), f"{where}: turn_origin takes an object")
+        unknown = set(arg) - {"origin", "order", "unique"}
+        _require(not unknown, f"{where}: turn_origin has unknown keys {sorted(unknown)}")
+        if "origin" in arg:
+            _require(
+                isinstance(arg["origin"], str) and bool(arg["origin"].strip()),
+                f"{where}: turn_origin.origin must be a non-empty string",
+            )
+        if "order" in arg:
+            order = arg["order"]
+            _require(
+                isinstance(order, list) and len(order) >= 2
+                and all(isinstance(item, str) and item.strip() for item in order),
+                f"{where}: turn_origin.order must be a list of at least two strings",
+            )
+        _require("origin" in arg or "order" in arg, f"{where}: turn_origin needs origin or order")
+        if "unique" in arg:
+            _require(isinstance(arg["unique"], bool), f"{where}: turn_origin.unique takes a boolean")
+    elif name == "mailbox_roundtrip":
+        _require(isinstance(arg, dict), f"{where}: mailbox_roundtrip takes an object")
+        unknown = set(arg) - {"team"}
+        _require(not unknown, f"{where}: mailbox_roundtrip has unknown keys {sorted(unknown)}")
+        _require(
+            isinstance(arg.get("team"), str) and bool(arg["team"].strip()),
+            f"{where}: mailbox_roundtrip.team must be a non-empty string",
+        )
+    elif name == "final_text_contains":
+        _require(
+            isinstance(arg, list) and bool(arg),
+            f"{where}: final_text_contains takes a non-empty list of strings",
+        )
+        _require(
+            all(isinstance(item, str) and bool(item.strip()) for item in arg),
+            f"{where}: final_text_contains entries must be non-empty strings",
         )
     else:
         raise CaseError(f"{where}: unknown check {name!r}")
@@ -102,6 +213,15 @@ def _validate_sample(sample: Any, where: str, cases_root: Path, eval_root: Path)
     _require(isinstance(heron, dict), f"{where}: metadata.heron must be an object")
     unknown = set(heron) - HERON_KEYS
     _require(not unknown, f"{where}: unknown metadata.heron keys {sorted(unknown)}")
+    if "turns" in heron:
+        turns = heron["turns"]
+        _require(
+            isinstance(turns, list) and len(turns) >= 2
+            and all(isinstance(item, str) and item.strip() for item in turns),
+            f"{where}: metadata.heron.turns must be a list of at least two non-empty strings",
+        )
+    if "wait_wakeup" in heron:
+        _require(isinstance(heron["wait_wakeup"], bool), f"{where}: metadata.heron.wait_wakeup takes a boolean")
     scaffold = heron.get("scaffold")
     _require(scaffold in SCAFFOLDS, f"{where}: scaffold must be one of {list(SCAFFOLDS)}")
     scaffold_agents = eval_root / "scaffolds" / scaffold / ".agents" / "agents"

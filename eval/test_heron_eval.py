@@ -65,7 +65,19 @@ class LoadCasesTests(unittest.TestCase):
         cases = load_cases(Path(__file__).resolve().parent / "cases")
         self.assertEqual(
             sorted(case["id"] for case in cases),
-            ["l1-compaction-constraint", "l1-convergence-rename"],
+            [
+                "l1-compaction-constraint",
+                "l1-convergence-rename",
+                "l1-error-recovery-build",
+                "l1-tool-choice-grep",
+                "l2-dispatch-investigate",
+                "l2-isolation-cross-team",
+                "l2-no-parallel-team",
+                "l2-record-handoff",
+                "l3-mailbox-roundtrip",
+                "l3-resume-context",
+                "l3-route-whitelist",
+            ],
         )
 
     def test_rejects_unknown_check(self) -> None:
@@ -312,6 +324,174 @@ class ChecksTests(unittest.TestCase):
         self.assertTrue(ok["passed"], ok["detail"])
         self.assertFalse(bad["passed"], bad["detail"])
         self.assertIn("identical arguments", bad["detail"])
+
+    def test_tool_called_bounds(self) -> None:
+        obs = self._bash_obs(["alpha", "beta"])
+        ok = evaluate([{"tool_called": {"name": "Bash", "times": {"min": 2, "max": 2}}}], obs, ".")[0]
+        under = evaluate([{"tool_called": {"name": "Bash", "times": {"min": 3}}}], obs, ".")[0]
+        over = evaluate([{"tool_called": {"name": "Bash", "times": {"max": 1}}}], obs, ".")[0]
+        self.assertTrue(ok["passed"], ok["detail"])
+        self.assertFalse(under["passed"])
+        self.assertFalse(over["passed"])
+
+    def test_final_text_contains_checks_reply(self) -> None:
+        events = [
+            {
+                "seq": 1,
+                "type": "session.turn.ended",
+                "flow_session_id": "fs_demo",
+                "payload": {
+                    "stop_reason": "end_turn",
+                    "reply": "Hits in pkg/storage/writer.go and pkg/storage/format.go",
+                    "session": {"status": "idle"},
+                },
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = observe(_write_session(Path(tmp), events))
+        ok = evaluate(
+            [{"final_text_contains": ["pkg/storage/writer.go", "pkg/storage/format.go"]}], obs, "."
+        )[0]
+        missing = evaluate([{"final_text_contains": ["pkg/storage/writer.go", "pkg/missing.go"]}], obs, ".")[0]
+        self.assertTrue(ok["passed"], ok["detail"])
+        self.assertFalse(missing["passed"])
+        self.assertIn("pkg/missing.go", missing["detail"])
+
+    def test_team_activated_counts_team_turns(self) -> None:
+        events = [
+            {
+                "seq": 1,
+                "type": "session.team_turn.started",
+                "flow_session_id": "fs_demo",
+                "team_id": "analyze",
+                "payload": {},
+            },
+            {
+                "seq": 2,
+                "type": "session.team_turn.started",
+                "flow_session_id": "fs_demo",
+                "team_id": "front",
+                "payload": {},
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = observe(_write_session(Path(tmp), events))
+        ok = evaluate([{"team_activated": {"team": "analyze", "times": {"min": 1}}}], obs, ".")[0]
+        none = evaluate([{"team_activated": {"team": "coding", "times": {"min": 1}}}], obs, ".")[0]
+        self.assertTrue(ok["passed"], ok["detail"])
+        self.assertFalse(none["passed"])
+
+    def test_no_failed_tool_calls_can_ignore_error_classes(self) -> None:
+        events = [
+            {
+                "seq": 1,
+                "type": "session.tool_call.started",
+                "flow_session_id": "fs_demo",
+                "payload": {"tool_call_id": "c1", "tool_name": "Bash", "arguments": {"command": "grep x ."}},
+            },
+            {
+                "seq": 2,
+                "type": "session.tool_call.failed",
+                "flow_session_id": "fs_demo",
+                "payload": {
+                    "tool_call_id": "c1",
+                    "tool_name": "Bash",
+                    "error": "command exited with code 1",
+                    "error_class": "command_failed",
+                },
+            },
+            {
+                "seq": 3,
+                "type": "session.tool_call.started",
+                "flow_session_id": "fs_demo",
+                "payload": {"tool_call_id": "c2", "tool_name": "Read", "arguments": {"file": ".agents/data/x"}},
+            },
+            {
+                "seq": 4,
+                "type": "session.tool_call.failed",
+                "flow_session_id": "fs_demo",
+                "payload": {
+                    "tool_call_id": "c2",
+                    "tool_name": "Read",
+                    "error": "path is outside what this tool can read",
+                    "error_class": "permission_policy",
+                },
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = observe(_write_session(Path(tmp), events))
+        strict = evaluate([{"no_failed_tool_calls": True}], obs, ".")[0]
+        filtered = evaluate(
+            [{"no_failed_tool_calls": {"max": 0, "ignore_classes": ["command_failed", "not_found"]}}],
+            obs,
+            ".",
+        )[0]
+        self.assertFalse(strict["passed"])
+        self.assertFalse(filtered["passed"], "permission_policy must still fail")
+        self.assertEqual(filtered["detail"], "failed tool calls: 1 (max 0) ({'permission_policy': 1}); ignored 1 (command_failed, not_found)")
+
+    def test_record_consumed_turn_origin_and_team_overlap(self) -> None:
+        events = [
+            {"seq": 1, "type": "session.turn.started", "flow_session_id": "fs_demo",
+             "payload": {"turn": {"origin": "user"}}},
+            {"seq": 2, "type": "session.record.published", "flow_session_id": "fs_demo",
+             "payload": {"record": {"name": "DiagnosisReport"}}},
+            {"seq": 3, "type": "session.record.consumed", "flow_session_id": "fs_demo",
+             "payload": {"record": {"name": "DiagnosisReport"}}},
+            {"seq": 4, "type": "session.team_turn.started", "flow_session_id": "fs_demo",
+             "team_id": "analyze", "team_turn_id": "tt_1", "payload": {}},
+            {"seq": 5, "type": "session.team_turn.started", "flow_session_id": "fs_demo",
+             "team_id": "analyze", "team_turn_id": "tt_2", "payload": {}},
+            {"seq": 6, "type": "session.team_turn.ended", "flow_session_id": "fs_demo",
+             "team_id": "analyze", "team_turn_id": "tt_1", "payload": {}},
+            {"seq": 7, "type": "session.team_turn.ended", "flow_session_id": "fs_demo",
+             "team_id": "analyze", "team_turn_id": "tt_2", "payload": {}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = observe(_write_session(Path(tmp), events))
+        checks = evaluate([
+            {"record_consumed": {"name": "DiagnosisReport"}},
+            {"turn_origin": {"origin": "user"}},
+            {"no_parallel_team_turn": False},
+        ], obs, ".")
+        self.assertTrue(all(item["passed"] for item in checks), checks)
+        self.assertEqual(len(obs.team_turn_overlaps), 1)
+
+    def test_transcript_isolated_detects_cross_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, ".agents", "data", "agent-transcripts")
+            root.mkdir(parents=True)
+            (root / "fs:team:a.json").write_text(json.dumps({"call_id": "a", "messages": [{"content": "FACT_A"}]}), encoding="utf-8")
+            (root / "fs:team:b.json").write_text(json.dumps({"call_id": "b", "messages": [{"content": "FACT_B"}]}), encoding="utf-8")
+            ok = evaluate(
+                [{"transcript_isolated": {"calls": ["a", "b"], "markers": ["FACT_A", "FACT_B"]}}],
+                self._obs(), tmp,
+            )[0]
+            self.assertTrue(ok["passed"], ok["detail"])
+            (root / "fs:team:b.json").write_text(json.dumps({"call_id": "b", "messages": [{"content": "FACT_A FACT_B"}]}), encoding="utf-8")
+            leaked = evaluate(
+                [{"transcript_isolated": {"calls": ["a", "b"], "markers": ["FACT_A", "FACT_B"]}}],
+                self._obs(), tmp,
+            )[0]
+            self.assertFalse(leaked["passed"])
+
+    def test_mailbox_roundtrip_accepts_dispatch_then_wakeup(self) -> None:
+        events = [
+            {"seq": 1, "type": "session.turn.started", "flow_session_id": "fs_demo",
+             "payload": {"turn": {"origin": "user"}}},
+            {"seq": 2, "type": "session.team_turn.started", "flow_session_id": "fs_demo",
+             "team_id": "analyze", "team_turn_id": "tt_a", "payload": {}},
+            {"seq": 3, "type": "session.team_turn.ended", "flow_session_id": "fs_demo",
+             "team_id": "analyze", "team_turn_id": "tt_a", "payload": {}},
+            {"seq": 4, "type": "session.turn.started", "flow_session_id": "fs_demo",
+             "payload": {"turn": {"origin": "tool"}}},
+            {"seq": 5, "type": "session.team_turn.started", "flow_session_id": "fs_demo",
+             "team_id": "front", "team_turn_id": "tt_b", "payload": {}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = observe(_write_session(Path(tmp), events))
+        result = evaluate([{"mailbox_roundtrip": {"team": "analyze"}}], obs, ".")[0]
+        self.assertTrue(result["passed"], result["detail"])
 
     def test_survives_compaction_requires_text_in_summary(self) -> None:
         events = [

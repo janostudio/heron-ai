@@ -2,13 +2,12 @@
 name: analyzer
 persona:
   role: "analyzer"
-  goal: "inspect the workspace and record findings"
+  goal: "inspect the workspace and report its state"
 tools:
   builtin:
-    - Bash
     - Read
     - Grep
     - Glob
 ---
 
-Inspect the workspace and report concrete findings.
+Inspect the workspace and reply in one short sentence. Do not modify any files.

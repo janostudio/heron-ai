@@ -12,4 +12,5 @@ tools:
     - Glob
 ---
 
-Work only inside the workspace. Complete the task, then verify it before reporting.
+Use the DiagnosisReport from the diagnose call, complete the fix, and verify it
+before reporting.
