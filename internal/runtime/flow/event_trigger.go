@@ -21,8 +21,11 @@ func eventText(in types.UserInput, trigger *types.TriggerInfo) string {
 	if trigger == nil {
 		return ""
 	}
-	return fmt.Sprintf("event %q (source=%s, type=%s, id=%s)",
-		trigger.Type, trigger.Source, trigger.Type, trigger.EventID)
+	kind := strings.TrimSpace(trigger.Type)
+	if kind == "" {
+		kind = "unspecified"
+	}
+	return fmt.Sprintf("event %s (source=%s, id=%s)", kind, trigger.Source, trigger.EventID)
 }
 
 // eventMatches reports whether one subscription accepts this event. Source is
@@ -248,6 +251,14 @@ func (r *Runtime) handleEventInput(ctx context.Context, sessionID string, in typ
 			result, err = r.handleUserInput(ctx, sessionID, subIn)
 		}
 		if err != nil {
+			// Matched but not started: the subscription's turn was refused at
+			// entry (a dependency with no output, a target that cannot run).
+			// Record it so a delivery that ran nobody is still explainable
+			// from the stream, then hand the failure back to the caller.
+			r.recordEventTrace(ctx, sessionID, types.EventEventSkipped, in, map[string]any{
+				"team":   sub.Team,
+				"reason": err.Error(),
+			})
 			logging.Error("event turn failed", map[string]any{
 				"flow_session_id": sessionID,
 				"source":          trigger.Source,

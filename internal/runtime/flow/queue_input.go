@@ -223,21 +223,40 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 		} else {
 			r.reserveTeamTurn(sessionID, target)
 		}
-		go func(defs *types.Definitions, session types.FlowSession, target string, work activation, isolated bool, input string, blocks []types.ContextBlock, origin string) {
+		go func(defs *types.Definitions, session types.FlowSession, target string, work activation, isolated bool, input string, blocks []types.ContextBlock, origin string, claimed types.MailboxMessage) {
 			if isolated {
 				defer r.releaseInstanceTurn(sessionID, target, work.taskKey)
 			} else {
 				defer r.releaseTeamTurn(sessionID, target)
 			}
-			if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
+			_, runErr := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
 				[]activation{work},
-				origin, time.Now().UTC(), nil, nil); err != nil {
+				origin, time.Now().UTC(), nil, nil)
+			if runErr != nil {
 				logging.Error("run queued user input", map[string]any{
 					"flow_session_id": session.ID,
-					"error":           err.Error(),
+					"error":           runErr.Error(),
+				})
+				if _, deadErr := r.markMessageDead(ctx, session, claimed, runErr.Error()); deadErr != nil {
+					logging.Error("mark queued input dead", map[string]any{
+						"flow_session_id": session.ID,
+						"message_id":      claimed.MessageID,
+						"error":           deadErr.Error(),
+					})
+				}
+				return
+			}
+			// The message has now been served: record it the way every other
+			// mailbox path does, so a reader of the event stream sees the
+			// message reach its turn instead of stopping at "claimed".
+			if _, deliverErr := r.deliverMessage(ctx, session, claimed, nil); deliverErr != nil {
+				logging.Error("deliver queued input", map[string]any{
+					"flow_session_id": session.ID,
+					"message_id":      claimed.MessageID,
+					"error":           deliverErr.Error(),
 				})
 			}
-		}(defs, session, target, work, isolated, input, blocks, origin)
+		}(defs, session, target, work, isolated, input, blocks, origin, claimed)
 	}
 }
 
@@ -301,7 +320,23 @@ func (r *Runtime) pendingUserInput(ctx context.Context, sessionID string) (types
 		}
 	}
 	blocked := make(map[string]bool)
-	for _, msg := range sortedPendingUserInput(box) {
+	messages := sortedPendingUserInput(box)
+	// A person's message outranks an event anywhere in the queue, not only on
+	// the same Team: while any user message is still waiting, events wait even
+	// when they belong to a Team that is free. An event is background work;
+	// running it ahead of a person's question because another Team happens to
+	// be busy is the queue jump this ordering exists to prevent.
+	userWaiting := false
+	for _, msg := range messages {
+		if msg.Kind == mailboxKindUser {
+			userWaiting = true
+			break
+		}
+	}
+	for _, msg := range messages {
+		if msg.Kind == mailboxKindEvent && userWaiting {
+			continue
+		}
 		target, _ := msg.Payload["target_team"].(string)
 		target = strings.TrimSpace(target)
 		if target == "" {

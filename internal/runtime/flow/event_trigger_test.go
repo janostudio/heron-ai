@@ -403,3 +403,176 @@ func TestEventMatchAndFilter(t *testing.T) {
 	require.False(t, eventFilterMatches(sub.Filter, trigger))
 	require.False(t, eventFilterMatches("payload.number > 143", trigger), "only equality is supported")
 }
+
+// AC-3 across Teams: while any user message is still waiting, an event for a
+// free Team must not start ahead of it. The event waits its turn for the
+// session, not only for its own Team.
+func TestEventWaitsBehindUserOnAnotherTeam(t *testing.T) {
+	defs := eventDefinitions()
+	defs.Flow.Teams["reviewer"] = types.FlowTeamBinding{
+		ID: "reviewer", TeamID: "reviewer-team", Inputs: types.InputSpec{UserMessage: true},
+	}
+	defs.Teams["reviewer-team"] = types.Team{ID: "reviewer-team"}
+	defs.Flow.Events = []types.FlowEventSub{{
+		ID:   "ci-failed",
+		On:   types.EventMatch{Source: "ci", Type: "pipeline.failed"},
+		Team: "reviewer",
+	}}
+	// The drain starts its turn in a goroutine: a quiet directory keeps the
+	// temp cleanup from racing the writes that turn still makes.
+	store := storage.NewFileStore(quietTempDir(t))
+	rec := &eventTurnRecorder{}
+	rt := newTestRuntime(defs, rec, storage.NewJSONLSessionWriter(store), nil)
+	rt.SetEventDedupe(NewFileEventDedupe(store))
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-event-cross", types.SessionIdle)
+
+	// Both messages are queued while a live turn holds the session: a person's
+	// message for the entry Team, and an event for the free reviewer Team.
+	_, clear := rt.markTurnRunning(ctx, session.ID)
+	defer clear()
+	_, err := rt.queueUserInput(ctx, session, types.UserInput{Text: "desk question", Team: "default"})
+	require.NoError(t, err)
+	eventIn := eventInput("ci", "evt-cross", "pipeline.failed", nil)
+	queued, err := rt.EnqueueEvent(ctx, session.ID, eventIn, false)
+	require.NoError(t, err)
+	require.True(t, queued.Queued)
+
+	clear()
+	// The entry Team is busy, so the person's message cannot run yet; the
+	// reviewer Team is free, so the old queue would run the event on it now.
+	require.True(t, rt.tryMarkTeamBusy(session.ID, "default"))
+	defer rt.clearTeamBusy(session.ID, "default")
+
+	rt.drainQueuedInput(ctx, session.ID)
+	require.Empty(t, rec.recorded(),
+		"no turn may start while a user message is pending, even on a free Team")
+
+	// The entry Team frees up: the person's message runs, and only then the event.
+	rt.clearTeamBusy(session.ID, "default")
+	rt.drainQueuedInput(ctx, session.ID)
+	require.Eventually(t, func() bool {
+		return len(rec.recorded()) == 2
+	}, 5*time.Second, 10*time.Millisecond, "both queued messages run once the block clears")
+
+	// The two turns run in their own goroutines once unblocked, so the record
+	// of who was served first is the claim order in the event stream.
+	events, replayErr := rt.replayFlowEvents(ctx, session.ID)
+	require.NoError(t, replayErr)
+	claimed := []string{}
+	for _, event := range events {
+		if event.Type != types.EventMailboxMessageClaimed {
+			continue
+		}
+		msg, _ := event.Payload["message"].(map[string]any)
+		claimed = append(claimed, msg["kind"].(string))
+	}
+	require.Equal(t, []string{mailboxKindUser, mailboxKindEvent}, claimed, "user claimed before the event")
+	// Let both drained turns finish their bookkeeping before the directory goes.
+	require.Eventually(t, func() bool {
+		box, loadErr := rt.loadMailbox(ctx, session.ID)
+		if loadErr != nil || len(box) == 0 {
+			return false
+		}
+		for _, msg := range box {
+			if msg.Status != types.MailboxDelivered {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 10*time.Millisecond, "both queued messages are delivered")
+}
+
+// AC-3's delivered event: a queued message that was served records
+// session.mailbox.message.delivered exactly once, after the turn it ran.
+func TestQueuedInputDeliversAfterItsTurn(t *testing.T) {
+	f := newEventFixture(t)
+	ctx := context.Background()
+	_, clear := f.rt.markTurnRunning(ctx, f.session.ID)
+	defer clear()
+	_, err := f.rt.queueUserInput(ctx, f.session, types.UserInput{Text: "person first"})
+	require.NoError(t, err)
+	in := eventInput("gh", "evt-deliver", "pull_request.review_comment.created", map[string]any{"number": 143})
+	queued, err := f.rt.EnqueueEvent(ctx, f.session.ID, in, false)
+	require.NoError(t, err)
+	require.True(t, queued.Queued)
+
+	clear()
+	f.rt.drainQueuedInput(ctx, f.session.ID)
+	require.Eventually(t, func() bool {
+		return len(f.eventsOfType(t, types.EventMailboxMessageDelivered)) == 2
+	}, 5*time.Second, 10*time.Millisecond, "each served message writes one delivered event")
+
+	require.Eventually(t, func() bool {
+		box, loadErr := f.rt.loadMailbox(ctx, f.session.ID)
+		if loadErr != nil || len(box) == 0 {
+			return false
+		}
+		for _, msg := range box {
+			if msg.Status != types.MailboxDelivered {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 10*time.Millisecond, "both messages end delivered")
+}
+
+// The fallback text an event hands a Team when the caller supplied none names
+// the event once: source, type, id, without repeating the type in the prefix.
+func TestEventTextFallbackNamesTheEventOnce(t *testing.T) {
+	trigger := &types.TriggerInfo{
+		Kind: "event", Source: "ci", EventID: "evt-7", Type: "pipeline.failed",
+	}
+	got := eventText(types.UserInput{}, trigger)
+	require.Equal(t, "event pipeline.failed (source=ci, id=evt-7)", got)
+	require.Equal(t, 1, strings.Count(got, "pipeline.failed"), "the type appears once")
+
+	require.Equal(t, "hello", eventText(types.UserInput{Text: "hello"}, trigger),
+		"a caller-supplied text is used as-is")
+	require.Equal(t, "", eventText(types.UserInput{Text: "  "}, nil),
+		"no trigger and no text means no text")
+	require.Equal(t, "event unspecified (source=ci, id=evt-8)",
+		eventText(types.UserInput{}, &types.TriggerInfo{Source: "ci", EventID: "evt-8"}),
+		"an event without a type still reads sensibly")
+}
+
+// A matched subscription whose turn was refused at entry leaves a skipped
+// trace, so a delivery that ran nobody is explainable from the stream.
+func TestEnqueueEventRecordsSkippedWhenTurnCannotStart(t *testing.T) {
+	defs := eventDefinitions()
+	// "verify" depends on "default", whose declared output record nothing has
+	// published in this session: the turn is refused at entry.
+	defs.Flow.Teams["verify"] = types.FlowTeamBinding{
+		ID: "verify", TeamID: "verify-team", DependsOn: []string{"default"},
+		Inputs: types.InputSpec{UserMessage: true},
+	}
+	defs.Teams["default-team"] = types.Team{ID: "default-team", Output: types.OutputSpec{Record: "Plan"}}
+	defs.Flow.Events = []types.FlowEventSub{{
+		ID:   "needs-plan",
+		On:   types.EventMatch{Source: "gh", Type: "pull_request.review_comment.*"},
+		Team: "verify",
+	}}
+	store := storage.NewFileStore(t.TempDir())
+	rec := &eventTurnRecorder{}
+	rt := newTestRuntime(defs, rec, storage.NewJSONLSessionWriter(store), nil)
+	rt.SetEventDedupe(NewFileEventDedupe(store))
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-event-skip", types.SessionIdle)
+
+	_, err := rt.EnqueueEvent(ctx, session.ID, eventInput("gh", "evt-skip",
+		"pull_request.review_comment.created", map[string]any{"number": 143}), false)
+	require.Error(t, err, "the dependency gate refuses the turn")
+	require.Empty(t, rec.recorded())
+
+	events, replayErr := rt.replayFlowEvents(ctx, session.ID)
+	require.NoError(t, replayErr)
+	skipped := 0
+	for _, event := range events {
+		if event.Type == types.EventEventSkipped {
+			skipped++
+			require.Equal(t, "verify", event.Payload["team"])
+			require.NotEmpty(t, event.Payload["reason"])
+		}
+	}
+	require.Equal(t, 1, skipped, "a refused matched event leaves one skipped trace")
+}
