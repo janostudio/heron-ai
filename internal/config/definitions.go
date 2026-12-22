@@ -135,6 +135,9 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 	if err := validateRecordReferences(flow, teams, flowTeamScopes); err != nil {
 		return nil, fmt.Errorf("validate record references: %w", err)
 	}
+	if err := validateEventSubscriptions(flow); err != nil {
+		return nil, fmt.Errorf("validate events: %w", err)
+	}
 
 	workspace, err := resolveWorkspace(flow, teams, agents)
 	if err != nil {
@@ -1177,4 +1180,72 @@ func validateAgentSupportDefinitions(
 		}
 	}
 	return nil
+}
+
+// validateEventSubscriptions checks the Flow's event subscriptions. The flow
+// file's unknown keys are dropped silently by the decoder, so a misspelled
+// subscription would simply never fire: this is where a wrong one is refused.
+func validateEventSubscriptions(flow types.Flow) error {
+	seen := make(map[string]bool, len(flow.Events))
+	for _, sub := range flow.Events {
+		id := strings.TrimSpace(sub.ID)
+		if id == "" {
+			return fmt.Errorf("event subscription requires an id")
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate event subscription %q", id)
+		}
+		seen[id] = true
+		if strings.TrimSpace(sub.On.Source) == "" {
+			return fmt.Errorf("event %q: on.source is required", id)
+		}
+		pattern := strings.TrimSpace(sub.On.Type)
+		if pattern == "" {
+			return fmt.Errorf("event %q: on.type is required", id)
+		}
+		if strings.Contains(pattern, "*") && !strings.HasSuffix(pattern, "*") {
+			return fmt.Errorf("event %q: on.type supports a trailing * only: %q", id, pattern)
+		}
+		team := strings.TrimSpace(sub.Team)
+		if team == "" {
+			return fmt.Errorf("event %q: team is required", id)
+		}
+		binding, ok := flow.Teams[team]
+		if !ok {
+			return fmt.Errorf("event %q: team %q is not a binding of this flow", id, team)
+		}
+		if binding.EffectiveLifecycle().IsIsolated() {
+			return fmt.Errorf("event %q: team %q uses lifecycle isolated; an event can only start a shared team", id, team)
+		}
+		if filter := strings.TrimSpace(sub.Filter); filter != "" {
+			if _, _, ok := parseEventFilter(filter); !ok {
+				return fmt.Errorf("event %q: filter %q is not a field comparison (want \"path == value\")", id, filter)
+			}
+		}
+		for key, value := range sub.Dispatch {
+			if strings.TrimSpace(key) == "" {
+				return fmt.Errorf("event %q: dispatch key must not be empty", id)
+			}
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("event %q: dispatch %q must name a field", id, key)
+			}
+		}
+	}
+	return nil
+}
+
+// parseEventFilter splits "path == value" into its halves.
+func parseEventFilter(filter string) (string, string, bool) {
+	parts := strings.SplitN(filter, "==", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	path := strings.TrimSpace(parts[0])
+	if path == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", "", false
+	}
+	if !strings.HasPrefix(path, "payload.") && !strings.HasPrefix(path, "trigger.") {
+		return "", "", false
+	}
+	return path, strings.TrimSpace(parts[1]), true
 }

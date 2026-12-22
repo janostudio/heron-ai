@@ -370,6 +370,9 @@ func (r *Runtime) nextWakingTeam(ctx context.Context, sessionID string) (string,
 		if msg.Status != types.MailboxPending || msg.To.TeamID == "" {
 			continue
 		}
+		if msg.Kind == mailboxKindUser || msg.Kind == mailboxKindEvent {
+			continue
+		}
 		if r.teamBusy(sessionID, msg.To.TeamID) {
 			continue
 		}

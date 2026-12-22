@@ -445,7 +445,7 @@ func (r *Runtime) runBatch(
 			}
 			if callReq.Input != "" && !hasContextBlock(callReq.ContextBlocks, "input") {
 				callReq.ContextBlocks = append(callReq.ContextBlocks, types.ContextBlock{
-					Kind: "input", Text: callReq.Input, Source: "user",
+					Kind: "input", Text: callReq.Input, Source: originSource(req.FlowTurn.Origin),
 					Stability: "dynamic", Priority: 80, Compressible: true,
 				})
 			}
@@ -1152,6 +1152,16 @@ func buildCallInput(
 	return ""
 }
 
+// originSource is the ContextBlock.Source an input block carries: the turn's
+// own origin, so a turn triggered by an external event is readable as such in
+// the conversation instead of looking like a person's message.
+func originSource(origin string) string {
+	if strings.TrimSpace(origin) == "" {
+		return "user"
+	}
+	return origin
+}
+
 func buildContextBlocks(req types.CallRequest) []types.ContextBlock {
 	blocks := make([]types.ContextBlock, 0, len(req.ContextBlocks)+3)
 	hasInput := false
@@ -1184,7 +1194,7 @@ func buildContextBlocks(req types.CallRequest) []types.ContextBlock {
 		})
 	}
 	if !hasInput {
-		add("input", req.Input, "user", "dynamic", 80, true)
+		add("input", req.Input, originSource(req.FlowTurn.Origin), "dynamic", 80, true)
 	}
 	// One block per producing team: the renderer turns each into its own
 	// message named after that team. Splitting per record would be collapsed by

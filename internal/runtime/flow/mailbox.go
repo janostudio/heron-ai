@@ -281,17 +281,35 @@ func oldestPendingUserInput(box map[string]types.MailboxMessage) (types.MailboxM
 	return oldest, found
 }
 
-// sortedPendingUserInput returns every pending user message, oldest first.
+// sortedPendingUserInput returns every pending user message and, after them,
+// every pending event message. Oldest first within each kind: a person waiting
+// is served before an external event that arrived alongside them.
 func sortedPendingUserInput(box map[string]types.MailboxMessage) []types.MailboxMessage {
 	out := make([]types.MailboxMessage, 0, len(box))
 	for _, msg := range box {
-		if msg.Kind != mailboxKindUser || msg.Status != types.MailboxPending {
+		if msg.Status != types.MailboxPending {
+			continue
+		}
+		if msg.Kind != mailboxKindUser && msg.Kind != mailboxKindEvent {
 			continue
 		}
 		out = append(out, msg)
 	}
-	sort.Slice(out, func(i, j int) bool { return mailboxOlder(out[i], out[j]) })
+	sort.Slice(out, func(i, j int) bool {
+		if rankI, rankJ := queueKindRank(out[i].Kind), queueKindRank(out[j].Kind); rankI != rankJ {
+			return rankI < rankJ
+		}
+		return mailboxOlder(out[i], out[j])
+	})
 	return out
+}
+
+// queueKindRank orders the queue kinds: a person before an event.
+func queueKindRank(kind string) int {
+	if kind == mailboxKindEvent {
+		return 1
+	}
+	return 0
 }
 
 // mailboxOlder reports whether a arrived before b.
@@ -312,6 +330,12 @@ func (r *Runtime) listInbox(ctx context.Context, sessionID string, to types.Mail
 	var inbox []types.MailboxMessage
 	for _, msg := range box {
 		if msg.Status != types.MailboxPending {
+			continue
+		}
+		// Queued user and event input belongs to drainQueuedInput: the async
+		// dispatcher would otherwise run it as dispatched work, without the
+		// origin and dispatch values it carries.
+		if msg.Kind == mailboxKindUser || msg.Kind == mailboxKindEvent {
 			continue
 		}
 		if !sameAddress(msg.To, to) {

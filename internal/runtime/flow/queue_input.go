@@ -41,6 +41,12 @@ func contextBlocksOf(payload map[string]any) []types.ContextBlock {
 // fail outright while a first one was still running its follow-up turns.
 const mailboxKindUser = "user"
 
+// mailboxKindEvent is an external event delivered while the session could not
+// take a turn right now. It waits like a user message but runs as an event
+// turn, and it is never handed to a Team as dispatched work: the inbox drain
+// and the mailbox wake-up only look at work/result messages.
+const mailboxKindEvent = "event"
+
 // userInputQueuedReply is what the caller shows the user when their message was
 // stored rather than executed.
 const userInputQueuedReply = "已收到，当前任务完成后继续处理。"
@@ -99,9 +105,20 @@ func (r *Runtime) enqueueUserInput(ctx context.Context, session types.FlowSessio
 	if key := strings.TrimSpace(in.TaskKey); key != "" {
 		payload["task_key"] = key
 	}
+	kind := mailboxKindUser
+	if isExternalOrigin(in.Origin) {
+		kind = mailboxKindEvent
+		payload["origin"] = in.Origin
+		if in.Trigger != nil {
+			payload["trigger"] = in.Trigger
+		}
+		if len(in.DispatchParams) > 0 {
+			payload["dispatch"] = in.DispatchParams
+		}
+	}
 	msg, err := r.enqueueMessage(ctx, session, types.FlowTurn{},
 		types.MailboxAddress{TeamID: target},
-		mailboxKindUser,
+		kind,
 		payload,
 	)
 	if err != nil {
@@ -154,6 +171,9 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 		defs := r.definitions.Snapshot()
 		target, _ := claimed.Payload["target_team"].(string)
 		taskKey := payloadString(claimed.Payload, "task_key")
+		origin := originFromInput(payloadString(claimed.Payload, "origin"))
+		dispatchParams := dispatchParamsOf(claimed.Payload)
+		trigger := triggerOf(claimed.Payload)
 		// An aimed message carries force for the same reason the immediate path
 		// does: the in-turn dependency gate only sees what finished inside this
 		// turn, while "@name" is asking to continue from a step that a previous
@@ -195,13 +215,15 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 		// iteration must see the target as busy, or a second message for it
 		// would start a second turn at the same time. An isolated instance
 		// reserves its own slot, so a sibling instance is not held back by it.
+		work.dispatchParams = dispatchParams
+		work.trigger = trigger
 		isolated := work.sessionSeq > 0
 		if isolated {
 			r.reserveInstanceTurn(sessionID, target, work.taskKey)
 		} else {
 			r.reserveTeamTurn(sessionID, target)
 		}
-		go func(defs *types.Definitions, session types.FlowSession, target string, work activation, isolated bool, input string, blocks []types.ContextBlock) {
+		go func(defs *types.Definitions, session types.FlowSession, target string, work activation, isolated bool, input string, blocks []types.ContextBlock, origin string) {
 			if isolated {
 				defer r.releaseInstanceTurn(sessionID, target, work.taskKey)
 			} else {
@@ -209,13 +231,13 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 			}
 			if _, err := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
 				[]activation{work},
-				turnOriginUser, time.Now().UTC(), nil, nil); err != nil {
+				origin, time.Now().UTC(), nil, nil); err != nil {
 				logging.Error("run queued user input", map[string]any{
 					"flow_session_id": session.ID,
 					"error":           err.Error(),
 				})
 			}
-		}(defs, session, target, work, isolated, input, blocks)
+		}(defs, session, target, work, isolated, input, blocks, origin)
 	}
 }
 
@@ -305,4 +327,39 @@ func (r *Runtime) pendingUserInput(ctx context.Context, sessionID string) (types
 		return msg, session, true
 	}
 	return types.MailboxMessage{}, types.FlowSession{}, false
+}
+
+// dispatchParamsOf reads the dispatch values an event's mapping resolved to.
+func dispatchParamsOf(payload map[string]any) map[string]string {
+	raw, ok := payload["dispatch"]
+	if !ok || raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var out map[string]string
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+// triggerOf reads the event identity a queued message carried. The mailbox
+// stores plain JSON, so the struct comes back through one round trip.
+func triggerOf(payload map[string]any) *types.TriggerInfo {
+	raw, ok := payload["trigger"]
+	if !ok || raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var trigger types.TriggerInfo
+	if err := json.Unmarshal(data, &trigger); err != nil {
+		return nil
+	}
+	return &trigger
 }

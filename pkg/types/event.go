@@ -1,6 +1,10 @@
 package types
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // EventHeader is the common envelope shared by all three layer event streams.
 // The Seq is globally monotonic per FlowSession (allocated by the storage
@@ -100,6 +104,14 @@ const (
 	EventWakeupSkipped   = "session.wakeup.skipped"
 	EventWakeupCancelled = "session.wakeup.cancelled"
 	EventWakeupExpired   = "session.wakeup.expired"
+
+	// External event triggers (also recorded in flow.jsonl). One delivery
+	// leaves a trace even when nothing ran: a dropped event with no record
+	// can only be explained from process logs.
+	EventEventReceived  = "session.event.received"
+	EventEventDuplicate = "session.event.duplicate"
+	EventEventFiltered  = "session.event.filtered"
+	EventEventSkipped   = "session.event.skipped"
 )
 
 // Team event types (team.jsonl).
@@ -144,3 +156,27 @@ const (
 	// would double the size of the event for a reader who has both files.
 	EventRuleInjected = "session.rule.injected"
 )
+
+// ValidateTrigger checks an origin/trigger pair as a transport received it.
+// An empty origin means a person's turn; "event" and "schedule" are external
+// triggers and carry an identity. An unknown origin is refused rather than
+// defaulted: falling back would silently lose who started the turn.
+func ValidateTrigger(origin string, trigger *TriggerInfo) error {
+	switch origin {
+	case "", "user":
+		return nil
+	case "event", "schedule":
+		if trigger == nil {
+			return fmt.Errorf("trigger is required when origin is %q", origin)
+		}
+		if strings.TrimSpace(trigger.Source) == "" {
+			return fmt.Errorf("trigger.source is required when origin is %q", origin)
+		}
+		if strings.TrimSpace(trigger.EventID) == "" {
+			return fmt.Errorf("trigger.event_id is required when origin is %q", origin)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown origin %q (use user, event or schedule)", origin)
+	}
+}

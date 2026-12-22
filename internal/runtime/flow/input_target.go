@@ -83,6 +83,12 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 		return r.queueUserInput(ctx, session, in)
 	}
 	if err := r.checkNewTurnAllowed(ctx, session, target); err != nil {
+		// An event cannot be refused the way a person's message is: the sender
+		// has no one to tell. A session that cannot take a turn now keeps the
+		// event in the mailbox and runs it once the state allows.
+		if isExternalOrigin(in.Origin) {
+			return r.queueUserInput(ctx, session, in)
+		}
 		return types.FlowTurnResult{}, err
 	}
 	// Nothing is queued on this path: the turn starts inside this call, so a
@@ -94,7 +100,7 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	return r.runTurnWithContext(ctx, session, deliveryText(in), persisted, target, in.TaskKey)
+	return r.runTurnWithContextOrigin(ctx, session, deliveryText(in), persisted, target, in.TaskKey, in.Origin, in.DispatchParams, in.Trigger)
 }
 
 func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in types.UserInput) (types.FlowTurnResult, error) {
@@ -122,7 +128,12 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	busy := r.targetBusyFor(ctx, sessionID, target, in.TaskKey)
 	if !busy {
 		if err := r.checkNewTurnAllowed(ctx, session, target); err != nil {
-			return types.FlowTurnResult{}, err
+			if !isExternalOrigin(in.Origin) {
+				return types.FlowTurnResult{}, err
+			}
+			// Same deal as the synchronous path: an event waits in the mailbox
+			// instead of being dropped on a state it cannot argue with.
+			busy = true
 		}
 	}
 	// Attachments are stored before the message is queued: the mailbox is a log,
@@ -154,11 +165,13 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	// belongs to a Team rather than to one of its instances: an isolated
 	// message has to wait for its own instance and be read from the mailbox,
 	// which keeps its task_key.
-	if !r.isolatedBinding(target) && r.teamTurnRunning(sessionID, target) {
-		if r.steerUserInputFor(sessionID, target, message, blocks) {
-			queued.Steered = true
-			queued.Reply = userInputSteeredReply
-			return queued, nil
+	if in.Origin == "" || in.Origin == turnOriginUser {
+		if !r.isolatedBinding(target) && r.teamTurnRunning(sessionID, target) {
+			if r.steerUserInputFor(sessionID, target, message, blocks) {
+				queued.Steered = true
+				queued.Reply = userInputSteeredReply
+				return queued, nil
+			}
 		}
 	}
 	// The turn ended between the busy check and the hand-off: nobody else will
@@ -358,4 +371,19 @@ func (r *Runtime) appendUserInputRouted(ctx context.Context, sessionID, target s
 			"reason":       reason,
 		},
 	})
+}
+
+// isExternalOrigin reports whether a turn was started by something other than
+// a person or an internal wake-up: an external event, or a schedule.
+func isExternalOrigin(origin string) bool {
+	return origin == turnOriginEvent || origin == turnOriginSchedule
+}
+
+// originFromInput returns the turn origin a message asks for, defaulting to the
+// user origin so an empty field keeps the historical behaviour.
+func originFromInput(origin string) string {
+	if strings.TrimSpace(origin) == "" {
+		return turnOriginUser
+	}
+	return origin
 }
