@@ -69,7 +69,7 @@ type eventFixture struct {
 
 func newEventFixture(t *testing.T) *eventFixture {
 	t.Helper()
-	store := storage.NewFileStore(t.TempDir())
+	store := storage.NewFileStore(quietTempDir(t))
 	rec := &eventTurnRecorder{}
 	writer := storage.NewJSONLSessionWriter(store)
 	rt := newTestRuntime(eventDefinitions(), rec, writer, nil)
@@ -292,7 +292,7 @@ func TestEventConsumedOnlyAfterAcceptance(t *testing.T) {
 // The event idempotency log round-trips through the workspace file and keeps its
 // rows across a fresh store instance.
 func TestFileEventDedupeRoundTrip(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := storage.NewFileStore(quietTempDir(t))
 	ctx := context.Background()
 
 	first := NewFileEventDedupe(store)
@@ -552,7 +552,7 @@ func TestEnqueueEventRecordsSkippedWhenTurnCannotStart(t *testing.T) {
 		On:   types.EventMatch{Source: "gh", Type: "pull_request.review_comment.*"},
 		Team: "verify",
 	}}
-	store := storage.NewFileStore(t.TempDir())
+	store := storage.NewFileStore(quietTempDir(t))
 	rec := &eventTurnRecorder{}
 	rt := newTestRuntime(defs, rec, storage.NewJSONLSessionWriter(store), nil)
 	rt.SetEventDedupe(NewFileEventDedupe(store))

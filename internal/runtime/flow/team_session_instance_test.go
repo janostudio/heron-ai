@@ -161,7 +161,7 @@ func TestUserAtIsolatedStartsANewInstance(t *testing.T) {
 // message will get.
 func TestTopologyContinuableFollowsTheFlowSetting(t *testing.T) {
 	for _, allow := range []bool{true, false} {
-		writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+		writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 		defs := isolatedDefinitions()
 		defs.Flow.AllowUserTaskContinue = allow
 		rt := newTestRuntime(defs, &fakeTeamRuntime{}, writer, nil)
@@ -192,7 +192,7 @@ func TestTopologyContinuableFollowsTheFlowSetting(t *testing.T) {
 // be named by any message, so it is not offered as a candidate even when the
 // person started it.
 func TestTopologyContinuableNeedsATaskKey(t *testing.T) {
-	fileStore := storage.NewFileStore(t.TempDir())
+	fileStore := storage.NewFileStore(quietTempDir(t))
 	rt := newTestRuntime(twoInstanceDefinitions(), &fakeTeamRuntime{},
 		storage.NewJSONLSessionWriter(fileStore), nil)
 	ctx := context.Background()

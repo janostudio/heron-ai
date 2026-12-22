@@ -38,7 +38,7 @@ func (r *targetRecordingTeamRuntime) recorded() []string {
 func newTargetRuntime(t *testing.T) (*Runtime, *types.Definitions) {
 	t.Helper()
 	defs := testDefinitions()
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	return newTestRuntime(defs, &targetRecordingTeamRuntime{}, writer, nil), defs
 }
 
@@ -112,7 +112,7 @@ func TestRunTeamRejectsUserOnlyTarget(t *testing.T) {
 	}
 	defs.Agents = map[string]types.AgentConfig{"answer-only": {Name: "answer-only"}}
 
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, &targetRecordingTeamRuntime{}, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-user-only", types.SessionIdle)
 
@@ -144,7 +144,7 @@ func TestHandleUserInputStartsAtNamedTeam(t *testing.T) {
 	defs.Agents = map[string]types.AgentConfig{"answer-only": {Name: "answer-only"}}
 
 	recorder := &targetRecordingTeamRuntime{}
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, recorder, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-target-start", types.SessionIdle)
 
@@ -166,7 +166,7 @@ func TestHandleUserInputStartsAtNamedTeam(t *testing.T) {
 func TestHandleUserInputRejectsUnknownTargetBeforeRunning(t *testing.T) {
 	defs := testDefinitions()
 	recorder := &targetRecordingTeamRuntime{}
-	rt := newTestRuntime(defs, recorder, storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir())), nil)
+	rt := newTestRuntime(defs, recorder, storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t))), nil)
 	session := seedMailboxSession(t, rt, "fs-target-typo", types.SessionIdle)
 
 	_, err := rt.HandleUserInput(context.Background(), session.ID, types.UserInput{Text: "hello", Team: "missing"})
@@ -218,7 +218,7 @@ func TestQueuedTargetRunsAtNamedTeam(t *testing.T) {
 		Calls: map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
 	}
 	recorder := &targetRecordingTeamRuntime{}
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, recorder, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-queued-target", types.SessionIdle)
 
@@ -254,7 +254,7 @@ func TestQueuedTargetWithUnmetDependencyIsRetired(t *testing.T) {
 		Calls: map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
 	}
 	recorder := &targetRecordingTeamRuntime{}
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, recorder, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-queued-stale", types.SessionIdle)
 

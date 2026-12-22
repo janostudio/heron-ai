@@ -133,7 +133,7 @@ func parallelTestDefinitions(extra ...string) *types.Definitions {
 func TestRunningTeamDoesNotHijackDefaultInput(t *testing.T) {
 	defs := parallelTestDefinitions("alpha")
 	teamRuntime := newGatedTeamRuntime("alpha")
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, teamRuntime, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-par-default", types.SessionIdle)
 
@@ -167,7 +167,7 @@ func TestRunningTeamDoesNotHijackDefaultInput(t *testing.T) {
 func TestAimedMessageStartsAnotherTeamWhileOneIsRunning(t *testing.T) {
 	defs := parallelTestDefinitions("alpha", "beta")
 	teamRuntime := newGatedTeamRuntime("alpha", "beta")
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, teamRuntime, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-par-beta", types.SessionIdle)
 
@@ -198,7 +198,7 @@ func TestAimedMessageStartsAnotherTeamWhileOneIsRunning(t *testing.T) {
 func TestAimedMessageForRunningTeamSteersIntoIt(t *testing.T) {
 	defs := parallelTestDefinitions("alpha")
 	teamRuntime := newGatedTeamRuntime("alpha")
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, teamRuntime, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-par-steer", types.SessionIdle)
 
@@ -227,7 +227,7 @@ func TestAimedMessageForRunningTeamSteersIntoIt(t *testing.T) {
 func TestSubmitDefaultMessageRunsWhileOtherTeamRuns(t *testing.T) {
 	defs := parallelTestDefinitions("alpha")
 	teamRuntime := newGatedTeamRuntime("alpha")
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, teamRuntime, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-par-submit-default", types.SessionIdle)
 
@@ -258,7 +258,7 @@ func TestSubmitDefaultMessageRunsWhileOtherTeamRuns(t *testing.T) {
 func TestMessagesForSameTeamQueueInOrder(t *testing.T) {
 	defs := parallelTestDefinitions("alpha")
 	teamRuntime := newGatedTeamRuntime("default")
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, teamRuntime, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-par-queue", types.SessionIdle)
 
@@ -288,7 +288,7 @@ func TestPendingApprovalSurvivesAnotherTurnEnding(t *testing.T) {
 	defs := parallelTestDefinitions("alpha", "beta")
 	teamRuntime := newGatedTeamRuntime("alpha")
 	teamRuntime.next = map[string]*types.Route{"beta": {Action: types.NextWaitApproval}}
-	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
 	rt := newTestRuntime(defs, teamRuntime, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-par-approval", types.SessionIdle)
 
