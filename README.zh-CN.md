@@ -55,11 +55,11 @@
 ### 1. 安装
 
 ```bash
-npm install -g @qinghuangniao/heron-ai
+npm install -g @jjworks/heron-ai
 heron --version
 ```
 
-二进制正常情况下由对应平台的 npm 包（`@qinghuangniao/heron-ai-<platform>`）提供，
+二进制正常情况下由对应平台的 npm 包（`@jjworks/heron-ai-<platform>`）提供，
 安装只访问 npm registry。`install.js` 保留了一条 GitHub Releases 下载作为回退，
 用于平台包缺失的场合（`--no-optional`，或镜像还没同步到该版本）。
 

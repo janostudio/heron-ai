@@ -60,12 +60,12 @@ Go 1.26+ to build from source, or Node.js 18+ to install from npm.
 ### 1. Install
 
 ```bash
-npm install -g @qinghuangniao/heron-ai
+npm install -g @jjworks/heron-ai
 heron --version
 ```
 
 The binary normally comes from a per-platform npm package
-(`@qinghuangniao/heron-ai-<platform>`), so installation talks to the npm
+(`@jjworks/heron-ai-<platform>`), so installation talks to the npm
 registry only. `install.js` keeps a GitHub Releases download as the fallback for
 the cases where the platform package is absent (`--no-optional`, or a mirror
 that has not synced this version yet).
