@@ -16,15 +16,15 @@ import (
 // The pointer names the store and the reading rules; it never carries an entry.
 // An injected entry is what let a previous turn's verdict answer a new question.
 func TestPointerText(t *testing.T) {
-	text := PointerText("coordinator")
-	assert.Contains(t, text, ".agents/data/agents/coordinator/state/")
+	text := PointerText("coordinator", "fs-test", "fs-test:team", "team")
+	assert.Contains(t, text, ".agents/data/sessions/fs-test/agent-state/team/coordinator/")
 	assert.Contains(t, text, `action="list"`)
 	assert.Contains(t, text, "not the result of the current task")
 	assert.Contains(t, text, "updated_at")
 	assert.Contains(t, text, "in_progress")
 	assert.NotContains(t, text, "Confirmed:")
-	assert.Empty(t, PointerText(""))
-	assert.Empty(t, PointerText("   "))
+	assert.Empty(t, PointerText("", "fs-test", "fs-test:team", "team"))
+	assert.Empty(t, PointerText("   ", "fs-test", "fs-test:team", "team"))
 }
 
 // ListWithMeta is the read path that replaced injection: the caller gets the

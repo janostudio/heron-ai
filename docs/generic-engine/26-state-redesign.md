@@ -18,7 +18,7 @@
 
 目标：
 
-- 跨会话的备忘/待办**可以查**，但不自动占上下文。
+- 实例内的备忘/待办**可以查**，但不自动占上下文。
 - 任何进入 prompt 的内容都可归因（谁写的、什么时候、属于哪个任务）。
 - 写入由 Agent 自主，引擎只做它确定知道的事（记录引用）。
 - 出问题时能定位到文件与条目，而不是"模型记错了"。
@@ -36,24 +36,24 @@
 |---|---|---|---|---|
 | 结果与事实 | `sessions/<id>/*.jsonl`、SharedRecord | 会话内持久 | 引擎 / 恢复 / 审计 | 通过 records 块按需进入 |
 | 会话状态 | `sessions/<id>/teams/<tid>/state.md`、`.../agents/<tid>/<call>/state.md` | 会话内 | 无读取工具 | **否** |
-| 跨会话备忘 | `.agents/data/agents/<agentID>/state/`（index + 每 block 一文件） | 跨会话 | Agent 通过 `State` 工具 | 只进指针，不进条目 |
+| 实例备忘 | `.agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>/`（index + 每 block 一文件） | 所属 TeamSession 实例；归档/删除随会话清理 | Agent 通过 `State` 工具 | 只进指针，不进条目 |
 
 边界判据：
 
 - 一次任务**发生了什么** → session 与 records，不写 state。
 - 会话内**跑到哪一步** → Team/per-call state（仅供审计与恢复）。
-- 跨会话**还没做什么、做过哪些判断** → Agent state（需要时自己读）。
+- 本实例**还没做什么、做过哪些判断** → Agent 实例作用域的 state（需要时自己读）。
 
 任务记录（配置工程里的 `tasks/<task_id>.json`）是另一层：它是"用户要什么、当前 phase"的事实源，面向进度查询，不属于引擎的 State。
 
 ## 4. 数据模型
 
-跨会话 state 是一个**目录**，一个 block 一个文件；`index.md` 是摘要。`pkg/types/state.go`：
+state 是一个**目录**，一个 block 一个文件；`index.md` 是摘要。`pkg/types/state.go`：
 
 ```go
 StateItem{
-  ID, Text,
-  Status,          // pending | in_progress | completed（仅 next_steps 有意义）
+  ID, Text,             // ID 形如 i-<8 hex>，跨进程重启唯一
+  Status,               // pending | in_progress | completed（仅 next_steps 有意义）
   AddedBy, HandledBy,   // "agent(instance)"
 }
 
@@ -67,17 +67,17 @@ StateList{ UpdatedAt, Revision, Goal, Items }  // 单块读取的返回
 
 字段语义约束（写进 `state-management` 模板与指针）：
 
-- `next_steps` 是唯一的 todo 列表，承载状态机：`pending → in_progress → completed`；任何时刻最多一条 `in_progress`。
+- `next_steps` 是唯一的 todo 列表，承载状态机：`pending → in_progress → completed`；任何时刻最多一条 `in_progress`。列表默认隐藏 `completed` 条目（`include_completed: true` 可显示），`action="clear"` 可按状态或整块清空。
 - `confirmed` 是**已核实**的事实，带标识/数值，不写模糊印象；不参与状态机。
 - `decisions` 必须带理由，否则下一轮会重新讨论同一个决定。
 - `goal` 单值，回答"这份 state 属于哪个任务"；任务切换时覆盖并清理不再适用的 block。
 
 ## 5. 存储与生命周期
 
-目录（跨会话）：
+状态按 **agent 实例** 隔离：实例键就是引擎给该 Team 实例的 `TeamSessionID`（共享实例 `<flowSessionID>:<team>`，isolated 实例 `<flowSessionID>:<team>:<seq>`）。同一 TeamSession 内同一 agent 的多次调用共享一份目录，不同会话或不同 isolated 实例互不可见。
 
 ```
-.agents/data/agents/<agentID>/state/
+.agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>/
 ├── index.md            # 摘要，State(list) 无 field 时的返回
 ├── goal.md
 ├── next_steps.md
@@ -88,40 +88,44 @@ StateList{ UpdatedAt, Revision, Goal, Items }  // 单块读取的返回
 └── record_ids.md
 ```
 
+目录中的 `<instance>` 是 `TeamSessionID` 去掉 flow 会话前缀后的片段（共享 session 为 `<team>`，isolated 为 `<team>:<seq>`）。会话归档/删除时 SessionCleaner 删除该会话的整个 `agent-state/`。
+
 每个块文件都是 frontmatter（`block` / `revision` / `updated_at`）+ Markdown body，条目形如：
 
 ```
-- i-23: 补一个迁移测试 [status=in_progress, added_by=planner(e-1)]
+- i-3f9a1c2d: 补一个迁移测试 [status=in_progress, added_by=planner(e-1)]
 ```
 
 - 每次写块：`revision = index.revision + 1`，`updated_at = now(UTC)`，然后刷新 `index.md` 对应行。
-- 并发：**锁键是 `agentID + "/" + block`**，不再整份 state 互斥。两个实例改不同块可以同时进行；同一块忙时返回 `state: agent "x" block "y" is busy`，不排队。
-- 容量（按块独立计算，不再共享一个池）：
-  - 每块 4000 字符；条目上限 40。
-  - 超限顺序：丢 `completed` 条目 → 条目减到 10 → 截断条目文本 → （goal）截断文本 →（workspace/record_ids）减半引用 → 仍超则报错。
-  - `team.state.max_items/max_chars` 只作用于会话级快照。
+- 并发：锁键为 `instance:<flowSessionID>/<instance>/<agentID>/<block>`。两个实例改不同块可以同时进行；同一块忙时返回 busy 错误，不排队。
+- 容量（按块独立计算）：
+  - 默认每块 `max_chars = 8000`、`max_items = 20`；team 的 `state.max_chars` / `state.max_items` 同时作用于会话级快照和 State 工具块（`ForConfig` 会覆盖 `AgentStateMaxChars` 与 `MaxItems`）。
+  - 单条文本上限：`goal` 1000 字符，`next_steps` 300 字符，其余列表 500 字符。
+  - 写入采用**校验后拒绝**：超文本上限、块已满且没有可回收的 `completed` 条目、编码后超过 `max_chars` 都返回可操作错误，不修改磁盘上的已有块；不再截断已有条目文本，也不再静默丢弃条目。
+  - 达到 `max_items` 时追加新条目会自动移除最老的 `completed` 条目并在结果中报告被移除的 id；没有可移除条目时拒绝追加。
 - 会话级路径（team / per-call）仍是单文件 `state.md`，不参与目录化；它们只落盘、不注入、无读取工具。
 
 ## 6. 读取路径（当前设计的核心）
 
 ### 6.1 只注入指针
 
-`internal/state/pointer.go` 的 `PointerText(agentID)` 生成固定文本：
+`internal/state/pointer.go` 的 `PointerText(agentID, flowSessionID, teamSessionID, teamID)` 生成固定文本：
 
 ```
 ## Persistent State
-Your cross-session state is a directory, not part of this prompt: .agents/data/agents/<id>/state/
+Your state for this agent instance is a directory, not part of this prompt: .agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>/
 Call the State tool with action="list" (no field) to read the index: which blocks
 exist, how many entries each has, whether anything is in_progress, and how old each
-block is. Load one block (field=<name>) only when you need its entries.
+block is. ... A shared agent keeps one state per team session; an isolated
+instance has its own, separate from other instances.
 ...
 ```
 
 注入规则（`internal/runtime/team/runtime.go` 的 `runBatch`）：
 
-- 条件：Agent 声明了内置工具 `State`（`ToolConfig.HasBuiltin("State")`）。**spawned 与静态 call 一致**——两者读的是同一份跨会话 state。
+- 条件：Agent 声明了内置工具 `State`（`ToolConfig.HasBuiltin("State")`）。**spawned 与静态 call 一致**——两者都按当前 TeamSession 实例定位自己的 state。
 - 块属性：`Kind=state_pointer`、`Source=agent_state`、`Placement=system`、`Stability=stable`、`Priority=60`、不可压缩。
-- 放 system 的原因：它是"怎么读"的策略，不是对话内容；`stable` 是因为同一 agent 的路径不变，可留在缓存前缀；不可压缩是因为压掉等于让 Agent 忘了有这个存储。
+- 放 system 的原因：它是"怎么读"的策略，不是对话内容；`stable` 是因为同一 agent、同一会话的路径不变，可留在缓存前缀；不可压缩是因为压掉等于让 Agent 忘了有这个存储。
 - 没有 `State` 工具的 Agent 不注入指针，也不注入 `state-management` 模板（`internal/prompt/builtin.go` 的 `BuildSystemPrompt`）。
 
 ### 6.2 工具读取
@@ -130,8 +134,10 @@ block is. Load one block (field=<name>) only when you need its entries.
 
 - `list` **不带 field** → 返回 `StateIndex`：有哪些块、各自条目数、`in_progress` 数、`updated_at`、`revision`、当前 goal。这是默认读法。
 - `list` 带 field → 返回 `StateList`：该块的 `{updated_at, revision, goal, items}`。`goal` 随每次读取返回，作为"是否同一任务"的标签。
-- `get` 按 id 读单条；`add/remove/update` 维护条目；`status` 只在 `next_steps` 上生效。
-- 写 `goal` 用 `add`（等价 `SetGoal`）；`update` 不支持 goal。
+- `get` 按 id 读单条；`add/remove/update` 维护条目；`status` 只在 `next_steps` 上生效；`clear` 清空整块或按状态清理。
+- `add` 返回新条目 id、条目数与因 `max_items` 被回收的 `completed` id；`update`/`remove` 遇到重复 id 会报歧义错误而不是猜一条。
+- 写 `goal` 支持 `add` 或 `update`（`field="goal"`），`clear` 可清空 goal。
+- 工具没有 scope 参数，实例由执行上下文的 `TeamSessionID` 决定（缺失时回退 `flowSessionID:teamID`）；`include_completed` 控制 `next_steps` 是否返回已完成条目。
 - agentID 从执行上下文解析，Agent 不能读写别的 Agent 的 state。
 
 ## 7. 写入路径
@@ -175,25 +181,24 @@ block is. Load one block (field=<name>) only when you need its entries.
 
 1. 读 `list`，先看 `goal` 与 `updated_at`；
 2. 条目属于别的任务 → 视为过期，不引用；
-3. 需要沿用 → 先核实（读文件/跑命令），再更新条目。
+3. 需要沿用 → 先核实（读文件/跑命令），再更新条目。state 按实例隔离，跨实例污染已被目录隔开；同一实例内仍以 `goal`/`updated_at` 判断新旧。
 
 工程侧：有 `status`，但**没有** TTL、自动归档、以及"扫一遍未完成项"的入口。`status` 只是让模型能表达完成，不代表引擎会据此回收条目。这是当前最大的缺口，见 §11。
 
-## 10. 兼容与迁移
+## 10. 迁移与兼容
 
-- **Prompt 形态变化**：声明 `State` 的 Agent 的 system prompt 多一段固定指针；未声明的少一段 `## State Management`。这是一次性的缓存 epoch 变化，之后保持稳定。
-- **行为变化**：跨会话记忆不再自动喂给子 Agent。依赖"不读也能看到上次结论"的 Agent，必须在其 AGENT.md 里加"开始前先 `State(list)`"。
-- **旧数据自动迁移**：首次访问某个 Agent 的 state 时，若存在旧单文件 `state/state.md` 且没有 `index.md`，会按 block 拆分写入目录，把原文件改名为 `state.md.bak`（保留可回溯），然后删除旧文件。迁移只在读取/写入入口触发一次，不需要停机。
-- **迁移后建议清理**：旧文件里的 `goal` / `next_steps` 可能是旧任务残留；迁移完成不等于内容有效，建议在新的 `goal` 上覆盖当前任务、清掉无关条目。
+- **只有一种存储机制**：State 只读写 `.agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>/`。旧的跨会话全局目录 `.agents/data/agents/<agentID>/state/` 与单文件 `state.md` 迁移逻辑已删除，不做兼容。
+- **Prompt 形态变化**：声明 `State` 的 Agent 的 system prompt 按实例路径注入指针；`spawn` 子请求与 durable Spawn 任务都会传播 `TeamSessionID` 和 `StateConfig`，保证子调用落在同一实例目录并继承同一容量限制。
+- **行为变化**：state 不再自动喂给模型；依赖跨轮结论的 Agent 必须先 `State(list)`。同一 TeamSession 内同一 agent 共享实例目录，isolated 实例各自独立。
 - `state.enabled: false` 的 Team 不需要改配置；开启只会多写会话级快照，不进 prompt。
 
 ## 11. 已知缺口
 
 1. **无外部查询入口**：没有 CLI 子命令列 state，定时任务只能直接读 `state/index.md`。若要做"定时查询任务完成情况"，应扫任务记录（`phase != done`）而不是 state。
-2. **无 TTL / 归档**：`completed` 条目只能靠 Agent 主动 `remove`；长期不清理会触发 40 条上限。截断会优先丢 `completed`，但仍是静默的。
+2. **无 TTL**：实例 state 随会话归档/删除清掉；单实例内若长期不清理仍会触发 `max_items` 上限（满额时拒绝写入并提示清理），需要 Agent 主动 `clear`/`remove`。
 3. **会话级 state 无读取方**：per-call/team 快照只写不读。当前明确**不处理**：保留写入，不做工具，也不注入。
 4. **与 compaction 无联动**：state 不参与上下文压缩决策，也不在压缩前被提醒"把关键结论写进 state"（Anthropic memory tool 与 context editing 是配套设计的）。
-5. **任务边界靠模型判断**：引擎不提供 task_id，`goal` 是自由文本；"这份 state 属于哪个任务"仍由模型读 `goal` + `updated_at` 判断。
+5. **任务边界**：已按 Flow 会话 + Team 实例隔离；同一共享实例内跨任务仍靠 `goal` + `updated_at` 判断。
 6. **索引与块可能不一致**：`index.md` 是派生数据。若进程在写块后、写索引前崩溃，索引会滞后；`LoadIndex` 在索引缺失时会从块重建，但不做逐行校验。
 
 ## 12. 代码索引
@@ -202,7 +207,7 @@ block is. Load one block (field=<name>) only when you need its entries.
 |---|---|
 | 数据结构 | `pkg/types/state.go` |
 | 目录布局、块/索引编解码、状态校验 | `internal/state/blocks.go` |
-| 存储、路径、块级读写、迁移、容量与截断 | `internal/state/store.go` |
+| 存储、路径、块级读写、容量与写入校验 | `internal/state/store.go` |
 | CRUD、块级锁、`ListWithMeta`、status 规则 | `internal/state/crud.go` |
 | 指针文本 | `internal/state/pointer.go` |
 | State 工具（含无 field 的索引读取） | `internal/agent/state_tool.go` |

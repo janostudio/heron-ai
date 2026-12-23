@@ -214,14 +214,19 @@ func (s *runState) producersFromLocked(callID string) []string {
 func saveSpawnedAgentState(
 	ctx context.Context,
 	states *state.Store,
+	flowSessionID, teamSessionID, teamID string,
 	spec agentstore.SpawnedCallSpec,
 	result types.CallResult,
 ) error {
+	store, err := states.ForInstance(flowSessionID, state.InstanceKey(flowSessionID, teamSessionID, teamID))
+	if err != nil {
+		return err
+	}
 	itemJSON, err := json.Marshal(spec.Item)
 	if err != nil {
 		return fmt.Errorf("encode spawn item: %w", err)
 	}
-	if err := states.SetGoalIfEmpty(ctx, spec.AgentID, string(itemJSON)); err != nil {
+	if err := store.SetGoalIfEmpty(ctx, spec.AgentID, string(itemJSON)); err != nil {
 		return err
 	}
 	refs := make([]types.StateWorkspaceRef, 0, len(result.WorkspaceOps))
@@ -231,5 +236,5 @@ func saveSpawnedAgentState(
 		}
 		refs = append(refs, types.StateWorkspaceRef{Path: operation.Path, Revision: operation.Revision})
 	}
-	return states.AppendWorkspace(ctx, spec.AgentID, refs...)
+	return store.AppendWorkspace(ctx, spec.AgentID, refs...)
 }

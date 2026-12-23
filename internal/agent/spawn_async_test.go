@@ -180,6 +180,7 @@ func TestSpawnTool_AsyncRequiresTaskRunner(t *testing.T) {
 
 func TestSpawnTool_AsyncChildResultCollected(t *testing.T) {
 	fixture := newAsyncSpawnFixture(t)
+	fixture.parent.StateConfig = types.StateConfig{MaxChars: 400, MaxItems: 2}
 	fixture.runner.result = func(call spawnRunnerCall) (*types.AgentResult, error) {
 		return &types.AgentResult{
 			Status: types.TurnCompleted,
@@ -205,10 +206,16 @@ func TestSpawnTool_AsyncChildResultCollected(t *testing.T) {
 	assert.Equal(t, "k1", payload["key"])
 	assert.Equal(t, "completed", payload["status"])
 	assert.Contains(t, payload["reply"], "child reply for call-1/k1")
+	calls := fixture.runner.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, types.StateConfig{MaxChars: 400, MaxItems: 2}, calls[0].req.StateConfig,
+		"the durable task must preserve the parent's State bounds")
 
 	// Agent state keeps the goal and workspace refs; the reply itself is the
 	// turn's outcome and is not written into state.
-	snapshot, loadErr := fixture.states.LoadAgentState(context.Background(), "parent-agent")
+	sessionStates, viewErr := fixture.states.ForInstance("fs-1", "fs-1:team-1")
+	require.NoError(t, viewErr)
+	snapshot, loadErr := sessionStates.LoadAgentState(context.Background(), "parent-agent")
 	require.NoError(t, loadErr)
 	assert.Equal(t, `"a"`, snapshot.Goal)
 	assert.Empty(t, snapshot.Confirmed)

@@ -62,6 +62,8 @@ func withSpawnIdentity(ctx context.Context, agent types.AgentConfig, req types.A
 		FlowTurnID:      req.FlowTurnID,
 		AgentTurnID:     req.AgentTurnID,
 		SessionDataRead: holdsWorkspaceFacts(agent),
+		StateMaxChars:   req.StateConfig.MaxChars,
+		StateMaxItems:   req.StateConfig.MaxItems,
 	})
 	return context.WithValue(ctx, spawnIdentityKey{}, &spawnIdentity{agent: agent, req: req})
 }
@@ -246,7 +248,7 @@ func (t *SpawnTool) Description() string {
 	return "Spawn dynamic agent instances and execute them. wait=true blocks until children finish; " +
 		"wait=false returns handles immediately — deliver=parent children are collected later with Collect, " +
 		"deliver=downstream children join your call's Team group and publish records for downstream calls. " +
-		"Each item is delivered to its child as ## Your Item; all instances of an agent share one cross-session state."
+		"Each item is delivered to its child as ## Your Item; each agent instance has its own state directory."
 }
 
 func (t *SpawnTool) NeedsApproval() bool { return false }
@@ -542,13 +544,13 @@ func (t *SpawnTool) runChild(
 		Priority:  85,
 	}}
 
-	// A spawned child reads its own cross-session state through the State tool;
+	// A spawned child reads its instance state through the State tool;
 	// the prompt only gets the pointer. Injecting the snapshot made a previous
 	// child's reply answer the next child's item.
 	if def.Tools.HasBuiltin("State") {
 		blocks = append(blocks, types.ContextBlock{
 			Kind:      "state_pointer",
-			Text:      state.PointerText(agentID),
+			Text:      state.PointerText(agentID, parent.FlowSessionID, parent.TeamSessionID, parent.TeamID),
 			Source:    "agent_state",
 			Placement: "system",
 			Stability: "stable",
@@ -566,6 +568,7 @@ func (t *SpawnTool) runChild(
 		FlowSessionID:    parent.FlowSessionID,
 		FlowTurnID:       parent.FlowTurnID,
 		TeamID:           parent.TeamID,
+		TeamSessionID:    parent.TeamSessionID,
 		TeamTurnID:       parent.TeamTurnID,
 		CallID:           childCall,
 		CallTurnID:       parent.CallTurnID,
@@ -574,6 +577,7 @@ func (t *SpawnTool) runChild(
 		ContextBlocks:    blocks,
 		MaxAgentRounds:   parent.MaxAgentRounds,
 		MaxParallelTools: parent.MaxParallelTools,
+		StateConfig:      parent.StateConfig,
 	})
 	if err != nil {
 		outcome = &spawnOutcome{Key: instance.Key, Status: types.TurnFailed, Error: err.Error()}
@@ -598,7 +602,7 @@ func (t *SpawnTool) runChild(
 		outcome.Error = fmt.Sprintf("child ended with status %s", result.Status)
 		return outcome
 	}
-	if err := t.saveAgentState(childCtx, agentID, string(itemJSON), result); err != nil {
+	if err := t.saveAgentState(childCtx, parent.FlowSessionID, parent.TeamSessionID, parent.TeamID, agentID, string(itemJSON), result); err != nil {
 		outcome.Error = fmt.Sprintf("save agent state: %v", err)
 	}
 	return outcome
@@ -674,10 +678,14 @@ func (t *SpawnTool) emitChildEvent(
 // the next task.
 func (t *SpawnTool) saveAgentState(
 	ctx context.Context,
-	agentID, itemJSON string,
+	flowSessionID, teamSessionID, teamID, agentID, itemJSON string,
 	result *types.AgentResult,
 ) error {
-	if err := t.states.SetGoalIfEmpty(ctx, agentID, itemJSON); err != nil {
+	store, err := t.states.ForInstance(flowSessionID, state.InstanceKey(flowSessionID, teamSessionID, teamID))
+	if err != nil {
+		return err
+	}
+	if err := store.SetGoalIfEmpty(ctx, agentID, itemJSON); err != nil {
 		return err
 	}
 	refs := make([]types.StateWorkspaceRef, 0, len(result.WorkspaceOps))
@@ -687,7 +695,7 @@ func (t *SpawnTool) saveAgentState(
 		}
 		refs = append(refs, types.StateWorkspaceRef{Path: operation.Path, Revision: operation.Revision})
 	}
-	return t.states.AppendWorkspace(ctx, agentID, refs...)
+	return store.AppendWorkspace(ctx, agentID, refs...)
 }
 
 func childCallID(parentCallID, key string) string {
@@ -890,6 +898,7 @@ func spawnChildArguments(
 			"flow_session_id":    parent.FlowSessionID,
 			"flow_turn_id":       parent.FlowTurnID,
 			"team_id":            parent.TeamID,
+			"team_session_id":    parent.TeamSessionID,
 			"team_turn_id":       parent.TeamTurnID,
 			"call_id":            parent.CallID,
 			"call_turn_id":       parent.CallTurnID,
@@ -897,6 +906,8 @@ func spawnChildArguments(
 			"agent_turn_id":      parent.AgentTurnID,
 			"max_agent_rounds":   parent.MaxAgentRounds,
 			"max_parallel_tools": parent.MaxParallelTools,
+			"state_max_chars":    parent.StateConfig.MaxChars,
+			"state_max_items":    parent.StateConfig.MaxItems,
 		},
 	}
 }
@@ -912,6 +923,7 @@ func spawnParentFromArguments(raw map[string]any) types.AgentRequest {
 		FlowSessionID:    stringFromArgs(raw, "flow_session_id"),
 		FlowTurnID:       stringFromArgs(raw, "flow_turn_id"),
 		TeamID:           stringFromArgs(raw, "team_id"),
+		TeamSessionID:    stringFromArgs(raw, "team_session_id"),
 		TeamTurnID:       stringFromArgs(raw, "team_turn_id"),
 		CallID:           stringFromArgs(raw, "call_id"),
 		CallTurnID:       stringFromArgs(raw, "call_turn_id"),
@@ -919,6 +931,10 @@ func spawnParentFromArguments(raw map[string]any) types.AgentRequest {
 		AgentTurnID:      stringFromArgs(raw, "agent_turn_id"),
 		MaxAgentRounds:   intFromArgs(raw, "max_agent_rounds"),
 		MaxParallelTools: intFromArgs(raw, "max_parallel_tools"),
+		StateConfig: types.StateConfig{
+			MaxChars: intFromArgs(raw, "state_max_chars"),
+			MaxItems: intFromArgs(raw, "state_max_items"),
+		},
 	}
 }
 

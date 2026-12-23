@@ -61,6 +61,12 @@ type ToolScope struct {
 	// session's transcript" is not a permission the model should be able to ask
 	// for by naming one.
 	FlowSessionID string
+	// StateMaxChars and StateMaxItems are the team's State bounds for this
+	// turn. Zero means the engine default. The State tool applies them to its
+	// blocks so a team's state configuration defines the write limits the
+	// callers actually hit.
+	StateMaxChars int
+	StateMaxItems int
 }
 
 // toolScopeKey is the single context key carrying a ToolScope. It is an

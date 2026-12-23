@@ -10,12 +10,13 @@ import (
 	"github.com/adrg/frontmatter"
 	"gopkg.in/yaml.v3"
 
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// The cross-session state of one Agent is a directory, not a file:
+// The state of one Agent instance is a directory, not a file:
 //
-//	state/
+//	.agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>/
 //	├── index.md          summary: which blocks exist, how old, what is in flight
 //	├── goal.md
 //	├── next_steps.md
@@ -30,11 +31,7 @@ import (
 // blocks without contending, and keeps diffs readable. The index is what
 // State(action="list") returns by default, so a reader can decide what is worth
 // loading without loading any of it.
-const (
-	indexFileName   = "index.md"
-	legacyStateName = "state.md"
-	legacyBackup    = "state.md.bak"
-)
+const indexFileName = "index.md"
 
 // orderedBlocks is the order the index reports. Goal first (what the work is),
 // then the todo list, then the supporting material.
@@ -65,20 +62,62 @@ func validBlock(name string) bool {
 	return false
 }
 
-func agentStateDir(agentID string) string {
-	return filepath.Join(".agents", "data", "agents", agentID, "state")
+// InstanceKey resolves the agent-instance key used for state paths. The
+// TeamSessionID is the instance identity when present; a request without one
+// falls back to flow session + team (or flow session alone), so every writer
+// and reader of the same turn resolves the same directory.
+func InstanceKey(flowSessionID, teamSessionID, teamID string) string {
+	if id := strings.TrimSpace(teamSessionID); id != "" {
+		return id
+	}
+	flowSessionID = strings.TrimSpace(flowSessionID)
+	if flowSessionID == "" {
+		return ""
+	}
+	if team := strings.TrimSpace(teamID); team != "" {
+		return flowSessionID + ":" + team
+	}
+	return flowSessionID + ":agent"
 }
 
-func agentIndexPath(agentID string) string {
-	return filepath.Join(agentStateDir(agentID), indexFileName)
+// stateInstanceSegment derives the per-instance directory segment from the
+// TeamSessionID. Shared instances use the team id, isolated instances append
+// their ordinal (analyze:3), matching the key transcripts use. An empty
+// instance id falls back to "default" so a caller without a team still lands
+// in one deterministic directory.
+func stateInstanceSegment(flowSessionID, instanceID string) (string, error) {
+	segment := strings.TrimSpace(instanceID)
+	if segment != "" && strings.HasPrefix(segment, flowSessionID+":") {
+		segment = strings.TrimPrefix(segment, flowSessionID+":")
+	}
+	if segment == "" {
+		segment = "default"
+	}
+	if err := storage.ValidateArtifactName("state instance", segment); err != nil {
+		return "", err
+	}
+	return segment, nil
 }
 
-func agentBlockPath(agentID, block string) string {
-	return filepath.Join(agentStateDir(agentID), block+".md")
-}
-
-func agentLegacyPath(agentID string) string {
-	return filepath.Join(agentStateDir(agentID), legacyStateName)
+// instanceStateDir returns the directory of one agent instance's state:
+// .agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>.
+func instanceStateDir(flowSessionID, instanceID, agentID string) (string, error) {
+	sessionID := strings.TrimSpace(flowSessionID)
+	if sessionID == "" {
+		sessionID = storage.NoSessionScope
+	}
+	if err := storage.ValidatePathSegment("flow session id", sessionID); err != nil {
+		return "", err
+	}
+	segment, err := stateInstanceSegment(sessionID, instanceID)
+	if err != nil {
+		return "", err
+	}
+	base, err := storage.SessionArtifactDir(sessionID, "agent-state")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, segment, agentID), nil
 }
 
 // blockFront is the YAML frontmatter of one block file.

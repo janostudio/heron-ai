@@ -463,22 +463,31 @@ Tools are your only way to observe and change the outside world. Treat them as a
 - Keep temporary scripts and intermediate files in this session's temporary directory instead of the workspace root: ` + "`$HERON_TMP_DIR`" + ` in Bash (an absolute path), or ` + "`.agents/data/sessions/<flow_session_id>/tmp/`" + ` with the file tools. It is the one writable part of ` + "`.agents/data/`" + ` and is removed when the session is archived.`
 
 const stateManagementTemplate = `## State Management
-Your state is a directory of small blocks for this agent, and it is NOT loaded
-into this prompt. Start with State(action="list"): the index tells you which
-blocks exist, how many entries they hold, whether anything is in_progress, and
-how old each block is. Load one block (field=<name>) only when you need its
-entries; when several blocks are needed, read them together in the same
-response.
+Your state is a directory of small blocks, and it is NOT loaded into this
+prompt. Start with State(action="list"): the index tells you which blocks
+exist, how many entries they hold, whether anything is in_progress, and how old
+each block is. Load one block (field=<name>) only when you need its entries;
+when several blocks are needed, read them together in the same response.
+Each agent instance has its own state directory: a shared team session keeps
+one per session, and an isolated instance has its own, so state never leaks
+between conversations or sibling instances.
 
 - Read before assuming. Judge a block by its updated_at and by the goal: a block
   written for another task is stale.
 - Record decisions with their rationale, and concrete findings (identifiers,
-  values, facts) rather than vague impressions.
+  values, facts) rather than vague impressions, but keep each entry short: long
+  reports belong in records or files. Every block has a character and entry
+  limit, and a write that does not fit is rejected instead of trimming or
+  dropping existing entries.
 - next_steps carries the todo lifecycle: pending -> in_progress -> completed.
   Mark a step in_progress before starting it, and completed immediately when it
-  is done. Keep at most one entry in_progress.
-- When the task changes, overwrite the goal and clear the blocks that no longer
-  apply, instead of layering the new task on top of the old one.
+  is done. Keep at most one entry in_progress. Clear or remove entries you no
+  longer need (action="clear", status="completed" clears finished ones).
+- When the task changes, overwrite the goal (action="add" or action="update",
+  field="goal") and clear the blocks that no longer apply (action="clear"),
+  instead of layering a new task on top of the old one.
+- List a block again before update or remove: entry ids come from the current
+  list and disappear when entries are cleared.
 - Never copy a turn's final answer into state: the session already carries it,
   and a stored answer reads as a finding on the next task.`
 

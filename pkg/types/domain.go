@@ -169,8 +169,10 @@ func (t Team) CommandCallReadsRecord(record string) bool {
 	return false
 }
 
-// StateConfig is the small core-facing configuration slot for the optional
-// State Extension.
+// StateConfig bounds the State extension for one Team. Enabled controls the
+// session-scope snapshot writes; MaxItems and MaxChars bound both that snapshot
+// and the per-block files the State tool writes, so the configured numbers are
+// the limits a call actually encounters.
 type StateConfig struct {
 	Enabled       bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	MaxItems      int  `yaml:"max_items,omitempty" json:"max_items,omitempty"`

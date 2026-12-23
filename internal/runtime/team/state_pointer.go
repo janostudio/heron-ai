@@ -6,6 +6,6 @@ import "github.com/heron-ai/heron-engine/internal/state"
 //
 // It is a wrapper rather than a direct call because Run's local runState
 // variable is named "state", which shadows the package name inside runtime.go.
-func agentStatePointer(agentID string) string {
-	return state.PointerText(agentID)
+func agentStatePointer(agentID, flowSessionID, teamSessionID, teamID string) string {
+	return state.PointerText(agentID, flowSessionID, teamSessionID, teamID)
 }

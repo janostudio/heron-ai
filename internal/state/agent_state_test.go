@@ -27,11 +27,11 @@ func TestStoreAgentStateRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	data, err := files.Read(".agents/data/agents/code-fixer/state/index.md")
+	data, err := files.Read(".agents/data/sessions/_nosession/agent-state/default/code-fixer/index.md")
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(data), "---\n"))
 
-	goal, err := files.Read(".agents/data/agents/code-fixer/state/goal.md")
+	goal, err := files.Read(".agents/data/sessions/_nosession/agent-state/default/code-fixer/goal.md")
 	require.NoError(t, err)
 	assert.Contains(t, string(goal), "fix the assigned file")
 
@@ -97,7 +97,7 @@ func TestStoreAgentStateRequiresAgent(t *testing.T) {
 	assert.Contains(t, err.Error(), "agent")
 }
 
-func TestStoreAgentStateBounded(t *testing.T) {
+func TestStoreAgentStateRejectsOverLimit(t *testing.T) {
 	files := storage.NewFileStore(t.TempDir())
 	store := NewStore(files, Limits{AgentStateMaxChars: 300})
 
@@ -105,11 +105,8 @@ func TestStoreAgentStateBounded(t *testing.T) {
 		Goal:      strings.Repeat("goal ", 100),
 		Confirmed: []types.StateItem{{ID: "i-1", Text: strings.Repeat("fact ", 100)}},
 	})
-	require.NoError(t, err)
-	goal, readErr := files.Read(".agents/data/agents/worker/state/goal.md")
-	require.NoError(t, readErr)
-	assert.LessOrEqual(t, len(goal), 300, "a long goal is trimmed to the per-block budget")
-	confirmed, readErr := files.Read(".agents/data/agents/worker/state/confirmed.md")
-	require.NoError(t, readErr)
-	assert.LessOrEqual(t, len(confirmed), 300, "a long entry is trimmed to the per-block budget")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max_chars=300")
+	assert.False(t, files.Exists(".agents/data/sessions/_nosession/agent-state/default/worker/goal.md"),
+		"a rejected write must not leave a partial block behind")
 }

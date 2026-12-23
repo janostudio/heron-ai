@@ -116,14 +116,14 @@ func TestAddUsageNilReceiverIsNoop(t *testing.T) {
 // never carry an entry: an injected snapshot is what let a previous turn's
 // verdict answer a new question.
 func TestAgentStatePointer(t *testing.T) {
-	text := agentStatePointer("coordinator")
-	assert.Contains(t, text, ".agents/data/agents/coordinator/state/")
+	text := agentStatePointer("coordinator", "fs-test", "fs-test:team", "team")
+	assert.Contains(t, text, ".agents/data/sessions/fs-test/agent-state/team/coordinator/")
 	assert.Contains(t, text, `action="list"`)
 	assert.Contains(t, text, "not the result of the current task")
 	assert.Contains(t, text, "updated_at")
 	assert.NotContains(t, text, "Confirmed:")
 	assert.NotContains(t, text, "Goal: ")
-	assert.Empty(t, agentStatePointer("   "))
+	assert.Empty(t, agentStatePointer("   ", "fs-test", "fs-test:team", "team"))
 }
 
 func TestRenderRules(t *testing.T) {

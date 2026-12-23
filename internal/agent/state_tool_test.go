@@ -235,6 +235,11 @@ func TestStateToolCompleteKeepsEntry(t *testing.T) {
 	listRes, err = tool.Execute(ctx, map[string]any{"action": "list", "field": "next_steps"})
 	require.NoError(t, err)
 	list = decodeStateList(t, mustContent(t, listRes))
+	assert.Empty(t, list.Items, "completed entries are hidden unless asked for")
+
+	listRes, err = tool.Execute(ctx, map[string]any{"action": "list", "field": "next_steps", "include_completed": true})
+	require.NoError(t, err)
+	list = decodeStateList(t, mustContent(t, listRes))
 	require.Len(t, list.Items, 1)
 	assert.Equal(t, "completed", list.Items[0].Status)
 	assert.Equal(t, "step", list.Items[0].Text)

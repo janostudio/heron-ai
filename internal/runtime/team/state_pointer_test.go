@@ -28,7 +28,7 @@ func TestTeamRuntimeAddsStatePointerForStaticCall(t *testing.T) {
 			tools:      types.ToolConfig{Builtin: []string{"Read", "State"}},
 			wantBlock:  true,
 			agentID:    "coordinator",
-			pointerTxt: "coordinator/state/",
+			pointerTxt: "sessions/fs-1/agent-state/ts-1/coordinator/",
 		},
 		{
 			name:      "does not declare State",
