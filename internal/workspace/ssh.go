@@ -610,7 +610,7 @@ func (s *sshWorkspace) Search(ctx context.Context, req SearchRequest) (SearchRes
 	if req.Regex {
 		re, err := regexp.Compile(req.Pattern)
 		if err != nil {
-			return SearchResult{}, fmt.Errorf("invalid search regex: %w", err)
+			return SearchResult{}, regexError(err)
 		}
 		_ = re
 	}

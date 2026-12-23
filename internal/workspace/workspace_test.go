@@ -237,6 +237,21 @@ func TestServiceSearchRegexCaseAndLimits(t *testing.T) {
 	require.True(t, result.Truncated)
 }
 
+// A PCRE-only pattern fails in Go's RE2 engine; the error names the limit so
+// the next attempt rewrites the pattern instead of repeating it.
+func TestServiceSearchRegexRejectsPerlSyntaxWithHint(t *testing.T) {
+	root := t.TempDir()
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	_, err = service.Search(context.Background(), SearchRequest{
+		Pattern: "^(?!note)", Path: ".", Regex: true,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid search regex")
+	require.Contains(t, err.Error(), "RE2")
+}
+
 func TestWorkspaceOperationKindIsDocumented(t *testing.T) {
 	operation := types.WorkspaceOperation{Kind: "read"}
 	require.Equal(t, "read", operation.Kind)
