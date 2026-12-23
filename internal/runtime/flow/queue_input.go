@@ -224,14 +224,29 @@ func (r *Runtime) drainQueuedInput(ctx context.Context, sessionID string) {
 			r.reserveTeamTurn(sessionID, target)
 		}
 		go func(defs *types.Definitions, session types.FlowSession, target string, work activation, isolated bool, input string, blocks []types.ContextBlock, origin string, claimed types.MailboxMessage) {
-			if isolated {
-				defer r.releaseInstanceTurn(sessionID, target, work.taskKey)
-			} else {
-				defer r.releaseTeamTurn(sessionID, target)
+			released := false
+			release := func() {
+				if released {
+					return
+				}
+				released = true
+				if isolated {
+					r.releaseInstanceTurn(sessionID, target, work.taskKey)
+				} else {
+					r.releaseTeamTurn(sessionID, target)
+				}
 			}
+			defer release()
 			_, runErr := r.runTurnWithOrigin(ctx, defs, session, flowtarget.Strip(input), blocks,
 				[]activation{work},
 				origin, time.Now().UTC(), nil, nil)
+			// Free the slot before anything else: finishTurn starts its drain
+			// before this goroutine's deferred release runs, so that drain can
+			// see the target still reserved, treat it as busy and exit — leaving
+			// the messages queued behind this one pending with nobody to serve
+			// them. Drain again once the slot is actually free.
+			release()
+			defer func() { go r.drainQueuedInput(context.Background(), session.ID) }()
 			if runErr != nil {
 				logging.Error("run queued user input", map[string]any{
 					"flow_session_id": session.ID,
