@@ -176,7 +176,8 @@ Content-Type: application/json
   外部事件用 `(trigger.source, trigger.event_id)` 做幂等键，作用域是 **workspace 级、
   跨 flow 跨会话唯一**：首次投递执行并记入 `.agents/data/events/consumed.jsonl`，
   其后的投递返回 202 且 `duplicate: true`、不起轮；不带 session 的重复投递不会创建空会话。
-- **无会话投递**：`POST /api/sessions` 在 `duplicate: true` 与「无订阅匹配」时不创建会话，响应为
+- **无会话投递**：`POST /api/sessions` 也接受 `origin`/`trigger`；匹配且未消费时先创建会话再投递。
+  该接口在 `duplicate: true` 与「无订阅匹配」时不创建会话，响应为
   200 + `FlowTurnResult`（`session.id` 为空串、`duplicate` 分别为 true/false）；
   未匹配的投递只留进程日志与 `events_filtered_total`，不产生任何 session 事件；
   匹配失败之外，「匹配但全部订阅被拒」无法无会话预判，仍建会话并留 `session.event.skipped`。

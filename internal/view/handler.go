@@ -958,6 +958,11 @@ func (h *Handler) handleEventRun(w http.ResponseWriter, r *http.Request, req flo
 			return
 		}
 	}
+	blocks, err := requestContextBlocks(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	creator, ok := h.runtime.(types.SessionCreator)
 	if !ok {
 		http.Error(w, errTeamTargetUnsupported.Error(), http.StatusBadRequest)
@@ -966,11 +971,6 @@ func (h *Handler) handleEventRun(w http.ResponseWriter, r *http.Request, req flo
 	session, err := creator.CreateSession(r.Context(), req.FlowID)
 	if err != nil {
 		writeRuntimeError(w, about("flow", req.FlowID, err))
-		return
-	}
-	blocks, err := requestContextBlocks(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	text := req.Input

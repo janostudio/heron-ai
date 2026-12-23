@@ -342,8 +342,8 @@ approve   # 响应中途审批门禁（waiting_approval）
 | `id` | string/number | 是 | 请求和响应的关联 ID；**缺省 `id` 按 JSON-RPC 通知处理，不会返回任何响应** |
 | `method` | string | 是 | `"turn"` 或 `"approve"` |
 | `params` | object | 是 | 请求参数 |
-| `params.session_id` | string | 否 | 为空表示创建新的 FlowSession（别名 `flow_session_id`） |；`origin` 为外部触发时，事件已被消费或没有订阅匹配则不创建会话 |
-| `params.input` | string | 是 | 本轮用户输入（别名 `message`；两者至少给一个） |
+| `params.session_id` | string | 否 | 为空表示创建新的 FlowSession（别名 `flow_session_id`）；`origin` 为外部触发时，事件已被消费或没有订阅匹配则不创建会话 |
+| `params.input` | string | 是 | 本轮用户输入（别名 `message`；两者至少给一个）；外部事件（`origin` 为 `event`/`schedule`）可省略，文本由事件标识生成 |
 | `params.team` | string | 否 | 本轮从哪个 Team binding 起跑；不传则用 Flow 的 entry。文本首部的 `@name` 等价，客户端能确定目标时直接传参数即可，不必依赖解析 |
 | `params.follow_async` | bool | 否 | 为 true 时保持订阅到派发出去的后台轮次结束（最长 15 分钟） |
 | `params.origin` | string | 否 | 本轮来源：缺省/`user` 是人；`event`/`schedule` 为外部触发，必须带 `trigger`。其它值 `-32602` |
@@ -514,7 +514,7 @@ bundle.Flow.ResumeApprovalWithResponse(ctx, sessionID, types.HITLResponse{
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `session_id` | string | FlowSession ID |；外部事件的 duplicate / 无订阅匹配响应中为空串 |
+| `session_id` | string | FlowSession ID；外部事件的 duplicate / 无订阅匹配响应中为空串 |
 | `flow_turn_id` | string | 本次 FlowTurn ID |
 | `status` | string | 完整枚举（`pkg/types/session.go`）：`created`、`running`、`idle`、`waiting_tool`、`waiting_approval`、`interrupted`、`completed`、`failed`、`cancelled`、`closed`（`isolated` 实例软关闭）。各状态下 `turn` 的行为见 §6.2 表格；`completed` 仅存在于旧数据回放 |
 | `reply` | string | 用户可见的最终回复；`intermediate=true` 时该字段缺失属正常 |
