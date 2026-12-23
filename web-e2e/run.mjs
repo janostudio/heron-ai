@@ -5365,6 +5365,9 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   checkEqual("任务列表里选中行高亮",
     await page.locator(".task-row.active").getAttribute("data-task-key"), "task-a");
 
+  checkEqual("任务视图不显示整会话的运行与结构页签",
+    (await page.locator('.seg button[data-mode="run"]').count()) +
+    (await page.locator('.seg button[data-mode="tree"]').count()), 0);
   checkEqual("输入框带任务目标", await page.locator(".composer-task-key").innerText(), "task-a");
   checkEqual("默认发给任务所在 team", await page.locator(".composer-task-target").inputValue(), "worker");
   await page.fill(".composer-input", "接着看这个问题");
@@ -5392,6 +5395,8 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-focus"),
     null, { timeout: 5000 });
   checkEqual("退出任务视图后焦点条消失", await page.locator(".task-focus").count(), 0);
+  check("退出后运行与结构页签恢复", await page.locator('.seg button[data-mode="run"]').count() === 1 &&
+    await page.locator('.seg button[data-mode="tree"]').count() === 1);
 
   check("无 console error", errors.length === 0, errors.join(" | "));
 

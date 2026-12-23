@@ -207,6 +207,22 @@ func buildTaskThreads(facts *eval.SessionFacts) map[string]*taskThread {
 	for _, thread := range threads {
 		thread.fold(sessions, roots)
 	}
+	/* A dispatch prompt often opens with the caller's boilerplate ("read-only
+	 * analysis task"); the user's own question is what the row is about. */
+	questions := make(map[string]string, len(facts.FlowTurns))
+	for _, turn := range facts.FlowTurns {
+		if input := strings.TrimSpace(turn.Input); input != "" {
+			questions[turn.FlowTurnID] = input
+		}
+	}
+	for _, thread := range threads {
+		for _, root := range thread.rootList {
+			if question := questions[root]; question != "" {
+				thread.title = firstLineRunes(question)
+				break
+			}
+		}
+	}
 	return threads
 }
 
@@ -298,7 +314,7 @@ func (t *taskThread) fold(sessions map[string]*teamSessionInfo, roots map[string
 		t.team = target.team
 	}
 	if latestConclusion != nil {
-		t.conclusion = firstLineRunes(latestConclusion.conclusion)
+		t.conclusion = conclusionLine(latestConclusion.conclusion)
 	}
 
 	for _, flowTurn := range t.flowOrder {
@@ -536,6 +552,29 @@ func taskScopedFacts(facts *eval.SessionFacts, thread *taskThread, groups []*tur
 	sort.SliceStable(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
 	scoped.Events = events
 	return &scoped
+}
+
+// conclusionLine picks the first readable line out of an agent's reply: the
+// text often opens with control markers ("@decision") or markdown headings
+// that say nothing on their own, while the sentence after them is the answer.
+func conclusionLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#>*- "))
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "@") {
+			rest := strings.TrimSpace(strings.TrimLeft(trimmed, "@"))
+			if cut := strings.IndexAny(rest, " \t"); cut > 0 {
+				if sentence := strings.TrimSpace(rest[cut+1:]); sentence != "" {
+					return firstLineRunes(sentence)
+				}
+			}
+			continue
+		}
+		return firstLineRunes(trimmed)
+	}
+	return firstLineRunes(text)
 }
 
 // firstLineRunes is the first line of a text, cut at 120 runes. A byte cut

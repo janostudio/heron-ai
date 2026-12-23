@@ -196,8 +196,23 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 		for _, event := range kept {
 			events = append(events, projectEvent(event))
 		}
-		turns = append(turns, projectTurnPage(facts, group, len(group.events), folded, sessions))
+		pageTurn := projectTurnPage(facts, group, len(group.events), folded, sessions)
+		if opts.taskThread != nil && !opts.taskThread.flowTurns[group.root] {
+			// The question turn's cost belongs to the shared entry that routed
+			// it, not to the task; keeping it would report the dispatcher's
+			// usage under the task's question row.
+			pageTurn.Usage = nil
+			pageTurn.Models = nil
+		}
+		turns = append(turns, pageTurn)
 		collectTurnUsage(facts, group, turnUsage)
+	}
+	if opts.taskThread != nil {
+		for id := range turnUsage {
+			if !opts.taskThread.flowTurns[id] {
+				delete(turnUsage, id)
+			}
+		}
 	}
 
 	oldest := int64(0)

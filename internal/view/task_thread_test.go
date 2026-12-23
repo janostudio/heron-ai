@@ -112,7 +112,7 @@ func TestSidebarTasksFoldInstancesByTaskKey(t *testing.T) {
 	assert.Equal(t, "worker", taskA.Team)
 	assert.Equal(t, 1, taskA.InstanceCount)
 	assert.Equal(t, 2, taskA.DispatchCount)
-	assert.Equal(t, "分析发布为什么失败", taskA.Title, "the title is the first line of the dispatch goal")
+	assert.Equal(t, "帮我看看发布", taskA.Title, "the title is the first line of the user question that started the task")
 	assert.False(t, taskA.Closed)
 
 	taskB := byKey["task-b"]
@@ -201,8 +201,8 @@ func TestSidebarTasksEndpointFoldsTheSameTasks(t *testing.T) {
 	for _, task := range body.Tasks {
 		titles[task.TaskKey] = task.Title
 	}
-	assert.Equal(t, "查一下发布失败", titles["task-a"])
-	assert.Equal(t, "查一下回滚记录", titles["task-b"])
+	assert.Equal(t, "看看发布失败", titles["task-a"], "the rail names a task by the user's question, not the dispatch prompt")
+	assert.Equal(t, "看看发布失败", titles["task-b"])
 }
 
 // The header facts of a task page are scoped to the task: the entry team's
@@ -335,4 +335,34 @@ func TestTaskClosedFollowsACloseStamp(t *testing.T) {
 	assert.True(t, view.Tasks[0].Closed)
 	assert.Equal(t, taskStateDone, view.Tasks[0].State)
 	assert.Equal(t, 1, view.Summary.Done)
+}
+
+func TestConclusionLineSkipsControlMarkers(t *testing.T) {
+	assert.Equal(t, "结论是配置缺失", conclusionLine("@decision 结论是配置缺失\n详情如下"))
+	assert.Equal(t, "首行就是结论", conclusionLine("首行就是结论\n第二行"))
+	assert.Equal(t, "配置缺失", conclusionLine("# 配置缺失\n详情"))
+	assert.Equal(t, "回滚记录缺失", conclusionLine("@decision\n\n回滚记录缺失"))
+	assert.Equal(t, "只有一行", conclusionLine("只有一行"))
+}
+
+func TestTaskTitlePrefersTheUsersQuestion(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	events := []storage.SessionEvent{
+		teamEvent(1, types.EventTeamSessionCreated, "fs_test_session:worker:1", "ft_a", "", "worker", at, map[string]any{
+			"team_session": map[string]any{
+				"id": "fs_test_session:worker:1", "team_id": "worker", "lifecycle": "isolated",
+				"task_key": "task-a", "status": "running", "session_seq": 1,
+			},
+		}),
+		teamEvent(2, types.EventTeamTurnStarted, "fs_test_session:worker:1", "ft_a", "tt_1", "worker", at, map[string]any{
+			"input": "只读分析任务（不改码）。",
+		}),
+	}
+	view := sidebarTasksViewOf(&eval.SessionFacts{FlowSessionID: "fs_test_session", Events: events,
+		FlowTurns: []eval.FlowTurnFact{
+			{FlowTurnID: "ft_u", Origin: "user", Input: "帮我查一下发布失败的原因"},
+			{FlowTurnID: "ft_a", Origin: "tool", CausedBy: "ft_u"},
+		}})
+	require.Len(t, view.Tasks, 1)
+	assert.Equal(t, "帮我查一下发布失败的原因", view.Tasks[0].Title)
 }

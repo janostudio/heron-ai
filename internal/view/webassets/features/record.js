@@ -968,19 +968,24 @@ export function paintRecord(sessionID, record, topology) {
   }
   statsToggle.addEventListener("click", function () { setStatsPop(!statsOpen); });
 
-  app.appendChild(el("div", { class: "modes" },
-    el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
-      modeButton("chat", "\u5bf9\u8bdd", true),
-      modeButton("overview", "概览", false),
-      modeButton("run", "\u8fd0\u884c", false),
-      modeButton("waterfall", "\u65f6\u5e8f", false),
-      modeButton("tree", "\u7ed3\u6784", false),
-      modeButton("raw", "\u539f\u59cb", false)),
-    el("div", { class: "modes-slot" })));
-
   /* A task focus restricts the transcript to that task's thread; the strip is
    * how the reader knows the page is filtered and the way back out of it. */
   var focused = record.task && activeTaskKey && record.task.task_key === activeTaskKey ? record.task : null;
+
+  /* The run board and the tree read the session-wide topology and nodes, so a
+   * task-scoped page leaves them out rather than mixing two scopes. */
+  var modeButtons = [
+    modeButton("chat", "\u5bf9\u8bdd", true),
+    modeButton("overview", "概览", false)
+  ];
+  if (!focused) { modeButtons.push(modeButton("run", "\u8fd0\u884c", false)); }
+  modeButtons.push(modeButton("waterfall", "\u65f6\u5e8f", false));
+  if (!focused) { modeButtons.push(modeButton("tree", "\u7ed3\u6784", false)); }
+  modeButtons.push(modeButton("raw", "\u539f\u59cb", false));
+  app.appendChild(el("div", { class: "modes" },
+    el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" }, modeButtons),
+    el("div", { class: "modes-slot" })));
+
   if (focused) { app.appendChild(taskFocusStrip(sessionID, focused)); }
 
   var body = el("div", { id: "record-body" });
