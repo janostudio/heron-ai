@@ -3475,6 +3475,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"prompt":            {Type: "string", Description: "The task for the Team to perform: goal, evidence, scope, acceptance criteria, authorization"},
 				"subagent_type":     {Type: "string", Description: "The Team to hand the work to; the enum lists every target this Agent may activate"},
 				"task_key":          {Type: "string", Description: "Business key of this task (e.g. repoA-143). Required when the target Team uses lifecycle isolated: the same key continues the same Team instance later."},
+				"continue_of":       {Type: "string", Description: "Continue an existing isolated task by its task_key, or \"last\" for the most recent task this instance dispatched to the target Team; the engine reopens a closed instance."},
 				"run_in_background": {Type: "boolean", Description: "Run the Team without blocking this turn (default true)"},
 			},
 			Required: []string{"description", "prompt", "subagent_type"},

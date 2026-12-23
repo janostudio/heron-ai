@@ -304,7 +304,7 @@ func systemBlocksByStability(blocks []types.ContextBlock, stabilities ...string)
 // is still outstanding. The result travels as one message so a turn costs one
 // reminder rather than three consecutive user messages.
 func harnessReminder(blocks []types.ContextBlock) string {
-	kinds := []string{types.ContextBlockTurnOrigin, "knowledge", types.ContextBlockTaskLedger}
+	kinds := []string{types.ContextBlockTurnOrigin, "knowledge", types.ContextBlockTaskLedger, types.ContextBlockContinuableTasks}
 	parts := make([]string, 0, len(kinds))
 	for _, kind := range kinds {
 		for _, block := range blocks {
@@ -334,7 +334,8 @@ func (p *PromptRenderer) BuildUserPrompt(_ types.AgentConfig, req types.AgentReq
 			if isCollaboratorKind(block.Kind) || isMemoryKind(block.Kind) || block.Kind == "knowledge" {
 				continue
 			}
-			if block.Kind == types.ContextBlockTaskLedger || block.Kind == types.ContextBlockTurnOrigin {
+			if block.Kind == types.ContextBlockTaskLedger || block.Kind == types.ContextBlockTurnOrigin ||
+				block.Kind == types.ContextBlockContinuableTasks {
 				continue
 			}
 			// The continued task statement is a message of its own, placed
@@ -411,7 +412,7 @@ func renderContextBlock(block types.ContextBlock) string {
 		return "## Responsibility\n" + block.Text
 	case "knowledge":
 		return block.Text
-	case types.ContextBlockTaskLedger:
+	case types.ContextBlockTaskLedger, types.ContextBlockContinuableTasks:
 		// The block carries its own heading; wrapping it would nest two titles.
 		return strings.TrimSpace(block.Text)
 	case types.ContextBlockTurnOrigin:

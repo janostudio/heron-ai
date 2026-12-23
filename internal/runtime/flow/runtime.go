@@ -1930,6 +1930,12 @@ func (r *Runtime) executeTeamTurn(
 			Stability: "dynamic", Priority: 70, Compressible: false,
 		})
 	}
+	if continuable := r.ContinuableTasks(ctx, session.ID, teamSession.ID); continuable != "" {
+		teamBlocks = append(teamBlocks, types.ContextBlock{
+			Kind: types.ContextBlockContinuableTasks, Text: continuable, Source: "harness",
+			Stability: "dynamic", Priority: 65, Compressible: false,
+		})
+	}
 	teamResult, runErr := r.teams.Run(types.WithRecordScopeSince(ctx, scopeSince), types.TeamTurnRequest{
 		FlowSession:        session,
 		FlowTurn:           flowTurn,
@@ -3546,6 +3552,7 @@ func selectFlowRecordsInContextWithTask(records []types.SharedRecord, spec types
 		// Team reading the record it produced (lobby declares ScenePlan as both
 		// output and input).
 		if consumerTeam != "" && record.Producer.TeamID == consumerTeam &&
+			!sameTaskRecord(record, sameTaskSessions) &&
 			flowTurnID != "" && record.Producer.FlowTurnID != flowTurnID {
 			continue
 		}

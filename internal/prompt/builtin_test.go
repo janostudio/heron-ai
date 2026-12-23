@@ -472,3 +472,34 @@ func TestBuildSystemPromptStatesPermissionBoundaries(t *testing.T) {
 	require.Contains(t, prompt, "A refusal is final")
 	require.Contains(t, prompt, "rm -rf")
 }
+
+// The continuable-task list rides with the other per-turn reminders, exactly
+// once: it is the stable place a caller finds the task_key of a finished task,
+// so it must not also be repeated in the trailing user turn.
+func TestRenderInjectsContinuableTasksInReminder(t *testing.T) {
+	r := NewPromptRenderer(nil)
+	block := "[可续任务] 你派出过的任务\n- dev  closed(可重开)  「查 A 仓库」  task_key=repoA-143"
+
+	messages, err := r.Render(types.AgentConfig{}, types.AgentRequest{}, RenderContext{
+		ContextBlocks: []types.ContextBlock{
+			{Kind: types.ContextBlockContinuableTasks, Text: block, Source: "harness", Priority: 65},
+		},
+	})
+	require.NoError(t, err)
+
+	occurrences := 0
+	carriers := 0
+	for _, message := range messages {
+		if !strings.Contains(message.Content, "[可续任务]") {
+			continue
+		}
+		carriers++
+		occurrences += strings.Count(message.Content, "[可续任务]")
+		if carriers == 1 {
+			require.True(t, message.Injected)
+			require.Equal(t, types.BlockTypeHarnessReminder, message.BlockType)
+		}
+	}
+	require.Equal(t, 1, carriers)
+	require.Equal(t, 1, occurrences)
+}

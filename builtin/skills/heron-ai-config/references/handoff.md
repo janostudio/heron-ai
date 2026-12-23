@@ -47,6 +47,7 @@
 | `prompt` | 是 | 交给对方办的事。对方看到的是 `## Input <prompt>`，所以目标、证据、范围、验收、授权都要写进来 |
 | `description` | 是 | 3–5 个词，运行期间显示给用户 |
 | `task_key` | 否 | 目标 Team 是 `lifecycle: isolated` 时**必填**：同一个 key 续用同一个实例 |
+| `continue_of` | 否 | 续接既有 isolated 任务：传它的 `task_key`，或 `"last"` 表示本实例派给该目标 Team 的最近一个任务。引擎解析成 `task_key`，已关闭的实例会重开；不能与不同的 `task_key` 同时传 |
 | `run_in_background` | 否 | 见下面「形状与实现不一致的一处」 |
 
 返回固定是这句话加 metadata：
@@ -62,8 +63,9 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 里出现，或者在 `Collect` 的结果里。
 
 人也可以按 `task_key` 直接续派既有任务：Flow 打开 `allow_user_task_continue: true`
-后，用户消息整词命中唯一既有 `task_key`（或会话里唯一的 `awaiting=user` 任务）会直达
-该实例，不经 `entry`；任务归属仍记在原 dispatcher 名下。任务结束时若 Flow 配了
+后，用户消息整词命中唯一既有 `task_key`（或会话里唯一停在等用户输入、即
+`awaiting=user` 的任务）会直达该实例，不经 `entry`；任务归属仍记在原 dispatcher 名下。
+普通收口的任务不会变成 `awaiting=user`，追问仍走 `entry`，由入口用 `continue_of` 续接。任务结束时若 Flow 配了
 `subscriptions`（只在 `allow_user_task_continue: true` 时生效），订阅 Team 会收到
 一条有预算的 TaskSummary 邮箱消息并被唤醒（isolated 任务回合结束时都会发，含 Team
 工具派发的任务；任务自身的 Team 与 activator 跳过）。
@@ -96,6 +98,22 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 - **移出靠引擎，不靠模型**：唤醒回合成功后由运行时标记，模型无需（也无法）自己划掉。
 - 只列**你自己这个实例**派出去的、还没收尾的任务。压缩把对话折掉后，这是"我还欠
   哪些活"的唯一来源。
+
+## [可续任务]
+
+入口每轮还会收到一份可续任务清单，列出**你自己这个实例派出去过**的 isolate 任务
+（含已完成、已关闭的；每个 `task_key` 一行，最多 8 条）：
+
+```text
+[可续任务] 你派出过的任务（续问用 Team(..., continue_of=<task_key>) 回到同一实例，已关闭的会重开；新任务照常传新的 task_key）
+- probe  done  「查某日请求总数」  task_key=t-1  结果：…
+- probe  closed(可重开)  「排查超时」  task_key=t-2  结果：…
+```
+
+- 已总结的任务会从 `[任务清单]` 移出，但不会从这份清单消失——追问时不用翻对话历史找 key。
+- 该块每轮重建、不参与压缩；只列本实例派发的任务，归属规则与 `TeamSession(action=list)` 一致。
+- 续问传 `continue_of=<task_key>` 或 `continue_of="last"`；已关闭实例会按同一 `task_key` 重开
+  （transcript 保留，`reopened=true`）。
 
 ## Collect
 

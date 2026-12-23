@@ -142,6 +142,22 @@ type TeamRunner interface {
 	RunTeam(ctx context.Context, spec TeamCallSpec) (TeamCallOutcome, error)
 }
 
+// TaskContinuationSpec asks the flow runtime to turn a continuation reference
+// (a task_key or "last") into the task_key of an existing isolated task owned
+// by the calling instance.
+type TaskContinuationSpec struct {
+	FlowSessionID   string
+	CallerSessionID string
+	TeamID          string
+	Reference       string
+}
+
+// TaskContinuationResolver resolves continue_of for the Team tool. The flow
+// runtime implements it because only it holds the session's task tree.
+type TaskContinuationResolver interface {
+	ResolveTaskContinuation(ctx context.Context, spec TaskContinuationSpec) (string, error)
+}
+
 // TeamCatalogEntry is one Team a caller may hand work to, as the caller needs to
 // see it: what it is for, what it can read, what it produces.
 //

@@ -184,7 +184,8 @@ if reasons, noneSucceeded := failedTeamCalls(result.TeamResults); noneSucceeded 
 `still running`），不会把正在跑的回合标成已关闭。Team 工具派发的任务默认归属其
 dispatcher；若 Flow 打开
 `allow_user_task_continue: true`，用户消息里整词命中既有任务的 `task_key`（或会话唯一
-`awaiting=user` 的任务）会直达该实例续派，原 dispatcher 归属与授权保持不变。
+停在等用户输入、即 `awaiting=user` 的任务）会直达该实例续派，原 dispatcher 归属与授权保持不变。
+普通收口的任务不是 `awaiting=user`，追问由入口用 `Team(continue_of=…)` 接回原实例（已关闭会重开）。
 默认值是 8，而本配置有 10 个 `isolated` team，一次完整任务链路就可能超限
 （`session already has 8 active task instances`）。因此 `.agents/settings.json` 把它设为 32。
 

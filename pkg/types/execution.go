@@ -111,6 +111,12 @@ type AgentResult struct {
 // drift on the spelling.
 const ContextBlockTaskLedger = "task_ledger"
 
+// ContextBlockContinuableTasks is the block kind that carries the isolated
+// tasks a caller already dispatched, including finished and closed ones. It
+// exists so a follow-up can continue the same task_key through continue_of
+// instead of opening a new task instance once the task ledger has dropped it.
+const ContextBlockContinuableTasks = "continuable_tasks"
+
 // ContextBlockTurnOrigin is the block kind that tells the model why this turn
 // exists: the caller spoke, a dispatched team reported back, a paused tool
 // resumed, or the session woke itself. A session runs several turns per user

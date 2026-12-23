@@ -26,9 +26,10 @@ const TeamRunToolName = types.ToolNameTeamRun
 
 // TeamTool exposes Team calls to the model.
 type TeamTool struct {
-	runner  types.TeamRunner
-	tasks   *AsyncToolExecutor
-	catalog types.TeamCatalog
+	runner       types.TeamRunner
+	tasks        *AsyncToolExecutor
+	catalog      types.TeamCatalog
+	continuation types.TaskContinuationResolver
 }
 
 func NewTeamTool(runner types.TeamRunner) *TeamTool {
@@ -43,6 +44,9 @@ func (t *TeamTool) SetCatalog(catalog types.TeamCatalog) {
 		return
 	}
 	t.catalog = catalog
+	if resolver, ok := catalog.(types.TaskContinuationResolver); ok {
+		t.continuation = resolver
+	}
 }
 
 // SetRunner wires the executor after the flow runtime exists. The Flow runtime
@@ -86,6 +90,11 @@ func (t *TeamTool) Parameters() map[string]any {
 		"task_key": map[string]any{
 			"type":        "string",
 			"description": "Business key of this task (e.g. repoA-143). Required when the target Team uses lifecycle isolated: the same key continues the same Team instance later.",
+		},
+		"continue_of": map[string]any{
+			"type": "string",
+			"description": "Continue an existing isolated task instead of starting a new one: its task_key, or \"last\" for the most recent task this instance dispatched to the target Team. " +
+				"The engine resolves it to the task_key and reopens the instance if it was closed; alternatives to task_key, not combined with a different one.",
 		},
 		"run_in_background": map[string]any{
 			"type":        "boolean",
@@ -134,7 +143,20 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	}
 	spec := teamCallSpecFromContext(ctx, teamID, item)
 	spec.Summary = summary
-	spec.TaskKey = strings.TrimSpace(stringParam(params, "task_key"))
+	taskKey := strings.TrimSpace(stringParam(params, "task_key"))
+	continuing := strings.TrimSpace(stringParam(params, "continue_of"))
+	if continuing != "" {
+		resolved, err := t.resolveContinuation(ctx, teamID, continuing)
+		if err != nil {
+			return teamError(err.Error()), nil
+		}
+		if taskKey != "" && taskKey != resolved {
+			return teamError(fmt.Sprintf(
+				"task_key %q and continue_of %q point to different tasks; pass only one of them", taskKey, continuing)), nil
+		}
+		taskKey = resolved
+	}
+	spec.TaskKey = taskKey
 	spec.DispatchParams = stringMapParam(params, "params")
 	spec.DispatchedAt = time.Now().UTC()
 	if since := types.RecordScopeSinceFromContext(ctx); !since.IsZero() {
@@ -190,6 +212,32 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 		Content:  string(content),
 		Metadata: metadata,
 	}, nil
+}
+
+// resolveContinuation asks the Flow runtime which existing task_key a
+// continue_of reference names. Only the runtime holds the session's task tree,
+// and only its answer can reopen the same instance.
+func (t *TeamTool) resolveContinuation(ctx context.Context, teamID, reference string) (string, error) {
+	if t == nil || t.continuation == nil {
+		return "", fmt.Errorf("continue_of is not available: this engine has no task continuation resolver")
+	}
+	identity := spawnIdentityFromContext(ctx)
+	if identity == nil || strings.TrimSpace(identity.req.FlowSessionID) == "" || strings.TrimSpace(identity.req.TeamSessionID) == "" {
+		return "", fmt.Errorf("continue_of requires a caller instance inside a flow session")
+	}
+	resolved, err := t.continuation.ResolveTaskContinuation(ctx, types.TaskContinuationSpec{
+		FlowSessionID:   identity.req.FlowSessionID,
+		CallerSessionID: identity.req.TeamSessionID,
+		TeamID:          teamID,
+		Reference:       reference,
+	})
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(resolved) == "" {
+		return "", fmt.Errorf("continue_of %q did not resolve to a task_key", reference)
+	}
+	return resolved, nil
 }
 
 // executeRunTask is the body of the durable task: it runs the Team and turns

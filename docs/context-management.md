@@ -205,7 +205,7 @@ type Compactor interface {
 
 **机制**：`splitContextLayers` 把第一条非 system 消息连同其后所有连续的 `Injected`
 消息抽出来，放 `prefix`，**完全不参与压缩**（连 `compactor.Compact` 都看不到它们）。
-首轮渲染的提醒块（知识库指针 + 本回合来源 + 任务清单，三者合成一条）、memory、
+首轮渲染的提醒块（知识库指针 + 本回合来源 + 任务清单 + 可续任务，合成一条）、memory、
 collaborator 报告和当轮 user prompt 都带 `Injected` 标记，所以实际锚定的是一整批消息，
 不是一条。提醒块每回合重建、旧副本在追加前删掉，因此它在上下文里始终只有一份。
 
