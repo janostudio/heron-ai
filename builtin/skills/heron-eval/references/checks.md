@@ -14,7 +14,7 @@
 | `tool_called` | `{"name": "Grep", "times": {"min": 1, "max": 5}}` | 工具被调用的次数（`min`/`max` 均可省；REPL 内层步骤也算） |
 | `tool_arguments` | `{"name": "Write", "match": {"file": "out/report.md"}}` | 某次该工具调用里，这些参数依次匹配；字符串参数按**子串**匹配，数字/布尔按**相等**匹配 |
 | `final_text_contains` | `["Ada", "out/report.md"]` | 最终回复包含所有给定字符串（大小写不敏感） |
-| `final_text_matches` | `"total\\s*=\\s*\\d+"` | 最终回复匹配该正则（Python `re.search`） |
+| `final_text_matches` | `"total\\s*=\\s*\\d+"` | 最终回复匹配该正则（RE2 语法，不支持 lookahead / 反向引用） |
 | `file_exists` | `{"glob": "out/*.xlsx", "min_bytes": 1024}` | 运行副本里有文件匹配 glob（`min_bytes` 可省，默认 0） |
 | `file_contains` | `{"glob": "out/*.md", "text": "total=42"}` | 任一匹配 glob 的文本文件包含该文本 |
 | `no_failed_tool_calls` | `true`，或 `{"max": 0, "ignore_classes": ["command_failed", "not_found"]}` | 失败工具调用数不超过上限（可忽略指定错误类） |
@@ -32,7 +32,7 @@
 1. **`no_failed_tool_calls: true` 会误杀“初始就是红的”任务**：修 bug 类题里第一次 `go test` 必然非零、探索性 `grep` 无命中会 exit 1。改成
    `{"max": 0, "ignore_classes": ["command_failed", "not_found"]}`，仍能抓住 `permission_policy`、`internal` 这类真错误。
 2. **`team_activated` 用绑定名，不是 team 定义 id**：flow 文件里 `teams:` 下的 key 才是绑定名（`analyze`），`team:` 后面的才是 team id。
-   用 `target.kind=team` 时包装 flow 把绑定名设为 `target.name`，所以写 `{"team": "<target.name>"}`。
+   用 `target.kind=team` 时 entry 指向该 team 在用户 flow 里的绑定；绑定名通常等于 `target.name`，不同时以 flow 文件里的 key 为准（`target.kind=flow` 时同理看用户 flow 的绑定名）。
 3. **`final_text_contains` 只查最终回复**，不查中间消息；放整句自由回答会因措辞变化而假失败。只放路径、数字、名称这类稳定词；需要模糊匹配用 `final_text_matches`。
 4. **`file_exists` 的 glob 只能在工作区内**，写 `../x` 或绝对路径直接判失败。`min_bytes` 用来区分“生成了空文件”和“真写了内容”。
 5. **`verify_command` 依赖宿主环境**：只在 fixture 或项目本身确定了命令存在时写（如项目就是 Go 仓库时写 `go test ./...`）。不确定就改用 `file_exists` / `file_contains` 等不依赖工具链的断言，别赌用户机器上有某个解释器或库。

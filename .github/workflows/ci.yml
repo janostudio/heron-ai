@@ -25,9 +25,6 @@ jobs:
         # a reader hit the 404. This turns it into a red build.
         run: python3 scripts/check-docs-links.py --verbose
 
-      - name: Eval script tests
-        run: python3 -m unittest discover -s eval -p "test_*.py"
-
       - name: Test
         run: go test -race -coverprofile=coverage.out ./...
 

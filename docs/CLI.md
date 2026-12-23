@@ -73,8 +73,8 @@ heron skill heron-meta scripts/inspect.sh config
 # Sessions: list and pick one to resume
 heron --list
 
-# Evaluation: validate cases, run them through Inspect AI, read the results.
-# Uses the repository's eval/ scripts; `run` also needs Python with inspect_ai.
+# Evaluation: validate cases, run them against this binary, read the results.
+# Built into the binary; no external scripts, interpreters or environment variables.
 heron eval check eval/cases
 heron eval run eval/cases --model <id> --arm repl-on --epochs 1
 heron eval results eval/runs --json
