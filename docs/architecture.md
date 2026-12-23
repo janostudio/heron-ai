@@ -45,7 +45,7 @@ heron-ai/
 | `tool` | Tool registry, executor, builtin tools, Bash policy, path scope |
 | `skill` | Skill registry, loader, and the injector that appends each declared skill's body and tools to the prompt |
 | `knowledge` | Markdown knowledge wiki (topics, tags, `[[links]]`, `![[transclusions]]`, generated indexes), derived SQLite search/link index, knowledge pointer, learn progress and summarizer (agentic search; no injector) |
-| `state` | Session state snapshots (`state.md`) plus the cross-session agent state blocks under `.agents/data/agents/<id>/state/` |
+| `state` | Session state snapshots (`state.md`) plus per-agent-instance state blocks under `.agents/data/sessions/<fs_id>/agent-state/<instance>/<agent>/` |
 | `storage` | File store and run-state persistence (append-only JSONL) |
 | `logging` | Rotating execution log (one of the fact sources) |
 | `config` | Config loader: flows / teams / agents / skills / rules / settings / models |

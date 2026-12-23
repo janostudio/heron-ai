@@ -398,8 +398,10 @@ func TestRuntime_AsyncDownstreamChildFailureFailsTeamWithKey(t *testing.T) {
 func TestRuntime_AgentStateRoutingForSyntheticCalls(t *testing.T) {
 	files := storage.NewFileStore(t.TempDir())
 	states := state.NewStore(files, state.Limits{})
-	// Pre-existing agent state must reach the child as agent_state.
-	require.NoError(t, states.SaveAgentState(context.Background(), "child-agent", types.StateSnapshot{
+	// Pre-existing session state must reach the child as agent_state.
+	sessionScope, scopeErr := states.ForInstance("fs-1", "ts-1")
+	require.NoError(t, scopeErr)
+	require.NoError(t, sessionScope.SaveAgentState(context.Background(), "child-agent", types.StateSnapshot{
 		Goal: "keep fixing",
 	}))
 	runner := &downstreamSpawnRunner{items: []downstreamSpawnItem{{Key: "k1", Item: "fix a.go"}}}
@@ -432,7 +434,7 @@ func TestRuntime_AgentStateRoutingForSyntheticCalls(t *testing.T) {
 		}
 		if block.Kind == "state_pointer" {
 			sawAgent = true
-			assert.Contains(t, block.Text, "child-agent/state/")
+			assert.Contains(t, block.Text, "sessions/fs-1/agent-state/ts-1/child-agent/")
 			assert.Equal(t, "system", block.Placement)
 			assert.Equal(t, "stable", block.Stability)
 			// ...but never handed its contents: the previous goal must not
@@ -444,7 +446,9 @@ func TestRuntime_AgentStateRoutingForSyntheticCalls(t *testing.T) {
 	assert.True(t, sawAgent)
 
 	// The reply is not written into state; the goal it found stays untouched.
-	agentState, err := states.LoadAgentState(context.Background(), "child-agent")
+	sessionStates, viewErr := states.ForInstance("fs-1", "ts-1")
+	require.NoError(t, viewErr)
+	agentState, err := sessionStates.LoadAgentState(context.Background(), "child-agent")
 	require.NoError(t, err)
 	assert.Equal(t, "keep fixing", agentState.Goal)
 	assert.Empty(t, agentState.Confirmed)
@@ -775,7 +779,9 @@ func TestRuntime_TurnLoopSpawnDownstreamEndToEnd(t *testing.T) {
 	childPrompt := model.promptFor("fixer/k1")
 	assert.Contains(t, childPrompt, "fix a.go")
 
-	agentState, err := states.LoadAgentState(context.Background(), "child-agent")
+	sessionScope, scopeErr := states.ForInstance("fs-1", "ts-1")
+	require.NoError(t, scopeErr)
+	agentState, err := sessionScope.LoadAgentState(context.Background(), "child-agent")
 	require.NoError(t, err)
 	assert.Equal(t, `"fix a.go"`, agentState.Goal)
 	assert.Empty(t, agentState.Confirmed, "the reply is an outcome, not a state entry")

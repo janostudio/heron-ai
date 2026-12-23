@@ -84,7 +84,7 @@ workspace:
 | 必 | `calls` | 执行项集合；没有 call 的 team 跑不起来 |
 | 选 | `inputs` | Team 级输入，语义同 Call |
 | 选 | `output` / `outputs` | 对外发布 SharedRecord（`from` + `record` + `scope`） |
-| 选 | `state` | Team State 扩展（`enabled`/`max_items`/`max_chars`/`inject_summary`） |
+| 选 | `state` | State 扩展（`enabled` 控制会话快照落盘；`max_items`/`max_chars` 同时约束快照与 State 工具块；`inject_summary` 保留字段） |
 | 选 | `workspace` | Team 级工作区覆盖 |
 
 ### Call（`calls` 下每个条目）
@@ -230,7 +230,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
 | 改配置 | `Define` | 改 flow / team / agent 定义，受 `hitl` 约束 |
 | 知识 | `Knowledge` | 知识 wiki：`learn` 增量蒸馏、`gc` 归档过期、`list`/`find` 元数据与全文检索、`read` 展开 transclusion 的页面、`links` 反向链接、`graph` 链接图、`tags` 标签、`reindex` 重建派生索引、`curate` 提出/应用整理计划（默认只出计划） |
-| 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**落在会话目录，重启不丢** |
+| 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**按 agent 实例落在会话目录的 `agent-state/<instance>/<agent>/`，重启不丢** |
 | 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
 | 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上） |
 | 问人 | `AskUserQuestion` | 挂起会话等输入：`options` 单项选择，或 `fields` 批量取值，二者互斥。无人值守时就是"停在这里" |

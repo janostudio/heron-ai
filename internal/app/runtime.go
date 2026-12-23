@@ -298,14 +298,14 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// concurrent turns across paths.
 	agentStateLocks := agentstore.NewAgentStateLocks()
 	teamRuntime.SetAgentStateLocks(agentStateLocks)
-	// One shared state.Store backs both the Spawn tool's cross-session agent
+	// One shared state.Store backs both the Spawn tool's agent-instance
 	// state and the Team runtime's team/agent state, plus the builtin State
 	// tool (design doc 26). The store's agent-level write locks guard CRUD
 	// atomicity; the shared lock set is reused across paths.
 	stateStore := state.NewStore(files, state.Limits{})
 	stateStore.SetLocks(agentStateLocks)
 	// Spawn (design 20/21, batch A): the tool executes child turns through the
-	// same TurnLoop and persists cross-session agent state under the workspace
+	// same TurnLoop and persists agent-instance state under the workspace
 	// data dir. Agents must declare Spawn in tools.builtin to see it; everyone
 	// else is unaffected. Batch B wires the async task runner and session
 	// writer below so wait=false spawns run as durable SpawnChild tasks;

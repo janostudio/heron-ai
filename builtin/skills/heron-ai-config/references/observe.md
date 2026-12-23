@@ -17,15 +17,16 @@
 │   ├── team.jsonl                  # call 层（agent / command / webhook）
 │   ├── agent.jsonl                 # agent 内部（模型输出、工具调用）
 │   ├── evidence.jsonl              # Flow-scope SharedRecord（成品与依据）
+│   ├── transcripts/<call>.json     # 由 agent.jsonl 重建的对话视图（不是第二份数据）
+│   ├── checkpoints/<id>.json       # 续跑检查点
+│   ├── tool-tasks/<id>.json        # 异步工具任务
+│   ├── tmp/                        # 会话临时目录（$HERON_TMP_DIR）
+│   ├── agent-state/<instance>/<agent>/ # 按 agent 实例隔离的 State 块
 │   └── teams|agents/<...>/state.md # 状态快照
-├── transcripts/<call>.json   # 由 agent.jsonl 重建的对话视图（不是第二份数据）
-├── checkpoints/<id>.json     # 续跑检查点
-├── tool-tasks/<id>.json      # 异步工具任务
-├── tmp/                      # 会话临时目录（$HERON_TMP_DIR）
 └── uploads/<hash>
 ```
 
-`transcripts/` `checkpoints/` `tool-tasks/` `uploads/` **按需生成**，不要假定存在。
+`transcripts/` `checkpoints/` `tool-tasks/` `tmp/` `agent-state/` `uploads/` **按需生成**，不要假定存在。
 
 ## 2. 三层分流
 

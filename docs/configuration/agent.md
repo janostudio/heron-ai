@@ -466,7 +466,7 @@ delegation goes through the Flow's `can_activate` bindings plus the `Team` /
 
 ## State Tool
 
-`State` 是 agent 的"跨会话待办与备忘"（区别于 knowledge 的固化知识）。它在磁盘上是一个**目录**：一个 block 一个文件，外加一份 `index.md` 摘要。
+`State` 是 agent 的待办与备忘（区别于 knowledge 的固化知识）。它在磁盘上是一个**目录**：一个 block 一个文件，外加一份 `index.md` 摘要。状态按**agent 实例**隔离：共享 team 实例按会话一份（同一会话内该 agent 的多次调用共享），isolated 实例（`<flow_session_id>:<team>:<seq>`）各有一份，互不可见。
 
 **state 不注入 prompt。** 引擎只注入一段固定指针（`state_pointer`，`Placement: system`、`Stability: stable`），说明目录位置和读取规则；条目靠 agent 调 `State` 按需读取。原因：把快照拼进 prompt 后，上一轮的结论会被当成这一轮的结果，实测导致多 agent 协作时答非所问。
 
@@ -474,19 +474,20 @@ delegation goes through the Flow's `can_activate` bindings plus the `Team` /
 
 ```text
 State(action="list")                                        → 读索引：有哪些 block、条目数、in_progress 数、updated_at
-State(action="list",   field=<block>)                       → 读一个 block 的条目（含 status）
-State(action="add",    field=<block>, text=<内容>[, status=]) → 追加条目（id 自动生成）
+State(action="list",   field=<block>[, include_completed])   → 读一个 block 的条目（next_steps 默认隐藏 completed）
+State(action="add",    field=<block>, text=<内容>[, status=]) → 追加条目（id 自动生成），返回 id 与条目数
 State(action="remove", field=<block>, id=<条目id>)           → 删除条目
-State(action="update", field=<block>, id=<条目id>[, text=][, status=]) → 改文本/改状态
+State(action="update", field=<block>, id=<条目id>[, text=][, status=]) → 改文本/改状态；field="goal" 时改写 goal
 State(action="get",    field=<block>, id=<条目id>)           → 读单条目
+State(action="clear",  field=<block>[, status=completed])    → 清空整块或按状态清理
 ```
 
 - `block` 取值：`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps` / `workspace` / `record_ids`。
-- agent 只能操作**自己的** state，无法越权访问其他 agent；同一 agent 的并发实例共享同一份目录，写锁按 block 隔离。
-- 磁盘布局：
+- agent 只能操作**自己的** state，无法越权访问其他 agent；同一 agent 实例的并发轮次共享该实例目录，写锁按实例 + block 隔离。
+- 默认磁盘布局（agent 实例作用域）：
 
 ```
-.agents/data/agents/<agentID>/state/
+.agents/data/sessions/<flow_session_id>/agent-state/<instance>/<agentID>/
 ├── index.md
 ├── goal.md
 ├── next_steps.md
@@ -497,12 +498,15 @@ State(action="get",    field=<block>, id=<条目id>)           → 读单条目
 └── record_ids.md
 ```
 
+其中 `<instance>` 取 `TeamSessionID` 去掉 flow 会话前缀后的片段（共享实例如 `dev-lead`，isolated 实例如 `analyze:19`）。会话归档或删除时整个会话 `agent-state/` 随之清理。
+- 容量：team 的 `state.max_chars` / `state.max_items` 同时约束 State 工具块；未配置时每块默认 `max_chars=8000`、`max_items=20`。单条文本上限：`goal` 1000 字符、`next_steps` 300 字符、其他列表 500 字符。
+- 写入是**校验后拒绝**：超文本上限、块已满或编码后超 `max_chars` 会返回可操作错误且不改已有输出，不再截断或静默丢弃条目。达到 `max_items` 时追加新条目会回收最老的 `completed` 条目并在结果中报告 id；没有可回收条目则拒绝，提示先 `clear`/`remove`。
+- 条目 id 为随机短 id（`i-<8 hex>`），跨进程重启唯一；`update`/`remove`/`get` 遇到重复 id 返回歧义错误。
 - `next_steps` 是 todo 列表，条目带 `status`：`pending` / `in_progress` / `completed`（默认 pending）。**任何时刻最多一条 `in_progress`**，第二次写入会被拒绝并提示先完成或标记已有条目。
 - `status` 只在 `next_steps` 上生效；其他 block 传入会被忽略（`update` 会报错）。
 - 每个条目记录 `added_by`（谁加的）和 `handled_by`（谁处理的），格式 `agent名(实例号)`，如 `role-actor(e-1)`。
-- 跨会话持久；旧版单文件 `state/state.md` 在首次访问时自动拆分迁移，原文件保留为 `state.md.bak`。
-- `goal` 由 agent 自己设（`action="add", field="goal"`），引擎不再用 call 的 `responsibility` 自动填充；任务切换时应覆盖 goal 并清理旧 block。
-- 不要把本轮答复写进 state（引擎也不再自动写入），答复由 session/records 承载。
+- `goal` 由 agent 自己设（`action="add"` 或 `action="update"`, `field="goal"`），引擎不再用 call 的 `responsibility` 自动填充；任务切换时应覆盖 goal 并清理旧 block。没有跨会话全局 state 与旧文件迁移。
+- 不要把本轮答复写进 state（引擎也不再自动写入），答复由 session/records 承载。长报告写 record 或文件，State 只放短句。
 
 详见 `docs/generic-engine/26-state-redesign.md`。
 

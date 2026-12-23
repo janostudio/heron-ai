@@ -84,11 +84,11 @@ func TestSaveBlockTouchesOnlyOneFile(t *testing.T) {
 	ctx := context.Background()
 
 	require.NoError(t, store.SetGoal(ctx, "worker", "task one"))
-	before, err := files.Read(agentBlockPath("worker", types.StateBlockGoal))
+	before, err := files.Read(store.blockPath("worker", types.StateBlockGoal))
 	require.NoError(t, err)
 
 	require.NoError(t, store.Add(ctx, "worker", FieldNextSteps, "step", types.StateStatusPending, "worker"))
-	after, err := files.Read(agentBlockPath("worker", types.StateBlockGoal))
+	after, err := files.Read(store.blockPath("worker", types.StateBlockGoal))
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after), "adding a next step must not rewrite the goal block")
 
@@ -103,56 +103,19 @@ func TestSaveBlockTouchesOnlyOneFile(t *testing.T) {
 	assert.Equal(t, 1, meta[types.StateBlockGoal].Entries)
 }
 
-// The pre-directory file is split on first access and kept as a backup.
-func TestMigrateLegacyStateFile(t *testing.T) {
-	files := storage.NewFileStore(t.TempDir())
-	store := NewStore(files, Limits{})
-	ctx := context.Background()
-
-	legacy := types.StateSnapshot{
-		Goal:      "old task",
-		Revision:  5,
-		UpdatedAt: time.Date(2026, 10, 26, 10, 0, 0, 0, time.UTC),
-		Confirmed: []types.StateItem{{ID: "i-1", Text: "old fact"}},
-		NextSteps: []types.StateItem{{ID: "i-2", Text: "old step"}},
-	}
-	data, err := encode(legacy)
-	require.NoError(t, err)
-	require.NoError(t, files.Write(".agents/data/agents/legacy-agent/state/state.md", data))
-
-	index, err := store.LoadIndex(ctx, "legacy-agent")
-	require.NoError(t, err)
-	assert.Equal(t, 5, index.Revision)
-	assert.Equal(t, "old task", index.Goal)
-
-	goal, err := store.LoadBlock(ctx, "legacy-agent", types.StateBlockGoal)
-	require.NoError(t, err)
-	assert.Equal(t, "old task", goal.Goal)
-
-	steps, err := store.LoadBlock(ctx, "legacy-agent", types.StateBlockNextSteps)
-	require.NoError(t, err)
-	require.Len(t, steps.Items, 1)
-	assert.Equal(t, "old step", steps.Items[0].Text)
-
-	assert.True(t, files.Exists(".agents/data/agents/legacy-agent/state/state.md.bak"),
-		"the old file must be kept as a backup")
-	assert.False(t, files.Exists(".agents/data/agents/legacy-agent/state/state.md"),
-		"the old file is retired after a successful migration")
-}
-
 // Block-level locking: holding one block must not block another.
 func TestDifferentBlocksDoNotContend(t *testing.T) {
 	store := NewStore(storage.NewFileStore(t.TempDir()), Limits{})
 
-	unlock, ok := store.locks.TryLock("agent-a/" + types.StateBlockConfirmed)
+	unlock, ok := store.locks.TryLock(store.lockKey("agent-a", types.StateBlockConfirmed))
 	require.True(t, ok)
 	defer unlock()
 
-	unlock2, ok2 := store.locks.TryLock("agent-a/" + types.StateBlockNextSteps)
+	unlock2, ok2 := store.locks.TryLock(store.lockKey("agent-a", types.StateBlockNextSteps))
 	require.True(t, ok2, "a different block must be editable while one block is busy")
 	unlock2()
 
-	_, busy := store.locks.TryLock("agent-a/" + types.StateBlockConfirmed)
+	_, busy := store.locks.TryLock(store.lockKey("agent-a", types.StateBlockConfirmed))
 	assert.False(t, busy, "the same block must stay exclusive")
 }
 
@@ -247,7 +210,12 @@ func mustEncode(t *testing.T, block types.StateBlock) []byte {
 func TestBlockFileNamesAreStable(t *testing.T) {
 	// The pointer tells the model the directory; the file names are the
 	// contract between the tool and the files on disk.
-	assert.Equal(t, ".agents/data/agents/a/state", agentStateDir("a"))
-	assert.True(t, strings.HasSuffix(agentBlockPath("a", types.StateBlockNextSteps), "/state/next_steps.md"))
-	assert.True(t, strings.HasSuffix(agentIndexPath("a"), "/state/index.md"))
+	dir, err := instanceStateDir("fs-1", "fs-1:dev:2", "a")
+	require.NoError(t, err)
+	assert.Equal(t, ".agents/data/sessions/fs-1/agent-state/dev:2/a", dir)
+
+	scoped, err := NewStore(storage.NewFileStore(t.TempDir()), Limits{}).ForInstance("fs-1", "fs-1:dev:2")
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(scoped.blockPath("a", types.StateBlockNextSteps), "/dev:2/a/next_steps.md"))
+	assert.True(t, strings.HasSuffix(scoped.indexPath("a"), "/dev:2/a/index.md"))
 }

@@ -29,6 +29,7 @@ func SessionDirectory(sessionID string) (string, error) {
 //   - "checkpoints"
 //   - "tool-tasks"
 //   - "tmp"
+//   - "agent-state"
 //
 // An empty sessionID maps to NoSessionScope so a caller without a session can
 // still persist its artifact without writing outside the sessions tree.
@@ -42,7 +43,7 @@ func SessionArtifactDir(sessionID, kind string) (string, error) {
 		return "", err
 	}
 	switch kind {
-	case "transcripts", "checkpoints", "tool-tasks", "tmp":
+	case "transcripts", "checkpoints", "tool-tasks", "tmp", "agent-state":
 	default:
 		return "", os.ErrInvalid
 	}
@@ -86,7 +87,25 @@ func RemoveSessionDirectory(fs FileStore, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	rooted, ok := fs.(fileStoreRooter)
+	return removeRelativeDir(fs, relative)
+}
+
+// RemoveSessionArtifactDir deletes one artifact directory (transcripts,
+// checkpoints, tool-tasks, tmp, agent-state) inside a session tree. It is
+// idempotent and a no-op for stores without a filesystem root.
+func RemoveSessionArtifactDir(fs FileStore, sessionID, kind string) error {
+	if fs == nil {
+		return nil
+	}
+	relative, err := SessionArtifactDir(sessionID, kind)
+	if err != nil {
+		return err
+	}
+	return removeRelativeDir(fs, relative)
+}
+
+func removeRelativeDir(fs FileStore, relative string) error {
+	rooted, ok := fs.(interface{ Root() string })
 	if !ok || rooted.Root() == "" {
 		return nil
 	}

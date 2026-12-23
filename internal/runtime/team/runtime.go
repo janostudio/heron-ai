@@ -422,6 +422,7 @@ func (r *Runtime) runBatch(
 				ResumeCheckpointID: req.ResumeCheckpointID,
 				ResumeTaskID:       req.ResumeTaskID,
 				Limits:             req.Limits,
+				StateConfig:        req.Team.State,
 				Steering:           req.Steering,
 			}
 			if isSpawned {
@@ -569,7 +570,7 @@ func (r *Runtime) runBatch(
 				// answer a new question.
 				if agent.Tools.HasBuiltin("State") {
 					callReq.ContextBlocks = append(callReq.ContextBlocks, types.ContextBlock{
-						Kind: "state_pointer", Text: agentStatePointer(configured.AgentID), Source: "agent_state",
+						Kind: "state_pointer", Text: agentStatePointer(configured.AgentID, req.FlowSession.ID, req.TeamSession.ID, req.TeamTurn.TeamID), Source: "agent_state",
 						// Stable for a given agent (the path does not change), so it
 						// stays in the cached prefix; system placement keeps it a
 						// policy rather than conversation.
@@ -613,10 +614,9 @@ func (r *Runtime) runBatch(
 			}
 			if err == nil && callResult.Status == types.TurnCompleted && states != nil {
 				if isSpawned {
-					// Agent state routing: persist to the cross-session agent
-					// scope with the same deterministic update inline children
-					// apply.
-					if stateErr := saveSpawnedAgentState(ctx, states, *spec, callResult); stateErr != nil {
+					// Agent state routing: persist to the current instance scope with the
+					// same deterministic update inline children apply.
+					if stateErr := saveSpawnedAgentState(ctx, states, req.FlowSession.ID, req.TeamSession.ID, req.TeamTurn.TeamID, *spec, callResult); stateErr != nil {
 						err = stateErr
 						callResult.Status = types.TurnFailed
 						callResult.Error = stateErr.Error()

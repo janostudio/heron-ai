@@ -21,7 +21,8 @@ import (
 const (
 	defaultTeamMaxChars       = 4000
 	defaultAgentMaxChars      = 2000
-	defaultAgentStateMaxChars = 4000
+	defaultAgentStateMaxChars = 8000
+	defaultMaxItems           = 20
 )
 
 // Limits controls the hard size of state.md snapshots.
@@ -42,6 +43,12 @@ type Store struct {
 	// concurrent instances of the same Team must both land their writes, not
 	// race each other into a lost update.
 	writeLocks *keyLocks
+	// flowSessionID and instanceSegment place the agent blocks inside one
+	// Flow session and one agent instance (shared team session or isolated
+	// instance). The defaults keep unscoped callers in one deterministic
+	// directory.
+	flowSessionID   string
+	instanceSegment string
 }
 
 // keyLocks is a blocking per-key mutex set.
@@ -77,9 +84,12 @@ func NewStore(files storage.FileStore, limits Limits) *Store {
 		limits.AgentStateMaxChars = defaultAgentStateMaxChars
 	}
 	if limits.MaxItems <= 0 {
-		limits.MaxItems = 40
+		limits.MaxItems = defaultMaxItems
 	}
-	return &Store{files: files, limits: limits, locks: agentstore.NewAgentStateLocks(), writeLocks: newKeyLocks()}
+	return &Store{
+		files: files, limits: limits, locks: agentstore.NewAgentStateLocks(), writeLocks: newKeyLocks(),
+		flowSessionID: storage.NoSessionScope, instanceSegment: "default",
+	}
 }
 
 // SetLocks shares an external agent-level write lock set. When nil, the Store
@@ -104,13 +114,58 @@ func (s *Store) ForConfig(config types.StateConfig) *Store {
 		limits.MaxItems = config.MaxItems
 	}
 	if config.MaxChars > 0 {
-		// StateConfig intentionally exposes one compact size budget. Apply it
-		// to both bounded snapshots so Team and Agent state obey the same
-		// project-level contract.
+		// StateConfig exposes one compact size budget. Apply it to snapshots
+		// and to the State tool's block files so the configured numbers are
+		// the limits callers actually meet.
 		limits.TeamMaxChars = config.MaxChars
 		limits.AgentMaxChars = config.MaxChars
+		limits.AgentStateMaxChars = config.MaxChars
 	}
-	return &Store{files: s.files, limits: limits, locks: s.locks, writeLocks: s.writeLocks}
+	return &Store{
+		files: s.files, limits: limits, locks: s.locks, writeLocks: s.writeLocks,
+		flowSessionID: s.flowSessionID, instanceSegment: s.instanceSegment,
+	}
+}
+
+// ForInstance returns a view of the Store whose agent blocks live inside one
+// agent instance's directory. flowSessionID is the Flow session; instanceID is
+// the TeamSessionID (shared team session or isolated instance id). An empty
+// flow session maps to the shared no-session bucket.
+func (s *Store) ForInstance(flowSessionID, instanceID string) (*Store, error) {
+	if s == nil {
+		return nil, errors.New("state store is not configured")
+	}
+	session := strings.TrimSpace(flowSessionID)
+	if session == "" {
+		session = storage.NoSessionScope
+	}
+	if err := storage.ValidatePathSegment("flow session id", session); err != nil {
+		return nil, err
+	}
+	segment, err := stateInstanceSegment(session, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	view := *s
+	view.flowSessionID = session
+	view.instanceSegment = segment
+	return &view, nil
+}
+
+func (s *Store) stateDir(agentID string) string {
+	dir, err := instanceStateDir(s.flowSessionID, s.instanceSegment, agentID)
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+func (s *Store) indexPath(agentID string) string {
+	return filepath.Join(s.stateDir(agentID), indexFileName)
+}
+
+func (s *Store) blockPath(agentID, block string) string {
+	return filepath.Join(s.stateDir(agentID), block+".md")
 }
 
 func (s *Store) LoadTeam(ctx context.Context, sessionID, teamID string) (types.StateSnapshot, error) {
@@ -234,12 +289,12 @@ func mergeWorkspace(current, incoming []types.StateWorkspaceRef) []types.StateWo
 	return merged
 }
 
-// LoadAgentState reads the persistent cross-session state of one Agent
+// LoadAgentState reads the persistent state of one Agent in the store's scope
 // (design doc 26). The state is a directory of blocks; this assembles them into
 // one snapshot for callers that think in fields. A missing state is not an
 // error: it returns an empty snapshot.
 func (s *Store) LoadAgentState(ctx context.Context, agentID string) (types.StateSnapshot, error) {
-	if err := s.ensureAgentState(ctx, agentID); err != nil {
+	if err := validateAgentID(agentID); err != nil {
 		return types.StateSnapshot{}, err
 	}
 	blocks, index, err := s.loadAgentBlocks(ctx, agentID)
@@ -256,7 +311,7 @@ func (s *Store) SaveAgentState(ctx context.Context, agentID string, snapshot typ
 	if strings.TrimSpace(agentID) == "" {
 		return errors.New("agent state agent is required")
 	}
-	if err := s.ensureAgentState(ctx, agentID); err != nil {
+	if err := validateAgentID(agentID); err != nil {
 		return err
 	}
 	blocks := blocksFromSnapshot(snapshot)
@@ -278,7 +333,7 @@ func (s *Store) SaveAgentState(ctx context.Context, agentID string, snapshot typ
 
 // LoadIndex reads the summary that State(action="list") returns by default.
 func (s *Store) LoadIndex(ctx context.Context, agentID string) (types.StateIndex, error) {
-	if err := s.ensureAgentState(ctx, agentID); err != nil {
+	if err := validateAgentID(agentID); err != nil {
 		return types.StateIndex{}, err
 	}
 	index, err := s.readIndexFile(ctx, agentID)
@@ -313,7 +368,7 @@ func (s *Store) LoadBlock(ctx context.Context, agentID, name string) (types.Stat
 	if !validBlock(name) {
 		return types.StateBlock{}, fmt.Errorf("state: unsupported block %q", name)
 	}
-	if err := s.ensureAgentState(ctx, agentID); err != nil {
+	if err := validateAgentID(agentID); err != nil {
 		return types.StateBlock{}, err
 	}
 	return s.readBlockFile(ctx, agentID, name)
@@ -329,7 +384,7 @@ func (s *Store) SaveBlock(ctx context.Context, agentID string, block types.State
 	if !validBlock(block.Name) {
 		return fmt.Errorf("state: unsupported block %q", block.Name)
 	}
-	if err := s.ensureAgentState(ctx, agentID); err != nil {
+	if err := validateAgentID(agentID); err != nil {
 		return err
 	}
 	index, err := s.readIndexFile(ctx, agentID)
@@ -439,7 +494,7 @@ func (s *Store) readBlockFile(ctx context.Context, agentID, name string) (types.
 	if err := contextErr(ctx); err != nil {
 		return types.StateBlock{}, err
 	}
-	data, err := s.files.Read(agentBlockPath(agentID, name))
+	data, err := s.files.Read(s.blockPath(agentID, name))
 	if errors.Is(err, storage.ErrNotFound) {
 		return types.StateBlock{Name: name}, nil
 	}
@@ -449,10 +504,10 @@ func (s *Store) readBlockFile(ctx context.Context, agentID, name string) (types.
 	return decodeBlock(name, data)
 }
 
-// writeBlockFile encodes and stores one block, reducing it when it exceeds the
-// per-block budget. The order is deliberate: drop finished entries first, then
-// shorten text, then drop references. A block that still does not fit is an
-// error rather than a silent truncation.
+// writeBlockFile encodes and stores one block under the per-block budget.
+// Writes are all-or-nothing: a block that does not fit is rejected with an
+// actionable error, so existing entries are never trimmed or dropped as a
+// side effect of the next write.
 func (s *Store) writeBlockFile(ctx context.Context, agentID string, block types.StateBlock, maxChars int) error {
 	if err := contextErr(ctx); err != nil {
 		return err
@@ -460,75 +515,24 @@ func (s *Store) writeBlockFile(ctx context.Context, agentID string, block types.
 	if maxChars <= 0 {
 		maxChars = defaultAgentStateMaxChars
 	}
-	encode := func() ([]byte, error) { return encodeBlock(block) }
-	if listBlocks[block.Name] {
-		block.Items = reduceItems(block.Items, s.limits.MaxItems)
+	if listBlocks[block.Name] && s.limits.MaxItems > 0 && len(block.Items) > s.limits.MaxItems {
+		return fmt.Errorf("state block %s has %d entries (max_items=%d); remove entries first", block.Name, len(block.Items), s.limits.MaxItems)
 	}
-	data, err := encode()
+	data, err := encodeBlock(block)
 	if err != nil {
 		return err
 	}
-	if len(data) > maxChars && listBlocks[block.Name] {
-		block.Items = reduceItems(block.Items, 10)
-		if data, err = encode(); err != nil {
-			return err
-		}
-	}
-	if len(data) > maxChars && listBlocks[block.Name] {
-		for i := range block.Items {
-			block.Items[i].Text = trimText(block.Items[i].Text, maxInt(maxChars/10, 20))
-		}
-		if data, err = encode(); err != nil {
-			return err
-		}
-	}
-	if len(data) > maxChars && block.Name == types.StateBlockGoal {
-		block.Goal = trimText(block.Goal, maxInt(maxChars/2, 40))
-		if data, err = encode(); err != nil {
-			return err
-		}
-	}
-	if len(data) > maxChars && block.Name == types.StateBlockWorkspace {
-		for len(block.Workspace) > 0 && len(data) > maxChars {
-			block.Workspace = block.Workspace[:len(block.Workspace)/2]
-			if data, err = encode(); err != nil {
-				return err
-			}
-		}
-	}
-	if len(data) > maxChars && block.Name == types.StateBlockRecordIDs {
-		for len(block.RecordIDs) > 0 && len(data) > maxChars {
-			block.RecordIDs = block.RecordIDs[:len(block.RecordIDs)/2]
-			if data, err = encode(); err != nil {
-				return err
-			}
-		}
-	}
 	if len(data) > maxChars {
-		return fmt.Errorf("state block %s exceeds max_chars=%d after reduction", block.Name, maxChars)
+		return fmt.Errorf("state block %s would exceed max_chars=%d (%d chars); remove or shorten entries first", block.Name, maxChars, len(data))
 	}
-	return s.files.Write(agentBlockPath(agentID, block.Name), data)
-}
-
-func trimText(text string, limit int) string {
-	if limit <= 0 || len(text) <= limit {
-		return text
-	}
-	return text[:limit] + "…"
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
+	return s.files.Write(s.blockPath(agentID, block.Name), data)
 }
 
 func (s *Store) readIndexFile(ctx context.Context, agentID string) (types.StateIndex, error) {
 	if err := contextErr(ctx); err != nil {
 		return types.StateIndex{}, err
 	}
-	data, err := s.files.Read(agentIndexPath(agentID))
+	data, err := s.files.Read(s.indexPath(agentID))
 	if errors.Is(err, storage.ErrNotFound) {
 		return types.StateIndex{}, nil
 	}
@@ -542,7 +546,7 @@ func (s *Store) writeIndex(ctx context.Context, agentID string, index types.Stat
 	if err := contextErr(ctx); err != nil {
 		return err
 	}
-	return s.files.Write(agentIndexPath(agentID), encodeIndex(index))
+	return s.files.Write(s.indexPath(agentID), encodeIndex(index))
 }
 
 // updateIndexLine rewrites the index with one block's new metadata. The whole
@@ -602,55 +606,11 @@ func blockOrder(name string) int {
 	return len(orderedBlocks)
 }
 
-// ensureAgentState migrates the pre-directory single file on first access.
-func (s *Store) ensureAgentState(ctx context.Context, agentID string) error {
+func validateAgentID(agentID string) error {
 	if strings.TrimSpace(agentID) == "" {
 		return errors.New("agent state agent is required")
 	}
-	if s.files.Exists(agentIndexPath(agentID)) {
-		return nil
-	}
-	legacy := agentLegacyPath(agentID)
-	if !s.files.Exists(legacy) {
-		return nil
-	}
-	return s.migrateLegacy(ctx, agentID, legacy)
-}
-
-// migrateLegacy splits state.md into blocks and keeps the original as
-// state.md.bak. The backup is deliberate: migration is the only point where
-// data changes shape, and the old file is the only way back.
-func (s *Store) migrateLegacy(ctx context.Context, agentID, legacy string) error {
-	snapshot, err := s.load(ctx, legacy, types.StateScopeAgent, "", "", "")
-	if err != nil {
-		return fmt.Errorf("migrate legacy state: %w", err)
-	}
-	data, err := s.files.Read(legacy)
-	if err != nil {
-		return err
-	}
-	blocks := blocksFromSnapshot(snapshot)
-	revision := snapshot.Revision
-	updatedAt := snapshot.UpdatedAt.UTC()
-	if updatedAt.IsZero() {
-		updatedAt = time.Now().UTC()
-	}
-	for _, name := range orderedBlocks {
-		block := blocks[name]
-		block.Revision = revision
-		block.UpdatedAt = updatedAt
-		if err := s.writeBlockFile(ctx, agentID, block, s.limits.AgentStateMaxChars); err != nil {
-			return err
-		}
-		blocks[name] = block
-	}
-	if err := s.writeIndex(ctx, agentID, indexFromBlocks(blocks, revision, updatedAt)); err != nil {
-		return err
-	}
-	if err := s.files.Write(filepath.Join(agentStateDir(agentID), legacyBackup), data); err != nil {
-		return err
-	}
-	return s.files.Delete(legacy)
+	return nil
 }
 
 // snapshotFromBlocks assembles the field view used by callers that still think

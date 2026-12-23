@@ -141,6 +141,9 @@ func TestSessionCleanerRemovesDerivedArtifactsOnlyForTargetSession(t *testing.T)
 		dir := storage.EnsureSessionTmp(root, id)
 		require.NotEmpty(t, dir)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644))
+		stateDir := filepath.Join(root, ".agents/data/sessions", id, "agent-state", "worker")
+		require.NoError(t, os.MkdirAll(stateDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "goal.md"), []byte("goal"), 0o644))
 	}
 	cleaner := &SessionCleaner{Files: files, Checkpoints: checkpoints, Transcripts: transcripts, Tasks: tasks}
 	require.NoError(t, cleaner.CleanSession(ctx, "fs_a"))
@@ -152,6 +155,7 @@ func TestSessionCleanerRemovesDerivedArtifactsOnlyForTargetSession(t *testing.T)
 	_, err = tasks.Load(ctx, "fs_a-task")
 	require.Error(t, err)
 	require.NoDirExists(t, filepath.Join(root, ".agents/data/sessions/fs_a/tmp"))
+	require.NoDirExists(t, filepath.Join(root, ".agents/data/sessions/fs_a/agent-state"))
 
 	_, err = transcripts.Load(ctx, "fs_b:team:call")
 	require.NoError(t, err)
@@ -160,4 +164,5 @@ func TestSessionCleanerRemovesDerivedArtifactsOnlyForTargetSession(t *testing.T)
 	_, err = tasks.Load(ctx, "fs_b-task")
 	require.NoError(t, err)
 	require.DirExists(t, filepath.Join(root, ".agents/data/sessions/fs_b/tmp"))
+	require.DirExists(t, filepath.Join(root, ".agents/data/sessions/fs_b/agent-state"))
 }

@@ -189,7 +189,7 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 | `key` | 否 | 复用某个实例号（连同它的状态）；只在单个 `item` 时合法 |
 
 - `item` 与 `items` **同时给会报错**；`items` 给空数组也报错（空的 fanout 会掩盖业务 bug）。
-- 同一个 agent 的所有实例共享一份跨会话 state，所以"实例不同"不等于"记忆不同"。
+- State 按 agent 实例隔离：同一 `TeamSessionID` 内同一 agent 的多次调用共享一份目录；不同会话或不同 isolated 实例各自独立。
 - `wait=false` + `deliver=parent` 时，用 `Collect(handles=[...])` 收结果。
 
 `Spawn` 与 `Team` 的区别只在边界：`Team` 走 Flow 的绑定、受 `can_activate` 约束、

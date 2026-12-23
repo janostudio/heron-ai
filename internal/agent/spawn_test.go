@@ -82,6 +82,7 @@ func newSpawnFixture(t *testing.T, options ...SpawnOption) *spawnFixture {
 	fixture.parent = types.AgentRequest{
 		FlowSessionID:  "fs-1",
 		TeamID:         "team-1",
+		TeamSessionID:  "fs-1:team-1",
 		TeamTurnID:     "tt-1",
 		CallID:         "call-1",
 		CallTurnID:     "ct-1",
@@ -397,7 +398,7 @@ func TestSpawnTool_AgentStatePersistsAcrossSpawns(t *testing.T) {
 	require.Len(t, calls, 2)
 	block := contextBlock(calls[1].req.ContextBlocks, "state_pointer")
 	require.NotNil(t, block, "state_pointer block missing on reuse")
-	assert.Contains(t, block.Text, "parent-agent/state/")
+	assert.Contains(t, block.Text, "sessions/fs-1/agent-state/team-1/parent-agent/")
 	assert.Equal(t, "system", block.Placement)
 	assert.Equal(t, "stable", block.Stability)
 	// ...but the snapshot itself is not injected: the earlier verdict must not
@@ -470,10 +471,28 @@ func TestSpawnTool_FailedChildSkipsStateWrite(t *testing.T) {
 	_, err := fixture.spawn.Execute(fixture.ctx(), map[string]any{"item": "a", "key": "k"})
 	require.NoError(t, err)
 
-	snapshot, loadErr := fixture.states.LoadAgentState(context.Background(), "parent-agent")
+	sessionStates, viewErr := fixture.states.ForInstance("fs-1", "fs-1:team-1")
+	require.NoError(t, viewErr)
+	snapshot, loadErr := sessionStates.LoadAgentState(context.Background(), "parent-agent")
 	require.NoError(t, loadErr)
 	assert.Empty(t, snapshot.Confirmed)
 	assert.Empty(t, snapshot.NextSteps)
+}
+
+func TestSpawnStateAndStateToolShareInstanceWhenTeamSessionMissing(t *testing.T) {
+	fixture := newSpawnFixture(t)
+	fixture.parent.TeamSessionID = ""
+
+	_, err := fixture.spawn.Execute(fixture.ctx(), map[string]any{"item": "a", "key": "k"})
+	require.NoError(t, err)
+
+	tool := NewStateTool(fixture.states)
+	res, err := tool.Execute(fixture.ctx(), map[string]any{"action": "list", "field": "goal"})
+	require.NoError(t, err)
+	require.True(t, res.Success, res.Error)
+	items := decodeStateList(t, res.Content).Items
+	require.Len(t, items, 1, "the State tool and spawn auto-write must resolve the same instance directory")
+	assert.JSONEq(t, `"a"`, items[0].Text)
 }
 
 func TestSpawnTool_RequiresParentIdentity(t *testing.T) {
@@ -637,7 +656,9 @@ func TestTurnLoop_SpawnDeclaredExecutesInline(t *testing.T) {
 	assert.Contains(t, calls[0].req.CallID, "call-1/role-a")
 	assert.NotNil(t, contextBlock(calls[0].req.ContextBlocks, "fanout_item"))
 
-	snapshot, loadErr := fixture.states.LoadAgentState(context.Background(), "parent-agent")
+	sessionStates, viewErr := fixture.states.ForInstance("fs-1", "fs-1:team-1")
+	require.NoError(t, viewErr)
+	snapshot, loadErr := sessionStates.LoadAgentState(context.Background(), "parent-agent")
 	require.NoError(t, loadErr)
 	assert.JSONEq(t, `{"file":"a.go"}`, snapshot.Goal)
 	assert.Empty(t, snapshot.Confirmed, "the reply must not be stored as a memory entry")

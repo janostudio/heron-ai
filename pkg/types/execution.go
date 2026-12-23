@@ -34,8 +34,10 @@ type AgentRequest struct {
 	ResumeTaskID       string
 	ResumeApprovalID   string
 	ResumeApproval     *HITLResponse
-	ContextBlocks      []ContextBlock
-	Variables          map[string]string
+	// StateConfig carries the owning team's State bounds to the State tool.
+	StateConfig   StateConfig
+	ContextBlocks []ContextBlock
+	Variables     map[string]string
 	// MaxAgentRounds is the maximum number of model/tool loop iterations
 	// allowed inside this one AgentTurn.
 	MaxAgentRounds   int
@@ -179,6 +181,7 @@ type CallRequest struct {
 	ResumeApprovalID   string
 	ResumeApproval     *HITLResponse
 	Limits             RuntimeLimits
+	StateConfig        StateConfig
 	// AllowedTeams is this Team's can_activate: what the calls in it may hand
 	// work to.
 	AllowedTeams []string

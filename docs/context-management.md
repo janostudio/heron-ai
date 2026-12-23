@@ -11,7 +11,7 @@
 | 概念 | 对象 | 生命周期 | 机制 |
 |---|---|---|---|
 | **Context**（本文） | 对话消息 `[]types.Message` | 单次 AgentTurn | 压缩（Compactor） |
-| **State** | 跨会话工作状态（待办白板） | 跨会话 | 按需读取：只注入固定指针，条目由 State 工具读 |
+| **State** | 工作状态（待办白板） | 按 Flow 会话与 agent 实例隔离 | 按需读取：只注入固定指针，条目由 State 工具读 |
 | **Knowledge** | 跨会话长期知识 | 跨会话持久 | KnowledgeSummarizer 提炼 |
 
 本文只讨论 Context。

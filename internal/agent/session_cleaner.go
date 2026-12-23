@@ -8,8 +8,9 @@ import (
 
 // SessionCleaner removes the per-session artifacts that only exist to serve a
 // live conversation: cached transcripts, resume checkpoints, durable task
-// records, and the session temporary directory. Archiving and deleting a
-// session run this so nothing derived outlives the conversation it belongs to.
+// records, the session temporary directory and the session-scoped State
+// blocks. Archiving and deleting a session run this so nothing outlives the
+// conversation it belongs to.
 type SessionCleaner struct {
 	Files       storage.FileStore
 	Checkpoints *FileCheckpointStore
@@ -43,6 +44,9 @@ func (c *SessionCleaner) CleanSession(ctx context.Context, flowSessionID string)
 	}
 	if c.Files != nil {
 		if err := storage.RemoveSessionTmp(c.Files, flowSessionID); err != nil {
+			return err
+		}
+		if err := storage.RemoveSessionArtifactDir(c.Files, flowSessionID, "agent-state"); err != nil {
 			return err
 		}
 	}
