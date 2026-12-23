@@ -7,7 +7,7 @@
 
 ```bash
 # 通过 npm（推荐）
-npm install -g @qinghuangniao/heron-ai
+npm install -g @jjworks/heron-ai
 heron --version
 
 # 或从源码构建

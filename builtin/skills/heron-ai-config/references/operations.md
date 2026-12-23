@@ -4,7 +4,7 @@
 
 ```bash
 # 用户：npm 全局（二进制随平台包分发，版本由 release tag 注入）
-npm install -g @qinghuangniao/heron-ai
+npm install -g @jjworks/heron-ai
 heron --version
 
 # 开发：源码构建（Go 1.26+）
