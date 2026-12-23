@@ -136,7 +136,7 @@ func TestValidateEventSubscriptionsRejectsDeepPaths(t *testing.T) {
 	err = validateEventSubscriptions(eventFlow(badDispatch))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "payloads.x")
-	require.Contains(t, err.Error(), "payload. or trigger.")
+	require.Contains(t, err.Error(), "payload. or trigger")
 
 	good := validEventSub()
 	good.Dispatch = map[string]string{

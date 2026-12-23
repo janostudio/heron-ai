@@ -213,7 +213,7 @@ func ValidateEventPath(path string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("event field path %q must start with payload. or trigger.", path)
+	return fmt.Errorf("event field path %q must start with payload. or trigger", path)
 }
 
 // SplitEventFilter splits "path == value" into its halves and validates the
