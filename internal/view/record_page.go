@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/eval"
@@ -66,6 +67,12 @@ func recordPageOptionsFrom(query url.Values) (recordPageOptions, error) {
 		}
 		opts.MaxBytes = min(parsed, maxTurnBytes)
 	}
+	if raw := strings.TrimSpace(query.Get("task_key")); raw != "" {
+		if len(raw) > 200 || strings.ContainsAny(raw, "\x00\r\n") {
+			return opts, fmt.Errorf("task_key is not a valid task key")
+		}
+		opts.TaskKey = raw
+	}
 	return opts, nil
 }
 
@@ -104,6 +111,11 @@ type recordPageOptions struct {
 	// MaxEvents and MaxBytes fold a turn that would otherwise dominate the page.
 	MaxEvents int
 	MaxBytes  int
+	// TaskKey restricts the page to one task's thread. The thread itself is
+	// derived once by the handler and handed in so the page and the response
+	// header cannot disagree.
+	TaskKey    string
+	taskThread *taskThread
 }
 
 // turnPage is one user-visible turn: the question the user asked plus every
@@ -133,6 +145,14 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 		opts.MaxBytes = defaultTurnBytes
 	}
 	groups, sessionEvents := groupEventsByTurn(facts, recalled)
+	if opts.TaskKey != "" {
+		if opts.taskThread == nil {
+			groups, sessionEvents = nil, nil
+		} else {
+			groups = filterGroupsForTask(groups, opts.taskThread)
+			sessionEvents = filterSessionEventsForTask(sessionEvents, opts.taskThread)
+		}
+	}
 
 	cut := len(groups)
 	if opts.Before > 0 {

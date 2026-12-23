@@ -56,6 +56,8 @@
 <div class="shell">
 <aside id="sidebar" class="sidebar"></aside>
 <main id="app" class="app"><p class="muted">加载中…</p></main>
+<!-- 任务列与预览面板共用右侧栏：彼此独立，同时打开时预览覆盖任务列。 -->
+<aside id="tasks" class="task-rail" hidden></aside>
 <!-- 预览面板是壳层的第三列，不属于任何一个 tab：切视图只重绘 #app。 -->
 <aside id="preview" class="preview" hidden></aside>
 </div>

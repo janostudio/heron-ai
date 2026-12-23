@@ -694,14 +694,18 @@ func (h *Handler) HandleRecoveryStatus(w http.ResponseWriter, r *http.Request) {
 // HandleTaskTree serves GET /api/sessions/{id}/tasks: the derived task forest
 // of one session (isolated task nodes, parent/children, awaiting state).
 func (h *Handler) HandleTaskTree(w http.ResponseWriter, r *http.Request) {
-	tasks, ok := h.runtime.(types.TaskTreeRuntime)
-	if !ok {
-		http.Error(w, "TaskTreeRuntime is not configured", http.StatusNotImplemented)
-		return
-	}
 	sessionID := strings.TrimSpace(r.PathValue("id"))
 	if sessionID == "" {
 		http.Error(w, "session id is required", http.StatusBadRequest)
+		return
+	}
+	if r.URL.Query().Get("view") == "sidebar" {
+		h.writeSidebarTasks(w, r, sessionID)
+		return
+	}
+	tasks, ok := h.runtime.(types.TaskTreeRuntime)
+	if !ok {
+		http.Error(w, "TaskTreeRuntime is not configured", http.StatusNotImplemented)
 		return
 	}
 	tree, err := tasks.TaskTree(r.Context(), sessionID)

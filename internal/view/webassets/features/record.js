@@ -4,7 +4,7 @@ import { clear, el, icon, link, tag, text } from "../core/dom.js";
 import { cacheRate, clock, elapsed, eventClass, relativeTime, tokenCount } from "../core/format.js";
 import { paintHighlight } from "../core/code.js";
 import { app, sidebar } from "../core/refs.js";
-import { activeSessionID, askSlot, chatFollow, currentMode, currentRecord, scrollToBottom, topologyState, setActiveSessionID, setActiveTurns, setChatFollow, setCurrentMode, setCurrentRecord, setScrollToBottom, setTopologyState } from "../core/state.js";
+import { activeSessionID, activeTaskKey, askSlot, chatFollow, currentMode, currentRecord, scrollToBottom, topologyState, setActiveSessionID, setActiveTurns, setChatFollow, setCurrentMode, setCurrentRecord, setScrollToBottom, setTopologyState } from "../core/state.js";
 import { chatAtBottom, recordPane, scrollRecordToBottom, setRecordView } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { renderRaw, renderRunners, renderTree, renderWaterfall, resetRunState } from "./board.js";
@@ -12,6 +12,7 @@ import { focusComposer, renderComposer } from "./composer.js";
 import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, syncTurnChrome } from "./live.js";
 import { sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { openPreviewBrowser } from "./preview.js";
+import { toggleTasksRail, taskStateLabel } from "./tasks.js";
 import { currentSessionID, fail } from "../core/router.js";
 import { syncSidebarTitle } from "./sidebar.js";
 import { indexCallAgents, renderChatShell } from "./turns.js";
@@ -56,9 +57,19 @@ export function sessionHeading(record) {
  * which is a turn boundary rather than an event count. */
 export function fetchRecordPage(sessionID, query) {
   var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/record";
+  /* A task view reads the session's record filtered to that task: every page,
+   * including a walk back into history, carries the filter. */
+  var scope = activeTaskKey ? "task_key=" + encodeURIComponent(activeTaskKey) : "";
+  if (scope && (!query || query.indexOf("task_key=") < 0)) {
+    query = query ? scope + "&" + query : scope;
+  }
   if (query) { path += "?" + query; }
   return apiFetch(path).then(function (response) {
-    if (response.status === 404) { throw new Error("\u4f1a\u8bdd\u4e0d\u5b58\u5728"); }
+    if (response.status === 404) {
+      return response.text().then(function (text) {
+        throw new Error(/task /.test(text || "") ? "\u8be5\u4efb\u52a1\u4e0d\u5b58\u5728" : "\u4f1a\u8bdd\u4e0d\u5b58\u5728");
+      });
+    }
     if (!response.ok) { throw new Error("HTTP " + response.status); }
     return response.json();
   });
@@ -93,11 +104,17 @@ function loadNodes(sessionID) {
 }
 
 /* Per session, not per response: a refresh returns only the newest page and
- * replaces the record it was drawn from, so the cursor has to outlive it. */
+ * replaces the record it was drawn from, so the cursor has to outlive it. A
+ * task view pages within its own thread, so its cursor is kept apart. */
 export var historyWindows = {};
 
+function historyScopeKey(sessionID) {
+  return activeTaskKey ? sessionID + "|" + activeTaskKey : sessionID;
+}
+
 export function rememberHistory(sessionID, page, direction) {
-  var known = historyWindows[sessionID] || {};
+  var key = historyScopeKey(sessionID);
+  var known = historyWindows[key] || {};
   var responsePage = page.page || {};
   var oldest = responsePage.oldest_first_seq || oldestSeqOf(page.events);
   var state = {
@@ -110,7 +127,7 @@ export function rememberHistory(sessionID, page, direction) {
     state.oldestSeq = oldest || known.oldestSeq;
     state.hasMoreBefore = responsePage.has_more_before === true;
   }
-  historyWindows[sessionID] = state;
+  historyWindows[key] = state;
   page.history = state;
   /* The open record reads its cursor from its own history, so a walk back has
    * to move it too: leaving it behind asks for the same page again. */
@@ -254,6 +271,9 @@ export function loadTurnEvents(sessionID, turnID) {
     var query = "/api/sessions/" + encodeURIComponent(sessionID) + "/turns/" +
       encodeURIComponent(turnID) + "/events?limit=" + TURN_EVENT_PAGE;
     if (afterSeq > 0) { query += "&after_seq=" + afterSeq; }
+    /* Expanding a folded turn from a task view keeps the task filter: the
+     * whole turn holds other tasks and the shared entry's process too. */
+    if (activeTaskKey) { query += "&task_key=" + encodeURIComponent(activeTaskKey); }
     return apiFetch(query).then(function (response) {
       if (!response.ok) { throw new Error("HTTP " + response.status); }
       return response.json();
@@ -302,8 +322,9 @@ export var recordRefresh = null;
 
 export function refreshRecord(sessionID) {
   if (!sessionID) { return null; }
-  if (recordRefresh && recordRefresh.sessionID === sessionID) { return recordRefresh.promise; }
-  var entry = { sessionID: sessionID };
+  var scope = historyScopeKey(sessionID);
+  if (recordRefresh && recordRefresh.scope === scope) { return recordRefresh.promise; }
+  var entry = { sessionID: sessionID, scope: scope };
   entry.promise = fetchRecord(sessionID)
     .then(function (record) {
       if (recordRefresh === entry) { recordRefresh = null; }
@@ -324,6 +345,8 @@ export function applyRecord(record) {
   // The answer can belong to a session the user has already left.
   var open = recordSessionID(currentRecord);
   if (open && recordSessionID(record) !== open) { return; }
+  // ... or to a task focus the reader has already left.
+  if ((activeTaskKey || "") !== ((record.task && record.task.task_key) || "")) { return; }
   /* The tree is fetched by its view, not by the record: a refresh of the same
    * snapshot keeps what the reader already pulled for this session. */
   var keepNodes = Boolean(currentRecord && currentRecord.nodes && !record.nodes &&
@@ -429,6 +452,9 @@ export function sessionInPath() {
  * the layout that is about to go away. */
 export function stashRecordView() {
   if (!currentRecord) { return; }
+  // A task view's record is a filtered projection; the session cache holds the
+  // whole conversation and must not be replaced by it (nor read from it).
+  if (activeTaskKey || (currentRecord.task && currentRecord.task.task_key)) { return; }
   var id = recordSessionID(currentRecord);
   if (!id) { return; }
   if ((currentRecord.events || []).length > RECORD_CACHE_EVENTS) {
@@ -486,7 +512,8 @@ export function reloadRecord(sessionID) {
 }
 
 export function renderRecord(sessionID) {
-  var cached = recordCache[sessionID];
+  var requestedTask = activeTaskKey || "";
+  var cached = activeTaskKey ? null : recordCache[sessionID];
   if (cached) {
     // paintRecord merges against currentRecord, so handing it the stored copy
     // is what keeps the walked-back pages on screen after a switch.
@@ -541,6 +568,7 @@ export function renderRecord(sessionID) {
           // The reader moved on: this answer belongs to a page that is no
           // longer the one on screen.
           if (sessionInPath() !== sessionID) { return; }
+          if ((activeTaskKey || "") !== requestedTask) { return; }
           if (cached && lastSeqOf(record) === cached.seq) {
             // Nothing arrived. Recording the fresh topology is all this round
             // is worth; the pane stays exactly as the reader left it.
@@ -766,6 +794,28 @@ export function requestResume(sessionID, interrupted, onError) {
   }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
 }
 
+/* The bar above a task-scoped transcript: which task the page is showing,
+ * how it stands, and the way back to the whole conversation. */
+function taskFocusStrip(sessionID, task) {
+  var meta = [];
+  var teams = (task.teams && task.teams.length) ? task.teams.join(" \u2192 ") : task.team;
+  if (teams) { meta.push(teams); }
+  if (task.instance_count) { meta.push(task.instance_count + " \u4e2a\u5b9e\u4f8b"); }
+  if (task.dispatch_count) { meta.push(task.dispatch_count + " \u6b21\u6d3e\u53d1"); }
+  var strip = el("div", { class: "task-focus", "data-state": task.state || "" },
+    el("span", { class: "task-dot " + (task.state || "") }),
+    el("span", { class: "task-focus-state" }, taskStateLabel(task.state, task.closed)),
+    el("span", { class: "task-focus-title", title: task.title || task.task_key }, task.title || task.task_key),
+    el("span", { class: "task-focus-meta" }, meta.join(" \u00b7 ")));
+  if (task.other_tasks_in_thread) {
+    strip.appendChild(el("span", { class: "task-focus-other" },
+      "\u8be5\u95ee\u9898\u8fd8\u6d89\u53ca\u5176\u5b83 " + task.other_tasks_in_thread + " \u4e2a\u4efb\u52a1"));
+  }
+  strip.appendChild(el("a", { class: "task-focus-exit", "data-link": "1",
+    href: "/s/" + encodeURIComponent(sessionID) }, "\u9000\u51fa\u4efb\u52a1\u89c6\u56fe"));
+  return strip;
+}
+
 export function paintRecord(sessionID, record, topology) {
   // A new page: the place remembered from another session's transcript must
   // not be applied to this one.
@@ -864,6 +914,11 @@ export function paintRecord(sessionID, record, topology) {
     icon("file", true), "\u6587\u4ef6");
   panelToggle.addEventListener("click", function () { openPreviewBrowser(); });
   top.appendChild(panelToggle);
+  var tasksToggle = el("button", { type: "button", class: "top-action",
+    title: "\u6253\u5f00\u6216\u6536\u8d77\u4efb\u52a1\u5217",
+    "aria-label": "\u4efb\u52a1\u5217" }, icon("folder", true), "\u4efb\u52a1");
+  tasksToggle.addEventListener("click", function () { toggleTasksRail(); });
+  top.appendChild(tasksToggle);
   app.appendChild(top);
 
   /* Everything the header no longer shows: a popover, not a row. Opening it must
@@ -922,6 +977,11 @@ export function paintRecord(sessionID, record, topology) {
       modeButton("tree", "\u7ed3\u6784", false),
       modeButton("raw", "\u539f\u59cb", false)),
     el("div", { class: "modes-slot" })));
+
+  /* A task focus restricts the transcript to that task's thread; the strip is
+   * how the reader knows the page is filtered and the way back out of it. */
+  var focused = record.task && activeTaskKey && record.task.task_key === activeTaskKey ? record.task : null;
+  if (focused) { app.appendChild(taskFocusStrip(sessionID, focused)); }
 
   var body = el("div", { id: "record-body" });
   app.appendChild(body);

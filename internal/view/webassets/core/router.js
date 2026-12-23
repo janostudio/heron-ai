@@ -8,6 +8,8 @@ import { stopSessionStream } from "../features/live.js";
 import { previewURLParam, restorePreviewPanel } from "../features/preview.js";
 import { renderRecord, stashRecordView } from "../features/record.js";
 import { renderSidebar, renderWelcome } from "../features/sidebar.js";
+import { renderTasks } from "../features/tasks.js";
+import { setActiveTaskKey } from "./state.js";
 
 /* ---------- router ---------- */
 export function navigate(href) {
@@ -31,6 +33,8 @@ export function route() {
    * that into the login form, and a clean 200 renders straight through. */
   var match = location.pathname.match(/^\/s\/(.+)$/);
   var sessionID = match ? decodeURIComponent(match[1]) : "";
+  var taskKey = new URLSearchParams(location.search).get("task") || "";
+  setActiveTaskKey(sessionID ? taskKey : "");
   // Where the reader was, read from the layout that is about to be replaced:
   // coming back to this conversation should land there, not at the newest
   // message.
@@ -48,8 +52,10 @@ export function route() {
     new URLSearchParams(location.search).get("files") || "");
   if (sessionID) {
     renderRecord(sessionID);
+    renderTasks(sessionID);
     return;
   }
+  renderTasks("");
   if (location.pathname === "/config") {
     renderConfig();
     return;

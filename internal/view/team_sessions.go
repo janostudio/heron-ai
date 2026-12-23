@@ -26,8 +26,12 @@ type teamSessionInfo struct {
 	DispatchedBy     string
 	DispatchedByCall string
 	Status           string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Closed is whether the latest session record carries a close stamp; a
+	// closed instance keeps its status in the status field only for older
+	// records, so both are read.
+	Closed    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // indexTeamSessions folds the team_session records out of the event stream.
@@ -82,6 +86,11 @@ func indexTeamSessions(events []storage.SessionEvent) map[string]*teamSessionInf
 		}
 		if status := stringField(session, "status"); status != "" {
 			info.Status = status
+		}
+		if stamp, ok := session["closed_at"]; ok && stamp != nil {
+			info.Closed = true
+		} else {
+			info.Closed = false
 		}
 		if event.CreatedAt.After(info.UpdatedAt) {
 			info.UpdatedAt = event.CreatedAt

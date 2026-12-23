@@ -5,6 +5,7 @@ import { copyText, renderMarkdown } from "../core/render.js";
 import { LANGUAGE_BY_EXT, highlightCode, languageForPath } from "../core/code.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize } from "./composer.js";
+import { syncTaskRail } from "./tasks.js";
 
 /* ---------- preview panel: the shell's third column ---------- */
 /* Opened by a target rather than by a route, so switching views leaves it
@@ -308,6 +309,7 @@ export function openPreviewBrowser(initialDir, options) {
   rememberPreviewClosed(false);
   panel.hidden = false;
   setPreviewWidth(previewWidth());
+  syncTaskRail();
   apiFetch("/api/preview/roots").then(function (response) {
     return response.ok ? response.json() : { roots: [] };
   }).then(function (data) {
@@ -1239,6 +1241,7 @@ export function openPreview(target, options) {
   panel.appendChild(previewBody(target));
   panel.hidden = false;
   setPreviewWidth(previewWidth());
+  syncTaskRail();
   syncPreviewURL(target.path, "");
   /* A file remembers the directory it came from as well: reopening should land
    * on the file itself, and that directory is the fallback when the file is
@@ -1276,6 +1279,7 @@ export function closePreview(silent) {
     rememberPreviewClosed(true);
   }
   panel.hidden = true;
+  syncTaskRail();
   clear(panel);
   syncPreviewURL("", "");
   /* Closing the panel is not a request to forget where the reader was: the next

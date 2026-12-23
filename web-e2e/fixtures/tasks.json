@@ -1,0 +1,432 @@
+{
+  "sidebar": {
+    "fs_tasks": {
+      "session_id": "fs_tasks",
+      "summary": {
+        "total": 2,
+        "running": 1,
+        "waiting": 0,
+        "done": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "interrupted": 0
+      },
+      "tasks": [
+        {
+          "task_key": "task-b",
+          "title": "查一下回滚记录",
+          "state": "running",
+          "team": "other",
+          "teams": [
+            "other"
+          ],
+          "instance_count": 1,
+          "dispatch_count": 1,
+          "latest_seq": 21,
+          "conclusion": "任务 B 的排查：回滚缺失。"
+        },
+        {
+          "task_key": "task-a",
+          "title": "查一下发布失败",
+          "state": "done",
+          "team": "worker",
+          "teams": [
+            "worker"
+          ],
+          "instance_count": 1,
+          "dispatch_count": 2,
+          "latest_seq": 15,
+          "conclusion": "任务 A 的排查：配置缺失。"
+        }
+      ]
+    }
+  },
+  "records": {
+    "fs_tasks": {
+      "task-a": {
+        "session": {
+          "id": "fs_tasks",
+          "flow_id": "demo",
+          "status": "idle",
+          "title": "发布失败排查"
+        },
+        "events": [
+          {
+            "seq": 2,
+            "type": "session.turn.started",
+            "created_at": "2026-12-01T10:00:02.000Z",
+            "payload": {
+              "input": "帮我看看发布失败的两个方面",
+              "turn": {
+                "id": "ft_user",
+                "flow_session_id": "fs_tasks",
+                "origin": "user",
+                "attempt": 1,
+                "input": "帮我看看发布失败的两个方面"
+              }
+            },
+            "flow_turn_id": "ft_user"
+          },
+          {
+            "seq": 7,
+            "type": "session.turn.ended",
+            "created_at": "2026-12-01T10:00:07.000Z",
+            "payload": {
+              "origin": "user",
+              "reply": "已安排两路排查，结论见下。",
+              "stop_reason": "end_turn"
+            },
+            "flow_turn_id": "ft_user"
+          },
+          {
+            "seq": 8,
+            "type": "session.user_input.routed",
+            "created_at": "2026-12-01T10:00:08.000Z",
+            "payload": {
+              "target_team": "entry",
+              "task_key": "task-a",
+              "reason": "explicit_target"
+            }
+          },
+          {
+            "seq": 10,
+            "type": "session.turn.started",
+            "created_at": "2026-12-01T10:00:10.000Z",
+            "payload": {
+              "input": "",
+              "turn": {
+                "id": "ft_a",
+                "flow_session_id": "fs_tasks",
+                "origin": "tool",
+                "attempt": 1
+              }
+            },
+            "flow_turn_id": "ft_a"
+          },
+          {
+            "seq": 11,
+            "type": "session.team_session.created",
+            "created_at": "2026-12-01T10:00:11.000Z",
+            "payload": {
+              "team_session": {
+                "id": "fs_tasks:worker:1",
+                "team_id": "worker",
+                "lifecycle": "isolated",
+                "task_key": "task-a",
+                "session_seq": 1,
+                "dispatch_count": 2,
+                "status": "completed"
+              }
+            },
+            "flow_turn_id": "ft_a",
+            "team_session_id": "fs_tasks:worker:1",
+            "team_id": "worker"
+          },
+          {
+            "seq": 12,
+            "type": "session.team_turn.started",
+            "created_at": "2026-12-01T10:00:12.000Z",
+            "payload": {
+              "input": "查一下发布失败",
+              "team_turn": {
+                "id": "tt_a",
+                "team_id": "worker",
+                "flow_turn_id": "ft_a"
+              }
+            },
+            "flow_turn_id": "ft_a",
+            "team_session_id": "fs_tasks:worker:1",
+            "team_turn_id": "tt_a",
+            "team_id": "worker"
+          },
+          {
+            "seq": 13,
+            "type": "session.agent.model_response",
+            "created_at": "2026-12-01T10:00:13.000Z",
+            "payload": {
+              "reply": "任务 A 的排查：配置缺失。",
+              "model": "demo-model",
+              "round": 0,
+              "usage": {
+                "prompt_tokens": 80,
+                "completion_tokens": 20
+              }
+            },
+            "flow_turn_id": "ft_a",
+            "team_turn_id": "tt_a",
+            "team_id": "worker"
+          },
+          {
+            "seq": 14,
+            "type": "session.team_turn.ended",
+            "created_at": "2026-12-01T10:00:14.000Z",
+            "payload": {
+              "stop_reason": "end_turn",
+              "awaiting": "",
+              "team_result": {
+                "turn": {
+                  "id": "tt_a"
+                },
+                "reply": "任务 A 的排查：配置缺失。"
+              }
+            },
+            "flow_turn_id": "ft_a",
+            "team_session_id": "fs_tasks:worker:1",
+            "team_turn_id": "tt_a",
+            "team_id": "worker"
+          },
+          {
+            "seq": 15,
+            "type": "session.turn.ended",
+            "created_at": "2026-12-01T10:00:15.000Z",
+            "payload": {
+              "origin": "tool",
+              "reply": "",
+              "stop_reason": "end_turn"
+            },
+            "flow_turn_id": "ft_a"
+          }
+        ],
+        "nodes": [],
+        "facts": {
+          "turns": 1,
+          "internal_turns": 2,
+          "team_turns": 1,
+          "calls": 0,
+          "tool_calls": 0,
+          "tool_failures": 0,
+          "input_tokens": 80,
+          "output_tokens": 20,
+          "models": [
+            "demo-model"
+          ]
+        },
+        "turn_parents": {
+          "ft_a": "ft_user",
+          "ft_b": "ft_user"
+        },
+        "turns": [],
+        "truncated": 0,
+        "page": {
+          "turns_limit": 10,
+          "oldest_first_seq": 2,
+          "has_more_before": false
+        },
+        "latest_seq": 15,
+        "after_seq": 0,
+        "task": {
+          "task_key": "task-a",
+          "title": "查一下发布失败",
+          "state": "done",
+          "team": "worker",
+          "teams": [
+            "worker"
+          ],
+          "instance_count": 1,
+          "dispatch_count": 2,
+          "latest_seq": 15,
+          "other_tasks_in_thread": 1,
+          "instances": [
+            "fs_tasks:worker:1"
+          ],
+          "turn_roots": [
+            "ft_user"
+          ],
+          "conclusion": "任务 A 的排查：配置缺失。"
+        }
+      },
+      "task-b": {
+        "session": {
+          "id": "fs_tasks",
+          "flow_id": "demo",
+          "status": "idle",
+          "title": "发布失败排查"
+        },
+        "events": [
+          {
+            "seq": 2,
+            "type": "session.turn.started",
+            "created_at": "2026-12-01T10:00:02.000Z",
+            "payload": {
+              "input": "帮我看看发布失败的两个方面",
+              "turn": {
+                "id": "ft_user",
+                "flow_session_id": "fs_tasks",
+                "origin": "user",
+                "attempt": 1,
+                "input": "帮我看看发布失败的两个方面"
+              }
+            },
+            "flow_turn_id": "ft_user"
+          },
+          {
+            "seq": 7,
+            "type": "session.turn.ended",
+            "created_at": "2026-12-01T10:00:07.000Z",
+            "payload": {
+              "origin": "user",
+              "reply": "已安排两路排查，结论见下。",
+              "stop_reason": "end_turn"
+            },
+            "flow_turn_id": "ft_user"
+          },
+          {
+            "seq": 9,
+            "type": "session.user_input.routed",
+            "created_at": "2026-12-01T10:00:09.000Z",
+            "payload": {
+              "target_team": "entry",
+              "task_key": "task-b",
+              "reason": "explicit_target"
+            }
+          },
+          {
+            "seq": 16,
+            "type": "session.turn.started",
+            "created_at": "2026-12-01T10:00:16.000Z",
+            "payload": {
+              "input": "",
+              "turn": {
+                "id": "ft_b",
+                "flow_session_id": "fs_tasks",
+                "origin": "tool",
+                "attempt": 1
+              }
+            },
+            "flow_turn_id": "ft_b"
+          },
+          {
+            "seq": 17,
+            "type": "session.team_session.created",
+            "created_at": "2026-12-01T10:00:17.000Z",
+            "payload": {
+              "team_session": {
+                "id": "fs_tasks:other:1",
+                "team_id": "other",
+                "lifecycle": "isolated",
+                "task_key": "task-b",
+                "session_seq": 1,
+                "dispatch_count": 1,
+                "status": "running"
+              }
+            },
+            "flow_turn_id": "ft_b",
+            "team_session_id": "fs_tasks:other:1",
+            "team_id": "other"
+          },
+          {
+            "seq": 18,
+            "type": "session.team_turn.started",
+            "created_at": "2026-12-01T10:00:18.000Z",
+            "payload": {
+              "input": "查一下回滚记录",
+              "team_turn": {
+                "id": "tt_b",
+                "team_id": "other",
+                "flow_turn_id": "ft_b"
+              }
+            },
+            "flow_turn_id": "ft_b",
+            "team_session_id": "fs_tasks:other:1",
+            "team_turn_id": "tt_b",
+            "team_id": "other"
+          },
+          {
+            "seq": 19,
+            "type": "session.agent.model_response",
+            "created_at": "2026-12-01T10:00:19.000Z",
+            "payload": {
+              "reply": "任务 B 的排查：回滚缺失。",
+              "model": "demo-model",
+              "round": 0,
+              "usage": {
+                "prompt_tokens": 60,
+                "completion_tokens": 12
+              }
+            },
+            "flow_turn_id": "ft_b",
+            "team_turn_id": "tt_b",
+            "team_id": "other"
+          },
+          {
+            "seq": 20,
+            "type": "session.team_turn.ended",
+            "created_at": "2026-12-01T10:00:20.000Z",
+            "payload": {
+              "stop_reason": "end_turn",
+              "awaiting": "",
+              "team_result": {
+                "turn": {
+                  "id": "tt_b"
+                },
+                "reply": "任务 B 的排查：回滚缺失。"
+              }
+            },
+            "flow_turn_id": "ft_b",
+            "team_session_id": "fs_tasks:other:1",
+            "team_turn_id": "tt_b",
+            "team_id": "other"
+          },
+          {
+            "seq": 21,
+            "type": "session.turn.ended",
+            "created_at": "2026-12-01T10:00:21.000Z",
+            "payload": {
+              "origin": "tool",
+              "reply": "",
+              "stop_reason": "end_turn"
+            },
+            "flow_turn_id": "ft_b"
+          }
+        ],
+        "nodes": [],
+        "facts": {
+          "turns": 1,
+          "internal_turns": 2,
+          "team_turns": 1,
+          "calls": 0,
+          "tool_calls": 0,
+          "tool_failures": 0,
+          "input_tokens": 60,
+          "output_tokens": 12,
+          "models": [
+            "demo-model"
+          ]
+        },
+        "turn_parents": {
+          "ft_a": "ft_user",
+          "ft_b": "ft_user"
+        },
+        "turns": [],
+        "truncated": 0,
+        "page": {
+          "turns_limit": 10,
+          "oldest_first_seq": 2,
+          "has_more_before": false
+        },
+        "latest_seq": 21,
+        "after_seq": 0,
+        "task": {
+          "task_key": "task-b",
+          "title": "查一下回滚记录",
+          "state": "running",
+          "team": "other",
+          "teams": [
+            "other"
+          ],
+          "instance_count": 1,
+          "dispatch_count": 1,
+          "latest_seq": 21,
+          "other_tasks_in_thread": 1,
+          "instances": [
+            "fs_tasks:other:1"
+          ],
+          "turn_roots": [
+            "ft_user"
+          ],
+          "conclusion": "任务 B 的排查：回滚缺失。"
+        }
+      }
+    }
+  }
+}
