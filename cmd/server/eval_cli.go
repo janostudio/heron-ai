@@ -32,8 +32,8 @@ const evalUsageText = `usage: heron eval <command> [args]
 
 commands:
   check   <cases-dir>    validate cases without running a model
-  run     <cases-dir>    run cases (--model <id>, --arm repl-on|repl-off, --epochs N, --timeout S, --output DIR)
-  results <run-dir>      aggregate result.json under a run dir (--json)
+  run     <cases-dir>    run cases (--model <id>, --arm repl-on|repl-off|keep, --epochs N, --timeout S, --output DIR, --workspace DIR)
+  results <run-dir>      aggregate result.json under a run dir (--json, --detail)
   view    <run-dir>      print the result table for a run dir
 `
 

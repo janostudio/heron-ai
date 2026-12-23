@@ -11,13 +11,20 @@ import re
 from pathlib import Path
 from typing import Any
 
-SCAFFOLDS = ("agent", "team", "team-isolation", "flow", "flow-route", "flow-handoff")
+SCAFFOLDS = ("agent", "team", "team-isolation", "flow", "flow-route", "flow-handoff", "user")
 # Arms are named after the single switch each one sets: tools.repl.enabled.
+# "keep" leaves the run copy's tools and settings untouched (the default for
+# scaffold "user", where the switch belongs to the workspace under test).
 ARMS = ("repl-on", "repl-off")
+RUN_ARMS = (*ARMS, "keep")
+# A user case names the definition it exercises: one agent, one team or the
+# flow entry the workspace already runs.
+TARGET_KINDS = ("agent", "team", "flow")
+FIXTURES = ("empty", "workspace")
 
 SAMPLE_KEYS = {"id", "input", "metadata"}
 METADATA_KEYS = {"heron", "workspace_template", "checks"}
-HERON_KEYS = {"scaffold", "turns", "wait_wakeup"}
+HERON_KEYS = {"scaffold", "turns", "wait_wakeup", "target", "fixture"}
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -54,6 +61,18 @@ def _validate_counted_entity(arg: Any, where: str, check_name: str, key: str) ->
                     isinstance(value, int) and not isinstance(value, bool) and value >= 0,
                     f"{where}: {check_name}.times.{bound} must be a non-negative integer",
                 )
+
+
+def _validate_glob(value: Any, where: str, check_name: str) -> None:
+    _require(
+        isinstance(value, str) and bool(value.strip()),
+        f"{where}: {check_name}.glob must be a non-empty string",
+    )
+    rel = Path(value)
+    _require(
+        not rel.is_absolute() and ".." not in rel.parts,
+        f"{where}: {check_name}.glob {value!r} must stay inside the workspace",
+    )
 
 
 def _validate_check(check: Any, where: str) -> None:
@@ -176,6 +195,53 @@ def _validate_check(check: Any, where: str) -> None:
             isinstance(arg.get("team"), str) and bool(arg["team"].strip()),
             f"{where}: mailbox_roundtrip.team must be a non-empty string",
         )
+    elif name == "file_exists":
+        _require(isinstance(arg, dict), f"{where}: file_exists takes an object")
+        unknown = set(arg) - {"glob", "min_bytes"}
+        _require(not unknown, f"{where}: file_exists has unknown keys {sorted(unknown)}")
+        _validate_glob(arg.get("glob"), where, "file_exists")
+        if "min_bytes" in arg:
+            value = arg["min_bytes"]
+            _require(
+                isinstance(value, int) and not isinstance(value, bool) and value >= 0,
+                f"{where}: file_exists.min_bytes must be a non-negative integer",
+            )
+    elif name == "file_contains":
+        _require(isinstance(arg, dict), f"{where}: file_contains takes an object")
+        unknown = set(arg) - {"glob", "text"}
+        _require(not unknown, f"{where}: file_contains has unknown keys {sorted(unknown)}")
+        _validate_glob(arg.get("glob"), where, "file_contains")
+        _require(
+            isinstance(arg.get("text"), str) and bool(arg["text"].strip()),
+            f"{where}: file_contains.text must be a non-empty string",
+        )
+    elif name == "tool_arguments":
+        _require(isinstance(arg, dict), f"{where}: tool_arguments takes an object")
+        unknown = set(arg) - {"name", "match"}
+        _require(not unknown, f"{where}: tool_arguments has unknown keys {sorted(unknown)}")
+        _require(
+            isinstance(arg.get("name"), str) and bool(arg["name"].strip()),
+            f"{where}: tool_arguments.name must be a non-empty string",
+        )
+        match = arg.get("match")
+        _require(
+            isinstance(match, dict) and bool(match),
+            f"{where}: tool_arguments.match must be a non-empty object",
+        )
+        for key, value in match.items():
+            _require(
+                isinstance(value, (str, int, float, bool)),
+                f"{where}: tool_arguments.match[{key!r}] must be a string, number or boolean",
+            )
+    elif name == "final_text_matches":
+        _require(
+            isinstance(arg, str) and bool(arg.strip()),
+            f"{where}: final_text_matches takes a non-empty regex string",
+        )
+        try:
+            re.compile(arg)
+        except re.error as exc:
+            raise CaseError(f"{where}: final_text_matches is not a valid regex: {exc}") from exc
     elif name == "final_text_contains":
         _require(
             isinstance(arg, list) and bool(arg),
@@ -224,23 +290,73 @@ def _validate_sample(sample: Any, where: str, cases_root: Path, eval_root: Path)
         _require(isinstance(heron["wait_wakeup"], bool), f"{where}: metadata.heron.wait_wakeup takes a boolean")
     scaffold = heron.get("scaffold")
     _require(scaffold in SCAFFOLDS, f"{where}: scaffold must be one of {list(SCAFFOLDS)}")
-    scaffold_agents = eval_root / "scaffolds" / scaffold / ".agents" / "agents"
-    _require(
-        scaffold_agents.is_dir() and any(scaffold_agents.glob("*/AGENT.md")),
-        f"{where}: scaffold {scaffold!r} has no agent definitions",
-    )
+    if scaffold == "user":
+        target = heron.get("target")
+        _require(
+            isinstance(target, dict),
+            f"{where}: scaffold user requires metadata.heron.target",
+        )
+        unknown = set(target) - {"kind", "name"}
+        _require(not unknown, f"{where}: target has unknown keys {sorted(unknown)}")
+        kind = target.get("kind")
+        _require(
+            kind in TARGET_KINDS,
+            f"{where}: target.kind must be one of {list(TARGET_KINDS)}",
+        )
+        name = target.get("name")
+        if kind == "flow":
+            _require(
+                name is None or (isinstance(name, str) and bool(name.strip())),
+                f"{where}: target.name must be a non-empty string when given",
+            )
+            if isinstance(name, str) and name.strip():
+                _require(
+                    bool(ID_PATTERN.fullmatch(name)) and ".." not in name,
+                    f"{where}: target.name {name!r} may only use letters, digits, '.', '_' and '-'",
+                )
+        else:
+            _require(
+                isinstance(name, str) and bool(name.strip()),
+                f"{where}: target.name must be a non-empty string for kind {kind}",
+            )
+            _require(
+                bool(ID_PATTERN.fullmatch(name)) and ".." not in name,
+                f"{where}: target.name {name!r} may only use letters, digits, '.', '_' and '-'",
+            )
+        fixture = heron.get("fixture", "empty")
+        _require(fixture in FIXTURES, f"{where}: fixture must be one of {list(FIXTURES)}")
+    else:
+        _require("target" not in heron, f"{where}: metadata.heron.target is only valid with scaffold user")
+        _require("fixture" not in heron, f"{where}: metadata.heron.fixture is only valid with scaffold user")
+        scaffold_agents = eval_root / "scaffolds" / scaffold / ".agents" / "agents"
+        _require(
+            scaffold_agents.is_dir() and any(scaffold_agents.glob("*/AGENT.md")),
+            f"{where}: scaffold {scaffold!r} has no agent definitions",
+        )
 
     template = metadata.get("workspace_template")
-    _require(
-        isinstance(template, str) and bool(template),
-        f"{where}: metadata.workspace_template must be a non-empty string",
-    )
-    template_path = (cases_root / template).resolve()
-    _require(
-        template_path.is_relative_to(cases_root),
-        f"{where}: workspace_template {template!r} escapes the cases directory",
-    )
-    _require(template_path.is_dir(), f"{where}: workspace_template {template!r} does not exist under {cases_root}")
+    if scaffold == "user":
+        if template is not None:
+            _require(
+                isinstance(template, str) and bool(template),
+                f"{where}: metadata.workspace_template must be a non-empty string when given",
+            )
+            _require(
+                heron.get("fixture", "empty") == "empty",
+                f"{where}: workspace_template cannot be combined with fixture workspace",
+            )
+    else:
+        _require(
+            isinstance(template, str) and bool(template),
+            f"{where}: metadata.workspace_template must be a non-empty string",
+        )
+    if isinstance(template, str) and template:
+        template_path = (cases_root / template).resolve()
+        _require(
+            template_path.is_relative_to(cases_root),
+            f"{where}: workspace_template {template!r} escapes the cases directory",
+        )
+        _require(template_path.is_dir(), f"{where}: workspace_template {template!r} does not exist under {cases_root}")
 
     checks = metadata.get("checks")
     _require(isinstance(checks, list) and bool(checks), f"{where}: metadata.checks must be a non-empty list")

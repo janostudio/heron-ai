@@ -6,10 +6,16 @@ checks, and writes per-run artifacts.
 
 Everything needed to run it lives in this repository:
 
-- `eval/cases/` — case definitions and fixture workspaces
+- `eval/cases/` — repository benchmark cases and fixture workspaces
 - `eval/scaffolds/` — `.agents/` templates for `agent` / `team` / `flow` cases
 - `eval/heron_*.py` — runner, event normalizer, checks, CLI
 - `eval/test_heron_eval.py` — Python unit tests (no model or `inspect_ai` needed)
+
+The same runner also evaluates **a user's own workspace** (`scaffold: "user"`,
+cases under `.agents/evals/cases/`), using the workspace's own `.agents/`
+definitions, model registry and settings. The authoring rules for that mode are
+the built-in `heron-eval` skill (`builtin/skills/heron-eval/SKILL.md`); see
+[Evaluating a user workspace](#evaluating-a-user-workspace) below.
 
 ## Requirements
 
@@ -47,6 +53,7 @@ HERON_EVAL_PYTHON=.venv-eval/bin/python \
 # 6. Read the result table or JSON
 ./bin/heron eval results eval/runs
 ./bin/heron eval results eval/runs --json
+./bin/heron eval results eval/runs --detail
 ./bin/heron eval view eval/runs
 ```
 
@@ -108,7 +115,7 @@ Any string value may reference an environment variable with `${NAME}`; it is
 expanded from the environment and an unset variable is an error.
 
 CLI flags override the config: `--model`, `--arm`, `--epochs`, `--timeout`,
-`--output`, `--config`.
+`--output`, `--config`, `--workspace`.
 
 Environment variables:
 
@@ -128,11 +135,13 @@ Environment variables:
 
 | Arm | Meaning |
 |---|---|
-| `repl-on` (default) | `tools.repl.enabled: true`; code tools are exposed through the `REPL` tool |
+| `repl-on` (default for repository cases) | `tools.repl.enabled: true`; code tools are exposed through the `REPL` tool |
 | `repl-off` | `tools.repl.enabled: false`; code tools (`Bash`, `Read`, `Write`, `Grep`, `Glob`) are called directly |
+| `keep` (default for user cases) | run copy keeps the workspace's own tools and settings untouched; `--arm repl-on/off` overrides it on the copy only |
 
-Both arms use the same binary, model, cases and fixtures; only the REPL switch
-differs. Use `--arm repl-off` only when you explicitly need the A/B baseline.
+The two REPL arms use the same binary, model, cases and fixtures; only the REPL
+switch differs. Use `--arm repl-off` only when you explicitly need the A/B
+baseline.
 
 ## Cases
 
@@ -169,10 +178,13 @@ eval/cases/<id>/
 ```
 
 - `scaffold`: template directory under `eval/scaffolds/`
-  (`agent`, `team`, `team-isolation`, `flow`, `flow-route`, `flow-handoff`)
+  (`agent`, `team`, `team-isolation`, `flow`, `flow-route`, `flow-handoff`), or
+  `user` to evaluate the workspace's own `.agents/` (see below)
 - `turns` (optional): when present, `heron eval run` sends each entry as a
   consecutive turn on the same session instead of using `input` once
-- `workspace_template`: path under `eval/cases/`
+- `workspace_template`: path under `eval/cases/` (optional with `scaffold: user`)
+- `target` / `fixture` (only with `scaffold: user`): see
+  [Evaluating a user workspace](#evaluating-a-user-workspace)
 
 Run `heron eval check eval/cases` after editing a case; it validates every
 check name, argument shape, scaffold and fixture path.
@@ -186,7 +198,11 @@ check name, argument shape, scaffold and fixture path.
 | `tool_call_streak` | `{"tool", "max"}` | Longest consecutive repeat of the same tool with identical arguments |
 | `no_failed_tool_calls` | `true`/`false` or `{"max", "ignore_classes"}` | Count failed tool calls after optionally ignoring error classes |
 | `tool_called` | `{"name", "times": {"min", "max"}}` | Tool call count bounds |
+| `tool_arguments` | `{"name", "match": {"arg": "value"}}` | Some call of that tool matches every listed argument (strings are substring-matched, other values compared for equality) |
 | `final_text_contains` | `["text", ...]` | Required substrings in the final reply (case-insensitive) |
+| `final_text_matches` | `"regex"` | Regex that must match the final reply |
+| `file_exists` | `{"glob", "min_bytes"}` | At least one workspace file matching the glob (and reaching `min_bytes`) |
+| `file_contains` | `{"glob", "text"}` | Some workspace file matching the glob contains the text |
 | `team_activated` | `{"team", "times": {"min", "max"}}` | Team turn activation count bounds |
 | `record_consumed` | `{"name"}` | A shared record with this name was consumed (`session.record.consumed`) |
 | `transcript_isolated` | `{"calls", "markers"}` | Per-call transcripts exist and only contain their own marker |
@@ -197,6 +213,60 @@ check name, argument shape, scaffold and fixture path.
 
 Checks that cannot apply report `applicable=false`; quality is the fraction of
 applicable checks that passed.
+
+## Evaluating a user workspace
+
+A user case tests the workspace's own configuration rather than a shipped
+scaffold. It lives in the workspace (usually written by the `meta` agent from
+the `heron-eval` skill):
+
+```text
+<workspace>/.agents/evals/cases/<level>-<slug>/dataset.jsonl
+```
+
+```json
+{
+  "id": "l1-reviewer-finds-bug",
+  "input": "Review src/app.py and tell me what is wrong.",
+  "metadata": {
+    "heron": {
+      "scaffold": "user",
+      "target": {"kind": "agent", "name": "reviewer"},
+      "fixture": "empty"
+    },
+    "checks": [
+      {"turn_status": "completed"},
+      {"final_text_contains": ["src/app.py"]}
+    ]
+  }
+}
+```
+
+- `scaffold: "user"` copies the workspace's `.agents/` (excluding `data/` and
+  `evals/`) into the run workspace, and does **not** overwrite `models.json` or
+  `settings.json` — the run uses the user's own model and switches.
+- `target` names what is exercised: `{"kind": "agent", "name": "<agent id>"}`,
+  `{"kind": "team", "name": "<team id>"}` or `{"kind": "flow", "name": "default"}`
+  (name optional). For an agent or team target the runner writes a wrapper flow
+  (`.agents/flows/__eval__.yml`) in the run copy that reuses the user's own
+  definitions; user files are never edited.
+- `fixture`: `"empty"` (default; only `.agents` plus an optional
+  `workspace_template`) or `"workspace"` (copy the user's workspace root minus
+  `.git`, `node_modules`, `.venv`, `__pycache__`, `.agents/data`, `.agents/evals`).
+- `arm` defaults to `keep`; pass `--arm repl-on|repl-off` to A/B only the copy.
+- `--workspace <dir>` selects the user workspace (default `.`); when every case
+  uses `scaffold: user`, no eval config is needed and the output defaults to
+  `<workspace>/.agents/data/evals/runs`.
+
+```bash
+heron eval check .agents/evals/cases
+heron eval run .agents/evals/cases --workspace . --epochs 1
+heron eval results .agents/data/evals/runs --detail
+```
+
+`results` adds a per-level table (l1/l2/l3 from `target.kind`) and, with
+`--detail`, per-run checks, invalid reasons, tool name counts and a reply
+excerpt. Cases are validated the same way as repository cases.
 
 ## Run outputs
 

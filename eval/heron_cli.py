@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from heron_cases import ARMS, CaseError, load_cases
+from heron_cases import RUN_ARMS, CaseError, load_cases
 
 
 def _cmd_check(args) -> int:
@@ -29,7 +29,11 @@ def _cmd_check(args) -> int:
     for case in cases:
         heron = case["metadata"]["heron"]
         checks = case["metadata"]["checks"]
-        print(f"  {case['id']}  scaffold={heron['scaffold']}  checks={len(checks)}")
+        target = heron.get("target") or {}
+        detail = f"scaffold={heron['scaffold']}"
+        if target:
+            detail += f"  target={target.get('kind')}:{target.get('name') or 'default'}"
+        print(f"  {case['id']}  {detail}  checks={len(checks)}")
     return 0
 
 
@@ -196,8 +200,8 @@ def resolve_model(config: dict, model_arg: str | None, env) -> tuple[str, dict]:
 
 def resolve_run_defaults(config: dict, arm: str | None, epochs: int | None, timeout: float | None, output: str | None) -> dict:
     resolved_arm = arm if arm is not None else str(config.get("arm") or "repl-on")
-    if resolved_arm not in ARMS:
-        raise ValueError(f"arm must be one of {list(ARMS)}, got {resolved_arm!r}")
+    if resolved_arm not in RUN_ARMS:
+        raise ValueError(f"arm must be one of {list(RUN_ARMS)}, got {resolved_arm!r}")
     resolved_epochs = epochs if epochs is not None else config.get("epochs", 1)
     if not isinstance(resolved_epochs, int) or isinstance(resolved_epochs, bool) or resolved_epochs < 1:
         raise ValueError(f"epochs must be a positive integer, got {resolved_epochs!r}")
@@ -217,51 +221,104 @@ def resolve_run_defaults(config: dict, arm: str | None, epochs: int | None, time
     }
 
 
-def collect_results(run_dir: str) -> dict:
+def _accumulate(buckets: dict, key: str, item: dict) -> None:
+    bucket = buckets.setdefault(
+        key, {"total": 0, "valid": 0, "passed": 0, "tokens": 0, "prompt_tokens": 0, "rounds": 0}
+    )
+    bucket["total"] += 1
+    if item.get("execution_valid"):
+        bucket["valid"] += 1
+        if item.get("passed"):
+            bucket["passed"] += 1
+    tokens = item.get("tokens") or {}
+    bucket["tokens"] += int(tokens.get("total_tokens") or 0)
+    bucket["prompt_tokens"] += int(tokens.get("prompt_tokens") or 0)
+    bucket["rounds"] += int(item.get("model_rounds") or 0)
+
+
+def _bucket_summary(bucket: dict) -> dict:
+    valid = bucket["valid"]
+    return {
+        "total": bucket["total"],
+        "valid": valid,
+        "passed": bucket["passed"],
+        "pass_at_1": (bucket["passed"] / valid) if valid else 0.0,
+        "total_tokens": bucket["tokens"],
+        "prompt_tokens_per_round": (
+            round(bucket["prompt_tokens"] / bucket["rounds"], 1) if bucket["rounds"] else 0.0
+        ),
+    }
+
+
+def _detail_row(result: dict, result_path: Path) -> dict:
+    observation: dict = {}
+    obs_path = result_path.parent / "observation.json"
+    if obs_path.is_file():
+        try:
+            loaded = json.loads(obs_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = {}
+        if isinstance(loaded, dict):
+            observation = loaded
+    tool_counts: dict[str, int] = {}
+    for item in observation.get("tools") or []:
+        name = str(item.get("name") or "")
+        if name:
+            tool_counts[name] = tool_counts.get(name, 0) + 1
+    reply = str(observation.get("reply") or "")
+    return {
+        "sample_id": result.get("sample_id") or "",
+        "level": result.get("level") or "",
+        "arm": result.get("arm") or "",
+        "target": result.get("target") or {},
+        "passed": bool(result.get("passed")),
+        "quality": result.get("quality"),
+        "execution_valid": bool(result.get("execution_valid")),
+        "invalid_reasons": list(result.get("invalid_reasons") or []),
+        "checks": list(result.get("checks") or []),
+        "tokens": int((result.get("tokens") or {}).get("total_tokens") or 0),
+        "model_rounds": int(result.get("model_rounds") or 0),
+        "stop_reason": result.get("stop_reason") or "",
+        "tools": tool_counts,
+        "records": observation.get("records") or [],
+        "team_turns": observation.get("team_turns") or [],
+        "reply": reply[:400],
+    }
+
+
+def collect_results(run_dir: str, detail: bool = False) -> dict:
     root = Path(run_dir)
-    results: list[dict] = []
+    results: list[tuple[Path, dict]] = []
     if root.is_dir():
         for path in sorted(root.rglob("result.json")):
             try:
-                results.append(json.loads(path.read_text(encoding="utf-8")))
+                results.append((path, json.loads(path.read_text(encoding="utf-8"))))
             except (OSError, ValueError):
                 continue
 
     by_arm: dict[str, dict] = {}
-    for item in results:
-        arm = str(item.get("arm") or "unknown")
-        bucket = by_arm.setdefault(
-            arm, {"total": 0, "valid": 0, "passed": 0, "tokens": 0, "prompt_tokens": 0, "rounds": 0}
-        )
-        bucket["total"] += 1
-        if item.get("execution_valid"):
-            bucket["valid"] += 1
-            if item.get("passed"):
-                bucket["passed"] += 1
-        tokens = item.get("tokens") or {}
-        bucket["tokens"] += int(tokens.get("total_tokens") or 0)
-        bucket["prompt_tokens"] += int(tokens.get("prompt_tokens") or 0)
-        bucket["rounds"] += int(item.get("model_rounds") or 0)
+    by_level: dict[str, dict] = {}
+    details: list[dict] = []
+    for path, item in results:
+        _accumulate(by_arm, str(item.get("arm") or "unknown"), item)
+        level = str(item.get("level") or "")
+        if level:
+            _accumulate(by_level, level, item)
+        if detail:
+            details.append(_detail_row(item, path))
 
-    arms = {}
-    for arm, bucket in sorted(by_arm.items()):
-        valid = bucket["valid"]
-        arms[arm] = {
-            "total": bucket["total"],
-            "valid": valid,
-            "passed": bucket["passed"],
-            "pass_at_1": (bucket["passed"] / valid) if valid else 0.0,
-            "total_tokens": bucket["tokens"],
-            "prompt_tokens_per_round": (
-                round(bucket["prompt_tokens"] / bucket["rounds"], 1) if bucket["rounds"] else 0.0
-            ),
-        }
-    return {
+    arms = {arm: _bucket_summary(bucket) for arm, bucket in sorted(by_arm.items())}
+    levels = {level: _bucket_summary(bucket) for level, bucket in sorted(by_level.items())}
+    summary = {
         "run_dir": str(root),
         "total": len(results),
         "total_tokens": sum(item["total_tokens"] for item in arms.values()),
         "arms": arms,
+        "levels": levels,
     }
+    if detail:
+        summary["details"] = details
+    return summary
 
 
 def _print_table(summary: dict) -> None:
@@ -276,20 +333,70 @@ def _print_table(summary: dict) -> None:
             f"{arm:<12} {item['total']:>5} {item['valid']:>5} {item['passed']:>6} "
             f"{item['pass_at_1']:>7.3f} {item['total_tokens']:>8}"
         )
+    levels = summary.get("levels") or {}
+    if levels:
+        print(f"{'level':<12} {'total':>5} {'valid':>5} {'passed':>6} {'pass@1':>7} {'tokens':>8}")
+        for level, item in levels.items():
+            print(
+                f"{level:<12} {item['total']:>5} {item['valid']:>5} {item['passed']:>6} "
+                f"{item['pass_at_1']:>7.3f} {item['total_tokens']:>8}"
+            )
+
+
+def _print_details(details: list[dict]) -> None:
+    for item in details:
+        status = "PASS" if item["passed"] else "FAIL"
+        level = f" level={item['level']}" if item.get("level") else ""
+        print(
+            f"[{status}] {item['sample_id']}{level} arm={item['arm']} valid={item['execution_valid']} "
+            f"quality={item['quality']} tokens={item['tokens']} rounds={item['model_rounds']} "
+            f"stop={item['stop_reason'] or '-'}"
+        )
+        if item.get("invalid_reasons"):
+            print("  invalid:", "; ".join(str(reason) for reason in item["invalid_reasons"]))
+        for check in item.get("checks") or []:
+            mark = "pass" if check.get("passed") else ("n/a" if not check.get("applicable", True) else "FAIL")
+            print(f"  check {check.get('check')}={mark}: {check.get('detail')}")
+        if item.get("tools"):
+            print("  tools:", ", ".join(f"{name}={count}" for name, count in sorted(item["tools"].items())))
+        if item.get("records"):
+            print("  records:", ", ".join(str(name) for name in item["records"]))
+        if item.get("reply"):
+            print("  reply:", str(item["reply"]).replace("\n", " ")[:300])
 
 
 def _cmd_results(args) -> int:
-    summary = collect_results(args.run_dir)
+    want_detail = bool(getattr(args, "detail", False))
+    summary = collect_results(args.run_dir, detail=want_detail)
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
         _print_table(summary)
+        if want_detail:
+            _print_details(summary.get("details") or [])
     return 0
 
 
 def _cmd_view(args) -> int:
     _print_table(collect_results(args.run_dir))
     return 0
+
+
+def _workspace_model_name(workspace: Path) -> str:
+    """Label a user-workspace run with the model the workspace selects."""
+    try:
+        data = json.loads((workspace / ".agents" / "models.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    if data.get("model"):
+        return str(data["model"])
+    models = data.get("models")
+    if isinstance(models, list) and models and isinstance(models[0], dict):
+        first = models[0]
+        return str(first.get("name") or first.get("id") or "")
+    return ""
 
 
 def _cmd_run(args) -> int:
@@ -305,22 +412,43 @@ def _cmd_run(args) -> int:
     from heron_eval import heron_eval
 
     try:
-        config, config_path = load_config(args.config)
-        model, endpoint = resolve_model(config, args.model, os.environ)
-        defaults = resolve_run_defaults(config, args.arm, args.epochs, args.timeout, args.output)
+        loaded = load_cases(args.cases)
+    except CaseError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    all_user = all(case["metadata"]["heron"].get("scaffold") == "user" for case in loaded)
+    workspace = Path(args.workspace or ".").resolve()
+
+    try:
+        if all_user:
+            config, config_path, endpoint = {}, "", None
+            model = (args.model or _workspace_model_name(workspace) or "workspace-config").strip()
+        else:
+            config, config_path = load_config(args.config)
+            model, endpoint = resolve_model(config, args.model, os.environ)
+        effective_config = dict(config)
+        if all_user:
+            if args.arm is None and not config.get("arm"):
+                effective_config["arm"] = "keep"
+            if args.output is None and not config.get("output"):
+                effective_config["output"] = str(workspace / ".agents" / "data" / "evals" / "runs")
+        defaults = resolve_run_defaults(effective_config, args.arm, args.epochs, args.timeout, args.output)
+        if defaults["arm"] == "keep" and not all_user:
+            raise ValueError('arm "keep" only applies when every case uses scaffold "user"')
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if config_path:
         print(f"config: {config_path}", file=sys.stderr)
 
-    os.environ["HERON_EVAL_BASE_URL"] = endpoint["base_url"]
-    os.environ["HERON_EVAL_API_KEY"] = endpoint["api_key"]
-    os.environ["HERON_EVAL_PROTOCOL"] = endpoint["protocol"]
-    if endpoint.get("entry"):
-        os.environ["HERON_EVAL_MODEL_ENTRY"] = json.dumps(endpoint["entry"], ensure_ascii=False)
-    else:
-        os.environ.pop("HERON_EVAL_MODEL_ENTRY", None)
+    if endpoint is not None:
+        os.environ["HERON_EVAL_BASE_URL"] = endpoint["base_url"]
+        os.environ["HERON_EVAL_API_KEY"] = endpoint["api_key"]
+        os.environ["HERON_EVAL_PROTOCOL"] = endpoint["protocol"]
+        if endpoint.get("entry"):
+            os.environ["HERON_EVAL_MODEL_ENTRY"] = json.dumps(endpoint["entry"], ensure_ascii=False)
+        else:
+            os.environ.pop("HERON_EVAL_MODEL_ENTRY", None)
 
     output = Path(defaults["output"]).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -341,6 +469,7 @@ def _cmd_run(args) -> int:
         timeout=defaults["timeout"],
         arm=defaults["arm"],
         model=model,
+        workspace=str(workspace),
     )
     try:
         inspect_eval(
@@ -369,10 +498,20 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run cases through Inspect")
     run.add_argument("cases")
     run.add_argument("--model", default=None, help='model id; defaults to config "model" or HERON_EVAL_MODEL')
-    run.add_argument("--arm", choices=list(ARMS), default=None, help='defaults to config "arm" or repl-on')
+    run.add_argument(
+        "--arm",
+        choices=list(RUN_ARMS),
+        default=None,
+        help='defaults to config "arm", "keep" for user cases, or repl-on',
+    )
     run.add_argument("--epochs", type=int, default=None, help='defaults to config "epochs" or 1')
     run.add_argument("--timeout", type=float, default=None, help='defaults to config "timeout" or 600')
     run.add_argument("--output", default=None, help='defaults to config "output" or eval/runs')
+    run.add_argument(
+        "--workspace",
+        default=".",
+        help="workspace whose .agents is tested by scaffold user cases (default: current directory)",
+    )
     run.add_argument(
         "--config",
         default=None,
@@ -383,6 +522,7 @@ def build_parser() -> argparse.ArgumentParser:
     results = sub.add_parser("results", help="aggregate result.json under a run dir")
     results.add_argument("run_dir")
     results.add_argument("--json", action="store_true")
+    results.add_argument("--detail", action="store_true", help="print per-run checks, tools and reply excerpt")
     results.set_defaults(func=_cmd_results)
 
     view = sub.add_parser("view", help="print the result table for a run dir")

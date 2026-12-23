@@ -12,7 +12,7 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.scorer import Score, Target, accuracy, scorer
 from inspect_ai.solver import TaskState
 
-from heron_cases import ARMS, load_cases
+from heron_cases import RUN_ARMS, load_cases
 from heron_solver import heron_solver
 
 
@@ -55,14 +55,19 @@ def heron_eval(
     timeout: float = 600.0,
     arm: str = "repl-on",
     model: str = "",
+    workspace: str = ".",
 ) -> Task:
-    if arm not in ARMS:
-        raise ValueError(f"arm must be one of {list(ARMS)}, got {arm!r}")
+    if arm not in RUN_ARMS:
+        raise ValueError(f"arm must be one of {list(RUN_ARMS)}, got {arm!r}")
     cases_path = Path(cases).resolve()
     loaded = load_cases(cases_path)
+    all_user = all(case["metadata"]["heron"].get("scaffold") == "user" for case in loaded)
     model_id = model or os.environ.get("HERON_EVAL_MODEL", "")
     if not model_id:
-        raise ValueError("model is required: pass -T model=<id> or set HERON_EVAL_MODEL")
+        if all_user:
+            model_id = "workspace-config"
+        else:
+            raise ValueError("model is required: pass -T model=<id> or set HERON_EVAL_MODEL")
 
     samples = [
         Sample(id=item["id"], input=item["input"], metadata=item["metadata"])
@@ -80,6 +85,7 @@ def heron_eval(
             timeout=float(timeout),
             arm=arm,
             model=model_id,
+            workspace=str(Path(workspace).resolve()),
         ),
         scorer=[quality(), execution_valid()],
         metadata={"kind": "heron", "arm": arm, "model": model_id},
