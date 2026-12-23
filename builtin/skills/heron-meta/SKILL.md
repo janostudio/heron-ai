@@ -32,6 +32,7 @@ scripts:
 | 看一轮为什么这样走 | `references/analyze.md` | 定位到一层 + 一个键的建议 |
 | 调多轮之后的稳定/成本 | `references/tune.md` | 指标 + 假设排序 + 单键实验 |
 | 定位到引擎 / 内置技能自身有缺陷（不是配置、用法、环境） | `references/report.md` | 先问用户要不要反馈；同意后给四段报告 + issue 表单链接 |
+| 要测这套配置行不行（出题 + 跑一次） | `heron-eval` skill | `.agents/evals/cases/` 下的分层题目 + `heron eval` 结果 |
 
 判断不了模式就问一句。
 

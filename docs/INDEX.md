@@ -63,6 +63,11 @@
 | [../builtin/skills/heron-ai-config/references/observe.md](../builtin/skills/heron-ai-config/references/observe.md) | 数据落点、三层事件、payload、token 统计、ID 串联 |
 | [../builtin/skills/heron-meta/SKILL.md](../builtin/skills/heron-meta/SKILL.md) | 内置 meta Team 的工作流：搭 / 看 / 调三种模式与输出契约 |
 | [../builtin/skills/heron-prompt/SKILL.md](../builtin/skills/heron-prompt/SKILL.md) | 改 agent / rule / skill 的正文：分层判据、职责句、完成判据、references 切分 |
+| [../builtin/skills/heron-eval/SKILL.md](../builtin/skills/heron-eval/SKILL.md) | 给用户自己的配置出评测题并跑一次：层级、四类通过标准、断言与结果解读 |
+| [../builtin/skills/heron-eval/references/cases.md](../builtin/skills/heron-eval/references/cases.md) | 题目文件格式：target / fixture / workspace_template |
+| [../builtin/skills/heron-eval/references/checks.md](../builtin/skills/heron-eval/references/checks.md) | 每条确定性断言的写法与坑 |
+| [../builtin/skills/heron-eval/references/domains.md](../builtin/skills/heron-eval/references/domains.md) | 按领域定通过标准（coding / 办公 / 图片 / 检索 / 编排） |
+| [../builtin/skills/heron-eval/references/run.md](../builtin/skills/heron-eval/references/run.md) | 运行顺序、结果解读、失败分诊、成本 |
 
 CLI 侧的现象与命令见 [CLI.md](./CLI.md)；内置 Skill 怎么读、带的脚本怎么跑，见
 [../builtin/skills/README.md](../builtin/skills/README.md)。
