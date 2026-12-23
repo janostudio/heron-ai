@@ -166,8 +166,8 @@ Content-Type: application/json
   携带（客户端本来就用事件里的 `flow_turn_id` 分组）。提前发号需要一个占位 turn，
   代价大于收益。
 - **202 只表示受理**，不表示完成，也不保证一定能跑完 —— 结果和失败都在流里。
-- `queued` 当前恒为 `true`：`SubmitInput` 一律先入队再排空，所以它只表示
-  「已受理」，不能用来区分「立即执行」与「排队等待」。
+- `queued` 表示消息被排入信箱：普通消息恒为 `true`（`SubmitInput` 一律先入队再排空），
+  事件投递在 `duplicate: true` 或没有任何订阅接受（filtered）时为 `false`。
 - `steered` 才区分这两种情况：会话忙时消息被交给**正在跑的那一轮**，它的下一个
   模型轮次会带上这条消息重新规划（`session.user_input.injected` 事件记录文本与
   时间点）；`steered: false` 表示消息留在信箱，等当前轮结束后作为新的一轮执行。
@@ -176,6 +176,13 @@ Content-Type: application/json
   外部事件用 `(trigger.source, trigger.event_id)` 做幂等键，作用域是 **workspace 级、
   跨 flow 跨会话唯一**：首次投递执行并记入 `.agents/data/events/consumed.jsonl`，
   其后的投递返回 202 且 `duplicate: true`、不起轮；不带 session 的重复投递不会创建空会话。
+- **无会话投递**：`POST /api/sessions` 在 `duplicate: true` 与「无订阅匹配」时不创建会话，响应为
+  200 + `FlowTurnResult`（`session.id` 为空串、`duplicate` 分别为 true/false）；
+  未匹配的投递只留进程日志与 `events_filtered_total`，不产生任何 session 事件；
+  匹配失败之外，「匹配但全部订阅被拒」无法无会话预判，仍建会话并留 `session.event.skipped`。
+- **部分成功**：同一事件命中多条订阅时，被拒的那条只记 `session.event.skipped`（含 `team` 与 `reason`），
+  其余照跑；只要至少一条起轮就消费幂等键，请求返回第一个错误（HTTP 400 / JSON-RPC `-32001`），
+  重投 `duplicate: true` 且不再重试被拒订阅。
 - **事件请求的 `origin`/`trigger`**：`origin` 只接受 `""`/`user`/`event`/`schedule`，其它值 400；
   `event`/`schedule` 必须带 `trigger.source` 与 `trigger.event_id`，缺失 400。
   `origin` 是 `event`/`schedule` 时，请求上的 `team`/`task_key`/`new_instance` 一律 400

@@ -700,6 +700,15 @@ type EventDedupeRuntime interface {
 	EventConsumed(ctx context.Context, source, eventID string) (bool, error)
 }
 
+// EventMatchRuntime reports whether the Flow has a subscription that would
+// accept an event, without needing a session. A transport asks it before
+// creating a session for a delivery, so an event nobody subscribes to (or one
+// its filter rejects) is not given an empty session. Optional: a runtime
+// without it still creates the session and lets the delivery be filtered there.
+type EventMatchRuntime interface {
+	EventWouldFire(ctx context.Context, trigger *TriggerInfo) (bool, error)
+}
+
 type ApprovalFlowRuntime interface {
 	ResumeApproval(ctx context.Context, sessionID, approvalID string, approved bool, reason string) (FlowTurnResult, error)
 }

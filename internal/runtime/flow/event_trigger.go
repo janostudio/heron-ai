@@ -311,6 +311,9 @@ func (r *Runtime) handleEventInput(ctx context.Context, sessionID string, in typ
 			})
 		}
 	}
+	// A partial success returns the first error while the key is already
+	// consumed: the subscriptions that started are not retried on a redelivery,
+	// and the refused ones are named by their session.event.skipped traces.
 	if firstErr != nil {
 		return types.FlowTurnResult{Session: session}, firstErr
 	}
@@ -350,6 +353,38 @@ func (r *Runtime) eventAlreadyConsumed(ctx context.Context, trigger *types.Trigg
 		return false, nil
 	}
 	return r.eventDedupe.Seen(ctx, trigger.Source, trigger.EventID)
+}
+
+// EventWouldFire reports whether some subscription of the Flow would accept the
+// event. It is the session-free half of a delivery: a transport asks before
+// creating a session, so an event nobody subscribes to does not get an empty
+// session. The match is the same function the delivery uses; a subscription
+// whose turn is refused at entry (a dependency with no output) can only be
+// judged with the session's records, so that case still creates one.
+//
+// The caller calls it once per delivery. It has a metric side effect: a
+// delivery that matches nothing is counted as received and filtered here,
+// because the delivery path is never reached for it and would not count it.
+func (r *Runtime) EventWouldFire(_ context.Context, trigger *types.TriggerInfo) (bool, error) {
+	if trigger == nil {
+		return false, nil
+	}
+	defs := r.definitions.Snapshot()
+	var subs []types.FlowEventSub
+	if defs != nil {
+		subs = defs.Flow.Events
+	}
+	if len(matchingEventSubs(subs, trigger)) > 0 {
+		return true, nil
+	}
+	metrics.Inc(metricEventsReceived)
+	metrics.Inc(metricEventsFiltered)
+	logging.Info("event delivery matched no subscription; no session opened", map[string]any{
+		"source":   trigger.Source,
+		"event_id": trigger.EventID,
+		"type":     trigger.Type,
+	})
+	return false, nil
 }
 
 // EventConsumed reports whether (source, eventID) was already consumed. It is

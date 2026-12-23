@@ -21,6 +21,7 @@ type eventJSONRPCStub struct {
 	async        []bool
 	createCalls  int
 	consumedKeys map[string]bool
+	noMatchKeys  map[string]bool
 }
 
 func (s *eventJSONRPCStub) CreateSession(_ context.Context, _ string) (types.FlowSession, error) {
@@ -32,6 +33,16 @@ func (s *eventJSONRPCStub) CreateSession(_ context.Context, _ string) (types.Flo
 // session-free duplicate short-circuit.
 func (s *eventJSONRPCStub) EventConsumed(_ context.Context, source, eventID string) (bool, error) {
 	return s.consumedKeys[source+"\x00"+eventID], nil
+}
+
+// EventWouldFire reports whether the event matches a subscription. Keys in
+// noMatchKeys are unmatched; every other delivery matches, so the existing
+// fixtures keep their old flow.
+func (s *eventJSONRPCStub) EventWouldFire(_ context.Context, trigger *types.TriggerInfo) (bool, error) {
+	if trigger == nil {
+		return false, nil
+	}
+	return !s.noMatchKeys[trigger.Source+"\x00"+trigger.EventID], nil
 }
 
 func (s *eventJSONRPCStub) EnqueueEvent(_ context.Context, _ string, in types.UserInput, async bool) (types.FlowTurnResult, error) {
@@ -180,4 +191,42 @@ func TestJSONRPCEventDuplicateWithoutSessionDoesNotCreate(t *testing.T) {
 	require.True(t, result.Duplicate)
 	require.Zero(t, stub.createCalls, "a duplicate must not open a session")
 	require.Empty(t, stub.events, "the duplicate must not reach EnqueueEvent")
+}
+
+// An unmatched event with no session opens nothing, and no input is required
+// for an external event: the delivery reaches the match check instead of being
+// rejected as "input is required".
+func TestJSONRPCEventUnmatchedWithoutSessionDoesNotCreate(t *testing.T) {
+	stub := &eventJSONRPCStub{noMatchKeys: map[string]bool{"ci\x00evt-unmatched": true}}
+	var output bytes.Buffer
+	server := newJSONRPCServer(stub, "test-flow", &output)
+	require.NoError(t, server.Serve(context.Background(), strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"turn","params":{"origin":"event","trigger":{"source":"ci","event_id":"evt-unmatched"}}}`+"\n")))
+
+	response := decodeLastResponse(t, &output)
+	require.Nil(t, response.Error, "an unmatched event is not an error")
+	var result jsonRPCTurnResult
+	raw, err := json.Marshal(response.Result)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &result))
+	require.Empty(t, result.SessionID)
+	require.False(t, result.Duplicate)
+	require.Zero(t, stub.createCalls, "an unmatched event must not open a session")
+	require.Empty(t, stub.events, "the unmatched event must not reach EnqueueEvent")
+}
+
+// An event without input that matches still runs: a session is created and the
+// delivery reaches EnqueueEvent.
+func TestJSONRPCEventMatchedWithoutInputRuns(t *testing.T) {
+	stub := &eventJSONRPCStub{}
+	var output bytes.Buffer
+	server := newJSONRPCServer(stub, "test-flow", &output)
+	require.NoError(t, server.Serve(context.Background(), strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"turn","params":{"origin":"event","trigger":{"source":"gh","event_id":"evt-no-input"}}}`+"\n")))
+
+	response := decodeLastResponse(t, &output)
+	require.Nil(t, response.Error)
+	require.Equal(t, 1, stub.createCalls)
+	require.Len(t, stub.events, 1)
+	require.Equal(t, "evt-no-input", stub.events[0].Trigger.EventID)
 }

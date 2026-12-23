@@ -285,6 +285,13 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// An external event is a delivery, not a message: match it and claim its key
+	// before any session exists, so an unmatched event (even one that carries no
+	// input) does not open an empty session and lose its events.
+	if isExternalOrigin(origin) {
+		h.handleEventRun(w, r, req, origin, trigger)
+		return
+	}
 	// Another turn on an existing session belongs to POST /api/sessions/{id}/turns.
 	// A caller that still names a session here is told so rather than silently
 	// handed a new one.
@@ -343,16 +350,6 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		// A targeted message needs a session to be aimed inside. Creating one
 		// and then running the turn keeps the target meaningful; Start has no
 		// way to express it.
-		if isExternalOrigin(in.Origin) && in.Trigger != nil {
-			// A redelivery answered before any session exists must not leave an
-			// empty session behind: ask the idempotency store first.
-			if dedupe, ok := h.runtime.(types.EventDedupeRuntime); ok {
-				if seen, seenErr := dedupe.EventConsumed(r.Context(), in.Trigger.Source, in.Trigger.EventID); seenErr == nil && seen {
-					writeJSON(w, types.FlowTurnResult{Duplicate: true})
-					return
-				}
-			}
-		}
 		var session types.FlowSession
 		if creator, ok := h.runtime.(types.SessionCreator); ok {
 			session, err = creator.CreateSession(r.Context(), req.FlowID)
@@ -935,6 +932,59 @@ func requestOrigin(req flowInputRequest) (string, *types.TriggerInfo, error) {
 		return "", nil, err
 	}
 	return origin, req.Trigger, nil
+}
+
+// handleEventRun serves POST /api/sessions for an external event delivery. The
+// session it needs is created only once the event is known to be matched and
+// not already consumed; an unmatched or duplicate delivery answers with a
+// FlowTurnResult whose session is empty and opens nothing.
+func (h *Handler) handleEventRun(w http.ResponseWriter, r *http.Request, req flowInputRequest, origin string, trigger *types.TriggerInfo) {
+	if strings.TrimSpace(req.FlowSessionID) != "" ||
+		strings.TrimSpace(r.URL.Query().Get("flow_session_id")) != "" ||
+		strings.TrimSpace(r.URL.Query().Get("session_id")) != "" {
+		http.Error(w, "to continue an existing session, POST /api/sessions/{id}/turns", http.StatusBadRequest)
+		return
+	}
+	if dedupe, ok := h.runtime.(types.EventDedupeRuntime); ok && trigger != nil {
+		if seen, seenErr := dedupe.EventConsumed(r.Context(), trigger.Source, trigger.EventID); seenErr == nil && seen {
+			writeJSON(w, types.FlowTurnResult{Duplicate: true})
+			return
+		}
+	}
+	if match, ok := h.runtime.(types.EventMatchRuntime); ok && trigger != nil {
+		fire, matchErr := match.EventWouldFire(r.Context(), trigger)
+		if matchErr == nil && !fire {
+			writeJSON(w, types.FlowTurnResult{})
+			return
+		}
+	}
+	creator, ok := h.runtime.(types.SessionCreator)
+	if !ok {
+		http.Error(w, errTeamTargetUnsupported.Error(), http.StatusBadRequest)
+		return
+	}
+	session, err := creator.CreateSession(r.Context(), req.FlowID)
+	if err != nil {
+		writeRuntimeError(w, about("flow", req.FlowID, err))
+		return
+	}
+	blocks, err := requestContextBlocks(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	text := req.Input
+	if strings.TrimSpace(text) == "" && len(blocks) > 0 {
+		text = contentBlockText(blocks)
+	}
+	result, err := h.runInput(r.Context(), session.ID, types.UserInput{
+		Text: text, Blocks: blocks, Origin: origin, Trigger: trigger,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, result)
 }
 
 // runInput sends one message to the runtime, preferring the targeted entry

@@ -763,3 +763,45 @@ func TestFileEventDedupeCompactsExpiredOnLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, seen)
 }
+
+// EventWouldFire is the session-free match check a transport asks before
+// opening a session: a subscription's source/type/filter decide it, and a
+// delivery that matches nothing is counted as received and filtered.
+func TestEventWouldFireMatchesSubscriptions(t *testing.T) {
+	f := newEventFixture(t)
+	ctx := context.Background()
+
+	hit := &types.TriggerInfo{
+		Kind: "event", Source: "gh", EventID: "evt-fire", Type: "pull_request.review_comment.created",
+		Payload: map[string]any{"number": 143},
+	}
+	fire, err := f.rt.EventWouldFire(ctx, hit)
+	require.NoError(t, err)
+	require.True(t, fire, "a matching subscription fires")
+
+	filtered := &types.TriggerInfo{
+		Kind: "event", Source: "gh", EventID: "evt-filtered", Type: "pull_request.review_comment.created",
+		Payload: map[string]any{"number": 200},
+	}
+	fire, err = f.rt.EventWouldFire(ctx, filtered)
+	require.NoError(t, err)
+	require.False(t, fire, "a failing filter does not fire")
+
+	unmatched := &types.TriggerInfo{
+		Kind: "event", Source: "ci", EventID: "evt-nomatch", Type: "pipeline.failed",
+	}
+	fire, err = f.rt.EventWouldFire(ctx, unmatched)
+	require.NoError(t, err)
+	require.False(t, fire, "an event no subscription names does not fire")
+
+	events, replayErr := f.rt.replayFlowEvents(ctx, f.session.ID)
+	require.NoError(t, replayErr)
+	for _, event := range events {
+		require.False(t, strings.HasPrefix(event.Type, "session.event."),
+			"the match check has no session to write to: %s", event.Type)
+	}
+
+	fire, err = f.rt.EventWouldFire(ctx, nil)
+	require.NoError(t, err)
+	require.False(t, fire)
+}

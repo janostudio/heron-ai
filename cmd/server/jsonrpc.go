@@ -301,9 +301,6 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 	if params.Input == "" {
 		params.Input = params.Message
 	}
-	if strings.TrimSpace(params.Input) == "" {
-		return s.writeError(id, jsonRPCInvalidParams, "input is required", nil)
-	}
 	if params.SessionID == "" {
 		params.SessionID = params.FlowSessionID
 	}
@@ -313,6 +310,12 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 	}
 	if err := types.ValidateEventTargeting(origin, params.Team, params.TaskKey, params.NewInstance); err != nil {
 		return s.writeError(id, jsonRPCInvalidParams, err.Error(), nil)
+	}
+	// Input is required for a person's message; an external event carries its
+	// own text (the runtime builds one when none is given), so an event without
+	// input still reaches the delivery path instead of being refused here.
+	if strings.TrimSpace(params.Input) == "" && origin != "event" && origin != "schedule" {
+		return s.writeError(id, jsonRPCInvalidParams, "input is required", nil)
 	}
 
 	pump := s.startTurnPump(ctx, params.SessionID)
@@ -591,6 +594,13 @@ func executeFlowTurnWithOrigin(
 			if dedupe, ok := runtime.(types.EventDedupeRuntime); ok && trigger != nil {
 				if seen, seenErr := dedupe.EventConsumed(ctx, trigger.Source, trigger.EventID); seenErr == nil && seen {
 					return types.FlowTurnResult{Duplicate: true}, nil
+				}
+			}
+			// An event nobody subscribes to opens nothing either: ask the Flow's
+			// subscriptions before creating a session for it.
+			if match, ok := runtime.(types.EventMatchRuntime); ok && trigger != nil {
+				if fire, matchErr := match.EventWouldFire(ctx, trigger); matchErr == nil && !fire {
+					return types.FlowTurnResult{}, nil
 				}
 			}
 			creator, ok := runtime.(types.SessionCreator)

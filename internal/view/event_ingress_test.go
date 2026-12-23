@@ -20,6 +20,8 @@ type eventMockRuntime struct {
 	async        []bool
 	createCalls  int
 	consumedKeys map[string]bool
+	noMatchKeys  map[string]bool
+	wouldFire    []*types.TriggerInfo
 }
 
 func (m *eventMockRuntime) CreateSession(_ context.Context, _ string) (types.FlowSession, error) {
@@ -31,6 +33,17 @@ func (m *eventMockRuntime) CreateSession(_ context.Context, _ string) (types.Flo
 // session-free duplicate short-circuit.
 func (m *eventMockRuntime) EventConsumed(_ context.Context, source, eventID string) (bool, error) {
 	return m.consumedKeys[source+"\x00"+eventID], nil
+}
+
+// EventWouldFire reports whether the event matches a subscription. Keys in
+// noMatchKeys are delivered but unmatched; every other delivery matches, so the
+// existing fixtures keep their old flow.
+func (m *eventMockRuntime) EventWouldFire(_ context.Context, trigger *types.TriggerInfo) (bool, error) {
+	m.wouldFire = append(m.wouldFire, trigger)
+	if trigger == nil {
+		return false, nil
+	}
+	return !m.noMatchKeys[trigger.Source+"\x00"+trigger.EventID], nil
 }
 
 func (m *eventMockRuntime) EnqueueEvent(_ context.Context, _ string, in types.UserInput, async bool) (types.FlowTurnResult, error) {
@@ -271,5 +284,86 @@ func TestEventIngressDuplicateWithoutSessionDoesNotCreate(t *testing.T) {
 	}
 	if len(rt.events) != 0 {
 		t.Fatalf("the duplicate must not reach EnqueueEvent")
+	}
+}
+
+// An unmatched event with no session opens nothing: no empty session, no
+// EnqueueEvent, an empty FlowTurnResult. This holds without an input too —
+// an external event may omit it (the runtime builds a fallback text).
+func TestEventIngressUnmatchedWithoutSessionDoesNotCreate(t *testing.T) {
+	rt := &eventMockRuntime{noMatchKeys: map[string]bool{"ci\x00evt-unmatched": true}}
+	h := NewRuntimeHandler(rt)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"origin":"event","trigger":{"source":"ci","event_id":"evt-unmatched"}}`))
+	h.HandleRun(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["duplicate"] == true {
+		t.Fatalf("an unmatched delivery is not a duplicate: %v", body)
+	}
+	if session, _ := body["session"].(map[string]any); session != nil {
+		if id, _ := session["id"].(string); id != "" {
+			t.Fatalf("session.id = %q, want empty", id)
+		}
+	}
+	if rt.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0 (an unmatched event must not open a session)", rt.createCalls)
+	}
+	if len(rt.events) != 0 {
+		t.Fatalf("the unmatched event must not reach EnqueueEvent")
+	}
+	if len(rt.wouldFire) != 1 {
+		t.Fatalf("EventWouldFire calls = %d, want 1", len(rt.wouldFire))
+	}
+}
+
+// An unmatched event that DOES carry an input takes the same path: the
+// empty-input shortcut for "open a new session" must not swallow it.
+func TestEventIngressUnmatchedWithInputDoesNotCreate(t *testing.T) {
+	rt := &eventMockRuntime{noMatchKeys: map[string]bool{"ci\x00evt-unmatched-in": true}}
+	h := NewRuntimeHandler(rt)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"origin":"event","trigger":{"source":"ci","event_id":"evt-unmatched-in"},"input":"hi"}`))
+	h.HandleRun(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	if rt.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", rt.createCalls)
+	}
+	if len(rt.events) != 0 {
+		t.Fatalf("the unmatched event must not reach EnqueueEvent")
+	}
+}
+
+// An event without input that DOES match still runs: the session is created and
+// the delivery reaches EnqueueEvent with an empty text (the runtime builds the
+// event text).
+func TestEventIngressMatchedWithoutInputCreatesSession(t *testing.T) {
+	rt := &eventMockRuntime{}
+	rt.result = types.FlowTurnResult{Session: types.FlowSession{ID: "fs_new"}}
+	h := NewRuntimeHandler(rt)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"origin":"event","trigger":{"source":"gh","event_id":"evt-no-input"}}`))
+	h.HandleRun(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	if rt.createCalls != 1 {
+		t.Fatalf("createCalls = %d, want 1", rt.createCalls)
+	}
+	if len(rt.events) != 1 {
+		t.Fatalf("events = %d, want 1", len(rt.events))
 	}
 }
