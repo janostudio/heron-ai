@@ -39,6 +39,10 @@ const files = {
   foldedUsage: JSON.parse(await readFile(path.join(fixtures, "record-folded-usage.json"), "utf8")),
   titleFromServer: JSON.parse(await readFile(path.join(fixtures, "record-title-from-server.json"), "utf8")),
   ask: JSON.parse(await readFile(path.join(fixtures, "record-ask.json"), "utf8")),
+  // A session with two isolated tasks under one user question: the task rail
+  // lists them, and a task view is the server-filtered projection of one.
+  taskRecord: JSON.parse(await readFile(path.join(fixtures, "record-tasks.json"), "utf8")),
+  tasks: JSON.parse(await readFile(path.join(fixtures, "tasks.json"), "utf8")),
 
   // Two tool rounds with thinking and no text, then the answer: the shape that
   // used to render as tools-only.
@@ -1046,6 +1050,7 @@ function apiRouter(options = {}) {
         : id === "fs_formats_demo" ? files.formats
         : id === "fs_ask" ? files.ask
 
+        : id === "fs_tasks" ? files.taskRecord
         : id === "fs_links" ? files.links
         : files.single;
 
@@ -1067,8 +1072,35 @@ function apiRouter(options = {}) {
       });
     }
 
+    /* The task rail reads the session's tasks folded by task_key. Most fixtures
+     * have none; a fixture that does answers with its own list. */
+    const tasksPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/tasks$/);
+    if (tasksPath && request.method() === "GET") {
+      const id = decodeURIComponent(tasksPath[1]);
+      const view = files.tasks && files.tasks.sidebar && files.tasks.sidebar[id];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(view || {
+          session_id: id,
+          summary: { total: 0, running: 0, waiting: 0, done: 0, failed: 0, cancelled: 0, interrupted: 0 },
+          tasks: [],
+        }),
+      });
+    }
     if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
       const id = url.pathname.split("/")[3];
+      // A task view asks the record endpoint for one task's thread; the answer
+      // carries the task header and only that task's events.
+      const askedTask = url.searchParams.get("task_key");
+      if (askedTask) {
+        const records = (files.tasks && files.tasks.records && files.tasks.records[id]) || {};
+        const focused = records[askedTask];
+        if (!focused) {
+          return route.fulfill({ status: 404, contentType: "text/plain", body: `task ${askedTask} not found in session ${id}` });
+        }
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(focused) });
+      }
       // A session created from the UI has nothing in it yet: one created event,
       // zero counters. That is the shape the page has to announce.
       const record = recordFor(id);
@@ -5263,6 +5295,76 @@ await run("runtime state: waiting reads the same in the row, the header and the 
     (await status.innerText()).includes("等待确认"), await status.innerText());
   check("等待确认时不显示停止按钮", await page.locator(".composer-stop").isVisible() === false);
   check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- tasks: rail, focus view, composer target ---------- */
+await run("tasks: rail lists tasks, focus filters the transcript and aims the composer", async () => {
+  const { context, page, state, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 } });
+  await page.goto(`${base}/s/fs_tasks`);
+  await page.waitForSelector(".task-row", { timeout: 5000 });
+  checkEqual("任务区按 task_key 列出两件事", await page.locator(".task-row").count(), 2);
+  checkEqual("进行中的任务排在前面",
+    await page.locator(".task-row").first().getAttribute("data-state"), "running");
+  checkEqual("任务计数", await page.locator(".task-head .task-count").innerText(), "2");
+  checkEqual("状态筛选带计数",
+    await page.locator('.task-chip[data-state="running"] .task-chip-count').innerText(), "1");
+  checkEqual("没有任务时不显示焦点条", await page.locator(".task-focus").count(), 0);
+  const whole = await page.locator(".chat").innerText();
+  check("整会话包含入口与两个任务",
+    whole.includes("入口先分头安排") && whole.includes("任务 A 的排查") && whole.includes("任务 B 的排查"));
+
+  await page.locator('.task-row[data-task-key="task-a"]').click();
+  await page.waitForSelector(".task-focus", { timeout: 5000 });
+  check("地址带 task 参数", page.url().includes("task=task-a"), page.url());
+  check("焦点条展示任务标题", (await page.locator(".task-focus-title").innerText()).includes("查一下发布失败"));
+  checkEqual("焦点条写状态", await page.locator(".task-focus-state").innerText(), "已完成");
+  const focused = await page.locator(".chat").innerText();
+  check("只显示本任务的执行", focused.includes("任务 A 的排查"));
+  check("别的任务不出现", !focused.includes("任务 B 的排查"));
+  check("共享入口的过程不出现", !focused.includes("入口先分头安排"));
+  check("问题的答复还留着", focused.includes("已安排两路排查"));
+  check("提示同问题还有别的任务", (await page.locator(".task-focus-other").innerText()).includes("1"));
+  checkEqual("任务列表里选中行高亮",
+    await page.locator(".task-row.active").getAttribute("data-task-key"), "task-a");
+
+  checkEqual("输入框带任务目标", await page.locator(".composer-task-key").innerText(), "task-a");
+  checkEqual("默认发给任务所在 team", await page.locator(".composer-task-target").inputValue(), "worker");
+  await page.fill(".composer-input", "接着看这个问题");
+  await page.press(".composer-input", "Enter");
+  await page.waitForTimeout(300);
+  check("发送请求体带 team 与 task_key",
+    state.sent && state.sent.body.team === "worker" && state.sent.body.task_key === "task-a",
+    JSON.stringify(state.sent && state.sent.body));
+
+  // An explicit @ leaves the task: the page returns to the whole conversation.
+  await page.fill(".composer-input", "@other 单独问这个");
+  await page.press(".composer-input", "Enter");
+  await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-focus"),
+    null, { timeout: 5000 });
+  check("显式 @ 回到整会话", !page.url().includes("task="), page.url());
+  checkEqual("回到整会话后焦点条消失", await page.locator(".task-focus").count(), 0);
+  check("显式 @ 的消息不继承任务目标",
+    state.sent && !state.sent.body.task_key && !state.sent.body.team,
+    JSON.stringify(state.sent && state.sent.body));
+
+  await page.goto(`${base}/s/fs_tasks?task=task-b`);
+  await page.waitForSelector(".task-focus", { timeout: 5000 });
+  check("直达任务链接生效", (await page.locator(".task-focus-title").innerText()).includes("查一下回滚记录"));
+  await page.locator(".task-focus-exit").click();
+  await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-focus"),
+    null, { timeout: 5000 });
+  checkEqual("退出任务视图后焦点条消失", await page.locator(".task-focus").count(), 0);
+
+  check("无 console error", errors.length === 0, errors.join(" | "));
+
+  // A task_key that names nothing answers 404 and the page says so instead of
+  // showing an empty conversation (the browser logs the 404 itself, so this
+  // runs after the console assertion above).
+  await page.goto(`${base}/s/fs_tasks?task=task-zzz`);
+  await page.waitForSelector(".error-box", { timeout: 5000 });
+  check("未知任务提示任务不存在", (await page.locator(".error-box").innerText()).includes("该任务不存在"));
+
   await context.close();
 });
 

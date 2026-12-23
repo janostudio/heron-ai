@@ -359,7 +359,8 @@ export function renderChat(record) {
   // A turn the record still has open is drawn as a live one and handed to the
   // stream, so the events that follow it are appended instead of dropped.
   if (turns.length === 0) {
-    wrap.appendChild(el("div", { class: "empty" }, "\u65b0\u4f1a\u8bdd\uff0c\u8f93\u5165\u7b2c\u4e00\u53e5\u5f00\u59cb\u3002"));
+    wrap.appendChild(el("div", { class: "empty" },
+      record && record.task ? "\u8fd9\u4e2a\u4efb\u52a1\u8fd8\u6ca1\u6709\u6d88\u606f\u3002" : "\u65b0\u4f1a\u8bdd\uff0c\u8f93\u5165\u7b2c\u4e00\u53e5\u5f00\u59cb\u3002"));
     // The slot exists before the first turn does: a question can be the very
     // first thing that comes back.
     setAskSlot(el("div", { class: "ask-slot" }));

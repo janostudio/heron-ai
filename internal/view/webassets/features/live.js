@@ -2,11 +2,12 @@
  * DOM, and the page chrome the stream keeps in step. */
 import { el } from "../core/dom.js";
 
-import { activeSessionID, activeTurns, askSlot, currentRecord, recallEpoch, setActiveTurns, setAskSlot, setRecallEpoch } from "../core/state.js";
+import { activeSessionID, activeTaskKey, activeTurns, askSlot, currentRecord, recallEpoch, setActiveTurns, setAskSlot, setRecallEpoch } from "../core/state.js";
 import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
-import { bumpHeaderStat, currentInterrupted, interruptedHint, reloadRecord } from "./record.js";
+import { bumpHeaderStat, currentInterrupted, interruptedHint, refreshRecord, reloadRecord } from "./record.js";
+import { scheduleTaskRailRefresh } from "./tasks.js";
 import { applyRowState, ensureSessionRow, noteSessionSeq, scheduleQuickPoll } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, syncRecallable } from "./turns.js";
 import { app } from "../core/refs.js";
@@ -264,7 +265,10 @@ onSessionRuntimeChange(function (sessionID) {
   refreshRunView();
 });
 
+var taskRefreshTimer = 0;
+
 export function stopSessionStream() {
+  if (taskRefreshTimer) { clearTimeout(taskRefreshTimer); taskRefreshTimer = 0; }
   if (sessionStream) { sessionStream.stop(); sessionStream = null; }
 }
 
@@ -314,6 +318,17 @@ export function attachSessionStream(body) {
   var parked = false;
 
   var settled = {};
+  /* A task view refreshes from the server rather than guessing which streamed
+   * events belong to the task; a stream writes many events per second, so the
+   * re-read waits for a quiet gap. */
+  function scheduleTaskRefresh(sessionID) {
+    if (taskRefreshTimer) { return; }
+    taskRefreshTimer = setTimeout(function () {
+      taskRefreshTimer = 0;
+      if (activeSessionID !== sessionID || !activeTaskKey) { return; }
+      refreshRecord(sessionID);
+    }, 700);
+  }
   function isTerminalTurn(type) { return isTurnEndType(type); }
   function settleTurn(id, event) {
     if (settled[id]) { return; }
@@ -337,6 +352,47 @@ export function attachSessionStream(body) {
   function onEvent(event) {
     if (!event || !event.type) { return; }
     retry = 1000;
+    if (typeof event.seq === "number" && event.seq > lastSeq) {
+      lastSeq = event.seq;
+      noteSessionSeq(sessionID, lastSeq);
+    }
+    /* In a task view the transcript is the server's filtered projection of
+     * this task's thread: streamed events are not pushed into it directly, the
+     * page is re-read once the burst settles. The running chrome still follows
+     * the stream so the stop control does not go quiet while the task works. */
+    if (activeTaskKey) {
+      if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended") {
+        var taskTurnKey = teamTurnKey(event);
+        if (taskTurnKey) {
+          if (event.type === "session.team_turn.started") {
+            openTeamTurns[taskTurnKey] = true;
+            setSessionRuntime(sessionID, "running");
+          } else {
+            delete openTeamTurns[taskTurnKey];
+            if (activeTurns <= 0 && !teamTurnsOpen()) {
+              setSessionRuntime(sessionID, "done");
+              scheduleQuickPoll();
+            }
+          }
+          syncTurnChrome();
+        }
+      } else if (event.type === "session.turn.started" && !known[event.flow_turn_id]) {
+        markTurnActive(1);
+        ensureSessionRow(sessionID);
+        applyRowState(sessionID, "running");
+      } else if (event.type === "session.turn.ended") {
+        settleTurn(event.flow_turn_id, event);
+      }
+      /* Only structure moves the task rows (a turn starting or ending, an
+       * instance being created or updated); every streamed tool call does not
+       * need the list folded again. */
+      if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended" ||
+          event.type === "session.team_session.created" || event.type === "session.team_session.updated") {
+        scheduleTaskRailRefresh(sessionID);
+      }
+      scheduleTaskRefresh(sessionID);
+      return;
+    }
     /* The header totals are frozen at the record snapshot; fold in what the
      * stream adds from here on, same sources the snapshot is computed from. */
     if (event.type === "session.turn.started") {
@@ -353,10 +409,6 @@ export function attachSessionStream(body) {
       bumpHeaderStat("cacheMiss", liveUsage.prompt_cache_miss_tokens || 0);
     } else if (event.type === "session.tool_call.started") {
       bumpHeaderStat("tools", 1);
-    }
-    if (typeof event.seq === "number" && event.seq > lastSeq) {
-      lastSeq = event.seq;
-      noteSessionSeq(sessionID, lastSeq);
     }
     /* Keep the loaded record in step: switching mode re-renders from it, and
      * resuming the stream uses its last seq. */

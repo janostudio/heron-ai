@@ -596,10 +596,38 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
 		return
 	}
+	var taskThreads map[string]*taskThread
+	var thread *taskThread
+	if pageOptions.TaskKey != "" {
+		taskThreads = buildTaskThreads(facts)
+		thread = taskThreads[pageOptions.TaskKey]
+		if thread == nil {
+			http.Error(w, "task "+strconv.Quote(pageOptions.TaskKey)+" not found in session "+strconv.Quote(sessionID), http.StatusNotFound)
+			return
+		}
+		pageOptions.taskThread = thread
+		if pageOptions.TurnsLimit <= 0 {
+			pageOptions.TurnsLimit = defaultTurnPageSize
+		}
+	}
 
 	response := buildRecordResponse(facts, afterSeq, limit, withTree)
 	if pageOptions.TurnsLimit > 0 {
 		response = buildRecordPageResponse(facts, pageOptions, withTree)
+	}
+	if thread != nil {
+		recalled := agent.RecalledTurnIDs(facts.Events)
+		groups, sessionEvents := groupEventsByTurn(facts, recalled)
+		groups = filterGroupsForTask(groups, thread)
+		sessionEvents = filterSessionEventsForTask(sessionEvents, thread)
+		scoped := taskScopedFacts(facts, thread, groups, sessionEvents)
+		scopedFacts := projectFacts(scoped)
+		scopedFacts.Turns = len(thread.rootList)
+		response["facts"] = scopedFacts
+		response["pending_input"] = pendingInput(scoped.Events)
+		response["pending_approval"] = pendingApproval(scoped.Events)
+		response["recallable_turn_id"] = ""
+		response["task"] = recordTaskViewOf(taskThreads, pageOptions.TaskKey)
 	}
 	// The record's session line is folded from events; ask the runtime for the
 	// live answer so an idle-looking snapshot does not hide a running Team.
@@ -677,6 +705,11 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	taskKey := strings.TrimSpace(r.URL.Query().Get("task_key"))
+	if len(taskKey) > 200 || strings.ContainsAny(taskKey, "\x00\r\n") {
+		http.Error(w, "task_key is not a valid task key", http.StatusBadRequest)
+		return
+	}
 
 	facts, err := h.sessionFacts(r.Context(), sessionID)
 	if err != nil {
@@ -693,6 +726,22 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	all, root := turnEvents(facts, turnID, agent.RecalledTurnIDs(facts.Events))
+	/* A folded turn opened from a task view has to expand to that task's
+	 * events only, the same thread the page was filtered to. */
+	if taskKey != "" {
+		thread := buildTaskThreads(facts)[taskKey]
+		if thread == nil {
+			http.Error(w, "task "+strconv.Quote(taskKey)+" not found in session "+strconv.Quote(sessionID), http.StatusNotFound)
+			return
+		}
+		kept := make([]storage.SessionEvent, 0, len(all))
+		for _, event := range all {
+			if thread.keepsEvent(event, root) {
+				kept = append(kept, event)
+			}
+		}
+		all = kept
+	}
 	events := make([]eventView, 0, min(limit, len(all)))
 	truncated := 0
 	for _, event := range all {
