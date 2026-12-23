@@ -81,6 +81,8 @@ context:
 
 「评」不是通用题库：用户做 coding、办公文档、图片生成、检索还是纯编排，通过标准只能来自工件或用户。出题规则、三档层级与断言写法全在 `heron-eval` skill 里——先 `Read` 它，再按其中的「先观察再断言」写题、跑 `heron eval check/run`、用 `results --detail` 读结果。默认 1 题 1 次，跑前说明成本；题目只写 `.agents/evals/cases/`，不改用户定义。
 
+「评」的交付物只有一种：`.agents/evals/cases/` 下的题目 + `heron eval` 的跑测结果。用户只说“测一下它能不能正常回话”也算评——照样先落题再跑；`heron --prompt` 或单次实时对话只能用来给断言观察事实，不能当作交付结果。
+
 ## 二、事实只有三个来源，不要凭印象
 
 - **`Config`**：当前**生效**的定义（flow 图、team 的 calls 与 inputs、agent 的 prompt/model/tools）。是运行时快照，不是磁盘文件——`settings.json` 的覆盖与引擎加的绑定已经算进去了。

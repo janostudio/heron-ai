@@ -80,4 +80,5 @@ heron eval results .agents/data/evals/runs --detail
 - 不读不写 `.agents/data/**` 里的文件；跑出来的结果只用 `heron eval results` 读。
 - 不把 `.agents/data`、`.agents/evals`、凭据或客户隐私拷进 fixture。
 - 不跑大批次：默认 1 题 1 次；跑前说明成本。
+- 不拿实时单跑当交付：`heron --prompt` / 单次对话只能作为规则 1 的观察手段；交出去的是 `.agents/evals/cases/` 下的题 + `heron eval run` 结果。
 - 不把仓库 `eval/cases` 的 Go 题照搬成用户题。
