@@ -3,19 +3,17 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/heron-ai/heron-engine/internal/evalrun"
 )
 
 func TestEvalNoArgsPrintsUsage(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := runEval(nil, &out, &errOut)
-	if !errors.Is(err, errUnknownEvalSubcommand) {
-		t.Fatalf("expected errUnknownEvalSubcommand, got %v", err)
+	if !errors.Is(err, evalrun.ErrUnknownSubcommand) {
+		t.Fatalf("expected unknown subcommand error, got %v", err)
 	}
 	if !strings.Contains(errOut.String(), "usage: heron eval") {
 		t.Fatalf("expected usage, got %q", errOut.String())
@@ -35,65 +33,25 @@ func TestEvalHelp(t *testing.T) {
 func TestEvalUnknownSubcommand(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := runEval([]string{"bogus"}, &out, &errOut)
-	if !errors.Is(err, errUnknownEvalSubcommand) {
-		t.Fatalf("expected errUnknownEvalSubcommand, got %v", err)
-	}
-	if !strings.Contains(errOut.String(), "usage: heron eval") {
-		t.Fatalf("expected usage, got %q", errOut.String())
+	if !errors.Is(err, evalrun.ErrUnknownSubcommand) {
+		t.Fatalf("expected unknown subcommand error, got %v", err)
 	}
 }
 
-func TestEvalMissingRunner(t *testing.T) {
-	t.Setenv("HERON_EVAL_DIR", t.TempDir())
+func TestEvalCheckRepositoryCases(t *testing.T) {
 	var out, errOut bytes.Buffer
-	err := runEval([]string{"check", "cases"}, &out, &errOut)
-	if err == nil || !strings.Contains(err.Error(), "eval runner not found") {
-		t.Fatalf("expected missing runner error, got %v", err)
+	if err := runEval([]string{"check", "../../eval/cases"}, &out, &errOut); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if !strings.Contains(out.String(), "ok:") || !strings.Contains(out.String(), "scaffold=") {
+		t.Fatalf("unexpected check output: %q", out.String())
 	}
 }
 
-func TestEvalForwardsArgs(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "heron_cli.py")
-	if err := os.WriteFile(script, []byte(""), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HERON_EVAL_DIR", dir)
-	t.Setenv("HERON_EVAL_PYTHON", "fake-python")
-
-	prev := evalRunner
-	defer func() { evalRunner = prev }()
-	var got *exec.Cmd
-	evalRunner = func(cmd *exec.Cmd, stdout, stderr io.Writer) (int, error) {
-		got = cmd
-		return 0, nil
-	}
-
+func TestEvalCheckMissingCasesDir(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if err := runEval([]string{"check", "cases"}, &out, &errOut); err != nil {
-		t.Fatalf("runEval: %v", err)
-	}
-	want := []string{"fake-python", script, "check", "cases"}
-	if strings.Join(got.Args, " ") != strings.Join(want, " ") {
-		t.Fatalf("args = %v, want %v", got.Args, want)
-	}
-}
-
-func TestEvalNonzeroExitIsError(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "heron_cli.py"), []byte(""), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HERON_EVAL_DIR", dir)
-	prev := evalRunner
-	defer func() { evalRunner = prev }()
-	evalRunner = func(cmd *exec.Cmd, stdout, stderr io.Writer) (int, error) {
-		return 2, nil
-	}
-
-	var out, errOut bytes.Buffer
-	err := runEval([]string{"check", "cases"}, &out, &errOut)
-	if err == nil || !strings.Contains(err.Error(), "exited with code 2") {
-		t.Fatalf("expected exit code error, got %v", err)
+	err := runEval([]string{"check", "no-such-dir"}, &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), "cases directory not found") {
+		t.Fatalf("expected missing cases error, got %v", err)
 	}
 }

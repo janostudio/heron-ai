@@ -54,10 +54,11 @@
 | `target` | 运行什么 | 要求 |
 |---|---|---|
 | `{"kind": "agent", "name": "reviewer"}` | 只跑这个 agent：生成一个单 call 的临时 team + 包装 flow 调用它 | `.agents/agents/reviewer/AGENT.md` 存在 |
-| `{"kind": "team", "name": "report"}` | 只跑这个 team：包装 flow 把 entry 指到它 | `.agents/teams/report.yml` 存在 |
+| `{"kind": "team", "name": "report"}` | 只跑这个 team：以用户默认 flow 为底（保留其它 binding 与 record 生产者），把 entry 指到这个 team 的绑定；flow 里没有绑定就新增一个 | `.agents/teams/report.yml` 存在 |
 | `{"kind": "flow", "name": "default"}` 或 `{"kind": "flow"}` | 跑用户自己的 flow 文件 `.agents/flows/<name>.yml`（默认 `default`） | 文件存在 |
 
 `name` 只允许字母、数字、`.`、`_`、`-`，不能带路径。包装 flow 由评测器写在运行副本里（`.agents/flows/__eval__.yml`），**不改用户的 flow 和 team**。
+`team` 目标的包装 flow 保留用户默认 flow 的其余 binding：team 的 call 可能声明 `flow_records` 引用别的 team 产出的记录，删掉生产者会让加载校验失败；只把 `entry` 换成目标 team 的绑定（绑定名以用户 flow 里的 key 为准，没有绑定才新增 `name`）。
 
 ## fixture：起始状态从哪来
 

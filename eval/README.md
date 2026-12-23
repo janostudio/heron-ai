@@ -1,56 +1,44 @@
 # heron eval
 
-`heron eval` evaluates the harness itself: it runs case workspaces through
+`heron eval` evaluates harness behaviour: it runs case workspaces through
 `heron --json-rpc`, normalizes the session event logs, evaluates deterministic
 checks, and writes per-run artifacts.
 
-Everything needed to run it lives in this repository:
+The evaluator is part of the `heron` binary (`internal/evalrun`), so nothing is
+configured externally:
 
-- `eval/cases/` — repository benchmark cases and fixture workspaces
-- `eval/scaffolds/` — `.agents/` templates for `agent` / `team` / `flow` cases
-- `eval/heron_*.py` — runner, event normalizer, checks, CLI
-- `eval/test_heron_eval.py` — Python unit tests (no model or `inspect_ai` needed)
+- the engine under test is the `heron` executable you invoked (`os.Executable`);
+- the case loader, checks and result aggregation are compiled in — no Python,
+  no `inspect_ai`, no scripts directory, no `HERON_EVAL_*` environment variables;
+- the files in this directory are data: `eval/cases/` (repository benchmark
+  cases), `eval/scaffolds/` (`.agents/` templates for them) and
+  `eval/config.example.json` (a model-endpoint template for the benchmark).
 
-The same runner also evaluates **a user's own workspace** (`scaffold: "user"`,
-cases under `.agents/evals/cases/`), using the workspace's own `.agents/`
-definitions, model registry and settings. The authoring rules for that mode are
-the built-in `heron-eval` skill (`builtin/skills/heron-eval/SKILL.md`); see
-[Evaluating a user workspace](#evaluating-a-user-workspace) below.
-
-## Requirements
-
-- Go toolchain matching `go.mod` (the runner builds the engine from the current
-  checkout automatically)
-- Python 3.10+
-- Python package `inspect_ai` (tested with `0.3.298`) — only needed by
-  `heron eval run`; `check`, `results` and `view` use the standard library
-- A model endpoint (base URL, API key, model id) that speaks `openai_chat` or
-  another supported protocol
+User workspaces do not live here: their cases are under
+`<workspace>/.agents/evals/cases/` and are evaluated with
+`--workspace <workspace>`. The authoring rules for that mode are the built-in
+`heron-eval` skill (`builtin/skills/heron-eval/SKILL.md`); see
+[Evaluating a user workspace](#evaluating-a-user-workspace).
 
 ## Quick start
 
-Run from the repository root.
+Run from the repository root for the repository benchmark cases:
 
 ```bash
-# 1. Python environment for inspect_ai
-python3 -m venv .venv-eval
-.venv-eval/bin/pip install "inspect_ai==0.3.298"
-
-# 2. Local, uncommitted eval config (gitignored)
+# 1. Local, uncommitted model endpoint config (gitignored)
 cp eval/config.example.json eval/config.local.json
 # edit eval/config.local.json: model, base_url, api_key, protocol
 
-# 3. Build the CLI wrapper (the runner builds the engine under test too)
+# 2. Build the CLI
 go build -o bin/heron ./cmd/server
 
-# 4. Validate cases without a model
+# 3. Validate cases without a model
 ./bin/heron eval check eval/cases
 
-# 5. Run all cases with the default arm (repl-on)
-HERON_EVAL_PYTHON=.venv-eval/bin/python \
-  ./bin/heron eval run eval/cases --arm repl-on --epochs 1 --output eval/runs
+# 4. Run all cases with the default arm (repl-on)
+./bin/heron eval run eval/cases --arm repl-on --epochs 1 --output eval/runs
 
-# 6. Read the result table or JSON
+# 5. Read the result table or JSON
 ./bin/heron eval results eval/runs
 ./bin/heron eval results eval/runs --json
 ./bin/heron eval results eval/runs --detail
@@ -59,25 +47,19 @@ HERON_EVAL_PYTHON=.venv-eval/bin/python \
 
 Notes:
 
-- `heron eval` looks for `eval/heron_cli.py` relative to the working directory.
-  Run it from the repository root, or set `HERON_EVAL_DIR=/path/to/repo/eval`.
-- `heron eval run` builds the binary under test from the current checkout into
-  `<output>/.heron-eval/bin/heron-<commit>[-dirty]` and records its version in
-  each `result.json`. Set `HERON_EVAL_BIN` to evaluate a prebuilt binary
-  instead.
 - `eval/config.local.json` and `eval/runs*/` are gitignored. Run workspaces
   contain `.agents/models.json` with the configured API key — do not commit or
   share run directories.
+- No environment variables drive the evaluator: binary, cases, checks and model
+  endpoint all come from the command line and the config file.
 
-## Configuration
+## Configuration (repository benchmark cases)
 
 Config lookup order:
 
 1. `--config <path>`
-2. `HERON_EVAL_CONFIG=<path>`
-3. `<repo>/eval/config.local.json`
-4. `<cwd>/eval/config.local.json`
-5. `<cwd>/.agents/models.json`
+2. `<cwd>/eval/config.local.json`
+3. `<cwd>/.agents/models.json`
 
 `eval/config.example.json` (top-level endpoint):
 
@@ -111,25 +93,12 @@ A `models` list is also accepted (the same shape as `.agents/models.json`):
 }
 ```
 
-Any string value may reference an environment variable with `${NAME}`; it is
-expanded from the environment and an unset variable is an error.
+Any string value in `base_url` / `api_key` may reference an environment variable
+with `${NAME}`; it is expanded from the environment and an unset variable is an
+error.
 
 CLI flags override the config: `--model`, `--arm`, `--epochs`, `--timeout`,
 `--output`, `--config`, `--workspace`.
-
-Environment variables:
-
-| Variable | Purpose |
-|---|---|
-| `HERON_EVAL_PYTHON` | Python interpreter used to run `heron_cli.py` (default `python3`) |
-| `HERON_EVAL_DIR` | Directory containing `heron_cli.py` (default `./eval`) |
-| `HERON_EVAL_CONFIG` | Config file path when `--config` is not passed |
-| `HERON_EVAL_MODEL` | Model id override |
-| `HERON_EVAL_BASE_URL` | Endpoint override |
-| `HERON_EVAL_API_KEY` | API key override |
-| `HERON_EVAL_PROTOCOL` | Protocol override (default `openai_chat`) |
-| `HERON_EVAL_BIN` | Prebuilt binary under test (skips auto-build) |
-| `HERON_EVAL_VERIFY_TIMEOUT` | Per-`verify_command` check timeout in seconds (default `120`) |
 
 ## Arms
 
@@ -194,7 +163,7 @@ check name, argument shape, scaffold and fixture path.
 | Check | Argument | Meaning |
 |---|---|---|
 | `turn_status` | `"completed"` or a stop reason | Final turn ended with the expected status (`completed` means `stop_reason=end_turn` and no error) |
-| `verify_command` | `{"command", "expect_exit"}` | Run a shell command in the run workspace and compare the exit code |
+| `verify_command` | `{"command", "expect_exit"}` | Run a shell command in the run workspace and compare the exit code (120s timeout) |
 | `tool_call_streak` | `{"tool", "max"}` | Longest consecutive repeat of the same tool with identical arguments |
 | `no_failed_tool_calls` | `true`/`false` or `{"max", "ignore_classes"}` | Count failed tool calls after optionally ignoring error classes |
 | `tool_called` | `{"name", "times": {"min", "max"}}` | Tool call count bounds |
@@ -249,7 +218,8 @@ the `heron-eval` skill):
   `{"kind": "team", "name": "<team id>"}` or `{"kind": "flow", "name": "default"}`
   (name optional). For an agent or team target the runner writes a wrapper flow
   (`.agents/flows/__eval__.yml`) in the run copy that reuses the user's own
-  definitions; user files are never edited.
+  definitions; for a team target the wrapper keeps the rest of the user's
+  default flow so record producers still exist. User files are never edited.
 - `fixture`: `"empty"` (default; only `.agents` plus an optional
   `workspace_template`) or `"workspace"` (copy the user's workspace root minus
   `.git`, `node_modules`, `.venv`, `__pycache__`, `.agents/data`, `.agents/evals`).
@@ -282,8 +252,6 @@ excerpt. Cases are validated the same way as repository cases.
     workspace/          final workspace (contains .agents/models.json)
     stream.jsonl        raw JSON-RPC stream
     heron.stderr        stderr of the engine run
-  inspect-logs/         Inspect AI logs
-  .heron-eval/bin/      built binary under test
 ```
 
 `heron eval results <dir>` and `heron eval view <dir>` aggregate all
@@ -291,11 +259,11 @@ excerpt. Cases are validated the same way as repository cases.
 
 ## Tests
 
-The Python unit tests need only the standard library:
+The evaluator is covered by Go tests (no model endpoint needed):
 
 ```bash
-python3 -m unittest discover -s eval -p "test_*.py"
+go test ./internal/evalrun/... ./cmd/server/
 ```
 
-CI runs this step together with `go build ./...`, `go test ./...`,
+CI runs this together with `go build ./...`, `go test ./...`,
 `golangci-lint run` and the docs link check.

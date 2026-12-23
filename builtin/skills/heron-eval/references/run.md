@@ -26,14 +26,12 @@ heron eval results .agents/data/evals/runs --json
 | `--arm repl-on\|repl-off` | 只对运行副本翻转 `tools.repl.enabled` 与工具声明做 A/B；默认 `keep` 完全不动用户配置 |
 | `--model` | 只作结果里的标签；**实际模型来自工作区自己的 `.agents/models.json`** |
 
-## 运行前提（环境）
+## 运行前提
 
-- `heron` 可执行文件：就是当前这个二进制。
-- eval 脚本：在 heron-ai 仓库 checkout 根目录执行时自动找到 `./eval`；否则设 `HERON_EVAL_DIR` 指向该 `eval/` 目录。
-- Python（含 `inspect_ai`）用于 `run`：`check`/`results`/`view` 只用标准库。
-  - `HERON_EVAL_PYTHON`：指向带 `inspect_ai` 的 python（不设就用 `python3`）。
-  - `HERON_EVAL_BIN`：被测二进制；不设时 `run` 会从 eval 脚本所在 checkout 构建。
-- 这些前提缺失时，`heron eval run` 会直接报错退出——把缺的那一项告诉用户，不要绕过。
+- 只需要 `heron` 本身：被测引擎就是当前这个可执行文件，case 加载、断言执行与结果聚合都编译在二进制里，
+  不需要外部脚本、Python 或环境变量。
+- 用户模式的模型来自工作区自己的 `.agents/models.json`（原样复制进运行副本，不覆盖）。
+- 如果 `heron eval run` 报错，先看报错文本指向的配置或文件（target 名写错、模型端点缺字段等），按提示修。
 
 ## 结果怎么读
 

@@ -74,7 +74,7 @@ func main() {
 		runSessionsCLI(os.Args[2:])
 		return
 	}
-	// eval delegates to the Python runner in eval/ and resolves no Flow config.
+	// eval runs the built-in evaluator and resolves no Flow config.
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		runEvalCLI(os.Args[2:])
 		return

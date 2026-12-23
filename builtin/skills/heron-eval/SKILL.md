@@ -41,9 +41,8 @@ heron eval run .agents/evals/cases --workspace . --epochs 1
 heron eval results .agents/data/evals/runs --detail
 ```
 
-`run` 需要 Python（含 `inspect_ai`）和一份 eval 脚本：在 heron-ai checkout 根目录执行，或设
-`HERON_EVAL_DIR` 指向 `eval/`；被测二进制默认从该 checkout 构建，也可用 `HERON_EVAL_BIN` 指定。
-细节见 `references/run.md`。
+评测器编译在 `heron` 二进制里：被测引擎就是当前这个 `heron`，case 加载、断言与结果聚合都在二进制内，
+不需要外部脚本、Python 或环境变量。细节见 `references/run.md`。
 
 ## 2. 通过标准只能来自四类来源
 
