@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -24,6 +25,14 @@ type TaskNode struct {
 	Authorization *types.AuthorizationGrant
 	Children      []string
 	DispatchCount int
+	// DispatchedBy is the instance that owns the task. Continuations are
+	// resolved only among the tasks this caller dispatched.
+	DispatchedBy string
+	// Goal and Conclusion are the first dispatch text and the latest written
+	// answer of the instance, kept so a continuation list can identify a task
+	// without replaying the whole transcript.
+	Goal       string
+	Conclusion string
 	// EventSeq is the last event sequence that touched this instance. Routing
 	// uses it to pick the most recently active owner when one task_key has
 	// instances in several Teams.
@@ -50,6 +59,8 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 	sessions := make(map[string]types.TeamSession)
 	order := make([]string, 0)
 	awaiting := make(map[string]types.TurnAwaiting)
+	goals := make(map[string]string)
+	conclusions := make(map[string]string)
 	activity := make(map[string]int64)
 	for _, event := range events {
 		switch event.Type {
@@ -65,11 +76,25 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 			if event.Seq > activity[session.ID] {
 				activity[session.ID] = event.Seq
 			}
+		case types.EventTeamTurnStarted:
+			if event.TeamSessionID == "" {
+				continue
+			}
+			if strings.TrimSpace(goals[event.TeamSessionID]) == "" {
+				if input := strings.TrimSpace(payloadString(event.Payload, "input")); input != "" {
+					goals[event.TeamSessionID] = input
+				}
+			}
 		case types.EventTeamTurnEnded:
 			if event.TeamSessionID == "" {
 				continue
 			}
 			awaiting[event.TeamSessionID] = types.TurnAwaiting(payloadString(event.Payload, "awaiting"))
+			if result, ok := decodeTeamResult(event.Payload); ok {
+				if reply := strings.TrimSpace(result.Reply); reply != "" {
+					conclusions[event.TeamSessionID] = reply
+				}
+			}
 			if event.Seq > activity[event.TeamSessionID] {
 				activity[event.TeamSessionID] = event.Seq
 			}
@@ -90,6 +115,10 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 			session.DispatchedBy.TeamSessionID != sessionID {
 			parent = session.DispatchedBy.TeamSessionID
 		}
+		dispatchedBy := ""
+		if session.DispatchedBy != nil {
+			dispatchedBy = session.DispatchedBy.TeamSessionID
+		}
 		node := &TaskNode{
 			ID:            session.ID,
 			TeamID:        session.TeamID,
@@ -102,6 +131,9 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 			TaskContextID: session.TaskContextID,
 			Authorization: session.Authorization,
 			DispatchCount: session.DispatchCount,
+			DispatchedBy:  dispatchedBy,
+			Goal:          goals[session.ID],
+			Conclusion:    conclusions[session.ID],
 			EventSeq:      activity[session.ID],
 		}
 		tree.Nodes[node.ID] = node
@@ -118,9 +150,11 @@ func (r *Runtime) loadTaskTree(ctx context.Context, sessionID string) (*TaskTree
 	return tree, nil
 }
 
-// uniqueWaitingTask returns the single open task that is waiting for the user.
-// Two such tasks are ambiguous and return nil: an unaddressed message must not
-// pick one at random.
+// uniqueWaitingTask returns the single open task whose latest turn stopped
+// waiting for the user's input (awaiting=user). A normally finished task is not
+// waiting and is never a candidate here: follow-ups to it go through the entry
+// Team. Two such tasks are ambiguous and return nil: an unaddressed message must
+// not pick one at random.
 func (t *TaskTree) uniqueWaitingTask(defs *types.Definitions) *TaskNode {
 	if t == nil {
 		return nil

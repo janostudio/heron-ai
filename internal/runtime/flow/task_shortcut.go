@@ -12,9 +12,12 @@ import (
 // isolated task, bypassing the entry Team:
 //
 //  1. the message names that task's task_key as a whole token;
-//  2. otherwise the session has exactly one open task waiting for the user.
+//  2. otherwise the session has exactly one open task waiting for the user's
+//     input (awaiting=user, set when a call stopped to ask the user).
 //
-// It only applies when the input names no explicit target (no Team, no
+// A task that ended normally is not waiting for the user: follow-ups to it stay
+// with the entry Team, which continues the task through Team(continue_of=…).
+// The shortcut only applies when the input names no explicit target (no Team, no
 // TaskKey, no NewInstance) and the Flow opts in with allow_user_task_continue.
 // Two matching tasks are ambiguous and left to the entry Team. The task_key
 // match is a literal occurrence, not semantic guessing.
