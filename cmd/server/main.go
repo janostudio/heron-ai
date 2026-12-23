@@ -74,6 +74,10 @@ func main() {
 		runSessionsCLI(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "gc" {
+		runGCCLI(os.Args[2:])
+		return
+	}
 	// eval runs the built-in evaluator and resolves no Flow config.
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		runEvalCLI(os.Args[2:])
@@ -326,6 +330,10 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 		bundle.TaskControl,
 	)
 	handler.SetFileStore(bundle.Files)
+	handler.SetSessionCleaner(bundle.CleanSession)
+	if err := storage.PruneSessionTmp(bundle.Files, 7*24*time.Hour, time.Now().UTC()); err != nil {
+		bootLogger.Warn("prune session tmp", map[string]any{"error": err.Error()})
+	}
 	handler.SetBuildInfo(view.BuildInfo{Version: version, Commit: commit})
 	// One lifetime for every long-lived response: the lifecycle cancels this
 	// when the process starts going away, so the event stream ends instead of
@@ -1135,10 +1143,10 @@ func runTUIWithSession(flowPath string, o cliOverrides, sessionID string) {
 	}
 }
 
-// runSessionsCLI dispatches `heron sessions search|reindex`.
+// runSessionsCLI dispatches `heron sessions search|reindex|delete`.
 func runSessionsCLI(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: heron sessions search <query> [--session <id>] [--limit N] | heron sessions reindex")
+		fmt.Fprintln(os.Stderr, "Usage: heron sessions search <query> [--session <id>] [--limit N] | heron sessions reindex | heron sessions delete <id> --yes")
 		os.Exit(1)
 	}
 	switch args[0] {
@@ -1146,6 +1154,8 @@ func runSessionsCLI(args []string) {
 		runSessionsSearchCLI(args[1:])
 	case "reindex":
 		runSessionsReindexCLI(args[1:])
+	case "delete":
+		runSessionsDeleteCLI(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown sessions subcommand %q\n", args[0])
 		os.Exit(1)

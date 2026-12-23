@@ -3,10 +3,13 @@ package tool
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -174,6 +177,34 @@ func (b *BashTaskBook) cleanup() {
 	}
 }
 
+// ensureTmpDir creates the session temporary directory when the workspace is
+// local and returns its absolute path for HERON_TMP_DIR. A shell writes to
+// a temporary path with redirection before any file tool has had a chance to
+// create the parent directory, so Bash has to create it itself. Remote
+// workspaces are left alone: their paths do not live on this filesystem, and
+// the agent's own `mkdir -p` handles them.
+func (t *BashTool) ensureTmpDir(sessionID string) string {
+	if t.workspace == nil {
+		return ""
+	}
+	relative := storage.SessionTmpDir(sessionID)
+	if relative == "" {
+		return ""
+	}
+	root := t.workspace.Root()
+	if root == "" {
+		return ""
+	}
+	full := filepath.Join(root, filepath.FromSlash(relative))
+	if t.workspace.IsRemote() {
+		return full
+	}
+	if err := os.MkdirAll(full, 0o700); err != nil {
+		return ""
+	}
+	return full
+}
+
 // startBashTask launches a Bash command in its own goroutine with streaming
 // output attached. The command runs on its own deadline + explicit stop path,
 // not on the per-call context, so a yielded command keeps running across the
@@ -190,6 +221,10 @@ func (t *BashTool) startBashTask(ctx context.Context, params map[string]any, tim
 	execCtx, cancel := commandContext(context.Background(), timeoutMS)
 	task := newBashTask(t.tasks.nextTaskID(), limit, cancel)
 	scope, _ := types.ToolScopeFromContext(ctx)
+	env := scope.ToolEnv()
+	if tmpDir := t.ensureTmpDir(scope.FlowSessionID); tmpDir != "" {
+		env["HERON_TMP_DIR"] = tmpDir
+	}
 	req := workspace.CommandRequest{
 		Command:        stringParam(params, "command"),
 		Stdin:          stringParam(params, "stdin"),
@@ -197,7 +232,7 @@ func (t *BashTool) startBashTask(ctx context.Context, params map[string]any, tim
 		Dir:            stringParam(params, "cwd"),
 		Kind:           "bash",
 		MaxOutputBytes: limit,
-		ExtraEnv:       scope.ToolEnv(),
+		ExtraEnv:       env,
 		OnOutput:       task.onOutput,
 	}
 	t.tasks.add(task)

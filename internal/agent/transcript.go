@@ -49,11 +49,15 @@ func (s *FileTranscriptStore) Save(ctx context.Context, transcript types.AgentTr
 	transcript.Version = transcriptVersion
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := json.MarshalIndent(transcript, "", "  ")
+	data, err := json.Marshal(transcript)
 	if err != nil {
 		return fmt.Errorf("marshal agent transcript: %w", err)
 	}
-	return s.files.Write(transcriptPath(transcript.ID), data)
+	path, err := transcriptLocation(transcript.ID)
+	if err != nil {
+		return err
+	}
+	return s.files.Write(path, data)
 }
 
 func (s *FileTranscriptStore) Load(ctx context.Context, id string) (*types.AgentTranscript, error) {
@@ -68,7 +72,11 @@ func (s *FileTranscriptStore) Load(ctx context.Context, id string) (*types.Agent
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.files.Read(transcriptPath(id))
+	path, pathErr := transcriptLocation(id)
+	if pathErr != nil {
+		return nil, pathErr
+	}
+	data, err := s.files.Read(path)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, ErrTranscriptNotFound
@@ -85,8 +93,23 @@ func (s *FileTranscriptStore) Load(ctx context.Context, id string) (*types.Agent
 	return &transcript, nil
 }
 
-func transcriptPath(id string) string {
-	return filepath.Join(".agents", "data", "agent-transcripts", id+".json")
+// transcriptLocation maps an id to <session>/transcripts/<id>.json. The flow
+// session id is the prefix before the first ':', which is how transcriptID
+// builds every conversation key; an id without a prefix belongs to the
+// no-session scope.
+func transcriptLocation(id string) (string, error) {
+	if err := storage.ValidateArtifactName("transcript id", id); err != nil {
+		return "", fmt.Errorf("transcript id %q: %w", id, err)
+	}
+	sessionID := ""
+	if idx := strings.Index(id, ":"); idx > 0 {
+		sessionID = id[:idx]
+	}
+	dir, err := storage.SessionArtifactDir(sessionID, "transcripts")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, id+".json"), nil
 }
 
 // Prune deletes the named transcripts.
@@ -110,7 +133,11 @@ func (s *FileTranscriptStore) Prune(ctx context.Context, ids []string) (int, err
 		if strings.TrimSpace(id) == "" {
 			continue
 		}
-		err := s.files.Delete(transcriptPath(id))
+		path, pathErr := transcriptLocation(id)
+		if pathErr != nil {
+			return removed, pathErr
+		}
+		err := s.files.Delete(path)
 		if err == nil {
 			removed++
 			continue
@@ -444,4 +471,37 @@ func (t *TurnLoop) rebuildTranscript(ctx context.Context, req types.AgentRequest
 		Messages:      conversation.Messages,
 		Appended:      appended,
 	}
+}
+
+// DeleteSession removes the cached conversations of one Flow session. The
+// transcripts live under the session's own tree and are a cache rebuilt from
+// the event logs, so archiving a session drops them.
+func (s *FileTranscriptStore) DeleteSession(ctx context.Context, flowSessionID string) (int, error) {
+	if err := contextErr(ctx); err != nil {
+		return 0, err
+	}
+	if s == nil || s.files == nil {
+		return 0, errors.New("transcript file store is not configured")
+	}
+	if err := storage.ValidatePathSegment("session id", flowSessionID); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := storage.SessionArtifactDir(flowSessionID, "transcripts")
+	if err != nil {
+		return 0, err
+	}
+	names, err := s.files.List(dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, name := range names {
+		if err := s.files.Delete(filepath.Join(dir, name)); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }

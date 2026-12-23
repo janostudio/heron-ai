@@ -653,17 +653,11 @@ func (s *sshWorkspace) Search(ctx context.Context, req SearchRequest) (SearchRes
 	//
 	// A directory that a Denied entry covers but an Allowed entry re-admits
 	// must NOT be excluded, or the hint would contradict the filter and hide
-	// a tree the caller is entitled to. Checked against Allowed with the
-	// path itself, which is the same test permits uses.
-	for _, denied := range req.Restrict.Denied {
-		base := cleanRelative(denied)
-		if base == "" {
-			continue
-		}
-		if matchesAnyPrefix(base, req.Restrict.Allowed) {
-			continue
-		}
-		grepArgs = append(grepArgs, "--exclude-dir", path.Base(base))
+	// a tree the caller is entitled to. The denied prefix can be an ancestor
+	// of an allowed one (e.g. .agents/data admitting .agents/data/sessions/fs_x/tmp),
+	// so both directions count.
+	for _, dir := range grepExcludeDirs(req.Restrict) {
+		grepArgs = append(grepArgs, "--exclude-dir", dir)
 	}
 	grepArgs = append(grepArgs, "--", req.Pattern, ".")
 
@@ -910,4 +904,23 @@ func netSSHAgent() (agent.Agent, error) {
 		return nil, err
 	}
 	return agent.NewClient(conn), nil
+}
+
+// grepExcludeDirs returns the basenames the remote grep hint should prune for
+// this restriction. A denied directory is skipped from the hint when an
+// allowed prefix sits at or beneath it, because pruning it would hide the
+// allowed subtree before the per-match filter can re-admit it.
+func grepExcludeDirs(restrict Restriction) []string {
+	var dirs []string
+	for _, denied := range restrict.Denied {
+		base := cleanRelative(denied)
+		if base == "" {
+			continue
+		}
+		if matchesAnyPrefix(base, restrict.Allowed) || isPrefixOfAllowed(base, restrict.Allowed) {
+			continue
+		}
+		dirs = append(dirs, path.Base(base))
+	}
+	return dirs
 }

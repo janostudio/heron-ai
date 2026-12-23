@@ -842,3 +842,48 @@ func matchPaths(matches []SearchMatch) []string {
 	}
 	return paths
 }
+
+// An Allowed entry inside a ReadOnly prefix is writable: the temporary
+// directory lives under .agents/data, which a maintaining role reads
+// read-only, and its own temporary must still be usable there.
+func TestAllowsOverrideReadOnlyForWrite(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".agents/data/sessions/fs_1/tmp"), 0o755))
+	service, err := NewLocal(root)
+	require.NoError(t, err)
+
+	restrict := Restriction{
+		Denied:   []string{".agents/data"},
+		ReadOnly: []string{".agents/data"},
+		Allowed:  []string{".agents/data/sessions/fs_1/tmp"},
+	}
+
+	_, err = service.Write(context.Background(), WriteRequest{
+		Path:     ".agents/data/sessions/fs_1/tmp/notes.md",
+		Content:  "note\n",
+		Mode:     "create",
+		Restrict: restrict,
+	})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(root, ".agents/data/sessions/fs_1/tmp/notes.md"))
+
+	_, err = service.Write(context.Background(), WriteRequest{
+		Path:     ".agents/data/sessions/s1/flow.jsonl",
+		Content:  "{}",
+		Restrict: restrict,
+	})
+	require.ErrorIs(t, err, ErrPathNotReadable)
+}
+
+// A denied prefix that is an ancestor of an allowed one must not be pruned
+// from the remote grep hint, or the allowed subtree is never searched there.
+func TestGrepExcludeDirsKeepsDeniedAncestorOfAllowed(t *testing.T) {
+	withTmp := grepExcludeDirs(Restriction{
+		Denied:  []string{".agents/data"},
+		Allowed: []string{".agents/data/sessions/fs_1/tmp"},
+	})
+	require.NotContains(t, withTmp, "data")
+
+	withoutTmp := grepExcludeDirs(Restriction{Denied: []string{".agents/data"}})
+	require.Contains(t, withoutTmp, "data")
+}

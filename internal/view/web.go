@@ -328,6 +328,21 @@ func (h *Handler) setSessionArchived(w http.ResponseWriter, r *http.Request, id 
 			})
 		}
 	}
+	if archived {
+		if h.cleanSession != nil {
+			if err := h.cleanSession(context.Background(), id); err != nil {
+				logging.Error("clean archived session artifacts", map[string]any{
+					"session_id": id,
+					"error":      err.Error(),
+				})
+			}
+		} else if err := storage.RemoveSessionTmp(h.files, id); err != nil {
+			logging.Error("remove session temporary", map[string]any{
+				"session_id": id,
+				"error":      err.Error(),
+			})
+		}
+	}
 	// Archiving writes a marker, not an event: tell workspace readers the row
 	// moved so a list open in another tab stops showing it.
 	if notifier, ok := h.sessions.(storage.SessionChangeNotifier); ok {

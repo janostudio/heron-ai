@@ -44,7 +44,7 @@ S=.agents/data/sessions/$(ls -1t .agents/data/sessions | head -1)
 | 子 agent 返回 `needs_input` | 派发文本是否给了完整目标 | 补目标；不要让它自己反查环境 |
 | 一轮迟迟不结束 | `runtime.max_team_turns` 与路由是否成环 | 先确认不是成环，再考虑调高兜底 |
 | 用户消息为什么到了某个 Team / 为什么没直达已有任务 | `flow.jsonl` 的 `session.user_input.routed`（`target_team`/`task_key`/`reason`）与 `GET /api/sessions/{id}/tasks` | `reason=entry` 且本该续派 → 检查 `allow_user_task_continue`、`task_key` 是否整词命中或是否多个等待任务；正常收口的任务不算 waiting，追问靠入口的 `Team(continue_of=…)` 续接，查派发参数里有没有 `continue_of`、上下文里有没有 `[可续任务]` 块；`reason=explicit_target` 看消息 `@` 前缀/请求 `team` 字段 |
-| 派活之后没有任何回传 | `.agents/data/tool-tasks/` 里任务的状态、日志里的 `async dispatch deferred` / `wake skipped` | 用 `--serve` 跑：一次性 `--prompt` 不回传；链路见 `handoff.md` |
+| 派活之后没有任何回传 | `.agents/data/sessions/<flow_session_id>/tool-tasks/` 里任务的状态、日志里的 `async dispatch deferred` / `wake skipped` | 用 `--serve` 跑：一次性 `--prompt` 不回传；链路见 `handoff.md` |
 | 模型反复派同一个任务、或在回复里"等结果" | 唤醒回合里有没有合成的 `Collect` 结果与 `[任务清单]` | 见 `handoff.md`：结果由引擎回传，不需要等也不需要再派一次 |
 
 ## 3.5 新能力的失败长什么样

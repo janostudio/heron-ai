@@ -60,7 +60,8 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 - `read_roots` 相对**进程 cwd** 解析，不按配置文件位置；条目失效被**跳过**（不报错），代价是读不到。
 - **Bash 不受路径限制**（它是 `shell -c`，无法约束）——所以"放行读取"不等于"限制执行"。
 - **有私有 knowledge 的 agent 拿不到 Bash**：`Bash` 绕不开路径限制，私有 knowledge 就保不住，两者只能二选一，引擎在运行期直接不给这个工具。声明 `REPL` 也一样（`REPL` 隐含 `Bash`），沙箱里的 shell 照样能读到别的 agent 的私有树。首次调用报 `Bash is not available to an Agent that has private knowledge (.agents/agents/<id>/knowledge)`；`--check-config` 对这种组合给 warning。注意判据是"私有目录里有**可加载条目**"：目录存在但空、或只有 `index.md`、或条目全是 `archived`，都不算，Bash 照给。
-- **对文件工具关闭的是两处**（与 `read_roots` 无关，改配置也打不开）：每个 owner 的私有 knowledge 子树（`.agents/agents/*/knowledge/`、`.agents/teams/*/knowledge/`，自己那份除外），以及整个 `.agents/data/`。`Read`/`Write`/`Grep`/`Glob`/`CodeNav` 对它们报 `path is outside what this tool can read: <path>`——**不是** `file not found`，这个措辞是为了让调用方去换工具，而不是去改路径。
+- **对文件工具关闭的是两处**（与 `read_roots` 无关，改配置也打不开）：每个 owner 的私有 knowledge 子树（`.agents/agents/*/knowledge/`、`.agents/teams/*/knowledge/`，自己那份除外），以及整个 `.agents/data/`（唯一例外是调用方自己会话的临时目录，见下）。`Read`/`Write`/`Grep`/`Glob`/`CodeNav` 对它们报 `path is outside what this tool can read: <path>`——**不是** `file not found`，这个措辞是为了让调用方去换工具，而不是去改路径。
+- **会话临时目录**：每次会话在 `.agents/data/sessions/<flow_session_id>/tmp/` 有一个可写目录，Bash 里路径取自 `$HERON_TMP_DIR`（绝对路径），文件工具用工作区相对路径。它只对当前会话放行——别的会话目录与 `.agents/data/` 其余部分仍被拒绝；会话归档时删除，启动时清理超过 7 天的残留。中间脚本与查询结果写这里，不要写工作区根。
 - **定义不是私有的**：`.agents/agents/*/AGENT.md`、`.agents/teams/*/TEAM.md` 对文件工具可读——维护这棵树的人需要看别人怎么写的。写仍然走 `Define`（结构化 + 校验 + 写完 reload），不是 `Write`。
 - `.agents/data/**` 默认读写都关。**声明了 `Config` + `Record` + `Logs` 三个工具的 agent 例外**：它们已经通过工具持有全库事实（本会话事件、跨会话终态、全库日志），文件工具对它们开**只读**——`Read`/`Grep`/`Glob` 读得进 `*.jsonl`，写仍然拒绝，因为写会让一个回合往它正被审计的那份事件日志里追加。判定看工具声明，不看 agent 名：三个少一个就回到默认。
 - 其余角色读 data 只有 `Record` / `Logs` 两条路；`Bash` 也能读，但那条路在事件流里只留一条命令字符串，不像 `Read` 会留带路径的 `tool_call`。

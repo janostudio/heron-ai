@@ -265,6 +265,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				result.Approval = &decision
 			}
 		}
+		// A checkpoint is a resume point while a turn is waiting or
+		// interrupted. Once the turn reaches a terminal status nothing will
+		// resume it, so keeping the full message list only grows the disk.
+		if t.checkpoints != nil && result != nil && isTerminalTurnStatus(result.Status) {
+			_ = t.checkpoints.Delete(context.Background(), newCheckpointID(req))
+		}
 	}()
 	if t.model == nil {
 		return nil, fmt.Errorf("model provider is nil")

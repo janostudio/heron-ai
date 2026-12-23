@@ -59,6 +59,7 @@ func openSessionIndex(fs storage.FileStore) (*sessionIndex, error) {
 		return nil, err
 	}
 	if persistent {
+		_, _ = db.Exec(`PRAGMA auto_vacuum = INCREMENTAL;`)
 		_, _ = db.Exec(`PRAGMA journal_mode = WAL;`)
 		_, _ = db.Exec(`PRAGMA synchronous = NORMAL;`)
 	}

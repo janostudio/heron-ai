@@ -73,6 +73,10 @@ type RuntimeBundle struct {
 	Sessions     storage.SessionWriter
 	Tasks        types.ToolTaskStore
 	TaskControl  types.ToolTaskCanceller
+	// CleanSession removes the derived artifacts of one session (transcripts,
+	// checkpoints, tasks, temporary directory); archiving and deleting a
+	// session use it so derived data does not outlive the conversation.
+	CleanSession func(ctx context.Context, sessionID string) error
 
 	// KnowledgeDigest runs incremental knowledge distillation and expiry
 	// archiving; the Knowledge tool and the HTTP endpoints share this instance.
@@ -598,7 +602,16 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	}
 	toolExecutor.SetMCPDispatcher(mcpAdapter)
 	turnLoop.SetMCPTools(mcpAdapter)
-	if _, err := agent.RecoverCheckpoints(ctx, checkpointStore, taskStore); err != nil {
+	if _, err := agent.RecoverCheckpoints(ctx, checkpointStore, taskStore, agent.CheckpointPruneOptions{
+		ObsoleteSession: func(sessionID string) bool {
+			if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
+				return false
+			}
+			return files.Exists(".agents/data/sessions/" + sessionID + "/archived")
+		},
+		MaxAge: 7 * 24 * time.Hour,
+		Now:    time.Now().UTC(),
+	}); err != nil {
 		return nil, err
 	}
 	teamRuntime.SetSessionWriter(sessionWriter)
@@ -753,6 +766,12 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		return nil, err
 	}
 
+	cleaner := &agent.SessionCleaner{
+		Files:       files,
+		Checkpoints: checkpointStore,
+		Transcripts: transcriptStore,
+		Tasks:       taskStore,
+	}
 	return &RuntimeBundle{
 		Files:             files,
 		Flow:              flowRuntime,
@@ -761,6 +780,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		Sessions:          sessionWriter,
 		Tasks:             taskStore,
 		TaskControl:       taskRunner,
+		CleanSession:      cleaner.CleanSession,
 		DefinitionStore:   store,
 		ReloadDefinitions: reloadDefinitions(store),
 		KnowledgeDigest:   knowledgeDigest,
