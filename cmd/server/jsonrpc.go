@@ -289,8 +289,13 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 		return s.writeError(id, jsonRPCInvalidParams, "params are required", nil)
 	}
 
+	// UseNumber keeps an event payload's numbers as the literal the caller sent:
+	// decoding them to float64 would print 1234567890 as 1.23456789e+09 in a filter
+	// comparison or a dispatch value.
 	var params jsonRPCTurnParams
-	if err := json.Unmarshal(rawParams, &params); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(rawParams))
+	decoder.UseNumber()
+	if err := decoder.Decode(&params); err != nil {
 		return s.writeError(id, jsonRPCInvalidParams, "params must be an object", nil)
 	}
 	if params.Input == "" {
@@ -304,6 +309,9 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 	}
 	origin := strings.TrimSpace(params.Origin)
 	if err := types.ValidateTrigger(origin, params.Trigger); err != nil {
+		return s.writeError(id, jsonRPCInvalidParams, err.Error(), nil)
+	}
+	if err := types.ValidateEventTargeting(origin, params.Team, params.TaskKey, params.NewInstance); err != nil {
 		return s.writeError(id, jsonRPCInvalidParams, err.Error(), nil)
 	}
 
@@ -578,6 +586,13 @@ func executeFlowTurnWithOrigin(
 			return types.FlowTurnResult{}, errors.New("runtime does not support external events")
 		}
 		if sessionID == "" {
+			// A redelivery answered before any session exists must not leave an empty
+			// session behind: ask the idempotency store first.
+			if dedupe, ok := runtime.(types.EventDedupeRuntime); ok && trigger != nil {
+				if seen, seenErr := dedupe.EventConsumed(ctx, trigger.Source, trigger.EventID); seenErr == nil && seen {
+					return types.FlowTurnResult{Duplicate: true}, nil
+				}
+			}
 			creator, ok := runtime.(types.SessionCreator)
 			if !ok {
 				return types.FlowTurnResult{}, errTeamTargetUnsupported

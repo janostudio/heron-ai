@@ -119,3 +119,30 @@ func TestValidateEventSubscriptionsRejectsDuplicateID(t *testing.T) {
 func TestValidateEventSubscriptionsNoEvents(t *testing.T) {
 	require.NoError(t, validateEventSubscriptions(eventFlow()))
 }
+
+// A filter or dispatch path that names an unknown trigger field, or a payload
+// path that is not under payload., is refused at load: a path that can never
+// resolve would silently never match.
+func TestValidateEventSubscriptionsRejectsDeepPaths(t *testing.T) {
+	badFilter := validEventSub()
+	badFilter.Filter = "trigger.foo == x"
+	err := validateEventSubscriptions(eventFlow(badFilter))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "trigger.foo")
+	require.Contains(t, err.Error(), "source")
+
+	badDispatch := validEventSub()
+	badDispatch.Dispatch = map[string]string{"k": "payloads.x"}
+	err = validateEventSubscriptions(eventFlow(badDispatch))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "payloads.x")
+	require.Contains(t, err.Error(), "payload. or trigger.")
+
+	good := validEventSub()
+	good.Dispatch = map[string]string{
+		"number": "payload.number",
+		"event":  "trigger.event_id",
+		"deep":   "payload.pull_request.number",
+	}
+	require.NoError(t, validateEventSubscriptions(eventFlow(good)))
+}

@@ -37,7 +37,6 @@ type FlowEventSub struct {
 	ID       string            `yaml:"id" json:"id"`
 	On       EventMatch        `yaml:"on" json:"on"`
 	Team     string            `yaml:"team" json:"team"`
-	Inputs   InputSpec         `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Filter   string            `yaml:"filter,omitempty" json:"filter,omitempty"`
 	Dispatch map[string]string `yaml:"dispatch,omitempty" json:"dispatch,omitempty"`
 }

@@ -692,6 +692,14 @@ type EventFlowRuntime interface {
 	EnqueueEvent(ctx context.Context, sessionID string, in UserInput, async bool) (FlowTurnResult, error)
 }
 
+// EventDedupeRuntime reports whether an event delivery's idempotency key was
+// already consumed, without touching any session. A transport needs it to answer
+// a redelivery for a session that does not exist yet: matching and claiming the
+// key first is what keeps a duplicate from opening an empty session.
+type EventDedupeRuntime interface {
+	EventConsumed(ctx context.Context, source, eventID string) (bool, error)
+}
+
 type ApprovalFlowRuntime interface {
 	ResumeApproval(ctx context.Context, sessionID, approvalID string, approved bool, reason string) (FlowTurnResult, error)
 }

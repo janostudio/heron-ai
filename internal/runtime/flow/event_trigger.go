@@ -2,7 +2,9 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
@@ -38,13 +40,29 @@ func eventMatches(sub types.FlowEventSub, trigger *types.TriggerInfo) bool {
 		return false
 	}
 	pattern := strings.TrimSpace(sub.On.Type)
-	if pattern == "" {
-		return true
-	}
 	if strings.HasSuffix(pattern, "*") {
 		return strings.HasPrefix(trigger.Type, strings.TrimSuffix(pattern, "*"))
 	}
 	return trigger.Type == pattern
+}
+
+// eventFieldString renders one field value the way the event carried it.
+//
+// A JSON body decoded without UseNumber turns every number into float64, and
+// fmt.Sprint prints a float64 large enough as 1.23456789e+09 — a filter written
+// as payload.number == 1234567890 would never match, and a dispatch value would
+// reach the command in exponent form. json.Number keeps the literal; a float64
+// (mailbox payloads come back through a second json.Unmarshal) is formatted
+// without an exponent.
+func eventFieldString(value any) string {
+	switch typed := value.(type) {
+	case json.Number:
+		return typed.String()
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	default:
+		return fmt.Sprint(value)
+	}
 }
 
 // eventFilterMatches evaluates the subscription's filter. The supported shape
@@ -55,17 +73,16 @@ func eventFilterMatches(filter string, trigger *types.TriggerInfo) bool {
 	if filter == "" {
 		return true
 	}
-	parts := strings.SplitN(filter, "==", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	value, ok := eventField(trigger, strings.TrimSpace(parts[0]))
+	path, want, ok := types.SplitEventFilter(filter)
 	if !ok {
 		return false
 	}
-	want := strings.TrimSpace(parts[1])
+	value, ok := eventField(trigger, path)
+	if !ok {
+		return false
+	}
 	want = strings.Trim(want, "\"'")
-	return fmt.Sprint(value) == want
+	return eventFieldString(value) == want
 }
 
 // eventField resolves one event field path against a trigger.
@@ -124,7 +141,7 @@ func resolveEventDispatch(mapping map[string]string, trigger *types.TriggerInfo)
 		if !ok {
 			continue
 		}
-		out[key] = fmt.Sprint(value)
+		out[key] = eventFieldString(value)
 	}
 	return out
 }
@@ -235,6 +252,8 @@ func (r *Runtime) handleEventInput(ctx context.Context, sessionID string, in typ
 
 	var last types.FlowTurnResult
 	turnID := ""
+	started := 0
+	var firstErr error
 	for _, sub := range matched {
 		subIn := types.UserInput{
 			Text:           eventText(in, trigger),
@@ -245,34 +264,44 @@ func (r *Runtime) handleEventInput(ctx context.Context, sessionID string, in typ
 			DispatchParams: resolveEventDispatch(sub.Dispatch, trigger),
 		}
 		var result types.FlowTurnResult
+		var subErr error
 		if async {
-			result, err = r.submitUserInput(ctx, sessionID, subIn)
+			result, subErr = r.submitUserInput(ctx, sessionID, subIn)
 		} else {
-			result, err = r.handleUserInput(ctx, sessionID, subIn)
+			result, subErr = r.handleUserInput(ctx, sessionID, subIn)
 		}
-		if err != nil {
+		if subErr != nil {
 			// Matched but not started: the subscription's turn was refused at
 			// entry (a dependency with no output, a target that cannot run).
-			// Record it so a delivery that ran nobody is still explainable
-			// from the stream, then hand the failure back to the caller.
+			// Record it and keep going: one bad subscription must not stop the
+			// others, and the failure is reported after the loop.
 			r.recordEventTrace(ctx, sessionID, types.EventEventSkipped, in, map[string]any{
 				"team":   sub.Team,
-				"reason": err.Error(),
+				"reason": subErr.Error(),
 			})
 			logging.Error("event turn failed", map[string]any{
 				"flow_session_id": sessionID,
 				"source":          trigger.Source,
 				"event_id":        trigger.EventID,
-				"error":           err.Error(),
+				"team":            sub.Team,
+				"error":           subErr.Error(),
 			})
-			return types.FlowTurnResult{Session: session}, err
+			if firstErr == nil {
+				firstErr = subErr
+			}
+			continue
 		}
+		started++
 		if result.Turn.ID != "" {
 			turnID = result.Turn.ID
 		}
 		last = result
 	}
-	if r.eventDedupe != nil {
+	// The key is consumed only once some subscription actually took the event.
+	// A delivery every subscription refused leaves the key unclaimed so the
+	// provider's redelivery gets another chance; marking it here would turn a
+	// retryable refusal into a permanent duplicate.
+	if started > 0 && r.eventDedupe != nil {
 		if markErr := r.eventDedupe.Mark(ctx, trigger.Source, trigger.EventID, sessionID, turnID); markErr != nil {
 			logging.Error("mark event consumed", map[string]any{
 				"flow_session_id": sessionID,
@@ -281,6 +310,9 @@ func (r *Runtime) handleEventInput(ctx context.Context, sessionID string, in typ
 				"error":           markErr.Error(),
 			})
 		}
+	}
+	if firstErr != nil {
+		return types.FlowTurnResult{Session: session}, firstErr
 	}
 	return last, nil
 }
@@ -318,6 +350,17 @@ func (r *Runtime) eventAlreadyConsumed(ctx context.Context, trigger *types.Trigg
 		return false, nil
 	}
 	return r.eventDedupe.Seen(ctx, trigger.Source, trigger.EventID)
+}
+
+// EventConsumed reports whether (source, eventID) was already consumed. It is
+// the session-free half of the idempotency check a transport runs before it
+// opens a session for a delivery: a redelivery must not leave an empty session
+// behind. A runtime without a dedupe store answers "not consumed".
+func (r *Runtime) EventConsumed(ctx context.Context, source, eventID string) (bool, error) {
+	if r.eventDedupe == nil {
+		return false, nil
+	}
+	return r.eventDedupe.Seen(ctx, source, eventID)
 }
 
 // markEventInflight claims the in-process processing slot of one event so two

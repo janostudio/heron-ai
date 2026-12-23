@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,12 +16,21 @@ import (
 // HTTP ingress tests can assert what an event request reached the runtime with.
 type eventMockRuntime struct {
 	mockRuntime
-	events []types.UserInput
-	async  []bool
+	events       []types.UserInput
+	async        []bool
+	createCalls  int
+	consumedKeys map[string]bool
 }
 
 func (m *eventMockRuntime) CreateSession(_ context.Context, _ string) (types.FlowSession, error) {
+	m.createCalls++
 	return types.FlowSession{ID: "fs_new"}, nil
+}
+
+// EventConsumed answers from a fixed key set so a test can exercise the
+// session-free duplicate short-circuit.
+func (m *eventMockRuntime) EventConsumed(_ context.Context, source, eventID string) (bool, error) {
+	return m.consumedKeys[source+"\x00"+eventID], nil
 }
 
 func (m *eventMockRuntime) EnqueueEvent(_ context.Context, _ string, in types.UserInput, async bool) (types.FlowTurnResult, error) {
@@ -155,5 +165,111 @@ func TestEventIngressOnNewSession(t *testing.T) {
 	}
 	if len(rt.events) != 1 {
 		t.Fatalf("events = %d, want 1", len(rt.events))
+	}
+}
+
+// Numbers in the request body must reach the runtime as the literal the caller
+// sent: decoding to float64 would print 1234567890 as 1.23456789e+09 in a
+// filter comparison or a dispatch value.
+func TestEventIngressKeepsNumbersAsWritten(t *testing.T) {
+	rt := &eventMockRuntime{}
+	rt.result = types.FlowTurnResult{Session: types.FlowSession{ID: "fs_x"}}
+	h := NewRuntimeHandler(rt)
+	rr := httptest.NewRecorder()
+	req := sessionRequest(http.MethodPost, "fs_x", "turns?wait=1",
+		`{"origin":"event","trigger":{"source":"gh","event_id":"evt-num",`+
+			`"payload":{"number":1000000,"id":1234567890}},"input":"hi"}`)
+	h.HandleTurns(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	if len(rt.events) != 1 || rt.events[0].Trigger == nil {
+		t.Fatalf("events = %#v", rt.events)
+	}
+	payload := rt.events[0].Trigger.Payload
+	if got := fmt.Sprint(payload["number"]); got != "1000000" {
+		t.Fatalf("payload.number = %v (%s), want 1000000", payload["number"], got)
+	}
+	if got := fmt.Sprint(payload["id"]); got != "1234567890" {
+		t.Fatalf("payload.id = %v (%s), want 1234567890 without an exponent", payload["id"], got)
+	}
+}
+
+// An event whose request names its own target Team is refused: the destination
+// comes from the flow's event subscription, so the field would silently do
+// nothing.
+func TestEventIngressRejectsTargetFields(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body string
+	}{
+		{name: "team", body: `{"origin":"event","trigger":{"source":"gh","event_id":"e"},"team":"other","input":"hi"}`},
+		{name: "task_key", body: `{"origin":"event","trigger":{"source":"gh","event_id":"e"},"task_key":"k","input":"hi"}`},
+		{name: "new_instance", body: `{"origin":"event","trigger":{"source":"gh","event_id":"e"},"new_instance":true,"input":"hi"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rt := &eventMockRuntime{}
+			h := NewRuntimeHandler(rt)
+			rr := httptest.NewRecorder()
+			req := sessionRequest(http.MethodPost, "fs_x", "turns", tt.body)
+			h.HandleTurns(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body=%s)", rr.Code, rr.Body.String())
+			}
+			if len(rt.events) != 0 {
+				t.Fatalf("a rejected request must not reach the runtime")
+			}
+		})
+	}
+}
+
+// A bad origin is reported even when the body carries no input: the empty-input
+// shortcut for "open a new session" must not swallow the 400.
+func TestHandleRunRejectsBadOriginBeforeOpeningSession(t *testing.T) {
+	rt := &eventMockRuntime{}
+	h := NewRuntimeHandler(rt)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(`{"origin":"webhook"}`))
+	h.HandleRun(rr, req)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body=%s)", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "unknown origin") {
+		t.Fatalf("body = %q, want the unknown-origin reason", rr.Body.String())
+	}
+	if rt.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0 (no session may be opened)", rt.createCalls)
+	}
+}
+
+// A redelivery of a consumed event with no session must answer duplicate without
+// opening an empty session.
+func TestEventIngressDuplicateWithoutSessionDoesNotCreate(t *testing.T) {
+	rt := &eventMockRuntime{
+		consumedKeys: map[string]bool{"gh\x00evt-dup": true},
+	}
+	h := NewRuntimeHandler(rt)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"origin":"event","trigger":{"source":"gh","event_id":"evt-dup"},"input":"hi"}`))
+	h.HandleRun(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["duplicate"] != true {
+		t.Fatalf("duplicate = %v, want true", body["duplicate"])
+	}
+	if rt.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0 (a duplicate must not open a session)", rt.createCalls)
+	}
+	if len(rt.events) != 0 {
+		t.Fatalf("the duplicate must not reach EnqueueEvent")
 	}
 }

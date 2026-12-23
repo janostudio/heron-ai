@@ -150,10 +150,15 @@ POST /api/sessions/{id}/turns
 Idempotency-Key: <客户端 UUID>
 Content-Type: application/json
 
-{ "input": "...", "attachments": [...] }
+{ "input": "...", "attachments": [...],
+  "origin": "event",                               // 可选：""/"user"/"event"/"schedule"
+  "trigger": { "kind": "event", "source": "gh", "event_id": "evt-1",
+               "type": "pull_request.review_comment.created",
+               "fired_at": "2026-12-22T09:14:02Z", "payload": { ... } } }
 
 → 202 Accepted
 { "session_id": "fs_abc", "status": "accepted", "queued": true, "steered": true,
+  "duplicate": false,
   "reply": "已插入当前轮次：下一个决策前会带着这条消息重新规划。" }
 ```
 
@@ -167,9 +172,14 @@ Content-Type: application/json
   模型轮次会带上这条消息重新规划（`session.user_input.injected` 事件记录文本与
   时间点）；`steered: false` 表示消息留在信箱，等当前轮结束后作为新的一轮执行。
 - `reply` 是给人看的一句话，客户端直接展示即可，不要用它判断状态。
-- **幂等（未实现）**：下文提议的 `Idempotency-Key` 与 `(session_id, idempotency_key)`
-  去重目前没有实现，handler 不读该请求头，重复提交会真的再跑一轮。实现前调用方
-  必须自己保证不重试。
+- **幂等**：请求头 `Idempotency-Key` 仍未实现（handler 不读该头，重复提交会再跑一轮）。
+  外部事件用 `(trigger.source, trigger.event_id)` 做幂等键，作用域是 **workspace 级、
+  跨 flow 跨会话唯一**：首次投递执行并记入 `.agents/data/events/consumed.jsonl`，
+  其后的投递返回 202 且 `duplicate: true`、不起轮；不带 session 的重复投递不会创建空会话。
+- **事件请求的 `origin`/`trigger`**：`origin` 只接受 `""`/`user`/`event`/`schedule`，其它值 400；
+  `event`/`schedule` 必须带 `trigger.source` 与 `trigger.event_id`，缺失 400。
+  `origin` 是 `event`/`schedule` 时，请求上的 `team`/`task_key`/`new_instance` 一律 400
+  （事件的目标 Team 由该 Flow 的 `events:` 订阅决定）。
 
 `POST /api/sessions/{id}/turns?wait=1` 保留同步语义，给 CLI 和脚本用：它们没有常驻流，
 需要一次调用拿到结果。新建会话是 `POST /api/sessions`，它只负责开新会话。

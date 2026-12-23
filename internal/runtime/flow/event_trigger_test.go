@@ -576,3 +576,190 @@ func TestEnqueueEventRecordsSkippedWhenTurnCannotStart(t *testing.T) {
 	}
 	require.Equal(t, 1, skipped, "a refused matched event leaves one skipped trace")
 }
+
+// Numbers in an event payload must keep their decimal literal: decoding a body
+// without UseNumber turns 1234567890 into 1.23456789e+09, and a filter or a
+// dispatch value written as the decimal would never match.
+func TestEventFieldStringKeepsDecimalNumbers(t *testing.T) {
+	require.Equal(t, "1234567890", eventFieldString(json.Number("1234567890")))
+	require.Equal(t, "1234567890", eventFieldString(float64(1234567890)),
+		"a float64 from a mailbox round trip is printed without an exponent")
+	require.Equal(t, "1000000", eventFieldString(json.Number("1000000")))
+	require.Equal(t, "plain", eventFieldString("plain"))
+
+	trigger := &types.TriggerInfo{
+		Kind: "event", Source: "gh", EventID: "evt-num", Type: "t",
+		Payload: map[string]any{"number": json.Number("1000000"), "id": json.Number("1234567890")},
+	}
+	require.True(t, eventFilterMatches("payload.number == 1000000", trigger),
+		"a number filter must match its decimal literal")
+	require.False(t, eventFilterMatches("payload.number == 1e+06", trigger))
+	require.Equal(t, map[string]string{"id": "1234567890"},
+		resolveEventDispatch(map[string]string{"id": "payload.id"}, trigger))
+}
+
+// The mailbox stores a payload as JSON, so a trigger that comes back through it
+// has float64 numbers. The queued path must still produce decimal dispatch and
+// filter values.
+func TestEventNumberSurvivesMailboxRoundTrip(t *testing.T) {
+	stored := map[string]any{"trigger": &types.TriggerInfo{
+		Kind: "event", Source: "gh", EventID: "evt-num-q", Type: "pull_request.review_comment.created",
+		Payload: map[string]any{"number": json.Number("1000000"), "id": json.Number("1234567890")},
+	}}
+	// One JSON round trip is what enqueue → load does.
+	encoded, err := json.Marshal(stored)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+
+	trigger := triggerOf(decoded)
+	require.NotNil(t, trigger)
+	require.True(t, eventFilterMatches("payload.number == 1000000", trigger),
+		"a queued event must pass the same filter")
+	require.Equal(t, map[string]string{"id": "1234567890"},
+		resolveEventDispatch(map[string]string{"id": "payload.id"}, trigger))
+}
+
+// Two matched subscriptions: when the first is refused at entry, the second
+// still runs; the skipped trace names the refused team and the key is consumed
+// because something actually started.
+func TestEnqueueEventPartialFailureKeepsGoing(t *testing.T) {
+	defs := eventDefinitions()
+	defs.Flow.Teams["verify"] = types.FlowTeamBinding{
+		ID: "verify", TeamID: "verify-team", DependsOn: []string{"default"},
+		Inputs: types.InputSpec{UserMessage: true},
+	}
+	defs.Teams["default-team"] = types.Team{
+		ID:     "default-team",
+		Calls:  map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
+		Output: types.OutputSpec{From: "answer", Record: "Plan"},
+	}
+	defs.Agents = map[string]types.AgentConfig{"answer-only": {Name: "answer-only"}}
+	defs.Flow.Events = []types.FlowEventSub{
+		{
+			ID:   "needs-plan",
+			On:   types.EventMatch{Source: "gh", Type: "pull_request.review_comment.*"},
+			Team: "verify",
+		},
+		{
+			ID:   "pr-review",
+			On:   types.EventMatch{Source: "gh", Type: "pull_request.review_comment.*"},
+			Team: "default",
+		},
+	}
+	store := storage.NewFileStore(quietTempDir(t))
+	rec := &eventTurnRecorder{}
+	rt := newTestRuntime(defs, rec, storage.NewJSONLSessionWriter(store), nil)
+	rt.SetEventDedupe(NewFileEventDedupe(store))
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-event-partial", types.SessionIdle)
+
+	in := eventInput("gh", "evt-partial", "pull_request.review_comment.created", map[string]any{"number": 143})
+	_, err := rt.EnqueueEvent(ctx, session.ID, in, false)
+	require.Error(t, err, "the refused subscription's error is still reported")
+	require.Len(t, rec.recorded(), 1, "the other subscription still ran")
+
+	events, replayErr := rt.replayFlowEvents(ctx, session.ID)
+	require.NoError(t, replayErr)
+	skipped := 0
+	for _, event := range events {
+		if event.Type == types.EventEventSkipped {
+			skipped++
+			require.Equal(t, "verify", event.Payload["team"])
+		}
+	}
+	require.Equal(t, 1, skipped)
+
+	// Something started, so the key was consumed: a redelivery is a duplicate.
+	again, err := rt.EnqueueEvent(ctx, session.ID, in, false)
+	require.NoError(t, err)
+	require.True(t, again.Duplicate)
+	require.Len(t, rec.recorded(), 1, "a duplicate must not run the surviving subscription twice")
+}
+
+// When every matched subscription is refused, the delivery ran nobody: the key
+// must stay unclaimed so the provider's redelivery gets another chance instead
+// of being answered as a duplicate nobody ever executed.
+func TestEnqueueEventAllRefusedDoesNotConsumeKey(t *testing.T) {
+	defs := eventDefinitions()
+	defs.Flow.Teams["verify"] = types.FlowTeamBinding{
+		ID: "verify", TeamID: "verify-team", DependsOn: []string{"default"},
+		Inputs: types.InputSpec{UserMessage: true},
+	}
+	defs.Teams["default-team"] = types.Team{
+		ID:     "default-team",
+		Calls:  map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
+		Output: types.OutputSpec{From: "answer", Record: "Plan"},
+	}
+	defs.Teams["verify-team"] = types.Team{
+		ID:    "verify-team",
+		Calls: map[string]types.Call{"answer": {Type: types.CallAgent, AgentID: "answer-only"}},
+	}
+	defs.Agents = map[string]types.AgentConfig{"answer-only": {Name: "answer-only"}}
+	defs.Flow.Events = []types.FlowEventSub{{
+		ID:   "needs-plan",
+		On:   types.EventMatch{Source: "gh", Type: "pull_request.review_comment.*"},
+		Team: "verify",
+	}}
+	store := storage.NewFileStore(quietTempDir(t))
+	rec := &eventTurnRecorder{}
+	rt := newTestRuntime(defs, rec, storage.NewJSONLSessionWriter(store), nil)
+	rt.SetEventDedupe(NewFileEventDedupe(store))
+	ctx := context.Background()
+	session := seedMailboxSession(t, rt, "fs-event-allrefused", types.SessionIdle)
+
+	in := eventInput("gh", "evt-refused", "pull_request.review_comment.created", map[string]any{"number": 143})
+	_, err := rt.EnqueueEvent(ctx, session.ID, in, false)
+	require.Error(t, err)
+	require.Empty(t, rec.recorded())
+
+	// Nothing was consumed: the next delivery is not a duplicate.
+	seen, seenErr := NewFileEventDedupe(store).Seen(ctx, "gh", "evt-refused")
+	require.NoError(t, seenErr)
+	require.False(t, seen, "an all-refused delivery must not claim the idempotency key")
+
+	// A redelivery is not short-circuited as a duplicate: it is attempted again
+	// and reports the same refusal, because the event was never consumed.
+	again, retryErr := rt.EnqueueEvent(ctx, session.ID, in, false)
+	require.Error(t, retryErr)
+	require.False(t, again.Duplicate, "a retry of an all-refused delivery must not be answered as a duplicate")
+	require.Empty(t, rec.recorded())
+
+}
+
+// consume compaction: rows past the 7-day window are removed from the file on
+// the first load, so the log does not grow forever.
+func TestFileEventDedupeCompactsExpiredOnLoad(t *testing.T) {
+	store := storage.NewFileStore(quietTempDir(t))
+	now := time.Now().UTC()
+	expired := consumedEvent{Source: "old", EventID: "e-old", At: now.Add(-8 * 24 * time.Hour)}
+	fresh := consumedEvent{Source: "new", EventID: "e-new", At: now}
+	data, err := json.Marshal(expired)
+	require.NoError(t, err)
+	data = append(data, '\n')
+	second, err := json.Marshal(fresh)
+	require.NoError(t, err)
+	data = append(data, second...)
+	data = append(data, '\n')
+	require.NoError(t, store.Append(consumedEventsPath, data))
+
+	dedupe := NewFileEventDedupe(store)
+	seen, err := dedupe.Seen(context.Background(), "old", "e-old")
+	require.NoError(t, err)
+	require.False(t, seen, "an expired row is not a consumed event")
+
+	kept, err := store.Read(consumedEventsPath)
+	require.NoError(t, err)
+	lines := []string{}
+	for _, line := range strings.Split(string(kept), "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, line)
+		}
+	}
+	require.Len(t, lines, 1, "the expired row is dropped from the file")
+	require.Contains(t, lines[0], "e-new")
+
+	seen, err = dedupe.Seen(context.Background(), "new", "e-new")
+	require.NoError(t, err)
+	require.True(t, seen)
+}

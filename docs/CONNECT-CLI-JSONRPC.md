@@ -346,6 +346,8 @@ approve   # 响应中途审批门禁（waiting_approval）
 | `params.input` | string | 是 | 本轮用户输入（别名 `message`；两者至少给一个） |
 | `params.team` | string | 否 | 本轮从哪个 Team binding 起跑；不传则用 Flow 的 entry。文本首部的 `@name` 等价，客户端能确定目标时直接传参数即可，不必依赖解析 |
 | `params.follow_async` | bool | 否 | 为 true 时保持订阅到派发出去的后台轮次结束（最长 15 分钟） |
+| `params.origin` | string | 否 | 本轮来源：缺省/`user` 是人；`event`/`schedule` 为外部触发，必须带 `trigger`。其它值 `-32602` |
+| `params.trigger` | object | 否 | 外部事件标识：`kind`/`source`/`event_id`/`type`/`fired_at`/`payload`；`origin` 为 `event`/`schedule` 时 `source` 与 `event_id` 必填，缺 `-32602`。`origin` 为外部触发时 `team`/`task_key`/`new_instance` 也不允许（`-32602`），目标 Team 由 Flow 的 `events:` 订阅决定 |
 
 ### 6.1 新建 FlowSession
 
@@ -521,6 +523,8 @@ bundle.Flow.ResumeApprovalWithResponse(ctx, sessionID, types.HITLResponse{
 | `records` | array | 可选的记录摘要 |
 | `usage` | object | 本轮 token 用量；恒存在，全 0 表示未统计 |
 | `pending_approvals` | array | 停在 `waiting_approval` 时的待审批项（含 `approval_id`），见 §6.3 |
+| `queued` | bool | 消息被受理但排入信箱（当前轮次/目标 Team 忙），稍后作为新的一轮执行 |
+| `duplicate` | bool | 外部事件的 `(source, event_id)` 已消费过：未起任何轮，按已处理对待 |
 | `error` | string | 可选的业务错误信息 |
 
 ### 7.1 Session ID 约定

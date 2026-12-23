@@ -44,6 +44,11 @@ type consumedEvent struct {
 // second process sharing the same workspace could still claim the same event
 // twice, which is why the design leaves at-most-once across processes out of
 // scope for a single-process server.
+//
+// The same single-writer assumption covers the retention rewrite in load(): the
+// file is rewritten in place once per process start, so a deployment that runs
+// two servers over one workspace would race that rewrite against the other's
+// append and could lose a row. One workspace, one process.
 type FileEventDedupe struct {
 	files storage.FileStore
 	now   func() time.Time
@@ -77,6 +82,8 @@ func (d *FileEventDedupe) load() error {
 		return err
 	}
 	cutoff := d.now().Add(-eventRetention)
+	var kept []string
+	dropped := 0
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -90,9 +97,22 @@ func (d *FileEventDedupe) load() error {
 			continue
 		}
 		if !row.At.IsZero() && row.At.Before(cutoff) {
+			dropped++
 			continue
 		}
+		kept = append(kept, line)
 		d.seen[eventKey(row.Source, row.EventID)] = row.At
+	}
+	// Expired rows are dropped from the file once, at the first load of a
+	// process: Mark only appends, so without this the log grows without bound.
+	// A failed rewrite keeps the in-memory index (the rows are already gone from
+	// it) and the next process start tries again.
+	if dropped > 0 {
+		compacted := ""
+		if len(kept) > 0 {
+			compacted = strings.Join(kept, "\n") + "\n"
+		}
+		_ = d.files.Write(consumedEventsPath, []byte(compacted))
 	}
 	d.loaded = true
 	return nil

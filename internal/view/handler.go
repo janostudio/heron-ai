@@ -259,8 +259,13 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// UseNumber keeps an event payload's numbers as the literal the caller sent:
+	// decoding them to float64 would print 1234567890 as 1.23456789e+09 in a
+	// filter comparison or a dispatch value.
 	var req flowInputRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&req); err != nil {
 		// An empty body asks for a blank session rather than reporting a bad
 		// request: the "new session" button sends `{}`, and a client that opens
 		// the conversation first sends nothing at all.
@@ -271,6 +276,14 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Input == "" {
 		req.Input = req.Message
+	}
+	// Origin/trigger are checked before the empty-input shortcut: a bad origin
+	// is the caller's mistake and must be reported even when the body carries
+	// nothing else.
+	origin, trigger, err := requestOrigin(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	// Another turn on an existing session belongs to POST /api/sessions/{id}/turns.
 	// A caller that still names a session here is told so rather than silently
@@ -320,11 +333,6 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Input = contentBlockText(blocks)
 	}
-	origin, trigger, err := requestOrigin(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	var result types.FlowTurnResult
 	in := types.UserInput{
 		Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey,
@@ -335,6 +343,16 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		// A targeted message needs a session to be aimed inside. Creating one
 		// and then running the turn keeps the target meaningful; Start has no
 		// way to express it.
+		if isExternalOrigin(in.Origin) && in.Trigger != nil {
+			// A redelivery answered before any session exists must not leave an
+			// empty session behind: ask the idempotency store first.
+			if dedupe, ok := h.runtime.(types.EventDedupeRuntime); ok {
+				if seen, seenErr := dedupe.EventConsumed(r.Context(), in.Trigger.Source, in.Trigger.EventID); seenErr == nil && seen {
+					writeJSON(w, types.FlowTurnResult{Duplicate: true})
+					return
+				}
+			}
+		}
 		var session types.FlowSession
 		if creator, ok := h.runtime.(types.SessionCreator); ok {
 			session, err = creator.CreateSession(r.Context(), req.FlowID)
@@ -377,7 +395,9 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 	}
 	wait := r.URL.Query().Get("wait") == "1"
 	var req flowInputRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&req); err != nil {
 		writeDecodeError(w, err)
 		return
 	}
@@ -909,6 +929,9 @@ func isExternalOrigin(origin string) bool {
 func requestOrigin(req flowInputRequest) (string, *types.TriggerInfo, error) {
 	origin := strings.TrimSpace(req.Origin)
 	if err := types.ValidateTrigger(origin, req.Trigger); err != nil {
+		return "", nil, err
+	}
+	if err := types.ValidateEventTargeting(origin, req.Team, req.TaskKey, req.NewInstance); err != nil {
 		return "", nil, err
 	}
 	return origin, req.Trigger, nil

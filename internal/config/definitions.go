@@ -1218,7 +1218,14 @@ func validateEventSubscriptions(flow types.Flow) error {
 			return fmt.Errorf("event %q: team %q uses lifecycle isolated; an event can only start a shared team", id, team)
 		}
 		if filter := strings.TrimSpace(sub.Filter); filter != "" {
-			if _, _, ok := parseEventFilter(filter); !ok {
+			if _, _, ok := types.SplitEventFilter(filter); !ok {
+				// Name the offending path when it is the reason, so the message
+				// says which field is unknown rather than only that the shape is off.
+				if parts := strings.SplitN(filter, "==", 2); len(parts) == 2 {
+					if pathErr := types.ValidateEventPath(parts[0]); pathErr != nil {
+						return fmt.Errorf("event %q: filter %v", id, pathErr)
+					}
+				}
 				return fmt.Errorf("event %q: filter %q is not a field comparison (want \"path == value\")", id, filter)
 			}
 		}
@@ -1229,23 +1236,10 @@ func validateEventSubscriptions(flow types.Flow) error {
 			if strings.TrimSpace(value) == "" {
 				return fmt.Errorf("event %q: dispatch %q must name a field", id, key)
 			}
+			if pathErr := types.ValidateEventPath(value); pathErr != nil {
+				return fmt.Errorf("event %q: dispatch %q: %v", id, key, pathErr)
+			}
 		}
 	}
 	return nil
-}
-
-// parseEventFilter splits "path == value" into its halves.
-func parseEventFilter(filter string) (string, string, bool) {
-	parts := strings.SplitN(filter, "==", 2)
-	if len(parts) != 2 {
-		return "", "", false
-	}
-	path := strings.TrimSpace(parts[0])
-	if path == "" || strings.TrimSpace(parts[1]) == "" {
-		return "", "", false
-	}
-	if !strings.HasPrefix(path, "payload.") && !strings.HasPrefix(path, "trigger.") {
-		return "", "", false
-	}
-	return path, strings.TrimSpace(parts[1]), true
 }

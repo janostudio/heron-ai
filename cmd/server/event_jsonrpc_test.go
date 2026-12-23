@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -16,12 +17,21 @@ import (
 // events, recording what the event path was handed.
 type eventJSONRPCStub struct {
 	jsonRPCFlowRuntimeStub
-	events []types.UserInput
-	async  []bool
+	events       []types.UserInput
+	async        []bool
+	createCalls  int
+	consumedKeys map[string]bool
 }
 
 func (s *eventJSONRPCStub) CreateSession(_ context.Context, _ string) (types.FlowSession, error) {
+	s.createCalls++
 	return types.FlowSession{ID: "fs-new"}, nil
+}
+
+// EventConsumed answers from a fixed key set so a test can exercise the
+// session-free duplicate short-circuit.
+func (s *eventJSONRPCStub) EventConsumed(_ context.Context, source, eventID string) (bool, error) {
+	return s.consumedKeys[source+"\x00"+eventID], nil
 }
 
 func (s *eventJSONRPCStub) EnqueueEvent(_ context.Context, _ string, in types.UserInput, async bool) (types.FlowTurnResult, error) {
@@ -114,4 +124,60 @@ func TestJSONRPCTurnWithoutOriginStaysUserTurn(t *testing.T) {
 
 	require.Empty(t, stub.events)
 	require.Equal(t, 1, stub.resumeCalls, "an idle plain turn still resumes")
+}
+
+// Numbers in the request body must reach the runtime as the literal the caller
+// sent: decoding to float64 would print 1234567890 as 1.23456789e+09 in a
+// filter comparison or a dispatch value.
+func TestJSONRPCEventKeepsNumbersAsWritten(t *testing.T) {
+	stub := &eventJSONRPCStub{}
+	stub.status = types.FlowSession{ID: "fs-1", Status: types.SessionIdle}
+	var output bytes.Buffer
+	server := newJSONRPCServer(stub, "test-flow", &output)
+	require.NoError(t, server.Serve(context.Background(), strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"turn","params":{"session_id":"fs-1","input":"hi","origin":"event",`+
+			`"trigger":{"source":"gh","event_id":"evt-num","payload":{"number":1000000,"id":1234567890}}}}`+"\n")))
+
+	require.Len(t, stub.events, 1)
+	require.NotNil(t, stub.events[0].Trigger)
+	payload := stub.events[0].Trigger.Payload
+	require.Equal(t, "1000000", fmt.Sprint(payload["number"]))
+	require.Equal(t, "1234567890", fmt.Sprint(payload["id"]), "no exponent")
+}
+
+// A ticket that names its own target Team is refused: the destination comes from
+// the flow's event subscription.
+func TestJSONRPCEventRejectsTargetFields(t *testing.T) {
+	stub := &eventJSONRPCStub{}
+	var output bytes.Buffer
+	server := newJSONRPCServer(stub, "test-flow", &output)
+	require.NoError(t, server.Serve(context.Background(), strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"turn","params":{"session_id":"fs-1","input":"hi","origin":"event",`+
+			`"trigger":{"source":"gh","event_id":"evt-1"},"team":"other"}}`+"\n")))
+
+	response := decodeLastResponse(t, &output)
+	require.NotNil(t, response.Error)
+	require.Equal(t, jsonRPCInvalidParams, response.Error.Code)
+	require.Empty(t, stub.events)
+}
+
+// A redelivery of a consumed event with no session must answer duplicate without
+// opening an empty session.
+func TestJSONRPCEventDuplicateWithoutSessionDoesNotCreate(t *testing.T) {
+	stub := &eventJSONRPCStub{consumedKeys: map[string]bool{"gh\x00evt-dup": true}}
+	var output bytes.Buffer
+	server := newJSONRPCServer(stub, "test-flow", &output)
+	require.NoError(t, server.Serve(context.Background(), strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"turn","params":{"input":"hi","origin":"event",`+
+			`"trigger":{"source":"gh","event_id":"evt-dup"}}}`+"\n")))
+
+	response := decodeLastResponse(t, &output)
+	require.Nil(t, response.Error)
+	var result jsonRPCTurnResult
+	raw, err := json.Marshal(response.Result)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &result))
+	require.True(t, result.Duplicate)
+	require.Zero(t, stub.createCalls, "a duplicate must not open a session")
+	require.Empty(t, stub.events, "the duplicate must not reach EnqueueEvent")
 }
