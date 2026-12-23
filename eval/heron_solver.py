@@ -21,15 +21,14 @@ import time
 import uuid
 from pathlib import Path
 
-import yaml
 from inspect_ai.solver import Generate, TaskState, solver
 
 from heron_checks import evaluate, summarize
 from heron_events import build_messages, observe, summary
+from heron_user import apply_arm as _apply_arm, copy_user_workspace, prepare_user_workspace
 
 EVAL_DIR = Path(__file__).resolve().parent
-CODE_TOOLS = {"Bash", "Read", "Write", "Grep", "Glob"}
-FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?(.*)\Z", re.S)
+LEVEL_BY_KIND = {"agent": "l1", "team": "l2", "flow": "l3"}
 
 RESULT_LIFECYCLE_KEYS = (
     "run_id",
@@ -55,32 +54,19 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _apply_arm(workspace: Path, arm: str) -> None:
-    """Switch an agent between the code-tool surface and the REPL surface.
-
-    Declaring REPL moves the code tools into the program and removes them from
-    the injected surface, so the two arms differ in tools.builtin as well as in
-    settings.json; flipping only settings.json would leave one arm without any
-    code tool at all.
-    """
-    for agent_md in sorted((workspace / ".agents" / "agents").glob("*/AGENT.md")):
-        text = agent_md.read_text(encoding="utf-8")
-        match = FRONTMATTER.match(text)
-        if not match:
-            continue
-        meta = yaml.safe_load(match.group(1)) or {}
-        tools = meta.setdefault("tools", {})
-        builtin = list(tools.get("builtin") or [])
-        if arm == "repl-on" and CODE_TOOLS & set(builtin):
-            tools["builtin"] = [name for name in builtin if name not in CODE_TOOLS] + ["REPL"]
-        elif arm == "repl-off":
-            tools["builtin"] = [name for name in builtin if name != "REPL"]
-        dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).strip()
-        agent_md.write_text(f"---\n{dumped}\n---\n\n{match.group(2)}", encoding="utf-8")
-
-
-def _prepare_workspace(workspace: Path, scaffold: str, arm: str, model: str) -> list[str]:
+def _prepare_workspace(
+    workspace: Path,
+    scaffold: str,
+    arm: str,
+    model: str,
+    heron_cfg: dict | None = None,
+    source_workspace: str | None = None,
+) -> tuple[list[str], str]:
+    """Prepare the run workspace and return (invalid reasons, flow path)."""
+    if scaffold == "user":
+        return prepare_user_workspace(workspace, source_workspace or ".", heron_cfg or {}, arm)
     reasons: list[str] = []
+    flow = ".agents/flows/default.yml"
     scaffold_dir = EVAL_DIR / "scaffolds" / scaffold / ".agents"
     shutil.copytree(scaffold_dir, workspace / ".agents")
     _apply_arm(workspace, arm)
@@ -115,7 +101,7 @@ def _prepare_workspace(workspace: Path, scaffold: str, arm: str, model: str) -> 
         workspace / ".agents" / "settings.json",
         {"tools": {"repl": {"enabled": arm == "repl-on"}}},
     )
-    return reasons
+    return reasons, flow
 
 
 def _stop_process(proc: subprocess.Popen) -> None:
@@ -231,9 +217,10 @@ def _run_turn(
     stream_path: Path,
     stderr_path: Path,
     wait_wakeup: bool = False,
+    flow: str = ".agents/flows/default.yml",
 ) -> tuple[dict | None, bool]:
     heron_bin = _heron_bin()
-    command = [heron_bin, "--json-rpc", "--flow", ".agents/flows/default.yml"]
+    command = [heron_bin, "--json-rpc", "--flow", flow]
     response: dict | None = None
     timed_out = False
 
@@ -364,6 +351,7 @@ def _run_sample(
     timeout: float,
     arm: str,
     model: str,
+    workspace_dir: str = ".",
 ) -> TaskState:
     metadata = dict(state.metadata or {})
     sample_id = str(state.sample_id)
@@ -371,6 +359,9 @@ def _run_sample(
     scaffold = str(heron_cfg.get("scaffold") or "agent")
     checks = list(metadata.get("checks") or [])
     template_rel = str(metadata.get("workspace_template") or "")
+    target = dict(heron_cfg.get("target") or {}) if scaffold == "user" else {}
+    fixture = str(heron_cfg.get("fixture") or ("empty" if scaffold == "user" else ""))
+    level = LEVEL_BY_KIND.get(str(target.get("kind") or ""), "") if scaffold == "user" else ""
     epoch = int(getattr(state, "epoch", 0) or 0)
 
     safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", sample_id).strip(".") or "sample"
@@ -403,12 +394,26 @@ def _run_sample(
         "cache_hit_tokens": 0,
         "stop_reason": "",
         "session_id": "",
+        "target": target,
+        "level": level,
+        "fixture": fixture,
     }
     run_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        shutil.copytree(Path(cases_dir) / template_rel, workspace)
-        invalid = _prepare_workspace(workspace, scaffold, arm, model)
+        cases_root = Path(cases_dir)
+        if scaffold == "user":
+            if fixture == "workspace":
+                copy_user_workspace(workspace_dir, workspace)
+            else:
+                workspace.mkdir(parents=True, exist_ok=True)
+            if template_rel:
+                shutil.copytree(cases_root / template_rel, workspace, dirs_exist_ok=True)
+        else:
+            shutil.copytree(cases_root / template_rel, workspace)
+        invalid, flow = _prepare_workspace(
+            workspace, scaffold, arm, model, heron_cfg=heron_cfg, source_workspace=workspace_dir
+        )
         result["invalid_reasons"].extend(invalid)
 
         if not invalid:
@@ -423,6 +428,7 @@ def _run_sample(
                 run_dir / "stream.jsonl",
                 run_dir / "heron.stderr",
                 wait_wakeup=bool(heron_cfg.get("wait_wakeup")),
+                flow=flow,
             )
             if timed_out:
                 result["invalid_reasons"].append(f"timeout after {timeout:g}s")
@@ -496,6 +502,8 @@ def _run_sample(
             "epoch": epoch,
             "run_id": run_id,
             "scaffold": scaffold,
+            "target": target,
+            "fixture": fixture,
             "timeout": timeout,
             "workspace_template": template_rel,
             "heron_bin": heron_bin,
@@ -510,10 +518,17 @@ def _run_sample(
 
 
 @solver
-def heron_solver(cases_dir: str, output_dir: str, timeout: float, arm: str, model: str):
+def heron_solver(
+    cases_dir: str,
+    output_dir: str,
+    timeout: float,
+    arm: str,
+    model: str,
+    workspace: str = ".",
+):
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         return await asyncio.to_thread(
-            _run_sample, state, cases_dir, output_dir, float(timeout), arm, model
+            _run_sample, state, cases_dir, output_dir, float(timeout), arm, model, workspace
         )
 
     return solve

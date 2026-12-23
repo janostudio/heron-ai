@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from heron_cases import CaseError, load_cases
 from heron_checks import evaluate, summarize
 from heron_events import observe
-from heron_cli import load_config, resolve_model, resolve_run_defaults
+from heron_cli import collect_results, load_config, resolve_model, resolve_run_defaults
+from heron_user import prepare_user_workspace
 
 
 def _write_session(root: Path, events: list[dict]) -> Path:
@@ -115,6 +116,111 @@ class LoadCasesTests(unittest.TestCase):
             with self.assertRaises(CaseError) as ctx:
                 load_cases(root)
             self.assertIn("does not exist", str(ctx.exception))
+
+
+class UserCaseTests(unittest.TestCase):
+    def _write_user_case(self, root: Path, sample: dict) -> None:
+        case_dir = root / "l1-demo"
+        case_dir.mkdir(parents=True, exist_ok=True)
+        (case_dir / "dataset.jsonl").write_text(json.dumps(sample) + "\n", encoding="utf-8")
+
+    def _sample(self, **heron_overrides) -> dict:
+        heron = {"scaffold": "user", "target": {"kind": "agent", "name": "coder"}}
+        heron.update(heron_overrides)
+        return {
+            "id": "l1-demo",
+            "input": "do the thing",
+            "metadata": {"heron": heron, "checks": [{"turn_status": "completed"}]},
+        }
+
+    def test_accepts_user_scaffold_without_template_or_scaffold_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_user_case(root, self._sample())
+            cases = load_cases(root)
+        heron = cases[0]["metadata"]["heron"]
+        self.assertEqual(heron["scaffold"], "user")
+        self.assertEqual(heron["target"], {"kind": "agent", "name": "coder"})
+
+    def test_accepts_user_flow_target_and_workspace_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = self._sample(target={"kind": "flow"}, fixture="workspace")
+            self._write_user_case(root, sample)
+            cases = load_cases(root)
+        self.assertEqual(cases[0]["metadata"]["heron"]["fixture"], "workspace")
+
+    def test_user_scaffold_requires_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = self._sample()
+            del sample["metadata"]["heron"]["target"]
+            self._write_user_case(root, sample)
+            with self.assertRaises(CaseError) as ctx:
+                load_cases(root)
+        self.assertIn("requires metadata.heron.target", str(ctx.exception))
+
+    def test_target_rejected_for_repository_scaffold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "demo-case"
+            (case_dir / "fixtures" / "repo").mkdir(parents=True)
+            sample = _case_sample()
+            sample["metadata"]["heron"]["target"] = {"kind": "agent", "name": "coder"}
+            (case_dir / "dataset.jsonl").write_text(json.dumps(sample) + "\n", encoding="utf-8")
+            with self.assertRaises(CaseError) as ctx:
+                load_cases(root)
+        self.assertIn("only valid with scaffold user", str(ctx.exception))
+
+    def test_user_template_and_workspace_fixture_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "l1-demo" / "fixtures" / "workspace").mkdir(parents=True)
+            sample = self._sample(fixture="workspace")
+            sample["metadata"]["workspace_template"] = "l1-demo/fixtures/workspace"
+            self._write_user_case(root, sample)
+            with self.assertRaises(CaseError) as ctx:
+                load_cases(root)
+        self.assertIn("cannot be combined", str(ctx.exception))
+
+    def test_rejects_invalid_target_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_user_case(root, self._sample(target={"kind": "team", "name": "../escape"}))
+            with self.assertRaises(CaseError) as ctx:
+                load_cases(root)
+        self.assertIn("may only use", str(ctx.exception))
+
+    def test_new_checks_validate(self) -> None:
+        good = [
+            {"file_exists": {"glob": "out/*.md", "min_bytes": 1}},
+            {"file_contains": {"glob": "out/report.md", "text": "total"}},
+            {"tool_arguments": {"name": "Write", "match": {"file": "out/report.md", "mode": "replace"}}},
+            {"final_text_matches": r"total\s*=\s*\d+"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = self._sample()
+            sample["metadata"]["checks"] = [{"turn_status": "completed"}, *good]
+            self._write_user_case(root, sample)
+            self.assertEqual(len(load_cases(root)[0]["metadata"]["checks"]), 5)
+
+        bad = [
+            ({"file_exists": {"glob": "../x"}}, "must stay inside"),
+            ({"file_exists": {"glob": "/etc/passwd"}}, "must stay inside"),
+            ({"file_contains": {"glob": "a.txt", "text": ""}}, "non-empty"),
+            ({"tool_arguments": {"name": "Write", "match": {}}}, "non-empty object"),
+            ({"final_text_matches": "("}, "valid regex"),
+        ]
+        for check, message in bad:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sample = self._sample()
+                sample["metadata"]["checks"] = [check]
+                self._write_user_case(root, sample)
+                with self.assertRaises(CaseError) as ctx:
+                    load_cases(root)
+                self.assertIn(message, str(ctx.exception))
 
 
 class ObserveTests(unittest.TestCase):
@@ -572,6 +678,227 @@ class ChecksTests(unittest.TestCase):
         quality, all_passed = summarize(results)
         self.assertEqual(quality, 0.5)
         self.assertFalse(all_passed)
+
+
+class ArtifactCheckTests(unittest.TestCase):
+    def _obs_with_calls(self, calls: list[tuple[str, dict]]) -> object:
+        events = []
+        seq = 1
+        for index, (name, args) in enumerate(calls):
+            events.append(
+                {
+                    "seq": seq,
+                    "type": "session.tool_call.started",
+                    "flow_session_id": "fs_demo",
+                    "payload": {"tool_call_id": f"c{index}", "tool_name": name, "arguments": args},
+                }
+            )
+            seq += 1
+        events.append(
+            {
+                "seq": seq,
+                "type": "session.turn.ended",
+                "flow_session_id": "fs_demo",
+                "payload": {
+                    "stop_reason": "end_turn",
+                    "reply": "done: total=42",
+                    "session": {"status": "idle"},
+                },
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            return observe(_write_session(Path(tmp), events))
+
+    def test_file_exists_and_contains(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "out").mkdir()
+            (root / "out" / "report.md").write_text("total=42\n", encoding="utf-8")
+            (root / "empty.txt").write_text("", encoding="utf-8")
+            obs = self._obs_with_calls([])
+            found = evaluate([{"file_exists": {"glob": "out/*.md", "min_bytes": 1}}], obs, tmp)[0]
+            missing = evaluate([{"file_exists": {"glob": "out/*.pdf"}}], obs, tmp)[0]
+            too_small = evaluate([{"file_exists": {"glob": "empty.txt", "min_bytes": 1}}], obs, tmp)[0]
+            contains = evaluate([{"file_contains": {"glob": "out/*.md", "text": "total=42"}}], obs, tmp)[0]
+            not_contains = evaluate([{"file_contains": {"glob": "out/*.md", "text": "total=7"}}], obs, tmp)[0]
+            escaped = evaluate([{"file_exists": {"glob": "../*"}}], obs, tmp)[0]
+        self.assertTrue(found["passed"], found["detail"])
+        self.assertFalse(missing["passed"])
+        self.assertFalse(too_small["passed"])
+        self.assertTrue(contains["passed"], contains["detail"])
+        self.assertFalse(not_contains["passed"])
+        self.assertFalse(escaped["passed"])
+
+    def test_tool_arguments_matches_substring_and_value(self) -> None:
+        obs = self._obs_with_calls(
+            [
+                ("Write", {"file": "out/report.md", "mode": "replace", "max_bytes": 10}),
+                ("Bash", {"command": "echo hi"}),
+            ]
+        )
+        ok = evaluate([{"tool_arguments": {"name": "Write", "match": {"file": "report.md", "mode": "replace"}}}], obs, ".")[0]
+        number = evaluate([{"tool_arguments": {"name": "Write", "match": {"max_bytes": 10}}}], obs, ".")[0]
+        wrong = evaluate([{"tool_arguments": {"name": "Write", "match": {"file": "missing.md"}}}], obs, ".")[0]
+        absent = evaluate([{"tool_arguments": {"name": "Edit", "match": {"file": "x"}}}], obs, ".")[0]
+        self.assertTrue(ok["passed"], ok["detail"])
+        self.assertTrue(number["passed"], number["detail"])
+        self.assertFalse(wrong["passed"])
+        self.assertFalse(absent["passed"])
+
+    def test_final_text_matches(self) -> None:
+        obs = self._obs_with_calls([])
+        ok = evaluate([{"final_text_matches": r"total=\d+"}], obs, ".")[0]
+        miss = evaluate([{"final_text_matches": r"^sum="}], obs, ".")[0]
+        self.assertTrue(ok["passed"], ok["detail"])
+        self.assertFalse(miss["passed"])
+
+
+class UserWorkspaceTests(unittest.TestCase):
+    def _source_workspace(self, root: Path) -> Path:
+        source = root / "user-ws"
+        agents = source / ".agents"
+        (agents / "agents" / "coder").mkdir(parents=True)
+        (agents / "agents" / "coder" / "AGENT.md").write_text(
+            "---\nname: coder\ntools:\n  builtin:\n    - Bash\n    - Write\n---\n\nFix things.\n",
+            encoding="utf-8",
+        )
+        (agents / "teams").mkdir()
+        (agents / "teams" / "report.yml").write_text(
+            "id: report\ngoal: Make a report.\n\ncalls:\n  work:\n    type: agent\n    agent: coder\n    inputs:\n      user_message: true\n    output:\n      record: TaskResult\n\noutput:\n  from: work\n  record: TaskResult\n",
+            encoding="utf-8",
+        )
+        (agents / "flows").mkdir()
+        (agents / "flows" / "default.yml").write_text(
+            "id: default\nentry: report\nteams:\n  report:\n    team: report\n    inputs:\n      user_message: true\n",
+            encoding="utf-8",
+        )
+        (agents / "models.json").write_text(json.dumps({"model": "m1", "models": []}), encoding="utf-8")
+        (agents / "settings.json").write_text(
+            json.dumps({"logging": {"level": "info"}, "tools": {"repl": {"enabled": True}}}),
+            encoding="utf-8",
+        )
+        (agents / "data" / "sessions" / "old").mkdir(parents=True)
+        (agents / "data" / "sessions" / "old" / "flow.jsonl").write_text("{}\n", encoding="utf-8")
+        (agents / "evals" / "cases").mkdir(parents=True)
+        (source / "src").mkdir()
+        (source / "src" / "main.go").write_text("package main\n", encoding="utf-8")
+        return source
+
+    def _prepare(self, root: Path, workspace: Path, heron_cfg: dict, arm: str = "keep"):
+        source = self._source_workspace(root)
+        return prepare_user_workspace(workspace, source, heron_cfg, arm)
+
+    def test_agent_target_writes_wrapper_flow_and_team(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "run" / "workspace"
+            workspace.mkdir(parents=True)
+            reasons, flow = self._prepare(root, workspace, {"target": {"kind": "agent", "name": "coder"}})
+            self.assertEqual(reasons, [])
+            self.assertEqual(flow, ".agents/flows/__eval__.yml")
+            self.assertTrue((workspace / flow).is_file())
+            self.assertTrue((workspace / ".agents" / "teams" / "__eval_agent_team__.yml").is_file())
+            flow_text = (workspace / flow).read_text(encoding="utf-8")
+            self.assertIn("team: __eval_agent_team__", flow_text)
+            self.assertIn("user_message: true", flow_text)
+            # user's own definitions are copied, runtime data is not
+            self.assertTrue((workspace / ".agents" / "agents" / "coder" / "AGENT.md").is_file())
+            self.assertFalse((workspace / ".agents" / "data").exists())
+            self.assertFalse((workspace / ".agents" / "evals").exists())
+            # keep arm leaves tools and settings untouched
+            self.assertEqual(
+                (workspace / ".agents" / "models.json").read_text(encoding="utf-8"),
+                json.dumps({"model": "m1", "models": []}),
+            )
+            settings = json.loads((workspace / ".agents" / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(settings["logging"]["level"], "info")
+            self.assertEqual(settings["tools"]["repl"]["enabled"], True)
+
+    def test_team_target_uses_team_definition_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "run" / "workspace"
+            workspace.mkdir(parents=True)
+            reasons, flow = self._prepare(root, workspace, {"target": {"kind": "team", "name": "report"}})
+            self.assertEqual(reasons, [])
+            flow_text = (workspace / flow).read_text(encoding="utf-8")
+            self.assertIn("entry: report", flow_text)
+            self.assertIn("team: report", flow_text)
+
+    def test_flow_target_points_at_user_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "run" / "workspace"
+            workspace.mkdir(parents=True)
+            reasons, flow = self._prepare(root, workspace, {"target": {"kind": "flow", "name": "default"}})
+            self.assertEqual(reasons, [])
+            self.assertEqual(flow, ".agents/flows/default.yml")
+
+    def test_missing_target_reports_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "run" / "workspace"
+            workspace.mkdir(parents=True)
+            reasons, _ = self._prepare(root, workspace, {"target": {"kind": "agent", "name": "missing"}})
+        self.assertTrue(any("target agent not found" in reason for reason in reasons), reasons)
+
+    def test_arm_override_merges_settings_and_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "run" / "workspace"
+            workspace.mkdir(parents=True)
+            self._prepare(root, workspace, {"target": {"kind": "agent", "name": "coder"}}, arm="repl-on")
+            agent_md = (workspace / ".agents" / "agents" / "coder" / "AGENT.md").read_text(encoding="utf-8")
+            settings = json.loads((workspace / ".agents" / "settings.json").read_text(encoding="utf-8"))
+        self.assertIn("REPL", agent_md)
+        self.assertEqual(settings["tools"]["repl"]["enabled"], True)
+        self.assertEqual(settings["logging"]["level"], "info")
+
+
+class ResultsTests(unittest.TestCase):
+    def test_collect_results_groups_levels_and_details(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "l1-demo" / "keep" / "run-1"
+            run.mkdir(parents=True)
+            (run / "result.json").write_text(
+                json.dumps(
+                    {
+                        "sample_id": "l1-demo",
+                        "arm": "keep",
+                        "level": "l1",
+                        "passed": True,
+                        "quality": 1.0,
+                        "execution_valid": True,
+                        "invalid_reasons": [],
+                        "checks": [{"check": "turn_status", "passed": True, "applicable": True, "detail": "ok"}],
+                        "tokens": {"total_tokens": 10, "prompt_tokens": 8},
+                        "model_rounds": 1,
+                        "stop_reason": "end_turn",
+                        "target": {"kind": "agent", "name": "coder"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (run / "observation.json").write_text(
+                json.dumps(
+                    {
+                        "reply": "all done",
+                        "tools": [{"name": "Write"}, {"name": "Bash"}],
+                        "records": [],
+                        "team_turns": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            summary = collect_results(str(root), detail=True)
+        self.assertEqual(summary["total"], 1)
+        self.assertEqual(summary["arms"]["keep"]["passed"], 1)
+        self.assertEqual(summary["levels"]["l1"]["passed"], 1)
+        detail = summary["details"][0]
+        self.assertEqual(detail["level"], "l1")
+        self.assertEqual(detail["tools"], {"Write": 1, "Bash": 1})
+        self.assertEqual(detail["reply"], "all done")
 
 
 class ConfigTests(unittest.TestCase):

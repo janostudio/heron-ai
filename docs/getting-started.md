@@ -253,7 +253,7 @@ heron --prompt "继续，把刚才的结论整理成三条" --session fs_xxxx
 引擎自带一个入口 Team `meta`：不产出业务结果，只回答"这套配置哪里和它的意图不一致、
 该改哪一个键"。它带四个工具——`Config`（生效配置）、`Record`（本会话事件）、`Logs`
 （执行日志）三个只读工具，以及 `Knowledge`（把会话的新增事件蒸馏成知识、归档过期条目），
-以及三个内置 skill（配置知识 / 工作流 / 正文写法）。这些 skill
+以及四个内置 skill（配置知识 / 工作流 / 正文写法 / 评测）。这些 skill
 编译在二进制里，`heron skill` 可以列出它们，工作区不需要安装副本。
 
 把它设成入口，要**显式声明绑定**：
@@ -279,13 +279,14 @@ teams:
 `entry team "meta" is declared user_only, which the entry already implies; drop the flag`
 ——那句 "drop the flag" 指的是引擎补的绑定，不是你写的配置。
 
-它能做三类事，都可以直接问：
+它能做四类事，都可以直接问：
 
 | 你说 | 它交什么 |
 |---|---|
 | "帮我做一个审 PR 的 agent" | 最小可跑配置，`--check-config` 通过，跑一轮真实输入 |
 | "刚才为什么没进 review" | 定位到入口 / 路由 / 输入 / 执行 / 表达中的一层，给一个键的建议 |
 | "跑了几天，怎么更省" | 指标 + 假设排序 + 单键实验方案 + 回滚方式 |
+| "测测这个 agent 行不行" | `.agents/evals/cases/` 下按层级出的题 + `heron eval` 跑一次的结果 |
 
 两个边界先知道：**写配置定义与写普通文件都直接落盘**，只有引擎的命令底线（`rm -rf` / `sudo` /
 `shutdown` / `mkfs` / `git reset --hard`，以及写 `.env*`）命中时才停下来等人工确认。它不改自己

@@ -64,7 +64,7 @@ builtin/skills/
 │   └── scripts/
 │       ├── build.sh          # 从源码构建二进制
 │       └── serve.sh          # 后台启停服务（PID 管理）
-├── heron-meta/               # 内置 meta Team 的工作流：搭 / 看 / 调
+├── heron-meta/               # 内置 meta Team 的工作流：搭 / 看 / 调（评测见 heron-eval）
 │   ├── SKILL.md              # 入口：先选模式，再决定读哪份
 │   ├── references/
 │   │   ├── compose.md        # 从需求到最小可跑配置（结构决策 + 交付清单）
@@ -74,6 +74,13 @@ builtin/skills/
 │   └── scripts/
 │       ├── inspect.sh        # 只读 HTTP 取证：/api/config、/api/sessions/<id>/record
 │       └── report.sh         # 组织 issue 正文并打印预填链接
+├── heron-eval/               # 给用户自己的配置出评测题并跑一次：层级 / 断言 / 结果
+│   ├── SKILL.md              # 入口：七条规则、四类通过标准、三档层级
+│   └── references/
+│       ├── cases.md          # 题目文件格式、target、fixture、运行副本
+│       ├── checks.md         # 每条断言的写法与坑
+│       ├── domains.md        # 按领域定通过标准：coding / 办公 / 图片 / 检索 / 编排
+│       └── run.md            # 命令顺序、结果解读、失败分诊、成本
 ├── heron-prompt/             # 三类产物的正文怎么写：AGENT.md / rule / SKILL.md
 │   ├── SKILL.md              # 入口：先选情形，再决定读哪份
 │   └── references/
@@ -92,10 +99,10 @@ builtin/skills/
     └── scripts/              # 校验 / 打包 / 评测聚合（py）
 ```
 
-前三个 skill 的分工：`heron-ai-config` 是**知识与模板**（字段、默认值、症状对照），
-`heron-meta` 是**工作流与输出契约**（怎么搭、怎么定位、怎么持续优化），
+自研 skill 的分工：`heron-ai-config` 是**知识与模板**（字段、默认值、症状对照），
+`heron-meta` 是**编排工作流与输出契约**（怎么搭、怎么定位、怎么持续优化），
 `heron-prompt` 是**这几类产物的正文怎么写**（分层、职责句、完成判据、references 切分，
-以及引擎级提示词与工具描述）。
+以及引擎级提示词与工具描述），`heron-eval` 是**评测工作流**（怎么给用户配置出题、选确定性断言、跑一次并读结果）。
 不要在两处重复同一份内容——新增知识进 `heron-ai-config`，新增流程进 `heron-meta`，
 新增写法判据进 `heron-prompt`。
 

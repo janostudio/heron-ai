@@ -13,8 +13,8 @@ Skills package tools and prompts into reusable bundles.
 ```
 
 The engine also ships Skills of its own — `heron-ai-config`, `heron-meta`,
-`heron-prompt`, plus copies of two upstream Skills, `find-skills` (vercel-labs)
-and `skill-creator` (anthropics). Those live inside the binary, so their `Path`
+`heron-prompt`, `heron-eval`, plus copies of two upstream Skills, `find-skills`
+(vercel-labs) and `skill-creator` (anthropics). Those live inside the binary, so their `Path`
 is a virtual one (`heron://skills/<name>/SKILL.md`) resolved by the file tools
 against the same tree. There is nothing to install and nothing to keep in step:
 a workspace Skill of the same name wins, which is how a project overrides one.

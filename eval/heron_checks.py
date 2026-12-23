@@ -7,6 +7,7 @@ of applicable checks that passed; a check that cannot apply reports
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -257,6 +258,112 @@ def check_mailbox_roundtrip(arg: dict, obs: Observation) -> dict:
     )
 
 
+def _workspace_files(workspace: str, pattern: Any) -> tuple[list[Path], str]:
+    """Files matching a workspace-relative glob; rejects patterns escaping it."""
+    text = str(pattern or "").strip()
+    if not text:
+        return [], "glob is required"
+    rel = Path(text)
+    if rel.is_absolute() or ".." in rel.parts:
+        return [], f"glob {text!r} must stay inside the workspace"
+    root = Path(workspace).resolve()
+    try:
+        candidates = list(root.glob(text))
+    except (ValueError, NotImplementedError) as exc:
+        return [], f"invalid glob {text!r}: {exc}"
+    files: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved.is_file() and resolved.is_relative_to(root):
+            files.append(resolved)
+    return files, ""
+
+
+def check_file_exists(arg: dict, workspace: str) -> dict:
+    pattern = str(arg.get("glob") or "")
+    min_bytes = arg.get("min_bytes", 0)
+    if not isinstance(min_bytes, int) or isinstance(min_bytes, bool) or min_bytes < 0:
+        min_bytes = 0
+    files, problem = _workspace_files(workspace, pattern)
+    if problem:
+        return result("file_exists", False, problem)
+    root = Path(workspace).resolve()
+    kept: list[tuple[str, int]] = []
+    for path in files:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size >= min_bytes:
+            kept.append((path.relative_to(root).as_posix(), size))
+    passed = bool(kept)
+    if kept:
+        shown = ", ".join(f"{rel} ({size}B)" for rel, size in kept[:3])
+        detail = f"{len(kept)} file(s) match {pattern!r}: {shown}"
+    else:
+        detail = f"no file matching {pattern!r} has at least {min_bytes} bytes (matched {len(files)})"
+    return result("file_exists", passed, detail)
+
+
+def check_file_contains(arg: dict, workspace: str) -> dict:
+    pattern = str(arg.get("glob") or "")
+    text = str(arg.get("text") or "")
+    if not text:
+        return result("file_contains", False, "text is required")
+    files, problem = _workspace_files(workspace, pattern)
+    if problem:
+        return result("file_contains", False, problem)
+    root = Path(workspace).resolve()
+    for path in files:
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if text in content:
+            return result("file_contains", True, f"{path.relative_to(root).as_posix()} contains {text!r}")
+    return result(
+        "file_contains",
+        False,
+        f"none of {len(files)} file(s) matching {pattern!r} contains {text!r}",
+    )
+
+
+def _argument_value_matches(actual: Any, want: Any) -> bool:
+    if isinstance(want, str):
+        text = actual if isinstance(actual, str) else json.dumps(actual, ensure_ascii=False)
+        return want in text
+    return actual == want
+
+
+def check_tool_arguments(arg: dict, obs: Observation) -> dict:
+    name = str(arg.get("name") or "").lower()
+    expected = dict(arg.get("match") or {})
+    calls = [call for call in obs.tool_calls if call.name.lower() == name]
+    for call in calls:
+        arguments = call.arguments or {}
+        if all(_argument_value_matches(arguments.get(key), want) for key, want in expected.items()):
+            return result("tool_arguments", True, f"{name} call matched {sorted(expected)}")
+    return result(
+        "tool_arguments",
+        False,
+        f"{len(calls)} {name} call(s); none matched {expected}",
+    )
+
+
+def check_final_text_matches(arg: str, obs: Observation) -> dict:
+    pattern = str(arg or "")
+    try:
+        matcher = re.compile(pattern)
+    except re.error as exc:
+        return result("final_text_matches", False, f"invalid regex: {exc}")
+    passed = bool(matcher.search(str(obs.reply or "")))
+    detail = f"pattern {pattern!r} {'found' if passed else 'not found'} in final reply"
+    return result("final_text_matches", passed, detail)
+
+
 def check_survives_compaction(arg: dict, obs: Observation) -> dict:
     text = str(arg.get("text") or "").strip()
     if not text:
@@ -345,6 +452,14 @@ def evaluate(
             results.append(check_tool_called(arg, obs))
         elif name == "final_text_contains":
             results.append(check_final_text_contains(arg, obs))
+        elif name == "final_text_matches":
+            results.append(check_final_text_matches(arg, obs))
+        elif name == "tool_arguments":
+            results.append(check_tool_arguments(arg, obs))
+        elif name == "file_exists":
+            results.append(check_file_exists(arg, workspace))
+        elif name == "file_contains":
+            results.append(check_file_contains(arg, workspace))
         elif name == "team_activated":
             results.append(check_team_activated(arg, obs))
         elif name == "record_consumed":
