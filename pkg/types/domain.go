@@ -24,6 +24,28 @@ type Flow struct {
 	// person continues a task directly (an addressed task bypasses its
 	// dispatcher). Empty means nobody is subscribed.
 	Subscriptions []FlowSubscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
+	// Events declare external triggers: which event starts a turn at which
+	// Team. Separate from Subscriptions on purpose — that one is team-to-team
+	// milestone mail, this one is an external entry point.
+	Events []FlowEventSub `yaml:"events,omitempty" json:"events,omitempty"`
+}
+
+// FlowEventSub binds one external event pattern to a Team. On matches the
+// event, Filter decides whether this delivery should run at all, and Dispatch
+// maps event fields to the dispatch values a command call reads.
+type FlowEventSub struct {
+	ID       string            `yaml:"id" json:"id"`
+	On       EventMatch        `yaml:"on" json:"on"`
+	Team     string            `yaml:"team" json:"team"`
+	Filter   string            `yaml:"filter,omitempty" json:"filter,omitempty"`
+	Dispatch map[string]string `yaml:"dispatch,omitempty" json:"dispatch,omitempty"`
+}
+
+// EventMatch is the matching condition of one subscription. Source is exact;
+// Type is exact, or a prefix when it ends with "*".
+type EventMatch struct {
+	Source string `yaml:"source" json:"source"`
+	Type   string `yaml:"type,omitempty" json:"type,omitempty"`
 }
 
 // FlowSubscription binds a subscriber Team to milestone events of the Teams it

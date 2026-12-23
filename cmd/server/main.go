@@ -1593,6 +1593,7 @@ func checkConfigOnly(flowPath string) int {
 	printBuiltinSkillWarnings(defs)
 	printUnknownSettingsWarnings()
 	printDispatchRecordWarnings(defs)
+	printEventSubscriptions(defs)
 	// The permission posture is validated here: this mode exists to refuse a
 	// deployment that would behave differently than its author thinks, and a
 	// misspelled decision silently falling back to allow is exactly that.
@@ -1843,6 +1844,17 @@ func printDispatchRecordWarnings(defs *types.Definitions) {
 	}
 	for _, warning := range config.DispatchRecordWarnings(defs.Flow, defs.Teams) {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+	}
+}
+
+// printEventSubscriptions names the event subscriptions a Flow declares, so
+// --check-config shows what an external event can start.
+func printEventSubscriptions(defs *types.Definitions) {
+	if defs == nil || len(defs.Flow.Events) == 0 {
+		return
+	}
+	for _, sub := range defs.Flow.Events {
+		fmt.Printf("event %-20s team=%-12s on=%s/%s\n", sub.ID, sub.Team, sub.On.Source, sub.On.Type)
 	}
 }
 

@@ -401,8 +401,12 @@ type FlowTurnResult struct {
 	Queued bool `json:"queued,omitempty"`
 	// Steered is set when the message was handed to a turn that is still
 	// running, so it takes effect within that turn rather than after it.
-	Steered bool   `json:"steered,omitempty"`
-	Reply   string `json:"reply"`
+	Steered bool `json:"steered,omitempty"`
+	// Duplicate is set when an event carried an idempotency key already
+	// consumed: nothing was started, and the caller should treat the delivery
+	// as handled.
+	Duplicate bool   `json:"duplicate,omitempty"`
+	Reply     string `json:"reply"`
 	// FinalReply is the reply of the hop that ended the turn — the Team that
 	// handed the result back to nobody (no activator) or to the user. Reply
 	// is the concatenation of every Team's reply in the turn, which includes
@@ -629,6 +633,22 @@ type AsyncFlowRuntime interface {
 	SubmitInput(ctx context.Context, sessionID string, input string, blocks []ContextBlock) (FlowTurnResult, error)
 }
 
+// TriggerInfo identifies the external event a turn was started by. Source and
+// EventID together are the idempotency key: a redelivery carries the same pair
+// and must not run the event a second time.
+type TriggerInfo struct {
+	// Kind mirrors the turn origin for callers that only fill this one side
+	// ("event" or "schedule"). Empty is read as "event".
+	Kind    string `json:"kind,omitempty"`
+	Source  string `json:"source,omitempty"`
+	EventID string `json:"event_id,omitempty"`
+	Type    string `json:"type,omitempty"`
+	FiredAt string `json:"fired_at,omitempty"`
+	// Payload is the event body: the flow's filter and dispatch mapping read
+	// their values from here.
+	Payload map[string]any `json:"payload,omitempty"`
+}
+
 // UserInput is one message from a person, optionally aimed at a Team.
 //
 // Team names the Flow-local binding the turn should start at. Empty keeps the
@@ -647,6 +667,16 @@ type UserInput struct {
 	// the two are different runs of the same Team and only the second one is
 	// a continuation of an existing task.
 	NewInstance bool
+	// Origin says how the turn was started. Empty means "user"; "event" and
+	// "schedule" are external triggers and are not answered as if a person
+	// asked.
+	Origin string
+	// Trigger carries the event identity and payload when Origin is "event".
+	Trigger *TriggerInfo
+	// DispatchParams are the values an event's dispatch mapping resolved to.
+	// They travel with the message (and through the mailbox) so a command call
+	// in the turn can template a dispatch placeholder.
+	DispatchParams map[string]string
 }
 
 // TargetedFlowRuntime is implemented by a runtime that can start a turn at a
@@ -658,6 +688,31 @@ type UserInput struct {
 type TargetedFlowRuntime interface {
 	HandleUserInput(ctx context.Context, sessionID string, in UserInput) (FlowTurnResult, error)
 	SubmitUserInput(ctx context.Context, sessionID string, in UserInput) (FlowTurnResult, error)
+}
+
+// EventFlowRuntime is implemented by a runtime that accepts an external event
+// delivery. It is optional for the same reason TargetedFlowRuntime is: a stub
+// runtime in a test keeps compiling, and a transport tells "this build cannot
+// take events" apart from "this event was refused".
+type EventFlowRuntime interface {
+	EnqueueEvent(ctx context.Context, sessionID string, in UserInput, async bool) (FlowTurnResult, error)
+}
+
+// EventDedupeRuntime reports whether an event delivery's idempotency key was
+// already consumed, without touching any session. A transport needs it to answer
+// a redelivery for a session that does not exist yet: matching and claiming the
+// key first is what keeps a duplicate from opening an empty session.
+type EventDedupeRuntime interface {
+	EventConsumed(ctx context.Context, source, eventID string) (bool, error)
+}
+
+// EventMatchRuntime reports whether the Flow has a subscription that would
+// accept an event, without needing a session. A transport asks it before
+// creating a session for a delivery, so an event nobody subscribes to (or one
+// its filter rejects) is not given an empty session. Optional: a runtime
+// without it still creates the session and lets the delivery be filtered there.
+type EventMatchRuntime interface {
+	EventWouldFire(ctx context.Context, trigger *TriggerInfo) (bool, error)
 }
 
 type ApprovalFlowRuntime interface {

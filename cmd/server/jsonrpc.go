@@ -93,6 +93,10 @@ type jsonRPCTurnParams struct {
 	// isolated target.
 	TaskKey     string `json:"task_key,omitempty"`
 	NewInstance bool   `json:"new_instance,omitempty"`
+	// Origin says how the turn was started: empty/"user" is a person, "event"
+	// and "schedule" are external triggers. Trigger identifies the event.
+	Origin  string             `json:"origin,omitempty"`
+	Trigger *types.TriggerInfo `json:"trigger,omitempty"`
 }
 
 type jsonRPCTurnResult struct {
@@ -116,6 +120,10 @@ type jsonRPCTurnResult struct {
 	// "approve". Without it, a JSON-RPC-only bridge parked at an approval
 	// gate has no way to advance the session.
 	PendingApprovals []jsonRPCPendingApproval `json:"pending_approvals,omitempty"`
+	// Queued and Duplicate mirror the flow result: the message was stored to
+	// run later, or the event's idempotency key was already consumed.
+	Queued    bool `json:"queued,omitempty"`
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 type jsonRPCPendingApproval struct {
@@ -281,22 +289,38 @@ func (s *jsonRPCServer) handleTurn(ctx context.Context, id json.RawMessage, rawP
 		return s.writeError(id, jsonRPCInvalidParams, "params are required", nil)
 	}
 
+	// UseNumber keeps an event payload's numbers as the literal the caller sent:
+	// decoding them to float64 would print 1234567890 as 1.23456789e+09 in a filter
+	// comparison or a dispatch value.
 	var params jsonRPCTurnParams
-	if err := json.Unmarshal(rawParams, &params); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(rawParams))
+	decoder.UseNumber()
+	if err := decoder.Decode(&params); err != nil {
 		return s.writeError(id, jsonRPCInvalidParams, "params must be an object", nil)
 	}
 	if params.Input == "" {
 		params.Input = params.Message
 	}
-	if strings.TrimSpace(params.Input) == "" {
-		return s.writeError(id, jsonRPCInvalidParams, "input is required", nil)
-	}
 	if params.SessionID == "" {
 		params.SessionID = params.FlowSessionID
 	}
+	origin := strings.TrimSpace(params.Origin)
+	if err := types.ValidateTrigger(origin, params.Trigger); err != nil {
+		return s.writeError(id, jsonRPCInvalidParams, err.Error(), nil)
+	}
+	if err := types.ValidateEventTargeting(origin, params.Team, params.TaskKey, params.NewInstance); err != nil {
+		return s.writeError(id, jsonRPCInvalidParams, err.Error(), nil)
+	}
+	// Input is required for a person's message; an external event carries its
+	// own text (the runtime builds one when none is given), so an event without
+	// input still reaches the delivery path instead of being refused here.
+	if strings.TrimSpace(params.Input) == "" && origin != "event" && origin != "schedule" {
+		return s.writeError(id, jsonRPCInvalidParams, "input is required", nil)
+	}
 
 	pump := s.startTurnPump(ctx, params.SessionID)
-	result, err := executeFlowTurn(ctx, s.runtime, s.flowID, params.SessionID, params.Input, params.Team, params.TaskKey, params.NewInstance)
+	result, err := executeFlowTurnWithOrigin(ctx, s.runtime, s.flowID, params.SessionID, params.Input,
+		params.Team, params.TaskKey, params.NewInstance, origin, params.Trigger)
 	if pump == nil && s.sessions != nil && params.SessionID == "" && result.Session.ID != "" {
 		// A brand-new session has no id until Start returns, so there was no
 		// subscription window to stream from: replay the turn's events as one
@@ -541,6 +565,59 @@ func executeFlowTurn(
 	taskKey string,
 	newInstance bool,
 ) (types.FlowTurnResult, error) {
+	return executeFlowTurnWithOrigin(ctx, runtime, flowID, sessionID, input, team, taskKey, newInstance, "", nil)
+}
+
+func executeFlowTurnWithOrigin(
+	ctx context.Context,
+	runtime types.FlowRuntime,
+	flowID string,
+	sessionID string,
+	input string,
+	team string,
+	taskKey string,
+	newInstance bool,
+	origin string,
+	trigger *types.TriggerInfo,
+) (types.FlowTurnResult, error) {
+	// An external event is not a message at a Team: it is a delivery the
+	// runtime matches against the Flow's event subscriptions. Going through
+	// Resume or Start here would label it as a resume or a user turn.
+	if origin == "event" || origin == "schedule" {
+		events, ok := runtime.(types.EventFlowRuntime)
+		if !ok {
+			return types.FlowTurnResult{}, errors.New("runtime does not support external events")
+		}
+		if sessionID == "" {
+			// A redelivery answered before any session exists must not leave an empty
+			// session behind: ask the idempotency store first.
+			if dedupe, ok := runtime.(types.EventDedupeRuntime); ok && trigger != nil {
+				if seen, seenErr := dedupe.EventConsumed(ctx, trigger.Source, trigger.EventID); seenErr == nil && seen {
+					return types.FlowTurnResult{Duplicate: true}, nil
+				}
+			}
+			// An event nobody subscribes to opens nothing either: ask the Flow's
+			// subscriptions before creating a session for it.
+			if match, ok := runtime.(types.EventMatchRuntime); ok && trigger != nil {
+				if fire, matchErr := match.EventWouldFire(ctx, trigger); matchErr == nil && !fire {
+					return types.FlowTurnResult{}, nil
+				}
+			}
+			creator, ok := runtime.(types.SessionCreator)
+			if !ok {
+				return types.FlowTurnResult{}, errTeamTargetUnsupported
+			}
+			session, createErr := creator.CreateSession(ctx, flowID)
+			if createErr != nil {
+				return types.FlowTurnResult{}, createErr
+			}
+			sessionID = session.ID
+		}
+		return events.EnqueueEvent(ctx, sessionID, types.UserInput{
+			Text: input, Team: team, TaskKey: taskKey, NewInstance: newInstance,
+			Origin: origin, Trigger: trigger,
+		}, false)
+	}
 	if sessionID == "" && strings.TrimSpace(team) == "" {
 		return runtime.Start(ctx, types.StartFlowRequest{
 			FlowID: flowID,
@@ -651,6 +728,8 @@ func jsonRPCTurnResultFrom(result types.FlowTurnResult) jsonRPCTurnResult {
 		Usage:            aggregateTeamUsage(result.TeamResults),
 		Error:            result.Error,
 		PendingApprovals: pending,
+		Queued:           result.Queued,
+		Duplicate:        result.Duplicate,
 	}
 }
 

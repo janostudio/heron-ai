@@ -135,6 +135,9 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 	if err := validateRecordReferences(flow, teams, flowTeamScopes); err != nil {
 		return nil, fmt.Errorf("validate record references: %w", err)
 	}
+	if err := validateEventSubscriptions(flow); err != nil {
+		return nil, fmt.Errorf("validate events: %w", err)
+	}
 
 	workspace, err := resolveWorkspace(flow, teams, agents)
 	if err != nil {
@@ -1173,6 +1176,68 @@ func validateAgentSupportDefinitions(
 				if _, ok := skills[skillName]; !ok {
 					return fmt.Errorf("agent %q references missing skill %q (declared in agents/%s/AGENT.md): add .agents/skills/%s/SKILL.md, fix that file's name: field, or remove the reference", agent.Name, skillName, agent.Name, skillName)
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// validateEventSubscriptions checks the Flow's event subscriptions. The flow
+// file's unknown keys are dropped silently by the decoder, so a misspelled
+// subscription would simply never fire: this is where a wrong one is refused.
+func validateEventSubscriptions(flow types.Flow) error {
+	seen := make(map[string]bool, len(flow.Events))
+	for _, sub := range flow.Events {
+		id := strings.TrimSpace(sub.ID)
+		if id == "" {
+			return fmt.Errorf("event subscription requires an id")
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate event subscription %q", id)
+		}
+		seen[id] = true
+		if strings.TrimSpace(sub.On.Source) == "" {
+			return fmt.Errorf("event %q: on.source is required", id)
+		}
+		pattern := strings.TrimSpace(sub.On.Type)
+		if pattern == "" {
+			return fmt.Errorf("event %q: on.type is required", id)
+		}
+		if strings.Contains(pattern, "*") && !strings.HasSuffix(pattern, "*") {
+			return fmt.Errorf("event %q: on.type supports a trailing * only: %q", id, pattern)
+		}
+		team := strings.TrimSpace(sub.Team)
+		if team == "" {
+			return fmt.Errorf("event %q: team is required", id)
+		}
+		binding, ok := flow.Teams[team]
+		if !ok {
+			return fmt.Errorf("event %q: team %q is not a binding of this flow", id, team)
+		}
+		if binding.EffectiveLifecycle().IsIsolated() {
+			return fmt.Errorf("event %q: team %q uses lifecycle isolated; an event can only start a shared team", id, team)
+		}
+		if filter := strings.TrimSpace(sub.Filter); filter != "" {
+			if _, _, ok := types.SplitEventFilter(filter); !ok {
+				// Name the offending path when it is the reason, so the message
+				// says which field is unknown rather than only that the shape is off.
+				if parts := strings.SplitN(filter, "==", 2); len(parts) == 2 {
+					if pathErr := types.ValidateEventPath(parts[0]); pathErr != nil {
+						return fmt.Errorf("event %q: filter %v", id, pathErr)
+					}
+				}
+				return fmt.Errorf("event %q: filter %q is not a field comparison (want \"path == value\")", id, filter)
+			}
+		}
+		for key, value := range sub.Dispatch {
+			if strings.TrimSpace(key) == "" {
+				return fmt.Errorf("event %q: dispatch key must not be empty", id)
+			}
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("event %q: dispatch %q must name a field", id, key)
+			}
+			if pathErr := types.ValidateEventPath(value); pathErr != nil {
+				return fmt.Errorf("event %q: dispatch %q: %v", id, key, pathErr)
 			}
 		}
 	}

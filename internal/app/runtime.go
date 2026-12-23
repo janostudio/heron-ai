@@ -676,6 +676,10 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// its own goroutine — the dispatch goroutine must not block on a whole
 	// turn — and logs, never panics, on failure.
 	flowRuntime.SetAsyncDispatch(true)
+	// Event idempotency lives in the workspace, which the flow package does not
+	// know about: the consumed log is wired in here, next to the file store
+	// everything else under .agents/data is read through.
+	flowRuntime.SetEventDedupe(flow.NewFileEventDedupe(files))
 	flowRuntime.SetWaker(func(sessionID string) {
 		go func() {
 			if _, err := flowRuntime.ResumeForMailbox(context.Background(), sessionID); err != nil {

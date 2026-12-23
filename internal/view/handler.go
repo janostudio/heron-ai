@@ -230,6 +230,11 @@ type flowInputRequest struct {
 	TaskKey string `json:"task_key,omitempty"`
 	// NewInstance asks for a new isolated instance of Team.
 	NewInstance bool `json:"new_instance,omitempty"`
+	// Origin says how the turn was started: empty/"user" is a person, "event"
+	// and "schedule" are external triggers. Any other value is refused.
+	Origin string `json:"origin,omitempty"`
+	// Trigger identifies the external event when Origin is "event".
+	Trigger *types.TriggerInfo `json:"trigger,omitempty"`
 	// Source labels where an empty session came from ("meta" for the one
 	// conversation with meta). It is written into the session record, because
 	// the page has to find that conversation again from any browser — a mark in
@@ -265,8 +270,13 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// UseNumber keeps an event payload's numbers as the literal the caller sent:
+	// decoding them to float64 would print 1234567890 as 1.23456789e+09 in a
+	// filter comparison or a dispatch value.
 	var req flowInputRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&req); err != nil {
 		// An empty body asks for a blank session rather than reporting a bad
 		// request: the "new session" button sends `{}`, and a client that opens
 		// the conversation first sends nothing at all.
@@ -277,6 +287,21 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Input == "" {
 		req.Input = req.Message
+	}
+	// Origin/trigger are checked before the empty-input shortcut: a bad origin
+	// is the caller's mistake and must be reported even when the body carries
+	// nothing else.
+	origin, trigger, err := requestOrigin(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// An external event is a delivery, not a message: match it and claim its key
+	// before any session exists, so an unmatched event (even one that carries no
+	// input) does not open an empty session and lose its events.
+	if isExternalOrigin(origin) {
+		h.handleEventRun(w, r, req, origin, trigger)
+		return
 	}
 	// Another turn on an existing session belongs to POST /api/sessions/{id}/turns.
 	// A caller that still names a session here is told so rather than silently
@@ -327,9 +352,12 @@ func (h *Handler) HandleRun(w http.ResponseWriter, r *http.Request) {
 		req.Input = contentBlockText(blocks)
 	}
 	var result types.FlowTurnResult
-	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey, NewInstance: req.NewInstance}
+	in := types.UserInput{
+		Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey,
+		NewInstance: req.NewInstance, Origin: origin, Trigger: trigger,
+	}
 	switch {
-	case h.aimsAtTeam(in):
+	case h.aimsAtTeam(in) || isExternalOrigin(in.Origin):
 		// A targeted message needs a session to be aimed inside. Creating one
 		// and then running the turn keeps the target meaningful; Start has no
 		// way to express it.
@@ -374,22 +402,29 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wait := r.URL.Query().Get("wait") == "1"
+	var req flowInputRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if req.Input == "" {
+		req.Input = req.Message
+	}
+	origin, trigger, err := requestOrigin(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	var submitter types.AsyncFlowRuntime
-	if !wait {
+	if !wait && !isExternalOrigin(origin) {
 		var ok bool
 		submitter, ok = h.runtime.(types.AsyncFlowRuntime)
 		if !ok {
 			http.Error(w, "runtime does not support asynchronous input", http.StatusNotImplemented)
 			return
 		}
-	}
-	var req flowInputRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	if req.Input == "" {
-		req.Input = req.Message
 	}
 	blocks, err := requestContextBlocks(req)
 	if err != nil {
@@ -403,7 +438,10 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Input) == "" {
 		req.Input = contentBlockText(blocks)
 	}
-	in := types.UserInput{Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey, NewInstance: req.NewInstance}
+	in := types.UserInput{
+		Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey,
+		NewInstance: req.NewInstance, Origin: origin, Trigger: trigger,
+	}
 	if wait {
 		result, err := h.runInput(r.Context(), sessionID, in)
 		if err != nil {
@@ -415,7 +453,13 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 	}
 	targeted, targetedOK := h.runtime.(types.TargetedFlowRuntime)
 	var result types.FlowTurnResult
-	if targetedOK {
+	if isExternalOrigin(in.Origin) {
+		if events, ok := h.runtime.(types.EventFlowRuntime); ok {
+			result, err = events.EnqueueEvent(r.Context(), sessionID, in, true)
+		} else {
+			err = errEventUnsupported
+		}
+	} else if targetedOK {
 		result, err = targeted.SubmitUserInput(r.Context(), sessionID, in)
 	} else if strings.TrimSpace(in.Team) != "" {
 		err = errTeamTargetUnsupported
@@ -437,8 +481,9 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 		// steered says the running turn already has the message; queued without
 		// it means the next turn will. The distinction is the whole wait, so the
 		// client needs both and the text to show with them.
-		"steered": result.Steered,
-		"reply":   result.Reply,
+		"steered":   result.Steered,
+		"duplicate": result.Duplicate,
+		"reply":     result.Reply,
 	})
 }
 
@@ -876,10 +921,93 @@ func (h *Handler) aimsAtTeam(in types.UserInput) bool {
 // would answer with the entry Team and leave "@name" in the prompt.
 var errTeamTargetUnsupported = errors.New("runtime does not support starting a turn at a named team")
 
+// errEventUnsupported is returned when a client sends an external event but the
+// runtime in this build cannot take one. Dropping the origin would run the event
+// as if a person had asked.
+var errEventUnsupported = errors.New("runtime does not support external events")
+
+// isExternalOrigin reports whether an input asks for an external trigger.
+func isExternalOrigin(origin string) bool {
+	return origin == "event" || origin == "schedule"
+}
+
+// requestOrigin validates the origin/trigger pair a request carried. An unknown
+// origin is a 400 rather than a fallback to "user": defaulting would silently
+// lose who started the turn.
+func requestOrigin(req flowInputRequest) (string, *types.TriggerInfo, error) {
+	origin := strings.TrimSpace(req.Origin)
+	if err := types.ValidateTrigger(origin, req.Trigger); err != nil {
+		return "", nil, err
+	}
+	if err := types.ValidateEventTargeting(origin, req.Team, req.TaskKey, req.NewInstance); err != nil {
+		return "", nil, err
+	}
+	return origin, req.Trigger, nil
+}
+
+// handleEventRun serves POST /api/sessions for an external event delivery. The
+// session it needs is created only once the event is known to be matched and
+// not already consumed; an unmatched or duplicate delivery answers with a
+// FlowTurnResult whose session is empty and opens nothing.
+func (h *Handler) handleEventRun(w http.ResponseWriter, r *http.Request, req flowInputRequest, origin string, trigger *types.TriggerInfo) {
+	if strings.TrimSpace(req.FlowSessionID) != "" ||
+		strings.TrimSpace(r.URL.Query().Get("flow_session_id")) != "" ||
+		strings.TrimSpace(r.URL.Query().Get("session_id")) != "" {
+		http.Error(w, "to continue an existing session, POST /api/sessions/{id}/turns", http.StatusBadRequest)
+		return
+	}
+	if dedupe, ok := h.runtime.(types.EventDedupeRuntime); ok && trigger != nil {
+		if seen, seenErr := dedupe.EventConsumed(r.Context(), trigger.Source, trigger.EventID); seenErr == nil && seen {
+			writeJSON(w, types.FlowTurnResult{Duplicate: true})
+			return
+		}
+	}
+	if match, ok := h.runtime.(types.EventMatchRuntime); ok && trigger != nil {
+		fire, matchErr := match.EventWouldFire(r.Context(), trigger)
+		if matchErr == nil && !fire {
+			writeJSON(w, types.FlowTurnResult{})
+			return
+		}
+	}
+	blocks, err := requestContextBlocks(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	creator, ok := h.runtime.(types.SessionCreator)
+	if !ok {
+		http.Error(w, errTeamTargetUnsupported.Error(), http.StatusBadRequest)
+		return
+	}
+	session, err := creator.CreateSession(r.Context(), req.FlowID)
+	if err != nil {
+		writeRuntimeError(w, about("flow", req.FlowID, err))
+		return
+	}
+	text := req.Input
+	if strings.TrimSpace(text) == "" && len(blocks) > 0 {
+		text = contentBlockText(blocks)
+	}
+	result, err := h.runInput(r.Context(), session.ID, types.UserInput{
+		Text: text, Blocks: blocks, Origin: origin, Trigger: trigger,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, result)
+}
+
 // runInput sends one message to the runtime, preferring the targeted entry
 // point. Every HTTP input path goes through here so the three of them cannot
 // disagree about what a team field means.
 func (h *Handler) runInput(ctx context.Context, sessionID string, in types.UserInput) (types.FlowTurnResult, error) {
+	if isExternalOrigin(in.Origin) {
+		if events, ok := h.runtime.(types.EventFlowRuntime); ok {
+			return events.EnqueueEvent(ctx, sessionID, in, false)
+		}
+		return types.FlowTurnResult{}, errEventUnsupported
+	}
 	if targeted, ok := h.runtime.(types.TargetedFlowRuntime); ok {
 		return targeted.HandleUserInput(ctx, sessionID, in)
 	}

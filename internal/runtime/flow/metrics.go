@@ -13,6 +13,11 @@ const (
 	metricWakeupsFired   = "wakeups_fired_total"
 	metricWakeupResched  = "wakeup_reschedules_total"
 	metricWakeupsPending = "wakeups_pending_current"
+	// Event deliveries: one per delivery, split by outcome. The metric model
+	// is a flat name-to-counter map, so the outcome lives in the name.
+	metricEventsReceived  = "events_received_total"
+	metricEventsDuplicate = "events_duplicate_total"
+	metricEventsFiltered  = "events_filtered_total"
 )
 
 // trackTurn counts a turn from entry to return.

@@ -181,6 +181,15 @@ type Runtime struct {
 	// idle enough to be resumed. nil means "no wake": the result message is
 	// still recorded, the caller is expected to poll.
 	wakeFn func(sessionID string)
+	// eventDedupe records which (source, event_id) deliveries were already
+	// consumed. The store is injected because the consumed log lives under
+	// the workspace root, which this package does not know.
+	eventDedupe EventDedupe
+	// eventMu guards eventInflight: the events this process claimed and has
+	// not finished accepting yet. A second delivery of the same event
+	// arriving meanwhile is a duplicate rather than a second run.
+	eventMu       sync.Mutex
+	eventInflight map[string]bool
 }
 
 func NewRuntime(
@@ -288,6 +297,13 @@ func (r *Runtime) SetAsyncDispatch(enabled bool) {
 // background dispatch records the result but never wakes the session.
 func (r *Runtime) SetWaker(fn func(sessionID string)) {
 	r.wakeFn = fn
+}
+
+// SetEventDedupe wires the store that remembers which external events were
+// already consumed. Without one, event delivery still runs but a redelivery
+// cannot be recognised.
+func (r *Runtime) SetEventDedupe(dedupe EventDedupe) {
+	r.eventDedupe = dedupe
 }
 
 func (r *Runtime) persistContextBlocks(ctx context.Context, blocks []types.ContextBlock) ([]types.ContextBlock, error) {
@@ -996,11 +1012,29 @@ func (r *Runtime) Status(ctx context.Context, sessionID string) (types.FlowSessi
 // the tree is read exactly once per turn and every routing decision inside
 // that turn comes from the same generation.
 func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock, target, taskKey string) (types.FlowTurnResult, error) {
+	return r.runTurnWithContextOrigin(ctx, session, input, blocks, target, taskKey, "", nil, nil)
+}
+
+// runTurnWithContextOrigin is runTurnWithContext for a turn that carries an
+// explicit origin (event / schedule) and the dispatch values its event's
+// mapping produced. The origin is "" for an ordinary user turn.
+func (r *Runtime) runTurnWithContextOrigin(
+	ctx context.Context,
+	session types.FlowSession,
+	input string,
+	blocks []types.ContextBlock,
+	target, taskKey, origin string,
+	dispatchParams map[string]string,
+	trigger *types.TriggerInfo,
+) (types.FlowTurnResult, error) {
+	if origin == "" {
+		origin = turnOriginUser
+	}
 	defs := r.definitions.Snapshot()
 	if strings.TrimSpace(target) == "" {
-		return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{
-			{teamID: defs.Flow.EntryTeamID},
-		})
+		return r.runTurnWithOrigin(ctx, defs, session, input, blocks, []activation{
+			{teamID: defs.Flow.EntryTeamID, trigger: trigger},
+		}, origin, time.Time{}, nil, nil)
 	}
 	// An explicitly named Team carries force. The in-turn gate judges depends_on
 	// by what finished inside *this* turn, which cannot see a dependency that ran
@@ -1011,7 +1045,9 @@ func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSess
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	return r.runTurnWithActivationsAndContext(ctx, defs, session, input, blocks, []activation{work})
+	work.dispatchParams = dispatchParams
+	work.trigger = trigger
+	return r.runTurnWithOrigin(ctx, defs, session, input, blocks, []activation{work}, origin, time.Time{}, nil, nil)
 }
 
 func (r *Runtime) runTurnWithActivations(
@@ -1054,6 +1090,12 @@ const (
 	// said, and its input block is placed in the system section for that
 	// reason.
 	turnOriginWakeup = "wakeup"
+	// turnOriginEvent is a turn an external event started. Nothing in the
+	// session asked for it, so its reply answers an event and not a person.
+	turnOriginEvent = "event"
+	// turnOriginSchedule is a turn a schedule started, on the same footing as
+	// an external event.
+	turnOriginSchedule = "schedule"
 )
 
 // turnOriginText phrases one turn's origin for the model. The input text alone
@@ -1071,9 +1113,23 @@ func turnOriginText(origin string) string {
 		return "resume — this turn continues a paused tool call or approval."
 	case turnOriginWakeup:
 		return "wakeup — the session scheduled this turn for itself; there is no new user message."
+	case turnOriginEvent:
+		return "event — an external event triggered this turn, not the user; no one is waiting on a reply, so reply silent when there is nothing new to say."
+	case turnOriginSchedule:
+		return "schedule — the scheduler triggered this turn, not the user; no one is waiting on a reply, so reply silent when there is nothing new to say."
 	default:
 		return ""
 	}
+}
+
+// turnOriginWithTrigger names the event behind an event turn: the origin text
+// alone says "an event", not which source or type, and the model needs both to
+// tell one event from another.
+func turnOriginWithTrigger(text string, trigger *types.TriggerInfo) string {
+	if trigger == nil {
+		return text
+	}
+	return fmt.Sprintf("%s (source=%s, type=%s, event_id=%s)", text, trigger.Source, trigger.Type, trigger.EventID)
 }
 
 // runTurnWithOrigin is runTurnWithActivationsAndContext with an explicit
@@ -1688,7 +1744,10 @@ type activation struct {
 	dispatchedBy *types.TeamSessionRef
 	// dispatchParams are the values the caller handed over with this dispatch:
 	// command calls template them as ${dispatch.<key>} and the prompt lists them.
-	dispatchParams     map[string]string
+	dispatchParams map[string]string
+	// trigger is the external event identity an event turn was started by, so
+	// the turn-origin block can name the source and type the model sees.
+	trigger            *types.TriggerInfo
 	resumeCallID       string
 	resumeCheckpointID string
 	resumeInput        string
@@ -1920,7 +1979,7 @@ func (r *Runtime) executeTeamTurn(
 	teamBlocks := append([]types.ContextBlock(nil), blocks...)
 	if origin := turnOriginText(flowTurn.Origin); origin != "" {
 		teamBlocks = append(teamBlocks, types.ContextBlock{
-			Kind: types.ContextBlockTurnOrigin, Text: origin, Source: "harness",
+			Kind: types.ContextBlockTurnOrigin, Text: turnOriginWithTrigger(origin, current.trigger), Source: "harness",
 			Stability: "dynamic", Priority: 60, Compressible: false,
 		})
 	}

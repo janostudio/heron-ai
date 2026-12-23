@@ -1,6 +1,10 @@
 package types
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // EventHeader is the common envelope shared by all three layer event streams.
 // The Seq is globally monotonic per FlowSession (allocated by the storage
@@ -100,6 +104,14 @@ const (
 	EventWakeupSkipped   = "session.wakeup.skipped"
 	EventWakeupCancelled = "session.wakeup.cancelled"
 	EventWakeupExpired   = "session.wakeup.expired"
+
+	// External event triggers (also recorded in flow.jsonl). One delivery
+	// leaves a trace even when nothing ran: a dropped event with no record
+	// can only be explained from process logs.
+	EventEventReceived  = "session.event.received"
+	EventEventDuplicate = "session.event.duplicate"
+	EventEventFiltered  = "session.event.filtered"
+	EventEventSkipped   = "session.event.skipped"
 )
 
 // Team event types (team.jsonl).
@@ -144,3 +156,101 @@ const (
 	// would double the size of the event for a reader who has both files.
 	EventRuleInjected = "session.rule.injected"
 )
+
+// ValidateTrigger checks an origin/trigger pair as a transport received it.
+// An empty origin means a person's turn; "event" and "schedule" are external
+// triggers and carry an identity. An unknown origin is refused rather than
+// defaulted: falling back would silently lose who started the turn.
+func ValidateTrigger(origin string, trigger *TriggerInfo) error {
+	switch origin {
+	case "", "user":
+		return nil
+	case "event", "schedule":
+		if trigger == nil {
+			return fmt.Errorf("trigger is required when origin is %q", origin)
+		}
+		if strings.TrimSpace(trigger.Source) == "" {
+			return fmt.Errorf("trigger.source is required when origin is %q", origin)
+		}
+		if strings.TrimSpace(trigger.EventID) == "" {
+			return fmt.Errorf("trigger.event_id is required when origin is %q", origin)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown origin %q (use user, event or schedule)", origin)
+	}
+}
+
+// triggerFieldNames are the trigger fields a filter or dispatch path may name.
+var triggerFieldNames = []string{"source", "event_id", "type", "fired_at", "kind"}
+
+// ValidateEventPath checks one event field path. A path is either a trigger
+// field ("trigger.<name>") or a payload field expression ("payload.a.b"). The
+// trigger namespace is a closed set because anything else can never resolve,
+// and a path that cannot resolve would silently never match.
+func ValidateEventPath(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return fmt.Errorf("event field path is required")
+	}
+	if rest, ok := strings.CutPrefix(path, "trigger."); ok {
+		for _, name := range triggerFieldNames {
+			if rest == name {
+				return nil
+			}
+		}
+		return fmt.Errorf("event field path %q names unknown trigger field %q (valid: %s)",
+			path, rest, strings.Join(triggerFieldNames, ", "))
+	}
+	if rest, ok := strings.CutPrefix(path, "payload."); ok {
+		if rest == "" {
+			return fmt.Errorf("event field path %q has an empty payload path", path)
+		}
+		for _, segment := range strings.Split(rest, ".") {
+			if segment == "" {
+				return fmt.Errorf("event field path %q has an empty segment", path)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("event field path %q must start with payload. or trigger", path)
+}
+
+// SplitEventFilter splits "path == value" into its halves and validates the
+// path. The config loader and the runtime matcher share this so the two cannot
+// disagree about what a filter means.
+func SplitEventFilter(filter string) (path, want string, ok bool) {
+	parts := strings.SplitN(filter, "==", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	path = strings.TrimSpace(parts[0])
+	want = strings.TrimSpace(parts[1])
+	if path == "" || want == "" {
+		return "", "", false
+	}
+	if err := ValidateEventPath(path); err != nil {
+		return "", "", false
+	}
+	return path, want, true
+}
+
+// ValidateEventTargeting refuses an external event delivery that names its own
+// target. An event's destination comes from the Flow's event subscription, so a
+// team/task_key/new_instance on the request would be overwritten and the caller
+// would never learn it had no effect.
+func ValidateEventTargeting(origin, team, taskKey string, newInstance bool) error {
+	if origin != "event" && origin != "schedule" {
+		return nil
+	}
+	if strings.TrimSpace(team) != "" {
+		return fmt.Errorf("origin %q starts a turn at the Team its event subscription names; drop team", origin)
+	}
+	if strings.TrimSpace(taskKey) != "" {
+		return fmt.Errorf("origin %q starts a turn at the Team its event subscription names; drop task_key", origin)
+	}
+	if newInstance {
+		return fmt.Errorf("origin %q starts a turn at the Team its event subscription names; drop new_instance", origin)
+	}
+	return nil
+}
