@@ -44,7 +44,7 @@ Issue #162 问的是"能不能撤回一条消息"。IM 侧的平台撤回能力�
 
 这是"污染上下文"的准确链路：
 
-1. 每个 Agent 有一份 transcript（`.agents/data/agent-transcripts/<id>.json`，`internal/agent/transcript.go:89`），key 是 `TeamSession + Call`，因此**跨 FlowTurn 持续**；
+1. 每个 Agent 有一份 transcript（`.agents/data/sessions/<fs_id>/transcripts/<id>.json`，`internal/agent/transcript.go:89`），key 是 `TeamSession + Call`，因此**跨 FlowTurn 持续**；
 2. 下一轮通过 `continueTranscript`（`internal/agent/transcript.go:143`）把这份 transcript 当作模型历史继续追加；
 3. 缓存缺失或版本不符时，`rebuildTranscript`（`internal/agent/transcript.go:364`）从事件日志 `ReplayConversation`（`internal/agent/convlog.go:45`）重放整段对话。
 

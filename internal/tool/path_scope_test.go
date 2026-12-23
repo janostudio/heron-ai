@@ -515,3 +515,32 @@ func TestSessionPersistenceUnaffected(t *testing.T) {
 	_, err = ws.Read(ctx, workspace.ReadRequest{Path: eventPath, Restrict: ToolPathRestriction(ctx)})
 	require.ErrorIs(t, err, workspace.ErrPathNotReadable)
 }
+
+// The temporary allow names the caller's own flow session and nothing else: no
+// session id means no allow, and an id that is not one path segment cannot
+// widen the prefix.
+func TestToolPathRestrictionAllowsOnlyOwnSessionTmp(t *testing.T) {
+	scoped := ToolPathRestriction(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "a", TeamID: "t1", FlowSessionID: "fs_1",
+	}))
+	require.Equal(t, []string{
+		".agents/agents/a/knowledge",
+		".agents/teams/t1/knowledge",
+		".agents/data/sessions/fs_1/tmp",
+	}, scoped.Allowed)
+	require.Contains(t, scoped.Denied, ".agents/data")
+
+	invalid := ToolPathRestriction(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "a", TeamID: "t1", FlowSessionID: "../other",
+	}))
+	require.Equal(t, []string{
+		".agents/agents/a/knowledge",
+		".agents/teams/t1/knowledge",
+	}, invalid.Allowed)
+
+	maintainer := ToolPathRestriction(types.WithToolScope(context.Background(), types.ToolScope{
+		AgentID: "a", TeamID: "t1", FlowSessionID: "fs_1", SessionDataRead: true,
+	}))
+	require.Contains(t, maintainer.ReadOnly, ".agents/data")
+	require.Contains(t, maintainer.Allowed, ".agents/data/sessions/fs_1/tmp")
+}

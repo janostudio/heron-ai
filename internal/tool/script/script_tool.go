@@ -200,7 +200,7 @@ func (t *ScriptTool) contractText() string {
 	b.WriteString("- Date.now() and Math.random() are pinned so a rerun takes the same path. Do not use new Date().\n")
 	b.WriteString("- Write an existing file with mode \"edit\" (old_text + base_revision from Read); mode \"replace\" overwrites the whole file.\n")
 	b.WriteString("- Use template literals or escape newlines in multi-line shell commands; a literal newline inside a double-quoted string is a JavaScript syntax error.\n")
-	b.WriteString("- Do not read engine runtime files under `.agents/data/` with Read or Bash; use TeamSession and flow records for task state, and tools.ReadResult for saved results.\n")
+	b.WriteString("- Do not read engine runtime files under `.agents/data/` with Read or Bash; use TeamSession and flow records for task state, and tools.ReadResult for saved results. The exception is this session's temporary directory (`$HERON_TMP_DIR` in Bash), which you may read and write for intermediate files.\n")
 	return b.String()
 }
 

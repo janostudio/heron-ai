@@ -33,8 +33,12 @@ func (s *FileCheckpointStore) Save(ctx context.Context, checkpoint types.AgentCh
 	if s == nil || s.files == nil {
 		return errors.New("checkpoint file store is not configured")
 	}
-	if checkpoint.ID == "" {
+	if err := storage.ValidateArtifactName("checkpoint id", checkpoint.ID); err != nil {
 		return errors.New("checkpoint id is required")
+	}
+	dir, err := storage.SessionArtifactDir(checkpoint.FlowSessionID, "checkpoints")
+	if err != nil {
+		return fmt.Errorf("checkpoint session: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -42,7 +46,7 @@ func (s *FileCheckpointStore) Save(ctx context.Context, checkpoint types.AgentCh
 	if err != nil {
 		return fmt.Errorf("marshal agent checkpoint: %w", err)
 	}
-	return s.files.Write(checkpointPath(checkpoint.ID), data)
+	return s.files.Write(filepath.Join(dir, checkpoint.ID+".json"), data)
 }
 
 func (s *FileCheckpointStore) Load(ctx context.Context, id string) (*types.AgentCheckpoint, error) {
@@ -52,12 +56,16 @@ func (s *FileCheckpointStore) Load(ctx context.Context, id string) (*types.Agent
 	if s == nil || s.files == nil {
 		return nil, errors.New("checkpoint file store is not configured")
 	}
-	if id == "" {
+	if err := storage.ValidateArtifactName("checkpoint id", id); err != nil {
 		return nil, errors.New("checkpoint id is required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.files.Read(checkpointPath(id))
+	path, err := s.findPathLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	data, err := s.files.Read(path)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, ErrCheckpointNotFound
@@ -80,25 +88,9 @@ func (s *FileCheckpointStore) List(ctx context.Context) ([]types.AgentCheckpoint
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	names, err := s.files.List(filepath.Dir(checkpointPath("placeholder")))
+	checkpoints, err := s.listLocked()
 	if err != nil {
 		return nil, err
-	}
-	checkpoints := make([]types.AgentCheckpoint, 0, len(names))
-	for _, name := range names {
-		if filepath.Ext(name) != ".json" {
-			continue
-		}
-		id := strings.TrimSuffix(name, filepath.Ext(name))
-		data, readErr := s.files.Read(checkpointPath(id))
-		if readErr != nil {
-			continue
-		}
-		var checkpoint types.AgentCheckpoint
-		if err := json.Unmarshal(data, &checkpoint); err != nil {
-			return nil, fmt.Errorf("decode agent checkpoint %q: %w", id, err)
-		}
-		checkpoints = append(checkpoints, checkpoint)
 	}
 	sort.SliceStable(checkpoints, func(i, j int) bool {
 		return checkpoints[i].UpdatedAt.Before(checkpoints[j].UpdatedAt)
@@ -113,16 +105,72 @@ func (s *FileCheckpointStore) Delete(ctx context.Context, id string) error {
 	if s == nil || s.files == nil {
 		return errors.New("checkpoint file store is not configured")
 	}
-	if id == "" {
+	if err := storage.ValidateArtifactName("checkpoint id", id); err != nil {
 		return errors.New("checkpoint id is required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.files.Delete(checkpointPath(id))
+	path, err := s.findPathLocked(id)
+	if errors.Is(err, ErrCheckpointNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.files.Delete(path)
 }
 
-func checkpointPath(id string) string {
-	return filepath.Join(".agents", "data", "agent-checkpoints", id+".json")
+// findPathLocked locates a checkpoint by id across session trees. The id is
+// its agent turn id and does not carry the flow session id, so the lookup
+// walks the session directories and returns the first directory that has it.
+func (s *FileCheckpointStore) findPathLocked(id string) (string, error) {
+	sessions, err := s.files.List(".agents/data/sessions")
+	if err != nil {
+		return "", err
+	}
+	for _, sessionID := range sessions {
+		if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
+			continue
+		}
+		path := filepath.Join(".agents/data/sessions", sessionID, "checkpoints", id+".json")
+		if s.files.Exists(path) {
+			return path, nil
+		}
+	}
+	return "", ErrCheckpointNotFound
+}
+
+func (s *FileCheckpointStore) listLocked() ([]types.AgentCheckpoint, error) {
+	sessions, err := s.files.List(".agents/data/sessions")
+	if err != nil {
+		return nil, err
+	}
+	checkpoints := make([]types.AgentCheckpoint, 0, 8)
+	for _, sessionID := range sessions {
+		if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
+			continue
+		}
+		dir := filepath.Join(".agents/data/sessions", sessionID, "checkpoints")
+		names, listErr := s.files.List(dir)
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, name := range names {
+			if filepath.Ext(name) != ".json" {
+				continue
+			}
+			data, readErr := s.files.Read(filepath.Join(dir, name))
+			if readErr != nil {
+				continue
+			}
+			var checkpoint types.AgentCheckpoint
+			if err := json.Unmarshal(data, &checkpoint); err != nil {
+				return nil, fmt.Errorf("decode agent checkpoint %q: %w", strings.TrimSuffix(name, filepath.Ext(name)), err)
+			}
+			checkpoints = append(checkpoints, checkpoint)
+		}
+	}
+	return checkpoints, nil
 }
 
 func newCheckpointID(req types.AgentRequest) string {
@@ -133,4 +181,47 @@ func newCheckpointID(req types.AgentRequest) string {
 		return req.CallID
 	}
 	return fmt.Sprintf("agent-%d", time.Now().UnixNano())
+}
+
+// isTerminalTurnStatus reports whether a turn has reached a status that
+// nothing resumes from. Waiting statuses keep their checkpoint because the
+// next request continues from it.
+func isTerminalTurnStatus(status types.TurnStatus) bool {
+	switch status {
+	case types.TurnCompleted, types.TurnFailed, types.TurnCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+// DeleteSession deletes every checkpoint stored under one session tree.
+func (s *FileCheckpointStore) DeleteSession(ctx context.Context, flowSessionID string) (int, error) {
+	if err := contextErr(ctx); err != nil {
+		return 0, err
+	}
+	if s == nil || s.files == nil {
+		return 0, errors.New("checkpoint file store is not configured")
+	}
+	if err := storage.ValidatePathSegment("session id", flowSessionID); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := storage.SessionArtifactDir(flowSessionID, "checkpoints")
+	if err != nil {
+		return 0, err
+	}
+	names, err := s.files.List(dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, name := range names {
+		if err := s.files.Delete(filepath.Join(dir, name)); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }

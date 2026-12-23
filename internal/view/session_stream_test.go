@@ -231,3 +231,19 @@ func TestSessionStreamReportsUnsupportedStore(t *testing.T) {
 	bare.HandleSessionStream(recorder, httptest.NewRequest(http.MethodGet, "/api/sessions/stream", nil))
 	require.Equal(t, http.StatusNotImplemented, recorder.Code)
 }
+
+// Archiving is the point a conversation stops producing work, so its temporary
+// directory is removed with the compressed logs instead of staying on disk.
+func TestSessionArchiveRemovesTmp(t *testing.T) {
+	handler, _, sessionID := newSessionStateFixture(t)
+	tmpFile := ".agents/data/sessions/" + sessionID + "/tmp/notes.txt"
+	require.NoError(t, handler.files.Write(tmpFile, []byte("temp\n")))
+	require.True(t, handler.files.Exists(tmpFile))
+
+	patch := httptest.NewRequest(http.MethodPatch, "/api/sessions/"+sessionID, strings.NewReader(`{"archived":true}`))
+	patch.SetPathValue("id", sessionID)
+	recorder := httptest.NewRecorder()
+	handler.HandlePatchSession(recorder, patch)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.False(t, handler.files.Exists(tmpFile))
+}

@@ -39,8 +39,12 @@ func (s *FileToolTaskStore) Save(ctx context.Context, task types.ToolTask) error
 	if s == nil || s.files == nil {
 		return errors.New("tool task store is not configured")
 	}
-	if task.ID == "" {
+	if err := storage.ValidateArtifactName("tool task id", task.ID); err != nil {
 		return errors.New("tool task id is required")
+	}
+	dir, err := storage.SessionArtifactDir(task.FlowSessionID, "tool-tasks")
+	if err != nil {
+		return fmt.Errorf("tool task session: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -48,7 +52,7 @@ func (s *FileToolTaskStore) Save(ctx context.Context, task types.ToolTask) error
 	if err != nil {
 		return err
 	}
-	if err := s.files.Write(toolTaskPath(task.ID), data); err != nil {
+	if err := s.files.Write(filepath.Join(dir, task.ID+".json"), data); err != nil {
 		return err
 	}
 	s.publishLocked(task)
@@ -62,23 +66,12 @@ func (s *FileToolTaskStore) Load(ctx context.Context, id string) (*types.ToolTas
 	if s == nil || s.files == nil {
 		return nil, errors.New("tool task store is not configured")
 	}
-	if id == "" {
+	if err := storage.ValidateArtifactName("tool task id", id); err != nil {
 		return nil, errors.New("tool task id is required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.files.Read(toolTaskPath(id))
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return nil, ErrToolTaskNotFound
-		}
-		return nil, err
-	}
-	var task types.ToolTask
-	if err := json.Unmarshal(data, &task); err != nil {
-		return nil, err
-	}
-	return &task, nil
+	return s.loadLocked(id)
 }
 
 func (s *FileToolTaskStore) List(ctx context.Context) ([]types.ToolTask, error) {
@@ -90,25 +83,9 @@ func (s *FileToolTaskStore) List(ctx context.Context) ([]types.ToolTask, error) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	names, err := s.files.List(filepath.Dir(toolTaskPath("placeholder")))
+	tasks, err := s.listLocked()
 	if err != nil {
 		return nil, err
-	}
-	tasks := make([]types.ToolTask, 0, len(names))
-	for _, name := range names {
-		if filepath.Ext(name) != ".json" {
-			continue
-		}
-		id := strings.TrimSuffix(name, filepath.Ext(name))
-		data, readErr := s.files.Read(toolTaskPath(id))
-		if readErr != nil {
-			continue
-		}
-		var task types.ToolTask
-		if err := json.Unmarshal(data, &task); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
 	}
 	sort.SliceStable(tasks, func(i, j int) bool {
 		return tasks[i].UpdatedAt.Before(tasks[j].UpdatedAt)
@@ -123,9 +100,71 @@ func (s *FileToolTaskStore) Delete(ctx context.Context, id string) error {
 	if s == nil || s.files == nil {
 		return errors.New("tool task store is not configured")
 	}
+	if err := storage.ValidateArtifactName("tool task id", id); err != nil {
+		return errors.New("tool task id is required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.files.Delete(toolTaskPath(id))
+	path, err := s.findPathLocked(id)
+	if errors.Is(err, ErrToolTaskNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.files.Delete(path)
+}
+
+// findPathLocked locates a task by id across session trees. Task ids do not
+// carry the flow session id, so the lookup walks the session directories.
+func (s *FileToolTaskStore) findPathLocked(id string) (string, error) {
+	sessions, err := s.files.List(".agents/data/sessions")
+	if err != nil {
+		return "", err
+	}
+	for _, sessionID := range sessions {
+		if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
+			continue
+		}
+		path := filepath.Join(".agents/data/sessions", sessionID, "tool-tasks", id+".json")
+		if s.files.Exists(path) {
+			return path, nil
+		}
+	}
+	return "", ErrToolTaskNotFound
+}
+
+func (s *FileToolTaskStore) listLocked() ([]types.ToolTask, error) {
+	sessions, err := s.files.List(".agents/data/sessions")
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]types.ToolTask, 0, 8)
+	for _, sessionID := range sessions {
+		if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
+			continue
+		}
+		dir := filepath.Join(".agents/data/sessions", sessionID, "tool-tasks")
+		names, listErr := s.files.List(dir)
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, name := range names {
+			if filepath.Ext(name) != ".json" {
+				continue
+			}
+			data, readErr := s.files.Read(filepath.Join(dir, name))
+			if readErr != nil {
+				continue
+			}
+			var task types.ToolTask
+			if err := json.Unmarshal(data, &task); err != nil {
+				return nil, err
+			}
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks, nil
 }
 
 func (s *FileToolTaskStore) Subscribe(ctx context.Context, id string) (<-chan types.ToolTask, error) {
@@ -206,7 +245,11 @@ func (s *FileToolTaskStore) UpdateProgress(ctx context.Context, id string, progr
 }
 
 func (s *FileToolTaskStore) loadLocked(id string) (*types.ToolTask, error) {
-	data, err := s.files.Read(toolTaskPath(id))
+	path, err := s.findPathLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	data, err := s.files.Read(path)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return nil, ErrToolTaskNotFound
@@ -225,7 +268,11 @@ func (s *FileToolTaskStore) saveLocked(task types.ToolTask) error {
 	if err != nil {
 		return err
 	}
-	if err := s.files.Write(toolTaskPath(task.ID), data); err != nil {
+	dir, err := storage.SessionArtifactDir(task.FlowSessionID, "tool-tasks")
+	if err != nil {
+		return err
+	}
+	if err := s.files.Write(filepath.Join(dir, task.ID+".json"), data); err != nil {
 		return err
 	}
 	s.publishLocked(task)
@@ -246,10 +293,6 @@ func (s *FileToolTaskStore) publishLocked(task types.ToolTask) {
 	if len(s.subs[task.ID]) == 0 {
 		delete(s.subs, task.ID)
 	}
-}
-
-func toolTaskPath(id string) string {
-	return filepath.Join(".agents", "data", "tool-tasks", id+".json")
 }
 
 type AsyncToolExecutor struct {
@@ -761,4 +804,100 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// DeleteSession deletes every durable task stored under one session tree.
+func (s *FileToolTaskStore) DeleteSession(ctx context.Context, flowSessionID string) (int, error) {
+	if err := contextErr(ctx); err != nil {
+		return 0, err
+	}
+	if s == nil || s.files == nil {
+		return 0, errors.New("tool task store is not configured")
+	}
+	if err := storage.ValidatePathSegment("session id", flowSessionID); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := storage.SessionArtifactDir(flowSessionID, "tool-tasks")
+	if err != nil {
+		return 0, err
+	}
+	names, err := s.files.List(dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, name := range names {
+		if err := s.files.Delete(filepath.Join(dir, name)); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
+}
+
+// PruneTerminal deletes terminal tasks whose last update is before cutoff.
+// Queued and running tasks are never removed.
+func (s *FileToolTaskStore) PruneTerminal(ctx context.Context, cutoff time.Time) (int, error) {
+	if err := contextErr(ctx); err != nil {
+		return 0, err
+	}
+	if s == nil || s.files == nil {
+		return 0, errors.New("tool task store is not configured")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleteWhereLocked(func(task types.ToolTask) bool {
+		switch task.Status {
+		case types.ToolTaskCompleted, types.ToolTaskFailed, types.ToolTaskCancelled:
+		default:
+			return false
+		}
+		when := task.UpdatedAt
+		if when.IsZero() && task.FinishedAt != nil {
+			when = *task.FinishedAt
+		}
+		return !when.IsZero() && when.Before(cutoff)
+	})
+}
+
+func (s *FileToolTaskStore) deleteWhereLocked(match func(types.ToolTask) bool) (int, error) {
+	sessions, err := s.files.List(".agents/data/sessions")
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, sessionID := range sessions {
+		if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
+			continue
+		}
+		dir := filepath.Join(".agents/data/sessions", sessionID, "tool-tasks")
+		names, listErr := s.files.List(dir)
+		if listErr != nil {
+			return removed, listErr
+		}
+		for _, name := range names {
+			if filepath.Ext(name) != ".json" {
+				continue
+			}
+			path := filepath.Join(dir, name)
+			data, readErr := s.files.Read(path)
+			if readErr != nil {
+				continue
+			}
+			var task types.ToolTask
+			if err := json.Unmarshal(data, &task); err != nil {
+				continue
+			}
+			if !match(task) {
+				continue
+			}
+			if err := s.files.Delete(path); err != nil {
+				return removed, err
+			}
+			removed++
+		}
+	}
+	return removed, nil
 }

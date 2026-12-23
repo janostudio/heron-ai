@@ -27,6 +27,10 @@ type Handler struct {
 	sessions storage.SessionWriter
 	tasks    types.ToolTaskStore
 	cancel   types.ToolTaskCanceller
+	// cleanSession removes derived per-session artifacts (transcripts,
+	// checkpoints, tasks, temporary directory) when a session is archived.
+	// Nil means the handler can only drop the temporary directory itself.
+	cleanSession func(ctx context.Context, sessionID string) error
 	// files is the read-only history source the web record view replays. It is
 	// nil for handlers built without one; those answer 503 rather than panic.
 	files storage.FileStore
@@ -189,6 +193,13 @@ func NewRuntimeHandlerWithSessions(runtime types.FlowRuntime, sessions storage.S
 // NewRuntimeHandlerWithSessionsAndTasks wires the Flow APIs together with
 // durable Tool task inspection/control. Task endpoints intentionally depend
 // only on the public task interfaces, not on the Agent implementation.
+// SetSessionCleaner wires the derived-artifact cleanup used when a session is
+// archived. Optional: without it archiving still removes the temporary
+// directory.
+func (h *Handler) SetSessionCleaner(clean func(ctx context.Context, sessionID string) error) {
+	h.cleanSession = clean
+}
+
 func NewRuntimeHandlerWithSessionsAndTasks(
 	runtime types.FlowRuntime,
 	sessions storage.SessionWriter,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -128,16 +129,25 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 			restriction.Allowed = append(restriction.Allowed, knowledgePrefixOf(ownerDir, ownerID))
 		}
 	}
-	// Unconditional: no identity is consulted and no allow entry is added,
-	// because no caller is entitled to it. Appended after the knowledge
-	// denies so the two groups stay visually separate — one is a rule about
-	// ownership, the other is a rule about the path being the engine's own.
+	// Unconditional: no identity is consulted for the data directory itself.
+	// The only allow entry added below is the caller's own session temporary
+	// directory — a sibling of the session logs, not a way into them.
+	// Appended after the knowledge denies so the two groups stay visually
+	// separate — one is a rule about ownership, the other is a rule about the
+	// path being the engine's own.
 	if scope.SessionDataRead {
 		// Readable, never writable: the write side would let a turn append to
 		// the event log it is being audited by (see dataDirectory).
 		restriction.ReadOnly = append(restriction.ReadOnly, dataDirectory)
 	} else {
 		restriction.Denied = append(restriction.Denied, dataDirectory)
+	}
+	// The caller's own session temporary directory is the one writable prefix
+	// under .agents/data. A caller with no flow session id gets no allow, and
+	// SessionTmpDir rejects anything that is not a single safe path
+	// segment, so the allow cannot widen to another session or a wildcard.
+	if tmpDir := storage.SessionTmpDir(scope.FlowSessionID); tmpDir != "" {
+		restriction.Allowed = append(restriction.Allowed, tmpDir)
 	}
 	return restriction
 }

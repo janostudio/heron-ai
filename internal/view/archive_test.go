@@ -180,3 +180,21 @@ func TestSessionListAsksBusyOnceForTheWholeList(t *testing.T) {
 	require.Equal(t, string(sessionlist.StateRunning), states["fs_busy"])
 	require.NotEqual(t, string(sessionlist.StateRunning), states["fs_idle"])
 }
+
+func TestHandleArchiveInvokesSessionCleaner(t *testing.T) {
+	handler, _, _ := newArchiveFixture(t)
+	var cleaned string
+	handler.SetSessionCleaner(func(_ context.Context, id string) error {
+		cleaned = id
+		return nil
+	})
+
+	recorder := patchSessionRequest(t, handler, "fs_test_session", `{"archived":true}`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, "fs_test_session", cleaned)
+
+	cleaned = ""
+	recorder = patchSessionRequest(t, handler, "fs_test_session", `{"archived":false}`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Empty(t, cleaned, "un-archiving does not discard session artifacts")
+}

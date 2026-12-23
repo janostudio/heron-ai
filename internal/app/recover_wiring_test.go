@@ -39,7 +39,7 @@ func TestQueuedTeamRunRecoversWithItsRunner(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
 	}
-	dir := filepath.Join(workspaceRoot, ".agents", "data", "tool-tasks")
+	dir := filepath.Join(workspaceRoot, ".agents", "data", "sessions", "fs_test_recover", "tool-tasks")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	data, err := json.MarshalIndent(task, "", "  ")
 	require.NoError(t, err)
@@ -48,13 +48,14 @@ func TestQueuedTeamRunRecoversWithItsRunner(t *testing.T) {
 	// runner wiring. Seeding it keeps that gap wide enough for a task started
 	// too early to run during startup, which is what the ordering guards
 	// against.
-	checkpointsDir := filepath.Join(workspaceRoot, ".agents", "data", "agent-checkpoints")
+	checkpointsDir := filepath.Join(workspaceRoot, ".agents", "data", "sessions", "fs_test_recover", "checkpoints")
 	require.NoError(t, os.MkdirAll(checkpointsDir, 0o755))
 	for i := 0; i < 200; i++ {
 		cp := types.AgentCheckpoint{
-			Version: 1,
-			ID:      fmt.Sprintf("cp_%04d", i),
-			Status:  types.TurnWaitingTool,
+			Version:       1,
+			ID:            fmt.Sprintf("cp_%04d", i),
+			FlowSessionID: "fs_test_recover",
+			Status:        types.TurnWaitingTool,
 			PendingTool: &types.AgentPendingTool{
 				TaskID:   fmt.Sprintf("missing_task_%04d", i),
 				ToolName: "TeamRun",

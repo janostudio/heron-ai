@@ -124,10 +124,16 @@ func (r Restriction) permits(relative string) bool {
 }
 
 // permitsWrite is permits with the read-only prefixes taken back out. Every
-// write path uses this one; every read path uses permits.
+// write path uses this one; every read path uses permits. Allowed entries
+// still win over ReadOnly, for the same reason they win over Denied: without
+// it an allow entry under a read-only parent would be unreachable, which is
+// exactly the shape of a per-session temporary directory inside .agents/data.
 func (r Restriction) permitsWrite(relative string) bool {
 	cleaned := cleanRelative(relative)
 	if cleaned == "" {
+		return true
+	}
+	if matchesAnyPrefix(cleaned, r.Allowed) {
 		return true
 	}
 	if matchesAnyPrefix(cleaned, r.ReadOnly) {

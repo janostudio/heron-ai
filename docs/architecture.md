@@ -78,6 +78,7 @@ Two of these are easy to misread:
 | Flow-scope records | `.agents/data/sessions/<fs_id>/evidence.jsonl` | Appears once a Flow-scope record is published |
 | State snapshots | `.agents/data/sessions/<fs_id>/teams/…/state.md` | Human-readable, **never injected**: only a stable pointer reaches the prompt and the `State` tool reads the snapshot on demand |
 | Execution log | `.agents/data/logs/YYYY-MM-DD.log` | JSON lines; `debug` adds request usage |
+| Session temp dir | `.agents/data/sessions/<fs_id>/tmp/` | Per-session temporary directory for intermediate files (`$HERON_TMP_DIR`); removed when the session is archived |
 | Installed Team packages | `.agents/_teams/<scope>/` | Scanned in addition to `.agents/` |
 
 The data directory is fixed; `settings.json` has no key that moves it.

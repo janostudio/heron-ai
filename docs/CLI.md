@@ -567,7 +567,32 @@ heron sessions search idempotency --session fs_test_session
 
 # Delete and rebuild the derived session/event index from JSONL logs
 heron sessions reindex
+
+# Delete one session: its logs, transcripts, checkpoints, tasks and temporary
+# directory, plus its index rows. Requires --yes.
+heron sessions delete fs_test_session --yes
 ```
+
+`heron gc` cleans derived runtime data under `.agents/data/` and is a dry run
+unless `--apply` is passed. It reports file counts and sizes per category:
+
+```bash
+heron gc                       # dry run with default windows
+heron gc --apply
+heron gc --apply --session-days 30 --search-days 30
+```
+
+| Flag | Default | What it removes |
+|---|---|---|
+| `--checkpoint-days N` | 7 | non-waiting checkpoints older than N days (checkpoints of archived/gone sessions are always removed) |
+| `--task-days N` | 7 | terminal durable tool tasks older than N days |
+| `--search-days N` | 30 | event/full-text index rows of sessions archived more than N days ago, then VACUUMs the index |
+| `--session-days N` | 0 | archived sessions older than N days (0 keeps them forever) |
+| `--tmp-days N` | 7 | per-session temporary directories older than N days |
+| `--cache-days N` | 30 | REPL replay scripts and saved tool results older than N days |
+
+Setting a window to 0 disables age-based removal for that category. Active
+sessions are never deleted by `--session-days`; only archived sessions qualify.
 
 ## Knowledge Commands
 
@@ -623,7 +648,24 @@ Team layer emits (`approval.*`, command/webhook turns) lands in `team.jsonl`.
 A derived SQLite database at `.agents/data/session-index/sessions.db` indexes
 these logs (session summaries, events, and the FTS5 `event_search` table) for
 listing, chat search and fast aggregation; it is rebuilt incrementally by file
-size and never replaces the JSONL logs above.
+size and never replaces the JSONL logs above. `heron gc` can drop event rows of
+old archived sessions and VACUUM the database while keeping their summary rows.
+
+Derived session artifacts have bounded lifetimes:
+
+All four derived artifacts live inside `.agents/data/sessions/<fs_id>/`:
+`transcripts/`, `checkpoints/`, `tool-tasks/`, `tmp/`.
+
+- `checkpoints/` — resume points of a single turn. A checkpoint is deleted
+  when its turn reaches a terminal status, when its session is archived/deleted,
+  and when `heron gc` finds non-waiting leftovers past their age window. Waiting
+  checkpoints on live sessions are kept.
+- `transcripts/` — compact cached conversations, rebuilt from the event
+  logs when absent. Archiving or deleting a session drops its transcripts.
+- `tool-tasks/` — durable async task records. Archiving/deleting a session
+  drops its records; `heron gc` drops terminal tasks past their age window.
+- `tmp/<flow_session_id>/` — the per-session temporary directory from
+  `$HERON_TMP_DIR`; removed on archive and past its age window.
 
 The three jsonl files are one append-only log split by producing layer: each
 event goes to the file of the layer that produced it, but sequence numbers come

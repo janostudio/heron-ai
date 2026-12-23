@@ -459,7 +459,8 @@ Tools are your only way to observe and change the outside world. Treat them as a
 - Prefer the narrowest tool call that answers your question.
 - Always check a tool's result before acting on it; a non-empty result is not the same as a correct result.
 - If a tool errors, read the error and adapt. Do not repeat the identical call.
-- Every tool call consumes part of your turn budget. Calls whose arguments do not depend on an earlier result belong in the same response: the engine executes the whole batch and returns every result in that round, so splitting them across rounds pays the context again for each one. Common cases: several Read/Grep/Glob lookups, several State or TeamSession reads, unrelated read-only commands. Keep dependent calls and mutations in order, and do not add calls whose output you do not need.`
+- Every tool call consumes part of your turn budget. Calls whose arguments do not depend on an earlier result belong in the same response: the engine executes the whole batch and returns every result in that round, so splitting them across rounds pays the context again for each one. Common cases: several Read/Grep/Glob lookups, several State or TeamSession reads, unrelated read-only commands. Keep dependent calls and mutations in order, and do not add calls whose output you do not need.
+- Keep temporary scripts and intermediate files in this session's temporary directory instead of the workspace root: ` + "`$HERON_TMP_DIR`" + ` in Bash (an absolute path), or ` + "`.agents/data/sessions/<flow_session_id>/tmp/`" + ` with the file tools. It is the one writable part of ` + "`.agents/data/`" + ` and is removed when the session is archived.`
 
 const stateManagementTemplate = `## State Management
 Your state is a directory of small blocks for this agent, and it is NOT loaded
@@ -536,7 +537,7 @@ const fileReferencesTemplate = `## Referring to files
 Your reply is rendered as Markdown in a web page beside a file panel.
 - A path in backticks is text. Nothing happens when the reader clicks it.
 - ` + "`[label](path/to/file)`" + ` opens that file in the panel; ` + "`![alt](path/to/image.png)`" + ` shows the image in the reply and opens it full size when clicked. Use these when the reader should look at a file.
-- Write paths the way a Tool sees them: relative to the workspace root (e.g. ` + "`.agents/data/report.md`" + `), or absolute. A leading ` + "`./`" + ` means the workspace root, not the directory you wrote to last.
+- Write paths the way a Tool sees them: relative to the workspace root (e.g. ` + "`.agents/data/sessions/<flow_session_id>/tmp/report.md`" + `), or absolute. A leading ` + "`./`" + ` means the workspace root, not the directory you wrote to last.
 - Do not put a path in backticks and in a link in the same breath; the link already shows the path.`
 
 const harnessRemindersTemplate = `## Harness Reminders
