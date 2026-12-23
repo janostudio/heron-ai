@@ -1,6 +1,6 @@
 ---
 name: heron-eval
-description: "给用户自己的 agent / team / flow 出评测题并跑起来：按层级（L1 agent / L2 team / L3 flow）把“怎么算做对了”落成确定性断言，写到 .agents/evals/cases/，用 heron eval check/run 跑一次并读结果。当用户说“测测这个 agent/team/flow 行不行”“帮我造几道题评测一下”“这套配置跑得对不对”时使用"
+description: "给用户自己的 agent / team / flow 出评测题并跑起来：按层级（L1 agent / L2 team / L3 flow）把“怎么算做对了”落成确定性断言，写到 .agents/evals/cases/，用 heron eval check/run 跑一次并读结果。当用户说“评测一下我的 flow / team / agent 效果”“帮我造几道题评测一下”“这套配置跑得对不对”时使用"
 # The workflow depends on these tools; the Agent's own tool list still decides
 # what it can call.
 tools:
@@ -80,4 +80,5 @@ heron eval results .agents/data/evals/runs --detail
 - 不读不写 `.agents/data/**` 里的文件；跑出来的结果只用 `heron eval results` 读。
 - 不把 `.agents/data`、`.agents/evals`、凭据或客户隐私拷进 fixture。
 - 不跑大批次：默认 1 题 1 次；跑前说明成本。
+- 不拿实时单跑当交付：只想确认能跑能回话不算评，一次实时对话即可；一旦要评效果，就落题并用 `heron eval run` 的断言结果说话。
 - 不把仓库 `eval/cases` 的 Go 题照搬成用户题。
