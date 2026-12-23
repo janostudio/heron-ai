@@ -819,7 +819,7 @@ func (s *localWorkspace) Search(ctx context.Context, req SearchRequest) (SearchR
 	if req.Regex {
 		matcher, err = regexp.Compile(pattern)
 		if err != nil {
-			return SearchResult{}, fmt.Errorf("invalid search regex: %w", err)
+			return SearchResult{}, regexError(err)
 		}
 	}
 	start := time.Now().UTC()
@@ -1322,4 +1322,16 @@ func readBounded(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+// regexError wraps a regexp.Compile failure. Go regexp is RE2, so a pattern
+// written in PCRE style (lookahead, backreference) fails here and the compile
+// message alone does not say what to change; the hint names the limit so the
+// next attempt rewrites the pattern instead of retrying it.
+func regexError(err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "Perl syntax") || strings.Contains(msg, "backreference") || strings.Contains(msg, "lookahead") {
+		return fmt.Errorf("invalid search regex: %w (Go regexp is RE2: no lookahead, lookbehind or backreferences; rewrite the pattern or filter with Bash)", err)
+	}
+	return fmt.Errorf("invalid search regex: %w", err)
 }

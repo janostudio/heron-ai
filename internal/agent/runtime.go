@@ -2401,7 +2401,7 @@ func (t *TurnLoop) toolDecision(ctx context.Context, agent types.AgentConfig, re
 			// refusal is marked so the sandbox skips it: parking would wait for an
 			// answer that does not exist, and failing the step would discard every
 			// step the program already ran.
-			return ToolDeny, stepRefusedPrefix + reason + " (this Agent has hitl disabled, so the step cannot be approved)", nil
+			return ToolDeny, stepRefusedPrefix + reason + " (this Agent has hitl disabled, so the step cannot be approved; running the same command again will be refused too)", nil
 		}
 		return ToolRequireApproval, reason, nil
 	}
