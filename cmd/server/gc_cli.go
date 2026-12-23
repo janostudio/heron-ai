@@ -52,7 +52,7 @@ func gcRun(ctx context.Context, files storage.FileStore, opts gcOptions, now tim
 	if opts.apply {
 		mode = "apply"
 	}
-	fmt.Fprintf(out, "gc (%s)\n", mode)
+	_, _ = fmt.Fprintf(out, "gc (%s)\n", mode)
 	root := "."
 	if r, ok := files.(interface{ Root() string }); ok && r.Root() != "" {
 		root = r.Root()
@@ -158,11 +158,11 @@ func gcRun(ctx context.Context, files storage.FileStore, opts gcOptions, now tim
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "search index: sessions=%d events=%d", report.Sessions, report.Events)
+		_, _ = fmt.Fprintf(out, "search index: sessions=%d events=%d", report.Sessions, report.Events)
 		if opts.apply && report.Vacuumed {
-			fmt.Fprint(out, " (vacuumed)")
+			_, _ = fmt.Fprint(out, " (vacuumed)")
 		}
-		fmt.Fprintln(out)
+		_, _ = fmt.Fprintln(out)
 	}
 
 	if opts.sessionDays > 0 {
@@ -252,7 +252,7 @@ func gcPrint(out io.Writer, label string, count int, bytes int64, apply bool) {
 	if apply {
 		action = "removed"
 	}
-	fmt.Fprintf(out, "%s: %s %d files (%.1f MB)\n", label, action, count, float64(bytes)/1048576)
+	_, _ = fmt.Fprintf(out, "%s: %s %d files (%.1f MB)\n", label, action, count, float64(bytes)/1048576)
 }
 
 func gcSessionObsolete(files storage.FileStore, sessionID string) bool {
