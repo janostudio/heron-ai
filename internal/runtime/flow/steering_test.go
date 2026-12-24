@@ -51,6 +51,27 @@ func TestSubmitInputSteersRunningTurn(t *testing.T) {
 	require.True(t, delivered)
 }
 
+// TestSubmitInputDoesNotSteerIntoRelayTurn: a turn whose reply is already owed
+// to a dispatched Team's result must not take a message that arrives mid-flight.
+// The new request would replace the conclusion that turn exists to deliver; it
+// waits in the mailbox and runs as its own turn.
+func TestSubmitInputDoesNotSteerIntoRelayTurn(t *testing.T) {
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
+	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-relay-steer", types.SessionRunning)
+
+	_, clear := rt.markTurnRunningFor(context.Background(), session.ID, "", turnOriginTool)
+	defer clear()
+
+	result, err := rt.SubmitInput(context.Background(), session.ID, "新问题：看下 b.go", nil)
+	require.NoError(t, err)
+	require.False(t, result.Steered, "结果回流回合不接插话")
+	require.True(t, result.Queued, "消息留在邮箱里等这一轮结束再跑")
+
+	source := rt.steeringSource(context.Background(), session, "ft-relay")
+	require.Empty(t, source(), "结果回流回合的 inbox 不接收消息")
+}
+
 // TestSubmitInputFallsBackToQueueingWithoutInbox covers the race: the turn ended
 // between the busy check and the hand-off. The message must stay queued rather
 // than be reported as steered and then never read.

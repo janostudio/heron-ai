@@ -24,6 +24,8 @@ func TestStructuredRetryInstructionNamesRequiredKeys(t *testing.T) {
 	message := structuredRetryInstruction(schema)
 	require.Contains(t, message, "intent, reply")
 	require.NotContains(t, message, "pending")
+	require.Contains(t, message, "reply field", "重写时要把上一轮已写给用户的内容带进 reply")
 
 	require.Contains(t, structuredRetryInstruction(nil), "Return one complete JSON object only")
+	require.Contains(t, structuredRetryInstruction(nil), "reply field")
 }

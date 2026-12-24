@@ -417,7 +417,7 @@ func TestIsolatedMessageIsNeverSteered(t *testing.T) {
 	key := fake.devSessions[0].TaskKey
 	fake.mu.Unlock()
 
-	clearInbox := rt.registerSteeringInbox(session.ID, "dev")
+	clearInbox := rt.registerSteeringInbox(session.ID, "dev", "")
 	defer clearInbox()
 	rt.turnMu.Lock()
 	if rt.runningTurns == nil {

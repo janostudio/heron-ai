@@ -225,7 +225,7 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 		})
 		return nil
 	}
-	_, runErr := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, "", nil,
+	_, runErr := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, "", resultRelayBlocks(),
 		[]activation{{teamID: activator}}, turnOriginTool, scopeSince, nil, failure)
 	if runErr != nil {
 		return fmt.Errorf("run turn for tool result: %w", runErr)
