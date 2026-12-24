@@ -6,7 +6,7 @@
 
 <p align="center">
   纯 Go 实现的多 Agent 引擎 —— Flow 负责路由，Team 负责调度，Call 负责执行。<br>
-  全部配置就是 <code>.agents/</code> 下的普通文件：没有数据库，没有常驻守护进程。
+  全部配置就是 <code>.agents/</code> 下的普通文件：没有数据库，不依赖外部服务。
 </p>
 
 <p align="center">
@@ -74,12 +74,14 @@ go build -o bin/heron ./cmd/server/
 ### 2. 脚手架出一个工作区
 
 ```bash
-heron init my-agent      # flows/default.yml + teams/solo.yml + agents/solo/AGENT.md
+heron init my-agent      # 写 5 个预置文件：flows/default.yml、teams/help.yml、
+                         # agents/help/AGENT.md、knowledge/index.md、settings.json
 cd my-agent
 ```
 
-`heron init` 只写这三个定义，别的都不写。`models.json` 留给使用者自己写：
-模型地址和 key 属于你的环境，不属于脚手架。
+`heron init` 只写这份预置，别的都不写。`models.json` 留给使用者自己写：
+模型地址和 key 属于你的环境，不属于脚手架。它是唯一还需要你创建的文件——
+写一条模型就够了。
 
 ```bash
 cat > .agents/models.json <<'JSON'
@@ -103,19 +105,29 @@ JSON
 一个厂商的 key 不会被借给另一个厂商：`${VAR}` 展开为空时按未设置处理，直接以
 「API key ... is not set」失败，而不是静默回退。
 
-### 3. 先校验，再运行
+### 3. 跑起来
 
 ```bash
 export OPENAI_API_KEY=sk-your-key
-heron --check-config    # 只加载与校验：不建模型客户端、不开会话、不花 token
+heron --serve           # HTTP 服务 + 内置 Web UI：http://127.0.0.1:8080
+```
+
+不用传 `--flow` 也不用传 `--port`：服务从当前目录读 `.agents/flows/default.yml`，监听
+`127.0.0.1:8080`，只需第 2 步那一条模型。绑非回环 `--host` 时还必须带 `--auth-token` 或
+`HERON_SERVE_TOKEN`。
+
+其它入口，按需选用：
+
+```bash
+heron --check-config    # 可选：只加载与校验，不建模型客户端、不开会话、不花 token
 heron                   # 交互式 TUI
 heron --prompt "你好"    # 跑一轮就退出
 ```
 
-`--check-config` 是最便宜的一道门禁：它跑真实加载器，打印每个 Team 绑定解析出的
-lifecycle，并把不认识的 settings 键连同最近的合法名一起报出来。退出码 0 表示配置合法。
+`--check-config` 跑真实加载器，打印每个 Team 绑定解析出的 lifecycle，并把不认识的
+settings 键连同最近的合法名一起报出来。退出码 0 表示配置合法。
 
-不想用脚手架、要手写这四个文件也可以 —— 可复制的完整内容见
+不想用脚手架、要手写这些文件也可以 —— 结构与内容见
 [docs/getting-started.md](docs/getting-started.md)。
 
 ## 架构
@@ -182,7 +194,7 @@ Agent call 产出的信号与作用：
 | **编排** | `Flow → Team → Call → AgentTurn`，信号路由，层间用带类型的 record 传递数据，并行 Call 与 `depends_on`，`isolated` 生命周期 |
 | **Agent** | Persona、按 agent 授权的工具面、Skill、Knowledge、Rules、Hooks、结构化输出、HITL 审批。跨 agent 委派走 `Team` / `ListTeams` / `Spawn` 工具与 Flow 的 `can_activate` —— 没有 `handoffs` 字段 |
 | **工具** | 21 个常规内置、5 个条件可见、1 个显式开启 —— 清单见[下文](#内置工具) —— 另支持自定义工具与 MCP server |
-| **运行方式** | TUI · `--prompt` 单轮 · stdin/stdout 常驻 JSON-RPC · 带 SSE 与内置 Web UI 的 HTTP server · IM 接入（`--im`，飞书 / 企业微信）· `stream-json` 客户端 |
+| **运行方式** | 带 SSE 与内置 Web UI 的 HTTP server（`--serve`）· TUI · `--prompt` 单轮 · stdin/stdout 常驻 JSON-RPC · IM 接入（`--im`，飞书 / 企业微信）· `stream-json` 客户端 |
 | **Team 包** | `heron teams` 列出已安装的包；`add` / `remove` / `export` 负责安装、卸载、导出，带 manifest、依赖闭包与脚本复核 |
 | **知识** | `heron knowledge` 把已结束的会话提炼成 Markdown 条目，`gc` 按 `ExpiresAt` 归档 |
 | **内置 Skill** | `heron skill` 读取并运行编译进二进制的 Skill；不往工作区里装任何东西 |
@@ -225,7 +237,7 @@ REPL 程序里的 `tools.direct` 写法，见 [docs/configuration/agent.md](docs
 | 从零跑通一个能对话的 Agent | [快速开始](docs/getting-started.md) |
 | 搞清分层、包结构、数据落在哪 | [架构](docs/architecture.md) |
 | 配某个具体文件 | [配置总览](docs/CONFIGURATION.md) → [`AGENT.md`](docs/configuration/agent.md) · [Flow](docs/configuration/flow.md) · [Team](docs/configuration/team.md) · [`settings.json`](docs/configuration/settings.md) |
-| 用 CLI / TUI / HTTP server / JSON-RPC / IM | [CLI 命令](docs/CLI.md) |
+| 跑 HTTP server，或用 CLI / TUI / JSON-RPC / IM | [CLI 命令](docs/CLI.md) |
 | 知道一次回合到底发给模型什么 | [上下文管理](docs/context-management.md) |
 | 发图片和文件 | [多媒体输入](docs/MULTIMEDIA-INPUT.md) |
 | 打包与安装一个 Team | [Team 分享](docs/generic-engine/30-team-sharing.md) |

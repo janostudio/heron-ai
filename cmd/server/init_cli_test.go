@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,4 +82,26 @@ func TestInitKeepsExistingFiles(t *testing.T) {
 	content, err = os.ReadFile(agent)
 	require.NoError(t, err)
 	require.NotEqual(t, "mine", string(content))
+}
+
+// The guide is printed before anything is written, and it names the one thing
+// left to do: configure a model, then start the server.
+func TestInitPrintsGuideBeforeWriting(t *testing.T) {
+	root := t.TempDir()
+	var buf bytes.Buffer
+	require.NoError(t, runInit([]string{root}, &buf))
+	out := buf.String()
+
+	guide := strings.Index(out, ".agents/models.json")
+	created := strings.Index(out, "created  .agents/flows/default.yml")
+	require.GreaterOrEqual(t, guide, 0, "guide names models.json")
+	require.GreaterOrEqual(t, created, 0, "file report is still printed")
+	require.Less(t, guide, created, "guide comes before the file report")
+	require.Contains(t, out, "heron --serve")
+	require.NotContains(t, out, "--serve --port")
+
+	// The preset list comes from workspacePreset, so the guide cannot drift.
+	for _, file := range workspacePreset {
+		require.Contains(t, out[:created], file.path)
+	}
 }

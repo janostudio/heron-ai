@@ -11,8 +11,8 @@ is in [getting-started.md](./getting-started.md). The shortest version:
 
 ```bash
 export OPENAI_API_KEY=sk-your-key   # or put api_key in models.json
-heron --check-config                # validate before spending tokens
-heron
+heron --serve                       # HTTP server + Web UI at http://127.0.0.1:8080
+heron --check-config                # optional: validate before spending tokens
 ```
 
 ## Directory Structure

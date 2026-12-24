@@ -6,7 +6,7 @@
 
 <p align="center">
   A multi-agent engine in pure Go — Flow routes, Team schedules, Call executes.<br>
-  All configuration is plain files under <code>.agents/</code>: no database, no daemon.
+  All configuration is plain files under <code>.agents/</code>: no database, no external service.
 </p>
 
 <p align="center">
@@ -81,13 +81,14 @@ go build -o bin/heron ./cmd/server/
 ### 2. Scaffold a workspace
 
 ```bash
-heron init my-agent      # flows/default.yml + teams/solo.yml + agents/solo/AGENT.md
+heron init my-agent      # writes 5 preset files: flows/default.yml, teams/help.yml,
+                         # agents/help/AGENT.md, knowledge/index.md, settings.json
 cd my-agent
 ```
 
-`heron init` writes those three definitions and nothing else. `models.json`
-stays yours to write: addresses and keys belong to your environment, not to the
-scaffold.
+`heron init` writes that preset and nothing else. `models.json` stays yours to
+write: addresses and keys belong to your environment, not to the scaffold. It is
+the only file you still have to create — one model entry is enough.
 
 ```bash
 cat > .agents/models.json <<'JSON'
@@ -113,21 +114,32 @@ provider is never borrowed for another. A `${VAR}` that expands to nothing count
 as unset and fails with `API key for default model "..." is not set`, instead of
 silently borrowing another provider's key.
 
-### 3. Validate, then run
+### 3. Run it
 
 ```bash
 export OPENAI_API_KEY=sk-your-key
-heron --check-config    # load and validate; no model client, no session, no tokens
+heron --serve           # HTTP server + bundled Web UI at http://127.0.0.1:8080
+```
+
+No `--flow` and no `--port` needed: the server reads
+`.agents/flows/default.yml` from the working directory and binds `127.0.0.1:8080`.
+It only needs the one model entry from step 2. A non-loopback `--host` also
+requires `--auth-token` or `HERON_SERVE_TOKEN`.
+
+Other entry points, if you prefer them:
+
+```bash
+heron --check-config    # optional: load and validate; no model client, no session, no tokens
 heron                   # interactive TUI
 heron --prompt "hello"  # one turn, then exit
 ```
 
-`--check-config` is the cheap gate: it runs the real loader, prints the resolved
-lifecycle of every Team binding, and reports unknown settings keys with the
-closest accepted name. Exit code 0 means the configuration is valid.
+`--check-config` runs the real loader, prints the resolved lifecycle of every Team
+binding, and reports unknown settings keys with the closest accepted name. Exit
+code 0 means the configuration is valid.
 
-Writing the files by hand instead of scaffolding works too — the copy-paste
-version of all four is in [docs/getting-started.md](docs/getting-started.md).
+Writing the files by hand instead of scaffolding works too — the structure and
+contents are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Architecture
 
@@ -196,7 +208,7 @@ Package layout, the full data model, and where each fact lands on disk are in
 | **Orchestration** | `Flow → Team → Call → AgentTurn`, signal routing, typed records passed between layers, parallel Calls with `depends_on`, `isolated` lifecycle |
 | **Agents** | Persona, per-agent tool surface, skills, knowledge, rules, hooks, structured output, HITL approvals. An Agent reaches other Teams through the `Team` / `ListTeams` / `Spawn` tools and the Flow's `can_activate` — there is no `handoffs` field |
 | **Tools** | 21 built-in tools, 5 conditional, 1 opt-in — inventory [below](#built-in-tools) — plus custom tools and MCP servers |
-| **Run modes** | TUI · one-shot `--prompt` · long-lived JSON-RPC over stdin/stdout · HTTP server with SSE and a bundled Web UI · IM transport (`--im` for Feishu / WeCom) · `stream-json` client |
+| **Run modes** | HTTP server with SSE and a bundled Web UI (`--serve`) · TUI · one-shot `--prompt` · long-lived JSON-RPC over stdin/stdout · IM transport (`--im` for Feishu / WeCom) · `stream-json` client |
 | **Team packages** | `heron teams` lists installed packages; `add` / `remove` / `export` manage them, with manifest, dependency closure and script review |
 | **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt` |
 | **Built-in skills** | `heron skill` reads and runs the Skills compiled into the binary; nothing is installed into the workspace |
@@ -242,7 +254,7 @@ document's language.
 | Go from nothing to a working agent | [Getting Started](docs/getting-started.md) |
 | Understand the layers, package structure, where data lives | [Architecture](docs/architecture.md) |
 | Configure one file | [Configuration](docs/CONFIGURATION.md) → [`AGENT.md`](docs/configuration/agent.md) · [Flow](docs/configuration/flow.md) · [Team](docs/configuration/team.md) · [`settings.json`](docs/configuration/settings.md) |
-| Use the CLI, TUI, HTTP server, JSON-RPC, IM | [CLI](docs/CLI.md) |
+| Run the HTTP server, or the CLI / TUI / JSON-RPC / IM modes | [CLI](docs/CLI.md) |
 | Know what one turn sends to the model | [Context Management](docs/context-management.md) |
 | Send images and files | [Multimedia Input](docs/MULTIMEDIA-INPUT.md) |
 | Pack and install a Team | [Team Sharing](docs/generic-engine/30-team-sharing.md) |
