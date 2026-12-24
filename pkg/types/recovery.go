@@ -82,7 +82,7 @@ type RecoveryStatus struct {
 type RecoveryEvent struct {
 	Seq          int64          `json:"seq"`
 	EventID      string         `json:"event_id"`
-	Status       string         `json:"status"` // requested | completed
+	Status       string         `json:"status"` // requested | completed | abandoned
 	Action       RecoveryAction `json:"action"`
 	TargetTurnID string         `json:"target_turn_id,omitempty"`
 	Attempt      int            `json:"attempt,omitempty"`

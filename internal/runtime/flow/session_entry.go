@@ -594,42 +594,52 @@ func (r *Runtime) Cancel(ctx context.Context, sessionID string) error {
 		return err
 	}
 	if session.Status == types.SessionCompleted ||
-		session.Status == types.SessionFailed ||
-		session.Status == types.SessionCancelled {
+		session.Status == types.SessionFailed {
 		return nil
 	}
-	session.Status = types.SessionCancelled
-	session.UpdatedAt = time.Now().UTC()
-	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
-		EventHeader: types.EventHeader{
-			Type:          types.EventFlowSessionUpdated,
-			FlowSessionID: session.ID,
-		},
-		Payload: map[string]any{"session": session},
-	}); err != nil {
-		return err
+	if session.Status != types.SessionCancelled {
+		session.Status = types.SessionCancelled
+		session.UpdatedAt = time.Now().UTC()
+		if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type:          types.EventFlowSessionUpdated,
+				FlowSessionID: session.ID,
+			},
+			Payload: map[string]any{"session": session},
+		}); err != nil {
+			return err
+		}
+		// Stop the work, not just the label. The turn's own finishTurn writes the
+		// terminal event with the cancelled status.
+		r.cancelRunningTurn(sessionID)
+		// A dispatched Team outlives the turn that started it and runs on a context
+		// of its own, so cancelling the turn does not reach it. This is what stops
+		// those; without it the child keeps working after the user asked it to stop.
+		if stopped := r.cancelSessionWork(sessionID); stopped > 0 {
+			logging.Info("cancelled background work for session", map[string]any{
+				"flow_session_id": sessionID,
+				"executions":      stopped,
+			})
+		}
+		// A durable Tool task is a third kind of work: not the turn, not a
+		// dispatched Team, but a queued or running task owned by the Agent layer
+		// and running on its own context. Cancelling the session has to reach it by
+		// id, or the child keeps calling models and writing files after the user
+		// asked everything to stop.
+		if stopped := r.cancelSessionTasks(ctx, sessionID); stopped > 0 {
+			logging.Info("cancelled durable Tool tasks for session", map[string]any{
+				"flow_session_id": sessionID,
+				"tasks":           stopped,
+			})
+		}
 	}
-	// Stop the work, not just the label. The turn's own finishTurn writes the
-	// terminal event with the cancelled status.
-	r.cancelRunningTurn(sessionID)
-	// A dispatched Team outlives the turn that started it and runs on a context
-	// of its own, so cancelling the turn does not reach it. This is what stops
-	// those; without it the child keeps working after the user asked it to stop.
-	if stopped := r.cancelSessionWork(sessionID); stopped > 0 {
-		logging.Info("cancelled background work for session", map[string]any{
+	// Cancelling is also the reader walking away from executions that were left
+	// unfinished: without a closing marker every later turn keeps reporting
+	// them as interrupted and refuses the next message.
+	if err := r.abandonInterruptedExecutions(ctx, sessionID); err != nil {
+		logging.Warn("abandon interrupted executions failed", map[string]any{
 			"flow_session_id": sessionID,
-			"executions":      stopped,
-		})
-	}
-	// A durable Tool task is a third kind of work: not the turn, not a
-	// dispatched Team, but a queued or running task owned by the Agent layer
-	// and running on its own context. Cancelling the session has to reach it by
-	// id, or the child keeps calling models and writing files after the user
-	// asked everything to stop.
-	if stopped := r.cancelSessionTasks(ctx, sessionID); stopped > 0 {
-		logging.Info("cancelled durable Tool tasks for session", map[string]any{
-			"flow_session_id": sessionID,
-			"tasks":           stopped,
+			"error":           err.Error(),
 		})
 	}
 	return nil

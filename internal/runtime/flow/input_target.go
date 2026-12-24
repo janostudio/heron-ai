@@ -63,8 +63,8 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	if err := r.appendUserInputRouted(ctx, sessionID, target, in, routeReasonFor(shortcut, shortcutReason, explicitTarget)); err != nil {
-		return types.FlowTurnResult{}, err
+	recordRouted := func() error {
+		return r.appendUserInputRouted(ctx, sessionID, target, in, routeReasonFor(shortcut, shortcutReason, explicitTarget))
 	}
 	// A turn of this process is running for this Team: this is the queueing
 	// case, and it has to be decided before the recovery check. That check reads
@@ -80,6 +80,9 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 		// turn is running, and whether this Team's dependency will have produced by
 		// the time the message is served is a fact about the future: asking now
 		// refuses exactly the case the mailbox was built for.
+		if err := recordRouted(); err != nil {
+			return types.FlowTurnResult{}, err
+		}
 		return r.queueUserInput(ctx, session, in)
 	}
 	if err := r.checkNewTurnAllowed(ctx, session, target); err != nil {
@@ -87,6 +90,9 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 		// has no one to tell. A session that cannot take a turn now keeps the
 		// event in the mailbox and runs it once the state allows.
 		if isExternalOrigin(in.Origin) {
+			if err := recordRouted(); err != nil {
+				return types.FlowTurnResult{}, err
+			}
 			return r.queueUserInput(ctx, session, in)
 		}
 		return types.FlowTurnResult{}, err
@@ -94,6 +100,9 @@ func (r *Runtime) handleUserInput(ctx context.Context, sessionID string, in type
 	// Nothing is queued on this path: the turn starts inside this call, so a
 	// target that cannot start has to be refused here, while the caller waits.
 	if err := r.checkTargetDependencies(ctx, session, target); err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	if err := recordRouted(); err != nil {
 		return types.FlowTurnResult{}, err
 	}
 	persisted, err := r.persistContextBlocks(ctx, in.Blocks)
@@ -119,9 +128,6 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 	if err != nil {
 		return types.FlowTurnResult{}, err
 	}
-	if err := r.appendUserInputRouted(ctx, sessionID, target, in, routeReasonFor(shortcut, shortcutReason, explicitTarget)); err != nil {
-		return types.FlowTurnResult{}, err
-	}
 	// Only the Team this message belongs to makes it wait. A message for another
 	// Team starts its own turn in parallel; the default target (entry Team) is
 	// routed exactly as it is when nothing is running.
@@ -135,6 +141,9 @@ func (r *Runtime) submitUserInput(ctx context.Context, sessionID string, in type
 			// instead of being dropped on a state it cannot argue with.
 			busy = true
 		}
+	}
+	if err := r.appendUserInputRouted(ctx, sessionID, target, in, routeReasonFor(shortcut, shortcutReason, explicitTarget)); err != nil {
+		return types.FlowTurnResult{}, err
 	}
 	// Attachments are stored before the message is queued: the mailbox is a log,
 	// and writing a whole base64 payload into it would keep a second copy of every
