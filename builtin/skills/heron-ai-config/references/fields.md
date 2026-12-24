@@ -228,11 +228,11 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 派活 | `Team` / `ListTeams` | 把活交给别的 Team / 列出当前 Flow 能交给谁，见 `handoff.md` |
 | 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
-| 改配置 | `Define` | 改 flow / team / agent 定义，受 `hitl` 约束 |
+| 改配置 | `Define` | 改 flow / team / agent 定义，或用 `action=create_cron` 建 / 改定时任务，受 `hitl` 约束 |
 | 知识 | `Knowledge` | 知识 wiki：`learn` 增量蒸馏、`gc` 归档过期、`list`/`find` 元数据与全文检索、`read` 展开 transclusion 的页面、`links` 反向链接、`graph` 链接图、`tags` 标签、`reindex` 重建派生索引、`curate` 提出/应用整理计划（默认只出计划） |
 | 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**按 agent 实例落在会话目录的 `agent-state/<instance>/<agent>/`，重启不丢** |
 | 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
-| 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上） |
+| 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上）；长期周期任务用 `Define(action="create_cron")` |
 | 问人 | `AskUserQuestion` | 挂起会话等输入：`options` 单项选择，或 `fields` 批量取值，二者互斥。无人值守时就是"停在这里" |
 | 联网 | `WebSearch` / `WebFetch` | 数据源在 `settings.web`；`duckduckgo` 没有 fetch |
 | 能力 | `Image` / `Judge` / `Speech` | 见 `tools.md` |
@@ -312,7 +312,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 ### ScheduleWakeup / CancelWakeup（自唤醒）
 
-**一次性**定时唤醒，不是 cron：到点触发一次，把 `note` 原样交回那一轮，之后要自己再排下一次。
+**一次性**定时唤醒，不是 cron：到点触发一次，把 `note` 原样交回那一轮，之后要自己再排下一次。长期周期任务（每天 / 每周 / 每隔 N 分钟）用 `Define(action="create_cron")` 写 `.agents/crons/<id>.yml`，见 `define.md` 的《action=create_cron》。
 
 | 参数 | 说明 |
 |---|---|

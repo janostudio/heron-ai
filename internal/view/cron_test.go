@@ -185,8 +185,8 @@ func TestCronListReportsTeamOptions(t *testing.T) {
 	if resp.Entry != "main" {
 		t.Fatalf("entry = %q, want main", resp.Entry)
 	}
-	if len(resp.Teams) != 1 || resp.Teams[0] != "work" {
-		t.Fatalf("teams = %v, want [work]", resp.Teams)
+	if len(resp.Teams) != 2 || resp.Teams[0] != "humans" || resp.Teams[1] != "work" {
+		t.Fatalf("teams = %v, want [humans work] (shared user_only included, isolated excluded)", resp.Teams)
 	}
 	if len(resp.Crons) != 1 {
 		t.Fatalf("crons = %d, want 1", len(resp.Crons))

@@ -6,13 +6,12 @@ import { relativeTime } from "../core/format.js";
 
 export var CRON_POLL_MS = 5000;
 
-var LEADER_STALE_MS = 30000;
 var pollTimer = 0;
 var refreshTimer = 0;
 var active = false;
 var visibilityBound = false;
 var panelRef = null;
-var snapshot = { leader: false, leader_heartbeat_at: "", entry: "", teams: [], crons: [] };
+var snapshot = { entry: "", teams: [], crons: [] };
 var loadNotice = "";
 var form = null;
 var preview = { valid: false, error: "", next: [], pending: false };
@@ -31,10 +30,6 @@ var TIMEZONES = [
   ["America/New_York", "America/New_York"],
   ["America/Los_Angeles", "America/Los_Angeles"]
 ];
-
-function card(title, content) {
-  return el("section", { class: "config-card" }, el("h2", null, title), content);
-}
 
 function option(value, label, selected) {
   return el("option", { value: value, selected: selected ? "selected" : null }, label);
@@ -101,7 +96,6 @@ function refreshCronTab() {
     .then(function (data) {
       if (!active) { return; }
       snapshot = {
-        leader_heartbeat_at: (data && data.leader_heartbeat_at) || "",
         entry: (data && data.entry) || "",
         teams: (data && data.teams) || [],
         crons: (data && data.crons) || []
@@ -133,14 +127,7 @@ function renderCronTab() {
   if (loadNotice) {
     panel.appendChild(el("div", { class: "muted cron-notice" }, loadNotice));
   }
-  panel.appendChild(statusCard());
   panel.appendChild(tableCard());
-}
-
-function statusCard() {
-  var heartbeat = snapshot.leader_heartbeat_at || "";
-  var running = heartbeat !== "" && Date.now() - Date.parse(heartbeat) <= LEADER_STALE_MS;
-  return el("div", { class: "cron-strip" }, tag(running ? "运行中" : "未运行", running ? "ok" : "warn"));
 }
 
 function untilText(iso) {
@@ -185,9 +172,7 @@ function tableCard() {
 
   var rows = snapshot.crons || [];
   if (!rows.length) {
-    content.appendChild(el("div", { class: "muted cron-empty" },
-      "还没有定时任务"));
-    return card("\u5b9a\u65f6\u4efb\u52a1", content);
+    return content;
   }
 
   var table = el("table", { class: "cron-table" });
@@ -199,7 +184,7 @@ function tableCard() {
   rows.forEach(function (row) { tbody.appendChild(cronRowNode(row)); });
   table.appendChild(tbody);
   content.appendChild(table);
-  return card("\u5b9a\u65f6\u4efb\u52a1", content);
+  return content;
 }
 
 function cronRowNode(row) {

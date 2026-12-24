@@ -2055,7 +2055,6 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 }
 
 /* Cron schedules tab: read strip, table, and the create/edit form. */
-.cron-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: var(--s2); }
 .cron-actions { display: flex; margin-bottom: var(--s2); }
 .cron-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .cron-table th { text-align: left; font-weight: 500; font-size: var(--fs-xs); color: var(--text-3);
@@ -2085,7 +2084,6 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .cron-day { display: inline-flex; gap: 4px; align-items: center; font-size: var(--fs-sm); }
 .cron-preview { font-size: var(--fs-sm); min-height: 1.2em; }
 .cron-preview.cron-invalid { color: var(--danger); }
-.cron-empty { padding: 8px 0; }
 .cron-form-error { color: var(--danger); font-size: var(--fs-sm); }
 .cron-prompt { width: 640px; max-width: 100%; min-height: 84px; resize: vertical; font: inherit; padding: 6px 9px; }
 .cron-advanced { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }

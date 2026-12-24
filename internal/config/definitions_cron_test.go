@@ -63,6 +63,9 @@ func TestValidateCronDefinitions(t *testing.T) {
 	if err := validateCronDefinitions([]types.CronSpec{enabled(types.CronSpec{ID: "ok"})}, flow); err != nil {
 		t.Fatalf("cron targeting the entry team should be valid: %v", err)
 	}
+	if err := validateCronDefinitions([]types.CronSpec{enabled(types.CronSpec{ID: "ok-user-only", Team: "humans"})}, flow); err != nil {
+		t.Fatalf("cron targeting a shared user_only binding should be valid: %v", err)
+	}
 	cases := []struct {
 		name string
 		spec types.CronSpec
@@ -73,7 +76,6 @@ func TestValidateCronDefinitions(t *testing.T) {
 		{name: "bad tz", spec: types.CronSpec{ID: "c", Expr: "0 0 8 * * *", Prompt: "x", Timezone: "Mars/Olympus"}, want: "invalid time zone"},
 		{name: "unknown team", spec: types.CronSpec{ID: "d", Expr: "0 0 8 * * *", Prompt: "x", Team: "nope"}, want: "not a binding"},
 		{name: "isolated team", spec: types.CronSpec{ID: "e", Expr: "0 0 8 * * *", Prompt: "x", Team: "task"}, want: "isolated"},
-		{name: "user_only team", spec: types.CronSpec{ID: "f", Expr: "0 0 8 * * *", Prompt: "x", Team: "humans"}, want: "user_only"},
 	}
 	for _, tc := range cases {
 		err := validateCronDefinitions([]types.CronSpec{tc.spec}, flow)
