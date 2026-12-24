@@ -349,7 +349,7 @@ const CONFIG_FIXTURE = {
     values: {
       max_team_turns: 4, max_calls_per_team_turn: 100, max_agent_rounds: 12,
       max_parallel: 2, max_coordinate_retries: 20,
-      max_active_team_sessions: 8, max_task_context_depth: 3,
+      max_active_team_sessions: 100, max_task_context_depth: 10,
     },
     explicit: ["max_team_turns", "max_agent_rounds", "max_parallel"],
   },

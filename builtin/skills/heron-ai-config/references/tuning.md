@@ -95,7 +95,7 @@
 | `runtime.max_team_turns` | 100 / 每 FlowTurn | 合法的长编排被截断（先确认不是路由成环） | 调高会掩盖成环问题 |
 | `runtime.max_agent_rounds` | 200 | agent 没写 `loop.max_rounds` 时的默认值；要全局收紧只能改各 agent 的定义 | 不再覆盖 agent 显式写的值 |
 | `runtime.max_parallel` | 20 | 同时并行的 Team / Call / 工具不够用 | 调高会同时产生多条大输出，上下文与耗时一起涨 |
-| `runtime.max_active_team_sessions` | 8 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
+| `runtime.max_active_team_sessions` | 100 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
 | `logging.level` | `info` | 要 `model request usage` 之类细节 | 日志体积上涨 |
 | `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起。匹配是**整条命令文本的子串**判定，扫 heredoc、引号内、grep 模式串——只读分析里把受控短语当搜索词写进命令会反复命中（实测 `rm -rf` 出现在 python 列表常量里也命中），改成从文件读清单或换只读检索工具 |
 | `tools.repl.enabled` | 关（**默认建议开**） | 批量任务（同类调用 ≥3 次或中间结果 >10KB） | 单次调用写成程序反而更贵；程序内无法暂停等审批。关掉后声明了 `REPL` 的 agent 连 `Bash`/`Read` 一起失去，回落写法见 `fields.md` 的 `direct` |

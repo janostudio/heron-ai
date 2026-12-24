@@ -43,6 +43,7 @@ output:
   from: diagnose
   record: DiagnosisReport
   scope: flow
+  description: "root_cause(根因一句话)、affected_files(涉及文件)、evidence(证据引用)"
 ```
 
 `calls` 只是 Team 内配置的调用集合，不是一个额外的协作层级。
@@ -142,6 +143,10 @@ build_target:
 | `state` | object | State 扩展配置：`enabled` 控制会话级快照落盘；`max_items` / `max_chars` 同时约束该快照与 State 工具块 |
 | `workspace` | object | 执行后端（local / 远程 SSH），见 [workspace](./workspace.md) |
 
+`output.description` 是自由文本：说明产出 record 的 `data` 里每个字段的含义。外层
+`SharedRecord` 字段由引擎固定；`data` 内部字段不校验，但写进 `description` 会随
+`produces` 一起出现在 `ListTeams` 目录中，下一个调用方据此知道怎么读。
+
 > Team State 与 per-call Agent State 只落盘，**不再拼进 prompt**：把上一轮的答复当作
 > `next_steps` 注入，会让它成为下一轮任务的"结论"。Agent 的 state 是一个目录
 > （`state/index.md` + 每 block 一个文件），按 agent 实例隔离存储，走 `State` 工具按需读取（见
@@ -200,6 +205,9 @@ Test Team
 ```
 
 调用不会自动读取全部历史。需要什么信息，就在 `inputs` 中声明什么信息。
+
+`Team` 工具派发时还可以用 `records: [名称]` 显式携带 Flow record：对方无需在 `inputs`
+中声明也能读到，调用方只能传自己读得到或自己产出的 record。
 
 ## Terminology
 

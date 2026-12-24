@@ -406,6 +406,7 @@ func (r *Runtime) runBatch(
 			defer wg.Done()
 
 			spec, isSpawned := state.specOf(configured.ID)
+			callRecords := appendCarriedRecords(selectCallRecords(req.Records, previous, configured, state), req.CarriedRecords)
 			callReq := types.CallRequest{
 				FlowSession: req.FlowSession,
 				FlowTurn:    req.FlowTurn,
@@ -418,7 +419,7 @@ func (r *Runtime) runBatch(
 				AllowedTeams:       allowedTeams,
 				Input:              buildCallInput(req.Input, req.Records, previous, configured),
 				ContextBlocks:      append([]types.ContextBlock(nil), req.ContextBlocks...),
-				Records:            selectCallRecords(req.Records, previous, configured, state),
+				Records:            callRecords,
 				DispatchParams:     req.DispatchParams,
 				CallTurnID:         fmt.Sprintf("%s:%s", req.TeamTurn.ID, configured.ID),
 				AgentTurnID:        fmt.Sprintf("%s:%s", req.TeamTurn.ID, configured.ID),
@@ -1254,6 +1255,40 @@ func shouldReceiveInput(inputs types.InputSpec) bool {
 // output.record name, and RecordID keeps the child call id so multiple
 // children stay distinct. With an empty group registry the expansion is
 // exactly the legacy single-producer lookup.
+// appendCarriedRecords adds dispatch-carried records to the call's selected
+// inputs regardless of the call's own inputs declaration. A carried record
+// replaces a same-id or same-name record already selected.
+func appendCarriedRecords(selected, carried []types.SharedRecord) []types.SharedRecord {
+	if len(carried) == 0 {
+		return selected
+	}
+	ids := make(map[string]struct{}, len(carried))
+	names := make(map[string]struct{}, len(carried))
+	for _, record := range carried {
+		if record.RecordID != "" {
+			ids[record.RecordID] = struct{}{}
+		}
+		if record.Name != "" {
+			names[record.Name] = struct{}{}
+		}
+	}
+	out := make([]types.SharedRecord, 0, len(selected)+len(carried))
+	for _, record := range selected {
+		if record.RecordID != "" {
+			if _, ok := ids[record.RecordID]; ok {
+				continue
+			}
+		}
+		if record.Name != "" {
+			if _, ok := names[record.Name]; ok {
+				continue
+			}
+		}
+		out = append(out, record)
+	}
+	return append(out, carried...)
+}
+
 func selectCallRecords(
 	flowRecords []types.SharedRecord,
 	previous map[string]types.CallResult,

@@ -146,11 +146,17 @@ func (e *AgentExecutor) Execute(ctx context.Context, req types.CallRequest) (typ
 		if _, declared := data["reply"]; !declared {
 			data["reply"] = result.Reply
 		}
+		summary := recordSummary(result.Reply)
+		if summary == "" {
+			if reply, ok := data["reply"].(string); ok {
+				summary = recordSummary(reply)
+			}
+		}
 		callResult.Records = []types.SharedRecord{newCallRecord(
 			req,
 			recordName,
 			"agent_result",
-			result.Reply,
+			summary,
 			data,
 		)}
 		callResult.Records[0].Basis = basisFromWorkspaceOps(result.WorkspaceOps)

@@ -105,6 +105,10 @@ func (t *TeamTool) Parameters() map[string]any {
 			"description": "Structured values this dispatch hands to the Team's command calls and prompt (e.g. worktree_action, repo, task, branch). " +
 				"A command call reads them as ${dispatch.<key>}; they belong to this dispatch, not to a record, so the Team can start without waiting for your turn to end.",
 		},
+		"records": map[string]any{
+			"type":        "array",
+			"description": "Flow record names to hand to the Team as structured input, in addition to what its binding inputs declare. Name only records you can read or produced yourself; the callee reads them without declaring them in its inputs.",
+		},
 	}
 }
 
@@ -158,6 +162,7 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	}
 	spec.TaskKey = taskKey
 	spec.DispatchParams = stringMapParam(params, "params")
+	spec.Records = stringListParam(params, "records")
 	spec.DispatchedAt = time.Now().UTC()
 	if since := types.RecordScopeSinceFromContext(ctx); !since.IsZero() {
 		spec.RecordSince = since
@@ -262,6 +267,7 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 		DispatchedBy:   dispatchedByFromArguments(rawDispatchedBy),
 		Item:           args["item"],
 		DispatchParams: stringMapParam(args, "params"),
+		Records:        stringListParam(args, "records"),
 	}
 	if spec.TeamID == "" {
 		return teamError("Team call is missing team_id"), nil
@@ -418,6 +424,9 @@ func teamRunArguments(spec types.TeamCallSpec) map[string]any {
 	}
 	if len(spec.DispatchParams) > 0 {
 		arguments["params"] = spec.DispatchParams
+	}
+	if len(spec.Records) > 0 {
+		arguments["records"] = spec.Records
 	}
 	if spec.DispatchedBy != nil {
 		arguments["dispatched_by"] = map[string]any{
@@ -699,8 +708,8 @@ func (t *ListTeamsTool) SetCatalog(catalog types.TeamCatalog) {
 func (t *ListTeamsTool) Name() string { return ListTeamsToolName }
 
 func (t *ListTeamsTool) Description() string {
-	return "List the Teams you may hand work to, with what each is for, what it can read " +
-		"and what record it produces. Optional: the Team tool's subagent_type enum already " +
+	return "List the Teams you may hand work to, with what each is for, what it can read, " +
+		"what record it produces and what the record's fields mean. Optional: the Team tool's subagent_type enum already " +
 		"lists the target names; call this when you need to compare responsibilities before choosing."
 }
 
@@ -758,6 +767,44 @@ func stringMapParam(params map[string]any, key string) map[string]string {
 			out[name] = typed
 		case float64, bool, int, int64:
 			out[name] = fmt.Sprintf("%v", typed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// stringListParam reads a list-of-strings parameter. Values arrive as []string
+// for in-process arguments and []any after the JSON round trip through the
+// durable task store.
+func stringListParam(params map[string]any, key string) []string {
+	var values []any
+	switch raw := params[key].(type) {
+	case []string:
+		out := make([]string, 0, len(raw))
+		for _, value := range raw {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case []any:
+		values = raw
+	default:
+		return nil
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			continue
+		}
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			out = append(out, trimmed)
 		}
 	}
 	if len(out) == 0 {

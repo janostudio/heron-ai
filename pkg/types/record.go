@@ -55,12 +55,6 @@ type BasisRef struct {
 	SourceToolCallID string `yaml:"source_tool_call_id,omitempty" json:"source_tool_call_id,omitempty"`
 }
 
-// RecordLink connects a record to another record or an external object.
-type RecordLink struct {
-	Relation string `yaml:"relation" json:"relation"`
-	TargetID string `yaml:"target_id" json:"target_id"`
-}
-
 // SharedRecord is the only generic cross-Team / cross-call collaboration
 // object. Data remains business-defined; the core only owns this envelope.
 type SharedRecord struct {
@@ -74,6 +68,5 @@ type SharedRecord struct {
 	Basis     []BasisRef     `yaml:"basis,omitempty" json:"basis,omitempty"`
 	Status    RecordStatus   `yaml:"status" json:"status"`
 	Revision  int            `yaml:"revision" json:"revision"`
-	Links     []RecordLink   `yaml:"links,omitempty" json:"links,omitempty"`
 	CreatedAt time.Time      `yaml:"created_at" json:"created_at"`
 }

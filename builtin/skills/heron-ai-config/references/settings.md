@@ -81,8 +81,8 @@
 | `max_agent_rounds` | 200 | agent 定义没写 `loop.max_rounds` 时的默认轮次上限 |
 | `max_parallel` | 20 | 同时并行度：并行 Team / 并行 Call / 并行工具共用；超出的顺延到下一批，不丢弃 |
 | `max_coordinate_retries` | 20 | 一个 Team 在一个 FlowTurn 内把决定交回激活者的次数；超了跳过该路由，不判失败 |
-| `max_active_team_sessions` | 8 | `isolated` 实例上限，未关闭的实例一直占配额 |
-| `max_task_context_depth` | 3 | `isolated` 任务的嵌套深度 |
+| `max_active_team_sessions` | 100 | `isolated` 实例上限，未关闭的实例一直占配额 |
+| `max_task_context_depth` | 10 | `isolated` 任务的嵌套深度 |
 
 `max_parallel` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
 已删除的旧字段不再兼容，写进配置会报错。什么时候才动这些值见 `tuning.md` §6。

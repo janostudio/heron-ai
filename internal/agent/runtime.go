@@ -3470,7 +3470,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"ListTeams": {
 			Name: "ListTeams", Type: "object",
-			Description: "List the Teams you may hand work to: what each is for, what it can read, what record it produces. Optional when the Team tool's subagent_type enum already names the targets.",
+			Description: "List the Teams you may hand work to: what each is for, what it can read, what record it produces and what the record's fields mean. Optional when the Team tool's subagent_type enum already names the targets.",
 			Properties:  map[string]types.JSONProperty{},
 		},
 		"Team": {
@@ -3483,6 +3483,8 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"task_key":          {Type: "string", Description: "Business key of this task (e.g. repoA-143). Required when the target Team uses lifecycle isolated: the same key continues the same Team instance later."},
 				"continue_of":       {Type: "string", Description: "Continue an existing isolated task by its task_key, or \"last\" for the most recent task this instance dispatched to the target Team; the engine reopens a closed instance."},
 				"run_in_background": {Type: "boolean", Description: "Run the Team without blocking this turn (default true)"},
+				"params":            {Type: "object", Description: "Structured values this dispatch hands to the Team's command calls and prompt; a command call reads them as ${dispatch.<key>}"},
+				"records":           {Type: "array", Description: "Flow record names to hand to the Team as structured input, in addition to what its binding inputs declare; name only records you can read or produced yourself"},
 			},
 			Required: []string{"description", "prompt", "subagent_type"},
 		},

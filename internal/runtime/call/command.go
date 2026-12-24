@@ -114,7 +114,7 @@ func (e *CommandExecutor) Execute(ctx context.Context, req types.CallRequest) (t
 			req,
 			recordName,
 			"command_result",
-			summary,
+			recordSummary(summary),
 			map[string]any{
 				"exit_code": execution.ExitCode,
 				"stdout":    output,

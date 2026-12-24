@@ -103,3 +103,40 @@ func TestTeamToolForwardsRecordScopeSince(t *testing.T) {
 	require.Len(t, runner.specs, 2)
 	require.Equal(t, since, runner.specs[1].RecordSince, "the window must survive the durable task round trip")
 }
+
+// Records named by the dispatcher reach the callee and survive the durable
+// task round trip.
+func TestTeamToolForwardsCarriedRecords(t *testing.T) {
+	runner := &stubTeamRunner{answer: types.TeamCallOutcome{Status: "done", Reply: "ok"}}
+	tool := NewTeamTool(runner)
+
+	_, err := tool.Execute(
+		callerIdentity("fs", "dev-lead", "fs:dev-lead"),
+		map[string]any{
+			"subagent_type": "dev",
+			"prompt":        "继续验证",
+			"records":       []any{"AnalysisReport", "Plan"},
+		})
+	require.NoError(t, err)
+	require.Len(t, runner.specs, 1)
+	require.Equal(t, []string{"AnalysisReport", "Plan"}, runner.specs[0].Records)
+}
+
+func TestTeamRunArgumentsKeepCarriedRecordsAcrossRestart(t *testing.T) {
+	spec := types.TeamCallSpec{
+		FlowSessionID: "fs",
+		CallerTeam:    "dev-lead",
+		TeamID:        "dev",
+		Item:          "继续验证",
+		Records:       []string{"AnalysisReport"},
+	}
+
+	arguments := teamRunArguments(spec)
+
+	runner := &stubTeamRunner{answer: types.TeamCallOutcome{Status: "done", Reply: "ok"}}
+	dispatcher := NewTeamTaskDispatcher(NewTeamTool(runner), nil)
+	_, err := dispatcher.Execute(context.Background(), TeamRunToolName, arguments)
+	require.NoError(t, err)
+	require.Len(t, runner.specs, 1)
+	require.Equal(t, []string{"AnalysisReport"}, runner.specs[0].Records)
+}
