@@ -34,10 +34,7 @@ export function rememberSessions(list) {
   });
 }
 
-export function isMetaSession(sessionID) {
-  if (!sessionID) { return false; }
-  var known = sessionIndex[sessionID];
-  if (known && known.source === "meta") { return true; }
+function markedMetaSession(sessionID) {
   try {
     return window.localStorage.getItem(META_SESSION_PREFIX + sessionID) === "1";
   } catch (error) {
@@ -45,17 +42,28 @@ export function isMetaSession(sessionID) {
   }
 }
 
+export function isMetaSession(sessionID) {
+  if (!sessionID) { return false; }
+  var known = sessionIndex[sessionID];
+  if (known && known.source === "meta") { return true; }
+  return markedMetaSession(sessionID);
+}
+
 /* existingMetaSession answers "which one is it" for the one-conversation rule:
  * a workspace has at most one, and the button opens it instead of making a
  * second. Archived ones are skipped — an archived conversation is one the
- * reader put away, not the one they are asking to reopen. */
+ * reader put away, not the one they are asking to reopen. A session marked in
+ * this browser before the runtime recorded source="meta" is the fallback. */
 export function existingMetaSession() {
   var ids = Object.keys(sessionIndex);
+  var legacy = null;
   for (var i = 0; i < ids.length; i += 1) {
     var session = sessionIndex[ids[i]];
-    if (session && session.source === "meta" && !session.archived) { return session; }
+    if (!session || session.archived) { continue; }
+    if (session.source === "meta") { return session; }
+    if (!legacy && markedMetaSession(session.id)) { legacy = session; }
   }
-  return null;
+  return legacy;
 }
 
 export function markMetaSession(sessionID) {
@@ -182,13 +190,48 @@ export function renderNewSession() {
       });
   }
 
-  function openMeta() {
+  var metaLookupPending = false;
+
+  function openMetaFrom(list) {
+    rememberSessions(list);
     var existing = existingMetaSession();
     if (existing) {
       navigate("/s/" + encodeURIComponent(existing.id));
       return;
     }
     create(true);
+  }
+
+  function openMeta() {
+    if (metaLookupPending || busy) { return; }
+    var existing = existingMetaSession();
+    if (existing) {
+      navigate("/s/" + encodeURIComponent(existing.id));
+      return;
+    }
+    /* No meta conversation in the list this page holds. The list may still be
+     * loading (the button is drawn before /api/sessions answers) or stale
+     * (another tab created one since), and creating blindly is how a workspace
+     * ended up with several meta conversations: ask the server — the
+     * authority on which one it is — before creating. */
+    metaLookupPending = true;
+    metaToggle.disabled = true;
+    apiFetch("/api/sessions")
+      .then(function (response) {
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.json();
+      })
+      .then(function (payload) {
+        metaLookupPending = false;
+        metaToggle.disabled = false;
+        openMetaFrom((payload && payload.sessions) || []);
+      })
+      .catch(function (error) {
+        metaLookupPending = false;
+        metaToggle.disabled = false;
+        if (error && error.unauthorized) { return; }
+        create(true);
+      });
   }
 
   toggle.addEventListener("click", function () { create(false); });
