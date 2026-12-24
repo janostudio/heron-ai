@@ -86,9 +86,16 @@ heron init my-agent      # writes 5 preset files: flows/default.yml, teams/help.
 cd my-agent
 ```
 
-`heron init` writes that preset and nothing else. `models.json` stays yours to
-write: addresses and keys belong to your environment, not to the scaffold. It is
-the only file you still have to create — one model entry is enough.
+In a terminal `heron init` is interactive: it asks for the workspace directory (Enter
+keeps the current one), writes that preset, then offers to configure a model — pick
+the protocol, confirm `base_url`, enter the model name and API key, and it writes
+`.agents/models.json` for you (Enter for the key stores `${OPENAI_API_KEY}` /
+`${ANTHROPIC_API_KEY}` instead). An existing `models.json` is left untouched, and
+non-interactive runs (pipes, CI, or `--yes`) only write the preset and print the
+manual example.
+
+The addresses and keys in `models.json` belong to your environment, so writing it
+by hand works too — one model entry is enough.
 
 ```bash
 cat > .agents/models.json <<'JSON'

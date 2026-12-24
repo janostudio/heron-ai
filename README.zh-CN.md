@@ -79,9 +79,12 @@ heron init my-agent      # 写 5 个预置文件：flows/default.yml、teams/hel
 cd my-agent
 ```
 
-`heron init` 只写这份预置，别的都不写。`models.json` 留给使用者自己写：
-模型地址和 key 属于你的环境，不属于脚手架。它是唯一还需要你创建的文件——
-写一条模型就够了。
+在终端里 `heron init` 是交互式的：确认工作区目录（回车用当前目录）后写出这份预置，接着询问
+是否配置模型——选协议、确认 `base_url`、填模型名和 API Key，直接把 `.agents/models.json`
+写好（API Key 回车则引用 `${OPENAI_API_KEY}` / `${ANTHROPIC_API_KEY}`）。已有的
+`models.json` 不会被动；非交互环境（管道、CI）或加 `--yes` 时只写预置并打印手动配置示例。
+
+`models.json` 的模型地址和 key 属于你的环境，所以也可以自己写——写一条模型就够了。
 
 ```bash
 cat > .agents/models.json <<'JSON'
