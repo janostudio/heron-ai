@@ -7,13 +7,26 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/definitions"
+	"github.com/heron-ai/heron-engine/internal/knowledge"
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/view"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
 type sessionFlowRunner struct {
 	runtime   types.FlowRuntime
+	flowID    string
+	sessions  storage.SessionWriter
 	sessionID string
+
+	files        storage.FileStore
+	definitions  *types.Definitions
+	store        *types.DefinitionStore
+	writer       *definitions.Writer
+	knowledge    *knowledge.DigestService
+	models       []string
+	defaultModel string
 }
 
 func (r *sessionFlowRunner) Run(ctx context.Context, input string) (*view.FlowResult, error) {
@@ -67,12 +80,7 @@ func flowTeamNames(defs *types.Definitions) []string {
 		return nil
 	}
 	names := make([]string, 0, len(defs.Flow.Teams))
-	for name, binding := range defs.Flow.Teams {
-		// The terminal has no way to hand an isolated Team a task_key yet, and
-		// offering the name anyway leads to a refusal the reader cannot act on.
-		if binding.EffectiveLifecycle().IsIsolated() {
-			continue
-		}
+	for name := range defs.Flow.Teams {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -92,13 +100,26 @@ func (r *sessionFlowRunner) projectTurn(result types.FlowTurnResult) (*view.Flow
 			Calls:    callOutputs(teamResult),
 		})
 	}
-	return &view.FlowResult{
+	out := &view.FlowResult{
 		Teams:            outputs,
 		Status:           result.Session.Status,
 		Usage:            aggregateTeamUsage(result.TeamResults),
 		SessionID:        result.Session.ID,
 		PendingApprovals: result.PendingApprovals,
-	}, nil
+		FinalReply:       replyForCaller(result),
+		Deliveries:       result.Deliveries,
+		Intermediate:     result.Turn.Intermediate,
+		TurnID:           result.Turn.ID,
+		PendingToolTasks: result.PendingToolTasks,
+		Queued:           result.Queued,
+		Steered:          result.Steered,
+	}
+	if r.sessions != nil && result.Session.ID != "" {
+		if replay, err := r.sessions.Replay(context.Background(), result.Session.ID); err == nil {
+			out.PendingInput = view.PendingInputFromEvents(replay.Events)
+		}
+	}
+	return out, nil
 }
 
 // teamTurnDuration returns how long a TeamTurn took, or 0 if it has not

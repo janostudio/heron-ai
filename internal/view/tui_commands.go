@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,40 +20,57 @@ func (m *TUIModel) handleCommand(input string) commandResult {
 	cmd := parts[0]
 	switch cmd {
 	case "/exit", "/quit":
+		m.saveDraft()
 		return commandResult{quit: true}
 
 	case "/help":
 		return commandResult{message: `Available commands:
-  /help    - Show this help
-  /exit    - Exit TUI
-  /clear   - Clear message list
-  /model   - Show current model info
-  /usage   - Show token usage summary
-  /flow    - Show current flow config
-  /agents  - List all agents
-  /teams   - List Teams this session can address with @name
-  /welcome - Show full welcome banner
+  /help     - Show this help
+  /exit     - Exit TUI
+  /clear    - Clear message list
+  /model    - Show models, /model <name> sets the default model
+  /usage    - Show token usage summary
+  /flow     - Show current flow config
+  /agents   - List all agents
+  /teams    - List Teams this session can address with @name
+  /approve  - Approve the pending approval (optional: /approve <approval id>)
+  /deny     - Deny the pending approval (optional: /deny <approval id>)
+  /mouse    - Toggle mouse capture (on: wheel scrolls; off: drag selects text)
+  /sessions - List sessions
+  /switch   - Switch session: /switch <n|id>
+  /new      - Start a new conversation
+  /recall   - Take back the latest user turn
+  /recover  - Recover an interrupted execution
+  /tasks    - List or close isolated tasks: /tasks [close <task_key>]
+  /tree     - Print the session execution tree
+  /trace    - Print turn timing
+  /fold     - Fold or expand process details
+  /find     - Jump to the next match: /find <text>
+  /answers  - Jump to the next answer
+  /open     - Preview a file: /open <path>
+  /attach   - Attach a file to the next message: /attach <path>
+  /drop     - Clear pending attachments
+  /config   - Show the running configuration summary
+  /cron     - List or toggle cron schedules: /cron [on|off <id>]
+  /knowledge - Show the knowledge summary
+  /welcome  - Show full welcome banner
 
 Keyboard shortcuts:
-  Enter        - Send message
+  Enter        - Send message (while a turn runs: steer it or queue for the next)
   Up/Down      - Previous / next input history (Ctrl+P/Ctrl+N also work)
   Alt+Up/Down  - Scroll transcript one line
   Home/End     - Jump to top / bottom
   Ctrl+L       - Clear screen
-  Ctrl+C       - Exit
+  Ctrl+C       - Cancel the running turn; when idle, exit
 
 Mouse:
-  Wheel         - Scroll transcript
-  Shift/Option  - Hold while dragging to select text, then copy as usual
-                  (the TUI captures the mouse for wheel scrolling, so a plain
-                  drag does not select)`}
+  Drag          - Select text (capture is off at start)
+  /mouse        - Turn mouse capture on so the wheel scrolls the transcript
+  Shift/Option  - While capture is on, hold while dragging to select text`}
 
 	case "/clear":
 		m.clearMessages()
 		return commandResult{message: "Messages cleared."}
-
-	case "/model":
-		return commandResult{message: fmt.Sprintf("Model: %s", m.modelName)}
 
 	case "/usage":
 		return commandResult{message: fmt.Sprintf("Token usage - Prompt: %d, Completion: %d, Total: %d",
@@ -70,12 +88,206 @@ Mouse:
 		}
 		return commandResult{message: "Teams you can address with @name:\n  " + strings.Join(m.teams, "\n  ")}
 
+	case "/approve", "/deny":
+		approved := cmd == "/approve"
+		id := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), cmd))
+		if id == "" {
+			if len(m.pendingApprovals) == 0 {
+				return commandResult{message: "No pending approval."}
+			}
+			if len(m.pendingApprovals) > 1 {
+				return commandResult{message: fmt.Sprintf("%d approvals are pending; pass the id: %s <approval id>", len(m.pendingApprovals), cmd)}
+			}
+			id = m.pendingApprovals[0].RequestID
+		}
+		if m.running {
+			return commandResult{message: "A turn is already running; wait for it or cancel it with Ctrl+C first."}
+		}
+		if _, ok := m.runner.(StreamingRunner); !ok {
+			flag := "--approve"
+			if !approved {
+				flag = "--deny"
+			}
+			return commandResult{message: fmt.Sprintf("This runner cannot answer approvals; use `heron %s %s --session %s` instead", flag, id, m.sessionID)}
+		}
+		return commandResult{approve: &approveRequest{approvalID: id, approved: approved}}
+
+	case "/mouse":
+		m.mouseCaptured = !m.mouseCaptured
+		if m.mouseCaptured {
+			return commandResult{
+				message: "Mouse capture on — the wheel scrolls the transcript; hold Shift (Option on some terminals) while dragging to select text. Run /mouse to turn capture off again.",
+				cmd:     tea.EnableMouseCellMotion,
+			}
+		}
+		return commandResult{
+			message: "Mouse capture off — drag to select text; run /mouse to enable wheel scrolling.",
+			cmd:     tea.DisableMouse,
+		}
+
 	case "/welcome":
 		m.showWelcome = true
 		m.clearMessages()
 		welcome := m.buildWelcome()
 		m.viewport.SetContent(welcome)
 		return commandResult{message: "Welcome banner restored!"}
+
+	case "/sessions":
+		if m.controller() == nil {
+			return commandResult{message: "This runner has no session list."}
+		}
+		return commandResult{cmd: m.requestSessions()}
+
+	case "/switch":
+		if m.running {
+			return commandResult{message: "A turn is running; cancel it before switching sessions."}
+		}
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/switch"))
+		if arg == "" {
+			return commandResult{message: "Usage: /switch <n|session id>  (list them with /sessions)"}
+		}
+		if index, err := strconv.Atoi(arg); err == nil {
+			return commandResult{cmd: m.switchToIndex(index)}
+		}
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot switch sessions."}
+		}
+		return commandResult{cmd: m.openSession(arg)}
+
+	case "/new":
+		if m.running {
+			return commandResult{message: "A turn is running; cancel it before starting a new conversation."}
+		}
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot start a session."}
+		}
+		return commandResult{cmd: m.newSession()}
+
+	case "/recall":
+		if m.running {
+			return commandResult{message: "A turn is running; cancel it before recalling."}
+		}
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot recall turns."}
+		}
+		if strings.TrimSpace(m.lastTurnID) == "" {
+			return commandResult{message: "Nothing to recall yet in this view."}
+		}
+		return commandResult{cmd: m.recallCmd()}
+
+	case "/recover":
+		if m.running {
+			return commandResult{message: "A turn is running; cancel it before recovering."}
+		}
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot recover executions."}
+		}
+		return commandResult{cmd: m.requestRecover()}
+
+	case "/tasks":
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot list tasks."}
+		}
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/tasks"))
+		if strings.HasPrefix(arg, "close ") {
+			key := strings.TrimSpace(strings.TrimPrefix(arg, "close "))
+			if key == "" {
+				return commandResult{message: "Usage: /tasks close <task_key>"}
+			}
+			return commandResult{cmd: m.closeTask(key)}
+		}
+		return commandResult{cmd: m.requestTaskList()}
+
+	case "/tree":
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot read the event log."}
+		}
+		return commandResult{cmd: m.requestTree()}
+
+	case "/trace":
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot read the event log."}
+		}
+		return commandResult{cmd: m.requestTrace()}
+
+	case "/fold":
+		m.toggleFold()
+		return commandResult{}
+
+	case "/find":
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/find"))
+		if arg == "" {
+			return commandResult{message: "Usage: /find <text>"}
+		}
+		hint := m.findNext(arg)
+		m.addMessage(DisplayMessage{Role: RoleSystem, Content: hint, Timestamp: time.Now()})
+		return commandResult{keepScroll: true}
+
+	case "/answers":
+		hint := m.jumpToNextAnswer()
+		m.addMessage(DisplayMessage{Role: RoleSystem, Content: hint, Timestamp: time.Now()})
+		return commandResult{keepScroll: true}
+
+	case "/open":
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/open"))
+		if arg == "" {
+			return commandResult{message: "Usage: /open <path>"}
+		}
+		return commandResult{message: m.previewFile(arg)}
+
+	case "/attach":
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/attach"))
+		if arg == "" {
+			if len(m.attachPaths) == 0 {
+				return commandResult{message: "No attachments pending. Usage: /attach <path>"}
+			}
+			return commandResult{message: "Pending attachments: " + strings.Join(m.attachPaths, ", ") + "  (/drop clears them)"}
+		}
+		return commandResult{message: m.addAttachment(arg)}
+
+	case "/drop":
+		if len(m.attachPaths) == 0 {
+			return commandResult{message: "No attachments pending."}
+		}
+		m.attachPaths = nil
+		return commandResult{message: "Attachments cleared."}
+
+	case "/model":
+		if m.controller() == nil {
+			return commandResult{message: fmt.Sprintf("Model: %s", m.modelName)}
+		}
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/model"))
+		current, names := m.controller().Models()
+		if arg == "" {
+			return commandResult{message: fmt.Sprintf("Default model: %s\nModels: %s\nUse /model <name> to change it.", current, strings.Join(names, ", "))}
+		}
+		if len(names) > 0 && !containsStringFold(names, arg) {
+			return commandResult{message: fmt.Sprintf("Model %q is not registered. Available: %s", arg, strings.Join(names, ", "))}
+		}
+		return commandResult{cmd: m.requestSwitchModel(arg)}
+
+	case "/config":
+		return commandResult{message: m.requestConfig()}
+
+	case "/cron":
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot manage cron schedules."}
+		}
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/cron"))
+		fields := strings.Fields(arg)
+		if len(fields) == 0 {
+			return commandResult{cmd: m.requestCronList()}
+		}
+		if len(fields) == 2 && (fields[0] == "on" || fields[0] == "off") {
+			return commandResult{cmd: m.setCronEnabled(fields[1], fields[0] == "on")}
+		}
+		return commandResult{message: "Usage: /cron [on|off <id>]"}
+
+	case "/knowledge":
+		if m.controller() == nil {
+			return commandResult{message: "This runner cannot read the knowledge base."}
+		}
+		return commandResult{cmd: m.requestKnowledge()}
 
 	default:
 		return commandResult{message: fmt.Sprintf("Unknown command: %s. Type /help for available commands.", cmd)}
@@ -85,6 +297,27 @@ Mouse:
 type flowResultMsg struct {
 	result *FlowResult
 	err    error
+}
+
+// approveRequest is what /approve and /deny return to the event loop, which
+// starts the streaming resume because handleCommand cannot return a command.
+type approveRequest struct {
+	approvalID string
+	approved   bool
+}
+
+func (m *TUIModel) startApprovalStream(cmdResult commandResult) (tea.Cmd, bool) {
+	if cmdResult.approve == nil {
+		return nil, false
+	}
+	runner, ok := m.runner.(StreamingRunner)
+	if !ok {
+		return nil, false
+	}
+	request := *cmdResult.approve
+	return m.beginStream(func(emit func(StreamEvent)) (*FlowResult, error) {
+		return runner.Approve(m.ctx, request.approvalID, request.approved, emit)
+	}), true
 }
 
 func (m *TUIModel) runFlow(input string) tea.Cmd {

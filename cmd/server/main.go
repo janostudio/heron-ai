@@ -17,6 +17,7 @@ import (
 
 	"github.com/heron-ai/heron-engine/internal/app"
 	"github.com/heron-ai/heron-engine/internal/config"
+	"github.com/heron-ai/heron-engine/internal/definitions"
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/model"
 	"github.com/heron-ai/heron-engine/internal/sessionlist"
@@ -308,7 +309,21 @@ func runTUIWithSession(flowPath string, o cliOverrides, sessionID string) {
 		os.Exit(1)
 	}
 
-	runner := &sessionFlowRunner{runtime: bundle.Flow, sessionID: sessionID}
+	runner := &sessionFlowRunner{
+		runtime:      bundle.Flow,
+		flowID:       bundle.Definitions.Flow.ID,
+		sessions:     bundle.Sessions,
+		sessionID:    sessionID,
+		files:        bundle.Files,
+		definitions:  bundle.Definitions,
+		store:        bundle.DefinitionStore,
+		knowledge:    bundle.KnowledgeDigest,
+		models:       bundle.ModelPool,
+		defaultModel: bundle.ModelDefault,
+	}
+	if bundle.DefinitionStore != nil {
+		runner.writer = definitions.NewWriter(bundle.DefinitionStore)
+	}
 	model := view.NewTUIModel(
 		bundle.Definitions.Flow.ID,
 		modelName,
@@ -318,6 +333,7 @@ func runTUIWithSession(flowPath string, o cliOverrides, sessionID string) {
 	)
 	model.SetTeams(flowTeamNames(bundle.Definitions))
 	model.SetSessionID(sessionID)
+	model.LoadDraft()
 	// Load persisted input history so ↑/↓ reach earlier inputs across restarts,
 	// not just the ones typed in this process.
 	model.LoadHistory()
@@ -330,12 +346,10 @@ func runTUIWithSession(flowPath string, o cliOverrides, sessionID string) {
 			model.SeedHistory(historyTurns(turns))
 		}
 	}
-	// Mouse tracking is enabled so the wheel scrolls the transcript. That also
-	// hands drag events to us instead of the terminal, so native drag-select is
-	// off by default — the standard TUI trade-off (opencode, Claude Code, Gemini
-	// CLI all do this). The escape hatch is Shift+drag (Option on some
-	// terminals).
-	if _, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
+	// Mouse capture starts off so a plain drag selects text natively in the
+	// terminal; /mouse turns it on when wheel scrolling is wanted, which also
+	// hands drag events to the TUI (Shift/Option+drag selects then).
+	if _, err := tea.NewProgram(model, tea.WithAltScreen()).Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
 		shutdownAndExit(bundle, 1)
 	}

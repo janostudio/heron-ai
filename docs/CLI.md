@@ -164,7 +164,7 @@ optional `--im`) → `--im` alone → `--prompt` → `--approve` / `--deny` → 
 |  editor: Quality score: 8/10...                          |
 |                                                          |
 +----------------------------------------------------------+
-|  Model: deepseek-v4-flash | Round: 3 | Ctrl+C: quit      |
+|  Model: deepseek-v4-flash | Round: 3 | Ctrl+C: cancel   |
 +----------------------------------------------------------+
 |  >                                                       |
 +----------------------------------------------------------+
@@ -177,12 +177,79 @@ optional `--im`) → `--im` alone → `--prompt` → `--approve` / `--deny` → 
 | `/help` | Show available commands |
 | `/exit` (`/quit`) | Exit TUI |
 | `/clear` | Clear message list |
-| `/model` | Show current model |
+| `/model [name]` | Show models, or set the default model |
 | `/usage` | Show token usage |
 | `/flow` | Show flow config |
 | `/agents` | List agents |
 | `/teams` | List the Teams this Flow binds, i.e. the names `@` can address |
+| `/approve [id]` | Approve the pending approval (defaults to the only pending one) |
+| `/deny [id]` | Deny the pending approval |
+| `/mouse` | Turn mouse capture on/off (on: wheel scrolls; off: drag selects text) |
+| `/sessions` | List sessions |
+| `/switch <n\|id>` | Switch to a session (`n` from the last `/sessions` list) |
+| `/new` | Start a new conversation |
+| `/recall` | Take back the latest user turn; its text returns to the input |
+| `/recover` | Recover an interrupted execution of this session |
+| `/tasks [close <task_key>]` | List isolated task instances, or close one |
+| `/tree` | Print the session execution tree |
+| `/trace` | Print turn and team timing |
+| `/fold` | Fold or expand process details (tool calls) |
+| `/find <text>` | Jump to the next message containing the text |
+| `/answers` | Jump to the next answer |
+| `/open <path>` | Preview a file's head in the transcript |
+| `/attach <path>` | Attach a file to the next message |
+| `/drop` | Clear pending attachments |
+| `/config` | Show the running configuration summary |
+| `/cron [on\|off <id>]` | List cron schedules, or toggle one |
+| `/knowledge` | Show the knowledge summary |
 | `/welcome` | Redraw the welcome banner |
+
+### Live process and background answers
+
+A turn streams into the transcript while it runs: each agent message, tool call
+and tool result appears as it happens, with the same fields the JSON-RPC
+`progress` notification carries. When a turn only dispatches work to the
+background it says so and keeps following the session, so the answer and the
+`deliveries` produced by later turns land in the transcript on their own. While
+it follows, the status bar reads `following background work`.
+
+Sending a message while a turn runs does not wait for it: the runtime steers the
+running turn (the message becomes part of it) or queues the message for the next
+turn, and the transcript keeps following so the queued turn's answer arrives.
+
+A turn parked at an approval is answered in place with `/approve` or `/deny`;
+an AskUserQuestion pause is printed as a card (question, options, fields) and
+the answer is sent as an ordinary message. A session waiting on durable tool
+tasks says so and points at `/tasks`. The resumed turn streams the same way.
+
+Ctrl+C inside a running turn cancels it (the same cancel as
+`POST /api/sessions/{id}/cancel`), it does not exit. When no turn is running,
+Ctrl+C exits the TUI.
+
+### Sessions, history and navigation
+
+`/sessions` lists the workspace conversations with title, state and turn count;
+`/switch <n>` (or `/switch <session id>`) replaces the transcript with that
+session's history — the same history `--list` resumes into — and `/new` starts
+an empty conversation. The header shows the session title once known.
+
+`/find <text>` searches the transcript and jumps the viewport to the next match;
+`/answers` cycles through answers. `/fold` hides tool calls and tool-only steps
+so a long session reads as messages only. `/recall` takes back the latest user
+turn (refusing while a turn runs or is parked) and puts its text back in the
+input; `/recover` inspects interrupted executions and asks the entry Team to
+continue. `/open <path>` prints the head of a file (text only, binary detected);
+`/attach <path>` carries a workspace file with the next message as an input
+attachment, `/drop` clears pending attachments.
+
+### Configuration, schedules and knowledge
+
+`/model` lists the registered models and marks the default; `/model <name>`
+rewrites the default in `models.json` (restart required for the running process
+to route to it). `/config` prints the flow, definition counts and runtime
+limits. `/cron` lists the workspace schedules and `/cron on|off <id>` toggles
+one through the same definition writer the page uses. `/knowledge` reports the
+active entry count and the newest entries.
 
 ### Aiming a turn at a Team
 
@@ -204,19 +271,28 @@ the Flow's entry Team:
   "continue from review", not "run review alone".
 - A Team whose `depends_on` has not produced anything in this session cannot be
   started: the refusal names the missing record and nothing runs.
+- An isolated Team is addressed with its task key: `@coder#task-1 continue` runs
+  inside task `task-1`, and `@coder! new task` starts a new instance.
 - Typing `@` in the TUI lists the matches; Tab completes the name.
 
 ### Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
-| Enter | Send message |
+| Enter | Send message (while a turn runs: steer it or queue for the next turn) |
 | Up / Down | Recall older / newer input (in a multi-line input, Up first moves the cursor to the top line) |
 | Ctrl+P / Ctrl+N | Aliases for Up / Down |
 | Alt+Up / Alt+Down | Scroll the transcript (plain Up/Down is reserved for history) |
 | Ctrl+L | Clear the message list (same as `/clear`; the display is not recoverable) |
 | Home / End | Jump to the top / bottom of the transcript |
-| Ctrl+C | Exit |
+| Ctrl+C | Cancel the running turn; when idle, exit |
+
+### Mouse and text selection
+
+Mouse capture starts off, so a plain drag selects text natively in the
+terminal. `/mouse` turns capture on and the wheel scrolls the transcript; while
+it is on, hold Shift (Option on some terminals) while dragging to select, or
+run `/mouse` again to turn capture off.
 
 ## Approvals
 
@@ -234,10 +310,11 @@ Approval needed: Bash — permissions: bash=ask in this runtime
   or POST /api/sessions/<session>/approvals on a --serve instance
 ```
 
-The terminal has no dialog, which is why the id is printed: without it the only
-way out is the HTTP API. The TUI prints the same line above the status bar. A
-denied approval is not a failed turn — the reason goes back to the model, which
-can re-plan — but nothing runs.
+The terminal has no dialog, which is why the id is printed: the CLI needs the
+id for `--approve` / `--deny` (or the HTTP API). The TUI prints the same line
+above the status bar and answers the approval in place with `/approve` or
+`/deny`. A denied approval is not a failed turn — the reason goes back to the
+model, which can re-plan — but nothing runs.
 
 When the question comes from inside a program, the approval names the tool and the
 step, and approving it re-issues the same program with the finished steps served

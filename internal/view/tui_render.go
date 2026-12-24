@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -21,7 +22,12 @@ func (m *TUIModel) View() string {
 	}
 
 	// Header
-	header := titleStyle.Render(fmt.Sprintf("Heron AI - %s | Tokens: %d", m.flowName, m.totalUsage.TotalTokens))
+	headerText := fmt.Sprintf("Heron AI - %s", m.flowName)
+	if strings.TrimSpace(m.title) != "" {
+		headerText += " [" + m.title + "]"
+	}
+	headerText += fmt.Sprintf(" | Tokens: %d", m.totalUsage.TotalTokens)
+	header := titleStyle.Render(headerText)
 	header = lipgloss.NewStyle().Width(m.width).Render(header)
 
 	// Content area (viewport)
@@ -41,10 +47,19 @@ func (m *TUIModel) View() string {
 	if m.totalUsage.TotalTokens > 0 {
 		statusLeft += fmt.Sprintf(" | %s tok", formatTokens(int64(m.totalUsage.TotalTokens)))
 	}
+	if m.following {
+		statusLeft += " | following background work"
+	}
+	if m.folded {
+		statusLeft += " | folded"
+	}
 	if m.running {
 		statusLeft = m.spinner.View() + " " + statusLeft
 	}
 	statusRight := "↑↓ history | Ctrl+C: quit"
+	if m.running {
+		statusRight = "↑↓ history | Ctrl+C: cancel"
+	}
 	statusLeftWidth := lipgloss.Width(statusLeft)
 	statusRightWidth := lipgloss.Width(statusRight)
 	middleWidth := m.width - statusLeftWidth - statusRightWidth
@@ -130,8 +145,8 @@ func (m *TUIModel) buildWelcome() string {
 			welcomeHintStyle.Render("   ") +
 			welcomeKeyStyle.Render("Enter") + welcomeHintStyle.Render(" send") +
 			welcomeHintStyle.Render("   ") +
-			welcomeKeyStyle.Render("Ctrl+C") + welcomeHintStyle.Render(" exit"),
-		welcomeHintStyle.Render("To copy text, hold Shift (⌥ on some terminals) and drag with the mouse."),
+			welcomeKeyStyle.Render("Ctrl+C") + welcomeHintStyle.Render(" cancel / exit"),
+		welcomeHintStyle.Render("Drag to select text; /mouse turns on wheel scrolling (Shift/Option+drag selects while it is on)."),
 	}, "\n")
 
 	// Constrain the card to the viewport so a narrow terminal wraps instead of
@@ -202,6 +217,7 @@ func (m *TUIModel) recallHistory(dir int) {
 
 func (m *TUIModel) clearMessages() {
 	m.messages = nil
+	m.msgLineOffsets = nil
 	m.renderMessages()
 }
 
@@ -232,7 +248,12 @@ func (m *TUIModel) renderMessages() {
 	}
 
 	prevRound := 0
-	for _, msg := range m.messages {
+	m.msgLineOffsets = make([]int, len(m.messages))
+	for index, msg := range m.messages {
+		m.msgLineOffsets[index] = len(lines)
+		if m.folded && msg.Role == RoleAgent && strings.TrimSpace(msg.Content) == "" {
+			continue
+		}
 		// Round boundary: a light separator with the round number.
 		if msg.RoundNum > 0 && msg.RoundNum != prevRound {
 			if prevRound != 0 {
@@ -259,8 +280,10 @@ func (m *TUIModel) renderMessages() {
 			lines = append(lines, agentStyle(msg.AgentIndex).Width(paddedWidth).Render(header))
 			// Compact one-line-per-op summary (tool calls, commands) instead of
 			// letting raw output flood the body.
-			for _, op := range msg.Ops {
-				lines = append(lines, renderOpLine(op, bodyWidth))
+			if !m.folded {
+				for _, op := range msg.Ops {
+					lines = append(lines, renderOpLine(op, bodyWidth))
+				}
 			}
 			if strings.TrimSpace(msg.Content) != "" {
 				lines = append(lines, renderGutterMessage(
@@ -367,6 +390,9 @@ func renderGutterMessage(gutter, body string) string {
 }
 
 type commandResult struct {
-	message string
-	quit    bool
+	message    string
+	quit       bool
+	approve    *approveRequest
+	cmd        tea.Cmd
+	keepScroll bool
 }

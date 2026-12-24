@@ -12,7 +12,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/heron-ai/heron-engine/internal/flowtarget"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -38,6 +37,22 @@ type FlowResult struct {
 	// dialog, so the display has to name them: a parked turn otherwise looks like
 	// a turn that simply stopped.
 	PendingApprovals []types.AgentPendingApproval
+	// FinalReply is the reply of the hop that ended the turn. Deliveries are
+	// mailbox results the user must receive as their own messages, and
+	// Intermediate marks a turn that only handed work off to the background.
+	FinalReply   string
+	Deliveries   []types.UserDelivery
+	Intermediate bool
+	// TurnID is the FlowTurn this result belongs to, the handle recall needs.
+	TurnID string
+	// PendingInput is an AskUserQuestion pause; PendingToolTasks names durable
+	// tool tasks the session is waiting on.
+	PendingInput     *types.AgentPendingInput
+	PendingToolTasks []types.PendingToolTask
+	// Queued and Steered describe an accepted message that did not start a turn
+	// inline.
+	Queued  bool
+	Steered bool
 }
 
 // TeamOutput is the display projection for one TeamTurn.
@@ -125,6 +140,26 @@ var defaultCommands = []slashCommand{
 	{"/usage", "Show token usage summary"},
 	{"/flow", "Show current flow config"},
 	{"/agents", "List all agents"},
+	{"/approve", "Approve the pending approval"},
+	{"/deny", "Deny the pending approval"},
+	{"/mouse", "Toggle mouse capture (on: wheel scrolls the transcript)"},
+	{"/sessions", "List sessions"},
+	{"/switch", "Switch session: /switch <n|id>"},
+	{"/new", "Start a new conversation"},
+	{"/recall", "Take back the latest user turn"},
+	{"/recover", "Recover an interrupted execution"},
+	{"/tasks", "List or close isolated tasks: /tasks [close <task_key>]"},
+	{"/tree", "Print the session execution tree"},
+	{"/trace", "Print turn timing"},
+	{"/fold", "Fold or expand process details"},
+	{"/find", "Jump to the next match: /find <text>"},
+	{"/answers", "Jump to the next answer"},
+	{"/open", "Preview a file: /open <path>"},
+	{"/attach", "Attach a file to the next message: /attach <path>"},
+	{"/model", "Show or set the default model: /model [name]"},
+	{"/config", "Show the running configuration summary"},
+	{"/cron", "List or toggle cron schedules: /cron [on|off <id>]"},
+	{"/knowledge", "Show the knowledge summary"},
 	{"/welcome", "Show the full welcome banner"},
 }
 
@@ -278,6 +313,41 @@ type TUIModel struct {
 	ready       bool
 	quitting    bool
 	showWelcome bool
+	// title is the session title shown in the header, when the session has one.
+	title string
+	// mouseCaptured mirrors the program's mouse tracking state: false means the
+	// terminal handles drag-select natively; true means the wheel scrolls the
+	// transcript and selection needs Shift/Option drag.
+	mouseCaptured bool
+
+	lastTurnID     string
+	lastSeenSeq    int64
+	sessionList    []SessionSummary
+	pendingInput   *types.AgentPendingInput
+	queuedWork     bool
+	attachPaths    []string
+	folded         bool
+	findCursor     int
+	answerCursor   int
+	msgLineOffsets []int
+
+	// Streaming run state (tui_stream.go). streamSaw records whether any frame
+	// arrived: without frames the result falls back to the one-shot Team/Call
+	// rendering.
+	streamCh          chan StreamEvent
+	streaming         bool
+	streamSaw         bool
+	streamUsageSeen   bool
+	following         bool
+	followNoticeShown bool
+	cancelRequested   bool
+	streamDrained     bool
+	pendingResult     *flowResultMsg
+	openMsgs          map[string]int
+	callIdentity      map[string]streamCallIdentity
+	openOps           map[string]streamOpRef
+	deliveredIDs      map[string]bool
+	pendingApprovals  []types.AgentPendingApproval
 
 	// Slash command autocomplete
 	slashMode bool
@@ -291,7 +361,7 @@ type TUIModel struct {
 // NewTUIModel creates a new TUI model
 func NewTUIModel(flowName string, modelName string, agentCount int, teamCount int, runner FlowRunner) *TUIModel {
 	ta := textarea.New()
-	ta.Placeholder = "Type a message... (/help for commands, Ctrl+C to quit)"
+	ta.Placeholder = "Type a message... (/help for commands, Ctrl+C to cancel / quit)"
 	ta.ShowLineNumbers = false
 	ta.SetHeight(3)
 	ta.CharLimit = 4096
@@ -304,20 +374,21 @@ func NewTUIModel(flowName string, modelName string, agentCount int, teamCount in
 	sp.Style = spinnerStyle
 
 	return &TUIModel{
-		flowName:    flowName,
-		modelName:   modelName,
-		agentCount:  agentCount,
-		teamCount:   teamCount,
-		viewport:    vp,
-		textarea:    ta,
-		spinner:     sp,
-		runner:      runner,
-		ctx:         context.Background(),
-		history:     []string{},
-		historyIdx:  -1,
-		showWelcome: true,
-		slashCmds:   defaultCommands,
-		slashIdx:    0,
+		flowName:      flowName,
+		modelName:     modelName,
+		agentCount:    agentCount,
+		teamCount:     teamCount,
+		viewport:      vp,
+		textarea:      ta,
+		spinner:       sp,
+		runner:        runner,
+		ctx:           context.Background(),
+		history:       []string{},
+		historyIdx:    -1,
+		showWelcome:   true,
+		mouseCaptured: false,
+		slashCmds:     defaultCommands,
+		slashIdx:      0,
 	}
 }
 
@@ -339,10 +410,21 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		statusHeight := 1
 		inputHeight := 3
 		contentHeight := m.height - headerHeight - statusHeight - inputHeight - 1
+		if contentHeight < 1 {
+			contentHeight = 1
+		}
+		viewportWidth := msg.Width - 2
+		if viewportWidth < 1 {
+			viewportWidth = 1
+		}
+		inputWidth := msg.Width - 4
+		if inputWidth < 1 {
+			inputWidth = 1
+		}
 
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width-2, contentHeight)
-			m.textarea.SetWidth(msg.Width - 4)
+			m.viewport = viewport.New(viewportWidth, contentHeight)
+			m.textarea.SetWidth(inputWidth)
 			m.ready = true
 
 			if len(m.messages) > 0 {
@@ -354,9 +436,9 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.viewport.GotoBottom()
 		} else {
-			m.viewport.Width = msg.Width - 2
+			m.viewport.Width = viewportWidth
 			m.viewport.Height = contentHeight
-			m.textarea.SetWidth(msg.Width - 4)
+			m.textarea.SetWidth(inputWidth)
 
 			// Re-wrap the current content at the new width. viewport.SetContent
 			// wraps to the width in effect when it is called; updating Width
@@ -398,7 +480,17 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.Type {
 		case tea.KeyCtrlC:
+			if m.running {
+				if runner, ok := m.runner.(StreamingRunner); ok {
+					if !m.cancelRequested {
+						m.cancelRequested = true
+						m.addMessage(DisplayMessage{Role: RoleSystem, Content: "Cancelling the running turn…", Timestamp: time.Now()})
+					}
+					return m, m.cancelRun(runner)
+				}
+			}
 			m.quitting = true
+			m.saveDraft()
 			return m, tea.Quit
 
 		case tea.KeyCtrlL:
@@ -483,10 +575,6 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case tea.KeyEnter:
-			if m.running {
-				return m, nil
-			}
-
 			// If in slash mode with active dropdown, select the highlighted command
 			if m.slashMode {
 				filtered := m.filterCommands()
@@ -496,14 +584,23 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.slashIdx = 0
 					m.textarea.SetValue("")
 					cmdResult := m.handleCommand(selected.Name)
+					if cmd, ok := m.startApprovalStream(cmdResult); ok {
+						return m, cmd
+					}
 					if cmdResult.quit {
 						m.quitting = true
+						m.saveDraft()
 						return m, tea.Quit
 					}
 					if cmdResult.message != "" {
 						m.addMessage(DisplayMessage{Role: RoleSystem, Content: cmdResult.message, Timestamp: time.Now()})
 					}
-					m.viewport.GotoBottom()
+					if !cmdResult.keepScroll {
+						m.viewport.GotoBottom()
+					}
+					if cmdResult.cmd != nil {
+						return m, cmdResult.cmd
+					}
 					return m, nil
 				}
 			}
@@ -519,6 +616,9 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.slashIdx = 0
 				cmdResult := m.handleCommand(input)
 				m.textarea.SetValue("")
+				if cmd, ok := m.startApprovalStream(cmdResult); ok {
+					return m, cmd
+				}
 				if cmdResult.quit {
 					m.quitting = true
 					return m, tea.Quit
@@ -526,14 +626,25 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if cmdResult.message != "" {
 					m.addMessage(DisplayMessage{Role: RoleSystem, Content: cmdResult.message, Timestamp: time.Now()})
 				}
-				m.viewport.GotoBottom()
+				if !cmdResult.keepScroll {
+					m.viewport.GotoBottom()
+				}
+				if cmdResult.cmd != nil {
+					return m, cmdResult.cmd
+				}
 				return m, nil
 			}
 
-			// "@name" aims this turn at a named Team. Only the first token counts
-			// and only a bound name is accepted; anything else is ordinary text,
-			// which is what keeps addresses and decorators in the body working.
-			target, body, targeted := flowtarget.Cut(input)
+			// A message sent while a turn runs steers that turn or queues for
+			// the next one; a one-shot runner has no inbox to hand it to.
+			if m.running {
+				if m.streamingRunner() == nil || m.controller() == nil {
+					return m, nil
+				}
+				return m, m.submitWhileRunning(input)
+			}
+
+			target, taskKey, newInstance, body, targeted := cutTargetWithTask(input)
 			if targeted && !m.hasTeam(target) {
 				m.addMessage(DisplayMessage{
 					Role:      RoleSystem,
@@ -554,10 +665,26 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// "rounds", which contradicted the user's model.
 			m.roundNum++
 
-			// Add user message
-			m.addMessage(DisplayMessage{Role: RoleUser, Content: input, RoundNum: m.roundNum, Timestamp: time.Now()})
+			display := input
+			if len(m.attachPaths) > 0 {
+				display += "  (attached: " + strings.Join(baseNames(m.attachPaths), ", ") + ")"
+			}
+			m.addMessage(DisplayMessage{Role: RoleUser, Content: display, RoundNum: m.roundNum, Timestamp: time.Now()})
 
+			attach := m.attachPaths
+			m.attachPaths = nil
 			m.textarea.SetValue("")
+			m.saveDraft()
+			text := input
+			if targeted {
+				text = body
+			}
+			if runner, ok := m.runner.(StreamingRunner); ok {
+				in := RunInput{Text: text, Target: target, TaskKey: taskKey, NewInstance: newInstance, Attach: attach}
+				return m, m.beginStream(func(emit func(StreamEvent)) (*FlowResult, error) {
+					return runner.RunStream(m.ctx, in, emit)
+				})
+			}
 			m.running = true
 			if targeted {
 				return m, tea.Batch(m.spinner.Tick, m.runFlowTarget(target, body))
@@ -566,99 +693,83 @@ func (m *TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case flowResultMsg:
-		m.running = false
-		if msg.err != nil {
-			m.addMessage(DisplayMessage{Role: RoleSystem, Content: fmt.Sprintf("Error: %v", msg.err), Timestamp: time.Now()})
-		} else if msg.result == nil {
-			// A runner that returns no result and no error is a programming
-			// error; surface it instead of dereferencing nil.
-			m.addMessage(DisplayMessage{Role: RoleSystem, Content: "Error: flow runner returned no result", Timestamp: time.Now()})
-		} else {
-			if msg.result.SessionID != "" {
-				m.sessionID = msg.result.SessionID
-			}
-			m.totalUsage.PromptTokens += msg.result.Usage.PromptTokens
-			m.totalUsage.CompletionTokens += msg.result.Usage.CompletionTokens
-			m.totalUsage.ReasoningTokens += msg.result.Usage.ReasoningTokens
-			m.totalUsage.TotalTokens += msg.result.Usage.TotalTokens
-			m.totalUsage.PromptCacheHitTokens += msg.result.Usage.PromptCacheHitTokens
-			m.totalUsage.PromptCacheMissTokens += msg.result.Usage.PromptCacheMissTokens
-			m.totalUsage.CacheReadInputTokens += msg.result.Usage.CacheReadInputTokens
-			m.totalUsage.CacheCreationInputTokens += msg.result.Usage.CacheCreationInputTokens
-			// roundNum is NOT advanced here: a round is one user input, and one
-			// input can produce several flowResultMsg (one per team that runs).
-			// It advances on submit instead.
-			// Status-bar extras: the last team to run and its wall time.
-			if n := len(msg.result.Teams); n > 0 {
-				m.lastTeam = msg.result.Teams[n-1].TeamID
-				var total time.Duration
-				for _, team := range msg.result.Teams {
-					total += team.Duration
+		if m.streaming {
+			// The producer closes the event channel after the run returns, so the
+			// result and the queued frames can reach Update in either order. The
+			// run ends only once both have been processed.
+			pending := msg
+			m.pendingResult = &pending
+			if m.streamDrained {
+				m.finishStreamRun()
+				if m.queuedWork {
+					return m, tea.Batch(m.spinner.Tick, m.beginFollow())
 				}
-				m.lastDuration = total
 			}
-
-			for i, team := range msg.result.Teams {
-				if len(team.Calls) > 0 {
-					// One message per call so each reply carries its own
-					// "team › agent" identity. The team's aggregated Reply is
-					// just these joined together, so showing the parts loses
-					// nothing and gains attribution.
-					for _, call := range team.Calls {
-						m.addMessage(DisplayMessage{
-							Role:       RoleAgent,
-							CallID:     call.CallID,
-							Content:    call.Reply,
-							RoundNum:   m.roundNum,
-							Timestamp:  time.Now(),
-							AgentIndex: i,
-							AgentName:  call.AgentID,
-							TeamName:   team.TeamID,
-							Ops:        call.Ops,
-						})
-					}
-					continue
-				}
-				m.addMessage(DisplayMessage{
-					Role:       RoleAgent,
-					CallID:     team.TeamID,
-					Content:    team.Reply,
-					RoundNum:   m.roundNum,
-					Timestamp:  time.Now(),
-					AgentIndex: i,
-					TeamName:   team.TeamID,
-				})
-			}
-
-			// A turn can end parked at an approval gate. Saying so — and saying how
-			// to answer it — is the difference between "the engine is busy" and "it
-			// is waiting for you": the terminal has no dialog, so the only way a
-			// human can unblock the session is to be told the approval id.
-			for _, pending := range msg.result.PendingApprovals {
-				m.addMessage(DisplayMessage{
-					Role: RoleSystem,
-					Content: fmt.Sprintf(
-						"Waiting for approval: %s — %s\n  approval id: %s\n  answer: POST /api/sessions/%s/approvals {\"approval_id\":%q,\"approved\":true}",
-						pending.ToolName, pending.Reason, pending.RequestID, msg.result.SessionID, pending.RequestID),
-					RoundNum:  m.roundNum,
-					Timestamp: time.Now(),
-				})
-			}
-
-			if msg.result.Usage.TotalTokens > 0 {
-				// One round can yield several of these (one per team), so the
-				// label says "step", not "Round N" — the round number alone
-				// would repeat and misread as progress.
-				m.addMessage(DisplayMessage{
-					Role:      RoleUsage,
-					Content:   fmt.Sprintf("Round %d · %d tokens this step (Total: %d)", m.roundNum, msg.result.Usage.TotalTokens, m.totalUsage.TotalTokens),
-					RoundNum:  m.roundNum,
-					Timestamp: time.Now(),
-				})
-			}
+			return m, m.spinner.Tick
 		}
+		m.finishRun(msg)
 		m.viewport.GotoBottom()
 		return m, m.spinner.Tick
+
+	case streamEventMsg:
+		m.handleStreamEvent(msg.ev)
+		if m.streaming && m.streamCh != nil {
+			return m, m.waitStreamEvent(m.streamCh)
+		}
+		return m, nil
+
+	case streamClosedMsg:
+		m.streamDrained = true
+		if m.pendingResult != nil {
+			m.finishStreamRun()
+			if m.queuedWork {
+				return m, tea.Batch(m.spinner.Tick, m.beginFollow())
+			}
+		}
+		return m, nil
+
+	case commandTextMsg:
+		m.handleCommandText(msg)
+		m.viewport.GotoBottom()
+		return m, nil
+
+	case sessionListMsg:
+		m.handleSessionList(msg)
+		m.viewport.GotoBottom()
+		return m, nil
+
+	case sessionOpenedMsg:
+		m.handleSessionOpened(msg)
+		return m, nil
+
+	case submitResultMsg:
+		cmd := m.handleSubmitResult(msg)
+		m.viewport.GotoBottom()
+		return m, cmd
+
+	case recallDoneMsg:
+		m.handleRecallDone(msg)
+		m.viewport.GotoBottom()
+		return m, nil
+
+	case sessionOpenedRecallMsg:
+		m.handleRecallRefreshed(msg)
+		return m, nil
+
+	case modelSwitchedMsg:
+		if msg.err != nil {
+			m.addMessage(DisplayMessage{Role: RoleSystem, Content: fmt.Sprintf("Switch model failed: %v", msg.err), Timestamp: time.Now()})
+		} else {
+			m.addMessage(DisplayMessage{Role: RoleSystem, Content: fmt.Sprintf("Default model set to %s; restart the TUI or server for it to take effect.", msg.name), Timestamp: time.Now()})
+		}
+		m.viewport.GotoBottom()
+		return m, nil
+
+	case cancelResultMsg:
+		if msg.err != nil {
+			m.addMessage(DisplayMessage{Role: RoleSystem, Content: fmt.Sprintf("Cancel failed: %v", msg.err), Timestamp: time.Now()})
+		}
+		return m, nil
 
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -709,13 +820,22 @@ func (m *TUIModel) filterCommands() []slashCommand {
 		return m.slashCmds
 	}
 
-	var filtered []slashCommand
+	// A name match outranks a description match: "/config" must offer /config
+	// first even though /flow's description also mentions config.
+	var prefix, containsName, containsDesc []slashCommand
 	for _, cmd := range m.slashCmds {
-		if strings.Contains(strings.ToLower(cmd.Name), query) ||
-			strings.Contains(strings.ToLower(cmd.Description), query) {
-			filtered = append(filtered, cmd)
+		name := strings.ToLower(cmd.Name)
+		switch {
+		case strings.HasPrefix(name, "/"+query):
+			prefix = append(prefix, cmd)
+		case strings.Contains(name, query):
+			containsName = append(containsName, cmd)
+		case strings.Contains(strings.ToLower(cmd.Description), query):
+			containsDesc = append(containsDesc, cmd)
 		}
 	}
+	filtered := append(prefix, containsName...)
+	filtered = append(filtered, containsDesc...)
 	return filtered
 }
 
