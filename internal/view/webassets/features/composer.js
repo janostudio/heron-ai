@@ -81,12 +81,11 @@ export function renderComposer(sessionID) {
    * conversation will drop. */
   var metaSession = isMetaSession(sessionID);
 
-  /* A task focus aims every message at that task unless the reader names
-   * another target: the page is already filtered to it, so the composer says
-   * the same thing the transcript is showing. */
+  /* A task focus marks every message as a reply to that task. The message
+   * still goes to the Flow's entry Team; the task travels as hidden context,
+   * so there is nothing to pick here. */
   var task = activeTaskKey && currentRecord && currentRecord.task &&
     currentRecord.task.task_key === activeTaskKey ? currentRecord.task : null;
-  var selectedTaskTarget = task && task.team ? task.team : "__entry__";
 
   var chips = el("div", { class: "chips" });
   var input = el("textarea", {
@@ -113,31 +112,15 @@ export function renderComposer(sessionID) {
      person keeps typing the message. */
   var targetHints = el("div", { class: "composer-targets", hidden: "hidden" });
 
-  /* The task bar names where a message goes while the page is filtered to one
-   * task: the task's own team by default, or the entry team — which leaves the
-   * task view when the message is sent. */
+  /* The task bar names which task a message is replying to. There is no
+   * target picker: the message goes to the entry Team with a hidden reply_task
+   * hint, so the entry decides whether to continue the task from context. */
   var taskBar = null;
   if (task) {
-    var choices = (task.teams && task.teams.length ? task.teams.slice() : []);
-    if (!choices.length && task.team) { choices.push(task.team); }
-    if (choices.indexOf(selectedTaskTarget) < 0 && selectedTaskTarget !== "__entry__") {
-      selectedTaskTarget = choices.length ? choices[0] : "__entry__";
-    }
-    var taskSelect = el("select", { class: "composer-task-target", "aria-label": "消息目标" });
-    choices.forEach(function (name) {
-      var option = el("option", { value: name }, "@" + name);
-      option.selected = name === selectedTaskTarget;
-      taskSelect.appendChild(option);
-    });
-    var entryOption = el("option", { value: "__entry__" }, "入口");
-    entryOption.selected = selectedTaskTarget === "__entry__";
-    taskSelect.appendChild(entryOption);
-    taskSelect.addEventListener("change", function () { selectedTaskTarget = taskSelect.value; });
     taskBar = el("div", { class: "composer-task" },
       el("span", { class: "composer-task-label" }, "任务"),
       el("span", { class: "composer-task-key", title: task.task_key }, task.task_key),
-      el("span", { class: "composer-task-arrow" }, "发给"),
-      taskSelect);
+      el("span", { class: "composer-task-hint" }, "回复默认发给入口，并标注该任务"));
   }
 
   var box = el("div", { class: "composer" },
@@ -457,11 +440,11 @@ export function renderComposer(sessionID) {
       if (pickedTarget.taskKey) { payload.task_key = pickedTarget.taskKey; }
       if (pickedTarget.newInstance) { payload.new_instance = true; }
     }
-    /* From a task view the message belongs to that task: it carries the task's
-     * team and task_key so the runtime reaches the same instance without
-     * guessing. Naming another target — an explicit @, or the entry team on the
-     * bar — leaves the task, so the page returns to the whole conversation
-     * after the send. */
+    /* From a task view the message is a reply to that task: it goes to the
+     * default entry Team (no team/task_key target) with reply_task_key, which
+     * the server turns into a hidden reply_task context block. Naming another
+     * target with an explicit @ leaves the task, so the page returns to the
+     * whole conversation after the send. */
     var leavesTask = false;
     var typedTarget = /(^|\s)@\S/.test(value);
     if (task && !isMetaSession(sessionID)) {
@@ -469,11 +452,8 @@ export function renderComposer(sessionID) {
         leavesTask = payload.task_key !== task.task_key;
       } else if (typedTarget) {
         leavesTask = true;
-      } else if (!selectedTaskTarget || selectedTaskTarget === "__entry__") {
-        leavesTask = true;
       } else {
-        payload.team = selectedTaskTarget;
-        payload.task_key = task.task_key;
+        payload.reply_task_key = task.task_key;
       }
     }
     // The pick belongs to this send only: a message typed by hand afterwards

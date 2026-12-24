@@ -2039,9 +2039,7 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
   font-size: var(--fs-xs); color: var(--text-2); }
 .composer-task-label { color: var(--text-3); }
 .composer-task-key { font-family: var(--mono); color: var(--text-2); }
-.composer-task-arrow { color: var(--text-3); }
-.composer-task-target { font: inherit; font-size: var(--fs-xs); color: var(--text);
-  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 2px 6px; }
+.composer-task-hint { color: var(--text-3); }
 
 @media (max-width: 960px) {
   .task-rail { position: fixed; top: 0; right: 0; bottom: 0; z-index: 35; width: min(360px, 92vw);

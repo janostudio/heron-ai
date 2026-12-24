@@ -190,6 +190,15 @@ func (h *Handler) HandleTurns(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Input) == "" {
 		req.Input = contentBlockText(blocks)
 	}
+	if replyKey := strings.TrimSpace(req.ReplyTaskKey); replyKey != "" &&
+		strings.TrimSpace(req.Team) == "" && strings.TrimSpace(req.TaskKey) == "" && !req.NewInstance {
+		block, status, blockErr := h.replyTaskBlock(r.Context(), sessionID, replyKey)
+		if blockErr != nil {
+			http.Error(w, blockErr.Error(), status)
+			return
+		}
+		blocks = append(blocks, block)
+	}
 	in := types.UserInput{
 		Text: req.Input, Blocks: blocks, Team: req.Team, TaskKey: req.TaskKey,
 		NewInstance: req.NewInstance, Origin: origin, Trigger: trigger,

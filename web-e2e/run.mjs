@@ -5412,13 +5412,18 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   await page.locator('.seg button[data-mode="chat"]').click();
   await page.waitForSelector(".composer-input", { timeout: 5000 });
   checkEqual("输入框带任务目标", await page.locator(".composer-task-key").innerText(), "task-a");
-  checkEqual("默认发给任务所在 team", await page.locator(".composer-task-target").inputValue(), "worker");
+  checkEqual("没有发给下拉框", await page.locator(".composer-task-target").count(), 0);
+  check("任务条说明回复默认发给入口",
+    (await page.locator(".composer-task-hint").innerText()).includes("入口"),
+    await page.locator(".composer-task-hint").innerText());
   await page.fill(".composer-input", "接着看这个问题");
   await page.press(".composer-input", "Enter");
   await page.waitForTimeout(300);
-  check("发送请求体带 team 与 task_key",
-    state.sent && state.sent.body.team === "worker" && state.sent.body.task_key === "task-a",
+  check("发送请求体按默认入口并带 reply_task_key",
+    state.sent && state.sent.body.reply_task_key === "task-a" && !state.sent.body.team && !state.sent.body.task_key,
     JSON.stringify(state.sent && state.sent.body));
+  check("回复后仍留在任务视图",
+    page.url().includes("task=task-a") && await page.locator(".task-row.active").count() === 1, page.url());
 
   // An explicit @ leaves the task: the page returns to the whole conversation.
   await page.fill(".composer-input", "@other 单独问这个");
@@ -5428,7 +5433,7 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   check("显式 @ 回到整会话", !page.url().includes("task="), page.url());
   checkEqual("回到整会话后任务列没有选中行", await page.locator(".task-row.active").count(), 0);
   check("显式 @ 的消息不继承任务目标",
-    state.sent && !state.sent.body.task_key && !state.sent.body.team,
+    state.sent && !state.sent.body.task_key && !state.sent.body.team && !state.sent.body.reply_task_key,
     JSON.stringify(state.sent && state.sent.body));
 
   await page.goto(`${base}/s/fs_tasks?task=task-b`);

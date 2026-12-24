@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,6 +159,57 @@ func requestContextBlocks(req flowInputRequest) ([]types.ContextBlock, error) {
 		Kind: "input", Text: text, Parts: parts, Source: "http",
 		Stability: "dynamic", Priority: 80, Compressible: true,
 	}}, nil
+}
+
+// replyTaskBlock builds the hidden context a message written from a task view
+// carries. The message still targets the Flow's entry Team; the block names
+// the task it replies to, and the prompt renders it inside a
+// <system-reminder>, so the reader's transcript shows only their own words.
+func (h *Handler) replyTaskBlock(ctx context.Context, sessionID, taskKey string) (types.ContextBlock, int, error) {
+	if len(taskKey) > 200 || strings.ContainsAny(taskKey, "\x00\r\n") {
+		return types.ContextBlock{}, http.StatusBadRequest, errors.New("reply_task_key is not a valid task key")
+	}
+	if h.sessions == nil || h.files == nil {
+		return types.ContextBlock{}, http.StatusServiceUnavailable, errors.New("session store is not configured")
+	}
+	facts, err := h.sessionFacts(ctx, sessionID)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return types.ContextBlock{}, http.StatusNotFound, errors.New("session " + strconv.Quote(sessionID) + " not found")
+		}
+		return types.ContextBlock{}, http.StatusInternalServerError, err
+	}
+	thread := buildTaskThreads(facts)[taskKey]
+	if thread == nil {
+		return types.ContextBlock{}, http.StatusNotFound, errors.New("task " + strconv.Quote(taskKey) + " not found in session " + strconv.Quote(sessionID))
+	}
+	team := thread.team
+	if team == "" && len(thread.teams) > 0 {
+		team = thread.teams[0]
+	}
+	var text strings.Builder
+	text.WriteString("用户这条消息是在回复任务 task_key=")
+	text.WriteString(thread.key)
+	if team != "" {
+		text.WriteString("（team=" + team + "）")
+	}
+	if thread.title != "" {
+		text.WriteString("，任务标题：" + thread.title)
+	}
+	text.WriteString("。如果需要在原任务上继续处理，请用 Team 工具（")
+	if team != "" {
+		text.WriteString("subagent_type=\"" + team + "\"，")
+	}
+	text.WriteString("continue_of=\"" + thread.key + "\"）把消息交回原实例（已关闭的会重开）；不需要继续时按入口流程处理。")
+	return types.ContextBlock{
+		ID:        thread.key,
+		Kind:      types.ContextBlockReplyTask,
+		Text:      text.String(),
+		Source:    "session",
+		Placement: types.ContextPlacementUser,
+		Stability: types.ContextStabilityDynamic,
+		Priority:  90,
+	}, http.StatusOK, nil
 }
 
 func contentBlockText(blocks []types.ContextBlock) string {

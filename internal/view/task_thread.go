@@ -1,6 +1,7 @@
 package view
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
@@ -95,9 +96,12 @@ type taskThread struct {
 	teams       []string
 	flowTurns   map[string]bool
 	flowOrder   []string
-	roots       map[string]bool
-	rootList    []string
-	states      map[string]*instanceThreadState
+	// otherFlowTurns are the flow turns another task's instances ran: their
+	// flow-level events belong to that task, not to this thread's questions.
+	otherFlowTurns map[string]bool
+	roots          map[string]bool
+	rootList       []string
+	states         map[string]*instanceThreadState
 
 	state         string
 	closed        bool
@@ -206,6 +210,39 @@ func buildTaskThreads(facts *eval.SessionFacts) map[string]*taskThread {
 	roots := turnRoots(facts)
 	for _, thread := range threads {
 		thread.fold(sessions, roots)
+	}
+	/* Record which flow turns belong to another task, so a shared question's
+	 * sibling tasks do not leak their own ask/answer into this thread. */
+	turnOwners := make(map[string]*taskThread)
+	for _, thread := range threads {
+		for flowTurn := range thread.flowTurns {
+			turnOwners[flowTurn] = thread
+		}
+	}
+	for _, thread := range threads {
+		others := make(map[string]bool)
+		for flowTurn, owner := range turnOwners {
+			if owner != thread {
+				others[flowTurn] = true
+			}
+		}
+		thread.otherFlowTurns = others
+	}
+	/* A message written from a task view goes to the entry Team with a
+	 * reply_task block naming the task; that question belongs to the thread
+	 * too, so the message and its answer show up where they were written. */
+	for taskKey, replyRoots := range replyTaskRoots(facts, roots) {
+		thread := threads[taskKey]
+		if thread == nil {
+			continue
+		}
+		for _, root := range replyRoots {
+			if thread.roots[root] {
+				continue
+			}
+			thread.roots[root] = true
+			thread.rootList = append(thread.rootList, root)
+		}
 	}
 	/* A dispatch prompt often opens with the caller's boilerplate ("read-only
 	 * analysis task"); the user's own question is what the row is about. */
@@ -462,21 +499,83 @@ func recordTaskViewOf(threads map[string]*taskThread, taskKey string) recordTask
 // keepsEvent reports whether one event of a question group belongs to this
 // task's thread: the instance's own events, everything that ran inside the
 // task's own flow turns (the agent layer names the turn, not the session), and
-// the question turn's own start/end (the ask and the answer the user saw).
-func (t *taskThread) keepsEvent(event storage.SessionEvent, root string) bool {
+// the flow-level ask/answer events of every turn in the thread's questions.
+// The final answer can sit on a later turn of the same question (a wake-up or
+// tool turn the entry Team ran after the task reported back); keying the rule
+// on one turn id dropped exactly that answer.
+func (t *taskThread) keepsEvent(event storage.SessionEvent, _ string) bool {
 	if t.instanceSet[event.TeamSessionID] {
 		return true
 	}
 	if t.flowTurns[event.FlowTurnID] {
 		return true
 	}
-	if event.FlowTurnID == root && event.TeamSessionID == "" {
+	if event.TeamSessionID == "" {
 		switch event.Type {
 		case types.EventFlowTurnStarted, types.EventFlowTurnEnded, types.EventUserInputInjected:
-			return true
+			return !t.otherFlowTurns[event.FlowTurnID]
 		}
 	}
 	return false
+}
+
+// replyTaskRoots finds the questions that were sent as replies to a task: each
+// FlowTurn started from the web composer's task view carries the task key in
+// its reply_task context block. It returns the question root each of those
+// turns belongs to, keyed by task.
+func replyTaskRoots(facts *eval.SessionFacts, roots map[string]string) map[string][]string {
+	out := make(map[string][]string)
+	if facts == nil {
+		return out
+	}
+	for _, event := range facts.Events {
+		if event.Type != types.EventFlowTurnStarted {
+			continue
+		}
+		turn, ok := flowTurnOfEvent(event.Payload)
+		if !ok || len(turn.ContextBlocks) == 0 {
+			continue
+		}
+		id := turn.ID
+		if id == "" {
+			id = event.FlowTurnID
+		}
+		if id == "" {
+			continue
+		}
+		root := roots[id]
+		if root == "" {
+			root = id
+		}
+		for _, block := range turn.ContextBlocks {
+			if block.Kind != types.ContextBlockReplyTask || block.ID == "" {
+				continue
+			}
+			out[block.ID] = append(out[block.ID], root)
+		}
+	}
+	return out
+}
+
+// flowTurnOfEvent reads the FlowTurn a turn-started event carries. The payload
+// can hold the typed struct (in memory) or a generic map (after JSONL).
+func flowTurnOfEvent(payload map[string]any) (types.FlowTurn, bool) {
+	var turn types.FlowTurn
+	raw, ok := payload["turn"]
+	if !ok || raw == nil {
+		return turn, false
+	}
+	if typed, ok := raw.(types.FlowTurn); ok {
+		return typed, true
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return turn, false
+	}
+	if err := json.Unmarshal(encoded, &turn); err != nil {
+		return turn, false
+	}
+	return turn, true
 }
 
 // filterGroupsForTask keeps the question groups this task answered and strips
