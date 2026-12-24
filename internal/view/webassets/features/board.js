@@ -67,7 +67,7 @@ export function applyRunEvent(event) {
   if (type === "session.team_turn.started" || type === "session.team_turn.ended") {
     var turnTeam = payload.team_turn || {};
     var turnTeamName = event.team_id || turnTeam.team_id || "";
-    if (!turnTeamName) { return; }
+    if (!turnTeamName) { return false; }
     var turnKey = event.team_session_id || turnTeam.team_session_id || ("turn:" + turnTeamName);
     var turnEntry = upsertRunEntry("teams", turnKey, turnTeamName, "");
     if (type === "session.team_turn.started") {
@@ -78,7 +78,7 @@ export function applyRunEvent(event) {
       turnEntry.endedAt = event.created_at || "";
     }
     markLive(turnEntry);
-    return;
+    return true;
   }
 
   // Matched on the middle segment, not on a prefix: every event type lives
@@ -87,20 +87,20 @@ export function applyRunEvent(event) {
   if (type.indexOf("team_session.") >= 0) {
     var teamSession = payload.team_session || {};
     var teamKey = teamSession.id || "";
-    if (!teamKey) { return; }
+    if (!teamKey) { return false; }
     var teamEntry = upsertRunEntry("teams", teamKey, teamSession.team_id || event.team_id || "?", "");
     if (type === "session.team_session.created") {
       teamEntry.startedAt = teamSession.created_at || "";
     }
     teamEntry.status = teamSession.status || teamEntry.status;
     markLive(teamEntry);
-    return;
+    return true;
   }
 
   if (type.indexOf("agent_session.") >= 0) {
     var agentSession = payload.agent_session || {};
     var agentKey = agentSession.id || "";
-    if (!agentKey) { return; }
+    if (!agentKey) { return false; }
     // team_session_id reads "fs_x:default" for a shared Team and
     // "fs_x:default:2" for one instance of an isolated Team: the Team name is
     // the segment after the flow session, never the tail.
@@ -115,7 +115,9 @@ export function applyRunEvent(event) {
     }
     agentEntry.status = agentSession.status || agentEntry.status;
     markLive(agentEntry);
+    return true;
   }
+  return false;
 }
 
 /* "任务从哪里指派过来": the caller of the Team tool is the dispatching team.
