@@ -197,6 +197,26 @@ func prepareAgentSpec(
 		}
 		body = text
 	}
+	// body_edits changes fragments of an existing body; it is an alternative to
+	// resending the whole body, not a second thing to apply on top of one.
+	if rawEdits, ok := req.Spec[bodyEditsKey]; ok && rawEdits != nil {
+		if rawBody, ok := req.Spec["body"]; ok && rawBody != nil {
+			return nil, "", fmt.Errorf("spec.body and spec.%s cannot be combined: pass the whole body or the edits, not both", bodyEditsKey)
+		}
+		if !exists {
+			return nil, "", fmt.Errorf(
+				"spec.%s requires an existing agent definition: %q has no body to edit (create it with spec.body first)",
+				bodyEditsKey, name)
+		}
+		edits, err := parseBodyEdits(rawEdits)
+		if err != nil {
+			return nil, "", err
+		}
+		body, err = applyBodyEdits(body, edits, name)
+		if err != nil {
+			return nil, "", err
+		}
+	}
 	return merged, body, nil
 }
 
@@ -206,6 +226,14 @@ func agentSpecFromMap(spec map[string]any, templateName string) (map[string]any,
 	name, err := specName(spec)
 	if err != nil {
 		return nil, "", err
+	}
+	// Inline agents are created by this call, so there is no existing body to
+	// edit. Rejecting beats dropping the directive through sanitize, which would
+	// make the call succeed with the edits silently ignored.
+	if raw, ok := spec[bodyEditsKey]; ok && raw != nil {
+		return nil, "", fmt.Errorf(
+			"spec.%s is only supported by action=create_agent with mode=upsert: %q is created in this call and has no existing body",
+			bodyEditsKey, name)
 	}
 
 	base := defaultAgentBase()
@@ -236,7 +264,7 @@ func agentSpecFromMap(spec map[string]any, templateName string) (map[string]any,
 // sanitizeAgentSpec drops the keys that are not part of an Agent definition.
 //
 // The spec is model-authored, so it routinely carries writer directives
-// (`body`, `template`, `agent_specs`) next to real agent fields. Dropping them
+// (`body`, `body_edits`, `template`, `agent_specs`) next to real agent fields. Dropping them
 // here — rather than teaching the encoder to skip unknown keys — keeps the
 // window between "spec as written" and "file on disk" narrow enough that a
 // silently-lost field is a real error, which checkUnknownAgentKeys is there to
@@ -245,7 +273,7 @@ func sanitizeAgentSpec(spec map[string]any) map[string]any {
 	cleaned := map[string]any{}
 	for key, value := range spec {
 		switch key {
-		case "body", "template", "agent_specs", "bind", "bind_key", "calls",
+		case "body", bodyEditsKey, "template", "agent_specs", "bind", "bind_key", "calls",
 			"goal", "state", "output", "outputs", "id":
 			continue
 		default:
