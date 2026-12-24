@@ -287,6 +287,7 @@ type TeamTurnRequest struct {
 	TeamTurn             TeamTurn
 	Binding              FlowTeamBinding
 	Team                 Team
+	AllowedTeams         []string
 	Input                string
 	ContextBlocks        []ContextBlock
 	Records              []SharedRecord

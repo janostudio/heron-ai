@@ -308,8 +308,9 @@ func TestListTeamsReturnsCallerEdges(t *testing.T) {
 	require.Equal(t, "verify", entries[0].TeamID)
 }
 
-// 叶子 Team 没有出边：目录为空，而不是列出别的 Team 的。
-func TestListTeamsEmptyForLeafTeam(t *testing.T) {
+// 叶子 Team 没有出边：can_activate 不声明就是不受限，目录列出 Flow 内可派发的
+// 全部 Team；声明了空/受限范围时才只投影自己声明的边。
+func TestListTeamsUnrestrictedForLeafTeam(t *testing.T) {
 	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
 	rt := newTestRuntime(testDefinitions(), &inputRecordingTeamRuntime{}, writer, nil)
 	session := seedMailboxSession(t, rt, "fs-catalog-leaf", types.SessionIdle)
@@ -320,7 +321,11 @@ func TestListTeamsEmptyForLeafTeam(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	require.Empty(t, entries)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.TeamID)
+	}
+	require.ElementsMatch(t, []string{"default", "verify"}, names)
 }
 
 // 完成回调可能对同一个任务触发多次（进程重启会重扫终态任务）。转录本身就是
