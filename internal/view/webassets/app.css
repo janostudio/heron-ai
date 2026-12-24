@@ -1130,6 +1130,14 @@ tr.hidden { display: none; }
    a tag, separated by a rail rather than by a third border box. */
 .msg.delivery { padding: 8px 12px; background: var(--bg-subtle);
   border-left: 2px solid var(--accent); border-radius: 0 var(--r-block) var(--r-block) 0; }
+/* A scheduled turn's prompt: system-placed for the model, shown here so the
+   session reads as task + answer rather than an answer with no question. */
+.msg.from-cron { width: fit-content; max-width: 42rem; padding: 8px 12px;
+  background: var(--bg-subtle); border-left: 2px solid var(--ev-cron);
+  border-radius: 0 var(--r-block) var(--r-block) 0; }
+.msg.from-cron .who { color: var(--text-2); }
+.msg.from-cron .cron-when { margin-left: var(--s2); color: var(--text-3);
+  font-family: var(--mono); font-size: var(--fs-xs); }
 .delivery-tag { margin-left: auto; padding: 0 6px; font-size: var(--fs-xs); color: var(--accent);
   background: var(--accent-soft); border-radius: var(--r-pill); }
 .turn-outcome { margin-top: 6px; font-size: var(--fs-sm); color: var(--text-2); }

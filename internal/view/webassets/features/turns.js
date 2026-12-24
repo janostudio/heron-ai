@@ -506,6 +506,7 @@ export function groupByTurn(events) {
         firstSeq: event.seq || 0, recordReply: "",
         models: [], promptTokens: 0, completionTokens: 0,
         cacheHitTokens: 0, cacheMissTokens: 0, attachments: [],
+        contextBlocks: [],
         deliveries: [], contributors: [], stopReason: "", awaiting: ""
       };
       order.push(map[key]);
@@ -536,6 +537,10 @@ export function groupByTurn(events) {
     }
     if (event.type === "session.turn.started") {
       if (payload.input) { turn.input = payload.input; }
+      var startedBlocks = payload.turn && payload.turn.context_blocks;
+      if (Array.isArray(startedBlocks) && startedBlocks.length && !turn.contextBlocks.length) {
+        turn.contextBlocks = startedBlocks;
+      }
       turn.attachments = turnAttachments(payload);
       turn.startedAt = event.created_at || turn.startedAt;
     }
@@ -628,6 +633,33 @@ export function renderContributors(box, contributors) {
       el("span", { class: "contributor-reply" }, item.reply || "")));
   });
   box.appendChild(details);
+}
+
+/* A cron turn has no user input: its task text travels in the system-placed
+ * cron_note block so the model does not read it as a message from a person.
+ * The transcript still has to show what the schedule asked for, or the session
+ * shows an answer with no question. */
+function cronNoteOf(turn) {
+  var blocks = (turn && turn.contextBlocks) || [];
+  for (var index = 0; index < blocks.length; index += 1) {
+    var block = blocks[index];
+    if (block && block.kind === "cron_note" && block.text) { return String(block.text); }
+  }
+  return "";
+}
+
+function cronPromptText(note) {
+  var index = note.indexOf("\n\n");
+  return (index >= 0 ? note.slice(index + 2) : note).trim();
+}
+
+function cronScheduleText(note) {
+  var idMatch = /cron schedule "([^"]+)"/.exec(note || "");
+  var scheduleMatch = /Schedule:\s*([^\n]+)/.exec(note || "");
+  var parts = [];
+  if (idMatch) { parts.push(idMatch[1]); }
+  if (scheduleMatch) { parts.push(scheduleMatch[1].trim()); }
+  return parts.join(" \u00b7 ");
 }
 
 /* The first turn carries what the user attached, inside
@@ -2146,6 +2178,16 @@ export function renderTurn(turn, pageTurn, options) {
       userMessage.appendChild(recallControl(turn.id, recordSessionID(currentRecord)));
     }
     box.appendChild(userMessage);
+  }
+  var cronNote = cronNoteOf(turn);
+  if (cronNote && !settings.hideInput) {
+    var cronMeta = cronScheduleText(cronNote);
+    box.appendChild(el("div", { class: "msg from-cron" },
+      el("div", { class: "who" },
+        "\u5b9a\u65f6\u4efb\u52a1",
+        cronMeta ? el("span", { class: "cron-when" }, cronMeta) : null,
+        stamp(turn.startedAt)),
+      el("div", { class: "body markdown" }, renderMarkdown(cronPromptText(cronNote)))));
   }
   /* After the question, where the live renderer puts the fold it closes at the
      end of a turn: the process belongs between the question and the answer,
