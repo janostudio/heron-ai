@@ -1385,6 +1385,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			})
 		}
 		var pendingImages []pendingToolImages
+		var pendingNotices []string
 		for i, call := range resp.ToolCalls {
 			toolResult := results[i]
 			if toolResult == nil {
@@ -1434,10 +1435,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				pendingImages = append(pendingImages, pendingToolImages{toolName: call.Name, images: images})
 			}
 			if failureNotice != "" {
-				if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: failureNotice}); addErr != nil {
-					t.emitErrorHook(ctx, agent, req, round, addErr)
-					return nil, addErr
-				}
+				pendingNotices = append(pendingNotices, failureNotice)
 			}
 			if signature := readCallSignature(call); signature != "" {
 				if repeatAtWriteGen[signature] != writeGeneration {
@@ -1462,10 +1460,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 							repeatedReads = count
 						}
 					}
-					if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: repeatedReadNotice(call, readCap)}); addErr != nil {
-						t.emitErrorHook(ctx, agent, req, round, addErr)
-						return nil, addErr
-					}
+					pendingNotices = append(pendingNotices, repeatedReadNotice(call, readCap))
 				} else {
 					if repeatReads[signature] > repeatedReads {
 						repeatedReads = repeatReads[signature]
@@ -1493,10 +1488,17 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				if addErr := appendPendingToolImages(ctx, contextManager, pendingImages); addErr != nil {
 					return nil, addErr
 				}
+				if addErr := appendPendingToolNotices(ctx, contextManager, pendingNotices); addErr != nil {
+					return nil, addErr
+				}
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil), nil
 			}
 		}
 		if addErr := appendPendingToolImages(ctx, contextManager, pendingImages); addErr != nil {
+			t.emitErrorHook(ctx, agent, req, round, addErr)
+			return nil, addErr
+		}
+		if addErr := appendPendingToolNotices(ctx, contextManager, pendingNotices); addErr != nil {
 			t.emitErrorHook(ctx, agent, req, round, addErr)
 			return nil, addErr
 		}

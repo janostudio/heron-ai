@@ -248,6 +248,23 @@ func toolResultEventFields(result *types.ToolResult) map[string]any {
 	return fields
 }
 
+// appendPendingToolNotices adds the guard notices a tool batch produced after
+// every tool result of that batch is in the conversation. Interleaving a notice
+// between tool results breaks the tool_calls pairing strict providers enforce:
+// repairToolCallPairing then replaces the later results with an interrupted
+// placeholder and drops them from the request.
+func appendPendingToolNotices(ctx context.Context, cm *MessageContextManager, notices []string) error {
+	for _, notice := range notices {
+		if strings.TrimSpace(notice) == "" {
+			continue
+		}
+		if err := cm.AddMessageContext(ctx, types.Message{Role: "user", Content: notice}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // mediaEventRef is the session-event form of one media attachment: references
 // only, because the bytes stay in the media store and a session log must not
 // carry them.
