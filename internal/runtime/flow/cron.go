@@ -33,6 +33,9 @@ const (
 	// cronClaimKeep is how many claim files one cron keeps. A per-second cron
 	// writes one per second, so pruning has to happen while it runs.
 	cronClaimKeep = 1000
+	// cronLeaderRetry is how long a process waits before trying the leader lock
+	// again while another holder's lease is still live.
+	cronLeaderRetry = 5 * time.Second
 )
 
 // cronRuntimeState mirrors one entry of state.json. It is a read model for the

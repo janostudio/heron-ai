@@ -34,11 +34,31 @@ func (r *Runtime) StartCronSchedulerAsync() {
 // signal, and re-reads the definitions on every wake so a cron added through a
 // reload is picked up without a restart.
 func (r *Runtime) runCronScheduler(ctx context.Context) {
-	leader, err := r.acquireCronLeader(time.Now().UTC())
-	if err != nil {
-		logging.Info("cron scheduler not started", map[string]any{"reason": err.Error()})
-		return
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		leader, err := r.acquireCronLeader(time.Now().UTC())
+		if err != nil {
+			// A fast restart finds the previous process's lock still inside its
+			// lease. Wait the lease out and try again instead of giving up for
+			// the lifetime of the process: after a crash or a restart nobody
+			// else would ever take over.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(cronLeaderRetry):
+			}
+			continue
+		}
+		r.runCronLeadership(ctx, leader)
 	}
+}
+
+// runCronLeadership runs the scheduling loop while this process holds the
+// leader lock. It returns when the context ends or the lock is no longer ours,
+// and the caller tries to acquire again.
+func (r *Runtime) runCronLeadership(ctx context.Context, leader *cronLeaderInfo) {
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
 	defer cancelLeader()
 	go r.heartbeatCronLeader(leaderCtx, leader, cancelLeader)
