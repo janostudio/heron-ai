@@ -2661,8 +2661,28 @@ await run("run board: a streamed event patches the board in place", async () => 
   try {
     await page.goto(`${base}/s/fs_run_live`);
     await page.waitForSelector(".composer", { timeout: 5000 });
+    // The tab switch draws the board, then re-reads the open session and redraws
+    // it whole (refreshRecord -> applyRecord -> showMode clear+renderRunners).
+    // Count the canvas generations so the snapshot is taken on the board the
+    // refresh left behind, not on the one it replaces.
+    await page.evaluate(() => {
+      window.__canvasGens = 0;
+      window.__lastCanvas = null;
+      new MutationObserver(() => {
+        const canvas = document.querySelector(".run-canvas");
+        if (canvas && canvas !== window.__lastCanvas) {
+          window.__lastCanvas = canvas;
+          window.__canvasGens += 1;
+        }
+      }).observe(document.getElementById("record-body"), { childList: true, subtree: true });
+    });
     await page.click('.seg button[data-mode="run"]');
+    // The refresh always redraws; the timeout only keeps a future that patches
+    // the canvas instead from stalling the case.
+    await page.waitForFunction(() => window.__canvasGens >= 2, null, { timeout: 5000 }).catch(() => {});
     await page.waitForSelector('.run-node[data-team="planner"].running', { timeout: 5000 });
+    check("快照时 team 仍在运行",
+      await page.locator('.run-node[data-team="planner"].running').count() === 1);
     await page.evaluate(() => {
       window.__runNodes = [...document.querySelectorAll(".run-canvas .run-node")];
       window.__runCanvas = document.querySelector(".run-canvas");
