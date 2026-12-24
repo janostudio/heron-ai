@@ -47,14 +47,23 @@ cd my-agent
 heron init
 ```
 
+在终端里 `heron init` 是交互式的：先确认工作区目录（直接回车用当前目录），写出下面这份
+预置文件，然后询问是否现在配置模型——选协议（`openai_chat` / `anthropic_messages`）、
+确认 `base_url`、填模型名和 API Key（回车则写入 `${OPENAI_API_KEY}` /
+`${ANTHROPIC_API_KEY}`，从环境变量读取），直接把 `.agents/models.json` 写好（权限 600）。
+已经存在的 `models.json` 不会被动，跳过模型配置也会给出手动配置的入口。
+
 它写出这份预置：`flows/default.yml`（`entry: help`）、`teams/help.yml`、
 `agents/help/AGENT.md`、`knowledge/index.md`（长期记忆的入口与写法），以及一份打开
 `tools.repl` 的 `settings.json`。已有文件默认不覆盖，`--force` 才重写——所以 init 也是
 "把缺的那几个补回来"的命令。**`--serve` 不会替你建工作区**：目录里没有 Flow 时它直接报错，
 并告诉你先跑 `heron init`。
 
-下面几节是这份预置的内容，也是手写时要对齐的结构；用 init 建好之后，只有 `models.json`
-还需要你写。
+非交互环境（管道、CI，或显式加 `--yes`）不提问：只写预置文件，并把 `models.json` 的示例与
+启动命令打印出来。
+
+下面几节是这份预置的内容，也是手写时要对齐的结构；交互式 init 会顺手把 `models.json` 写
+好，跳过模型配置（或非交互运行）时它是唯一还需要你写的文件。
 
 预置里的 `help` 是**个人助手**：它先看 `.agents/knowledge/` 里关于你的条目（称谓、偏好、
 常用路径、项目约定），把「下次还用得上」的记在那儿，一次性的任务细节和凭据不写；它也能读、能改、
