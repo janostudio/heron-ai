@@ -1635,7 +1635,9 @@ await run("sidebar: layout, collapse, config", async () => {
   // place that answers "which model does this agent actually run", which is the
   // merged value, not the one in the file it was read from.
   const tabs = await page.locator(".config-tab").allInnerTexts();
-  check("配置页按全局/team/agent 分块", tabs.length === 3 && tabs[0].startsWith("全局"), tabs.join(" | "));
+  check("配置页按全局/team/agent/定时 分块",
+    tabs.length === 4 && tabs[0].startsWith("全局") && tabs.some((tab) => tab.startsWith("定时")),
+    tabs.join(" | "));
 
   await page.locator(".config-tab", { hasText: "Agent" }).click();
   await page.waitForSelector(".config-card h2:has-text('agent planner')", { timeout: 3000 });
@@ -3281,6 +3283,13 @@ await run("overview: opening an event does not take over the tabs", async () => 
 /* ---------- markdown: inline styles and images ---------- */
 await run("markdown: bold renders, images load from the workspace and are bounded", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
+  // Remote sources are usable as written, so the page fetches them itself; the
+  // bytes come from a stubbed origin instead of the public network.
+  const remotePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAICAIAAABRUclSAAAAEUlEQVR4nGP4z8AARwy04wAAmiIf4YQYTyoAAAAASUVORK5CYII=",
+    "base64");
+  await context.route("https://example.com/**",
+    (route) => route.fulfill({ status: 200, contentType: "image/png", body: remotePng }));
   await page.goto(`${base}/s/fs_images`);
   await page.waitForSelector(".chat .md", { state: "attached", timeout: 5000 });
   await openTimeline(page);

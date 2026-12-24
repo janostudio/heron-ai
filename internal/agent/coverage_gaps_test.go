@@ -87,7 +87,7 @@ func TestConfigToolViews(t *testing.T) {
 func TestHookExecutorBestEffort(t *testing.T) {
 	hook := NewHookExecutor()
 	require.Nil(t, (*HookExecutor)(nil).ExecuteBestEffort(context.Background(), HookOnStart, types.HookPayload{}))
-	require.Nil(t, hook.ExecuteBestEffort(nil, HookOnStart, types.HookPayload{}))
+	require.Nil(t, hook.ExecuteBestEffort(nil, HookOnStart, types.HookPayload{})) //nolint:staticcheck // 这些用例断言函数对 nil ctx 的容错
 
 	called := 0
 	hook.Register(HookOnStart, func(_ context.Context, payload types.HookPayload) error {

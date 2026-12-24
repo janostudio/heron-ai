@@ -35,7 +35,7 @@ func runInitWizard(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	prompter := &initPrompter{reader: bufio.NewReader(stdin), out: stdout}
-	fmt.Fprintln(stdout, "Heron AI 工作区初始化：确认目录 → 创建预置文件 → 配置模型。")
+	_, _ = fmt.Fprintln(stdout, "Heron AI 工作区初始化：确认目录 → 创建预置文件 → 配置模型。")
 
 	if dirArg != "" {
 		root, err := resolveInitDir(dirArg)
@@ -59,21 +59,21 @@ func runInitWizard(args []string, stdin io.Reader, stdout io.Writer) error {
 		prompter.root = root
 	}
 
-	fmt.Fprintf(stdout, "\n工作区目录：%s\n\n", prompter.root)
+	_, _ = fmt.Fprintf(stdout, "\n工作区目录：%s\n\n", prompter.root)
 	written, kept, err := writeWorkspaceFiles(prompter.root, force)
 	if err != nil {
 		return err
 	}
 	for _, rel := range written {
-		fmt.Fprintf(stdout, "  created  %s\n", rel)
+		_, _ = fmt.Fprintf(stdout, "  created  %s\n", rel)
 	}
 	for _, rel := range kept {
-		fmt.Fprintf(stdout, "  kept     %s（已存在，--force 覆盖）\n", rel)
+		_, _ = fmt.Fprintf(stdout, "  kept     %s（已存在，--force 覆盖）\n", rel)
 	}
 
 	modelsPath := filepath.Join(prompter.root, ".agents", "models.json")
 	if _, statErr := os.Stat(modelsPath); statErr == nil {
-		fmt.Fprintln(stdout, "  kept     .agents/models.json（已存在，未改动）")
+		_, _ = fmt.Fprintln(stdout, "  kept     .agents/models.json（已存在，未改动）")
 		printInitNextSteps(stdout, prompter.root)
 		return nil
 	}
@@ -83,7 +83,7 @@ func runInitWizard(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	if !configure {
-		fmt.Fprintln(stdout, "  跳过模型配置。稍后按 docs/configuration/models.md 写 .agents/models.json，或重新运行 heron init。")
+		_, _ = fmt.Fprintln(stdout, "  跳过模型配置。稍后按 docs/configuration/models.md 写 .agents/models.json，或重新运行 heron init。")
 		printInitNextSteps(stdout, prompter.root)
 		return nil
 	}
@@ -102,7 +102,7 @@ type initPrompter struct {
 
 func (p *initPrompter) readLine() (string, error) {
 	line, err := p.reader.ReadString('\n')
-	if err != nil && !(errors.Is(err, io.EOF) && line != "") {
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
 		return "", err
 	}
 	if err != nil && line == "" {
@@ -113,9 +113,9 @@ func (p *initPrompter) readLine() (string, error) {
 
 func (p *initPrompter) ask(prompt, def string) (string, error) {
 	if def != "" {
-		fmt.Fprintf(p.out, "%s [%s]: ", prompt, def)
+		_, _ = fmt.Fprintf(p.out, "%s [%s]: ", prompt, def)
 	} else {
-		fmt.Fprintf(p.out, "%s: ", prompt)
+		_, _ = fmt.Fprintf(p.out, "%s: ", prompt)
 	}
 	value, err := p.readLine()
 	if err != nil {
@@ -132,7 +132,7 @@ func (p *initPrompter) confirm(prompt string, defaultYes bool) (bool, error) {
 	if !defaultYes {
 		hint = "y/N"
 	}
-	fmt.Fprintf(p.out, "%s [%s]: ", prompt, hint)
+	_, _ = fmt.Fprintf(p.out, "%s [%s]: ", prompt, hint)
 	value, err := p.readLine()
 	if err != nil {
 		return false, err
@@ -163,9 +163,9 @@ type initModelDocument struct {
 }
 
 func (p *initPrompter) configureModel(modelsPath string) error {
-	fmt.Fprintln(p.out, "\n配置模型（写入 .agents/models.json）：")
-	fmt.Fprintln(p.out, "  1) OpenAI 兼容（openai_chat）")
-	fmt.Fprintln(p.out, "  2) Anthropic（anthropic_messages）")
+	_, _ = fmt.Fprintln(p.out, "\n配置模型（写入 .agents/models.json）：")
+	_, _ = fmt.Fprintln(p.out, "  1) OpenAI 兼容（openai_chat）")
+	_, _ = fmt.Fprintln(p.out, "  2) Anthropic（anthropic_messages）")
 	choice, err := p.ask("选择协议", "1")
 	if err != nil {
 		return err
@@ -196,7 +196,7 @@ func (p *initPrompter) configureModel(modelsPath string) error {
 			return err
 		}
 		if strings.TrimSpace(name) == "" {
-			fmt.Fprintln(p.out, "  模型名不能为空。")
+			_, _ = fmt.Fprintln(p.out, "  模型名不能为空。")
 		}
 	}
 	name = strings.TrimSpace(name)
@@ -206,7 +206,7 @@ func (p *initPrompter) configureModel(modelsPath string) error {
 		return err
 	}
 	if apiKey != "${"+envName+"}" {
-		fmt.Fprintln(p.out, "  注意：key 将写入 .agents/models.json（权限 600），请勿提交到版本库。")
+		_, _ = fmt.Fprintln(p.out, "  注意：key 将写入 .agents/models.json（权限 600），请勿提交到版本库。")
 	}
 
 	document := initModelDocument{
@@ -229,7 +229,7 @@ func (p *initPrompter) configureModel(modelsPath string) error {
 	if err := os.WriteFile(modelsPath, append(encoded, '\n'), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "  created  .agents/models.json（默认模型：%s，协议：%s）\n", name, protocol)
+	_, _ = fmt.Fprintf(p.out, "  created  .agents/models.json（默认模型：%s，协议：%s）\n", name, protocol)
 	return nil
 }
 
@@ -254,17 +254,17 @@ func resolveInitDir(input string) (string, error) {
 }
 
 func printInitNextSteps(out io.Writer, root string) {
-	fmt.Fprintf(out, "\n下一步（在工作区根目录 %s）：\n", root)
-	fmt.Fprintln(out, "\n终端里直接对话（默认读 .agents/flows/default.yml）：")
-	fmt.Fprintln(out, "  heron                              打开交互界面（TUI）")
-	fmt.Fprintln(out, "  heron --prompt \"你好\"              跑一轮就退出，适合脚本")
-	fmt.Fprintln(out, "  heron --session <会话 id>          恢复已有会话；heron --list 可以先列出再选择")
-	fmt.Fprintln(out, "  heron --model <模型名>             临时换默认模型")
-	fmt.Fprintln(out, "\n起服务（Web UI + HTTP API）：")
-	fmt.Fprintln(out, "  heron --serve                      监听 127.0.0.1:8080，浏览器打开 http://127.0.0.1:8080")
-	fmt.Fprintln(out, "  heron --serve --port 9000          换端口")
-	fmt.Fprintln(out, "  heron --serve --host 0.0.0.0 --auth-token \"$HERON_SERVE_TOKEN\"")
-	fmt.Fprintln(out, "                                     对外监听必须给 --auth-token 或先 export HERON_SERVE_TOKEN")
-	fmt.Fprintln(out, "  heron --serve --im all             同时接入 settings.json 里配置的 IM 实例（或 --im wecom）")
-	fmt.Fprintln(out, "\n入口是 help。要加角色或改编排，起服务后把消息发给 @meta（终端里是 @meta）。")
+	_, _ = fmt.Fprintf(out, "\n下一步（在工作区根目录 %s）：\n", root)
+	_, _ = fmt.Fprintln(out, "\n终端里直接对话（默认读 .agents/flows/default.yml）：")
+	_, _ = fmt.Fprintln(out, "  heron                              打开交互界面（TUI）")
+	_, _ = fmt.Fprintln(out, "  heron --prompt \"你好\"              跑一轮就退出，适合脚本")
+	_, _ = fmt.Fprintln(out, "  heron --session <会话 id>          恢复已有会话；heron --list 可以先列出再选择")
+	_, _ = fmt.Fprintln(out, "  heron --model <模型名>             临时换默认模型")
+	_, _ = fmt.Fprintln(out, "\n起服务（Web UI + HTTP API）：")
+	_, _ = fmt.Fprintln(out, "  heron --serve                      监听 127.0.0.1:8080，浏览器打开 http://127.0.0.1:8080")
+	_, _ = fmt.Fprintln(out, "  heron --serve --port 9000          换端口")
+	_, _ = fmt.Fprintln(out, "  heron --serve --host 0.0.0.0 --auth-token \"$HERON_SERVE_TOKEN\"")
+	_, _ = fmt.Fprintln(out, "                                     对外监听必须给 --auth-token 或先 export HERON_SERVE_TOKEN")
+	_, _ = fmt.Fprintln(out, "  heron --serve --im all             同时接入 settings.json 里配置的 IM 实例（或 --im wecom）")
+	_, _ = fmt.Fprintln(out, "\n入口是 help。要加角色或改编排，起服务后把消息发给 @meta（终端里是 @meta）。")
 }

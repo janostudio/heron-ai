@@ -79,18 +79,18 @@ func TestWakeupLimitsDefaults(t *testing.T) {
 }
 
 func TestContextScopeCarriers(t *testing.T) {
-	require.Zero(t, RecordScopeSinceFromContext(nil))
-	require.True(t, RecordScopeSinceFromContext(WithRecordScopeSince(nil, time.Time{})).IsZero())
+	require.Zero(t, RecordScopeSinceFromContext(nil))                                             //nolint:staticcheck // 这些用例断言函数对 nil ctx 的容错
+	require.True(t, RecordScopeSinceFromContext(WithRecordScopeSince(nil, time.Time{})).IsZero()) //nolint:staticcheck // 这些用例断言函数对 nil ctx 的容错
 	since := time.Now().UTC()
 	ctx := WithRecordScopeSince(context.Background(), since)
 	require.Equal(t, since, RecordScopeSinceFromContext(ctx))
 
-	require.Empty(t, ModelSessionFromContext(nil))
-	require.Empty(t, ModelSessionFromContext(WithModelSession(nil, "")))
+	require.Empty(t, ModelSessionFromContext(nil))                       //nolint:staticcheck // 这些用例断言函数对 nil ctx 的容错
+	require.Empty(t, ModelSessionFromContext(WithModelSession(nil, ""))) //nolint:staticcheck // 这些用例断言函数对 nil ctx 的容错
 	sctx := WithModelSession(ctx, "fs-1")
 	require.Equal(t, "fs-1", ModelSessionFromContext(sctx))
 
-	_, ok := ToolScopeFromContext(nil)
+	_, ok := ToolScopeFromContext(nil) //nolint:staticcheck // 这些用例断言函数对 nil ctx 的容错
 	require.False(t, ok)
 	scope := ToolScope{FlowSessionID: "fs", FlowTurnID: "ft", TeamID: "t", TeamSessionID: "ts", AgentID: "a", AgentTurnID: "at"}
 	tc := WithToolScope(context.Background(), scope)
