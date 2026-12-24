@@ -87,6 +87,10 @@ const (
 	EventDefinitionPublished = "session.definition.published"
 	EventRecoveryRequested   = "session.recovery.requested"
 	EventRecoveryCompleted   = "session.recovery.completed"
+	// EventRecoveryAbandoned records that the reader gave up on the unfinished
+	// executions of this session (a cancel): every execution that started
+	// before this event is no longer reported as interrupted.
+	EventRecoveryAbandoned = "session.recovery.abandoned"
 
 	// Mailbox events (also recorded in flow.jsonl).
 	EventMailboxMessageEnqueued  = "session.mailbox.message.enqueued"

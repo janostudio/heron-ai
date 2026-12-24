@@ -70,6 +70,11 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	// retryable instead of disappearing after one bad retry.
 	callStartsBySession := make(map[string][]startedSeq)
 	teamStartsBySession := make(map[string][]startedSeq)
+	// abandonSeq is the last point the reader abandoned unfinished work. A
+	// started execution from before it is closed even though no terminal event
+	// was appended for it: without this a cancelled recovery keeps every later
+	// turn reporting "interrupted" and refusing input.
+	abandonSeq := int64(0)
 
 	for _, event := range events {
 		switch event.Type {
@@ -128,6 +133,10 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			if event.FlowTurnID != "" {
 				resolvedFlows[event.FlowTurnID] = true
 			}
+		case types.EventRecoveryAbandoned:
+			if event.Seq > abandonSeq {
+				abandonSeq = event.Seq
+			}
 		}
 	}
 
@@ -151,6 +160,7 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			resolvedCalls[turnID] ||
 			resolvedTeams[item.event.TeamTurnID] ||
 			resolvedFlows[item.event.FlowTurnID] ||
+			(abandonSeq > 0 && item.event.Seq < abandonSeq) ||
 			live.running(item.event) ||
 			superseded(item.event, callStartsBySession, failedCalls) {
 			continue
@@ -162,7 +172,8 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	}
 	for turnID, item := range startedTeams {
 		if completedTeams[turnID] || waitingTeams[turnID] || resolvedTeams[turnID] ||
-			interruptedTeamIDs[turnID] || live.running(item.event) || superseded(item.event, teamStartsBySession, failedTeams) {
+			interruptedTeamIDs[turnID] || (abandonSeq > 0 && item.event.Seq < abandonSeq) ||
+			live.running(item.event) || superseded(item.event, teamStartsBySession, failedTeams) {
 			continue
 		}
 		execution := interruptedFromEvent("team_turn", item.event, item.input)
@@ -171,7 +182,7 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 	}
 	for turnID, item := range startedFlows {
 		if completedFlows[turnID] || waitingFlows[turnID] || resolvedFlows[turnID] ||
-			interruptedFlowIDs[turnID] {
+			interruptedFlowIDs[turnID] || (abandonSeq > 0 && item.event.Seq < abandonSeq) {
 			continue
 		}
 		interrupted = append(interrupted, interruptedFromEvent("flow_turn", item.event, item.input))
@@ -603,6 +614,25 @@ func pendingAgentResume(events []storage.SessionEvent) (pendingAgentResumeInfo, 
 	return pendingProgressResume(events)
 }
 
+// abandonInterruptedExecutions records that the reader stopped waiting on the
+// unfinished executions of this session. The event is a point in the stream:
+// every execution that started before it is closed for the recovery check, so a
+// cancelled session accepts the next message and later turns stop showing the
+// abandoned work as interrupted.
+func (r *Runtime) abandonInterruptedExecutions(ctx context.Context, sessionID string) error {
+	if r.sessions == nil {
+		return errors.New("session writer is nil")
+	}
+	ctx = writeEvenIfCancelled(ctx)
+	return r.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventRecoveryAbandoned,
+			FlowSessionID: sessionID,
+		},
+		Payload: map[string]any{"reason": "cancelled"},
+	})
+}
+
 func sortInterrupted(items []types.InterruptedExecution) {
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].CallTurnID+items[i].TeamTurnID+items[i].FlowTurnID <
@@ -619,6 +649,8 @@ func recoveryHistory(events []storage.SessionEvent) []types.RecoveryEvent {
 			status = "requested"
 		case types.EventRecoveryCompleted:
 			status = "completed"
+		case types.EventRecoveryAbandoned:
+			status = "abandoned"
 		default:
 			continue
 		}
