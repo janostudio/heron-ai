@@ -164,13 +164,3 @@ func (r *Runtime) failCronOccurrence(id string, scheduledFor time.Time, err erro
 		st.LastFiredAt = time.Now().UTC().Format(time.RFC3339)
 	})
 }
-
-// cronNextAfter exposes the next-occurrence computation for tests without a
-// running scheduler.
-func cronNextAfter(spec types.CronSpec, after time.Time) (time.Time, bool) {
-	next, ok := spec.NextFire(after)
-	if !ok {
-		return time.Time{}, false
-	}
-	return next.UTC(), true
-}
