@@ -56,7 +56,9 @@ func (l *ConfigLoader) loadCronDefinitions(dir string) ([]types.CronSpec, error)
 
 // validateCronDefinitions checks each cron against the flow it will start
 // turns in: the expression parses, the prompt says what to do, the time zone
-// loads, and the target binding can be started by a non-user turn.
+// loads, and the target is a shared binding. A user_only entrance such as the
+// builtin meta binding is allowed: a cron turn starts at that binding directly
+// rather than through the Team tool, which is the only path user_only guards.
 func validateCronDefinitions(crons []types.CronSpec, flow types.Flow) error {
 	for _, spec := range crons {
 		if _, err := types.ParseCronExpr(spec.Expr); err != nil {
@@ -80,9 +82,6 @@ func validateCronDefinitions(crons []types.CronSpec, flow types.Flow) error {
 		}
 		if binding.EffectiveLifecycle().IsIsolated() {
 			return fmt.Errorf("cron %q: team %q uses lifecycle isolated; a cron turn starts a shared binding", spec.ID, target)
-		}
-		if binding.UserOnly {
-			return fmt.Errorf("cron %q: team %q is user_only; a scheduled turn is not a user turn", spec.ID, target)
 		}
 	}
 	return nil

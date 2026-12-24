@@ -148,9 +148,10 @@ func buildCronRows(defs *types.Definitions, state cronStateFileView) []cronRow {
 	return rows
 }
 
-// cronTeamOptions lists bindings a cron may target: shared bindings that are
-// not user_only, sorted by name. The entry binding is shown separately as the
-// default choice, so it is left out of this list.
+// cronTeamOptions lists bindings a cron may target: every shared binding
+// except the entry, which is shown separately as the default choice. Shared
+// user_only entrances (the builtin meta binding) are included: a cron turn
+// starts at the binding directly rather than through the Team tool.
 func cronTeamOptions(defs *types.Definitions) []string {
 	if defs == nil {
 		return []string{}
@@ -160,7 +161,7 @@ func cronTeamOptions(defs *types.Definitions) []string {
 		if name == defs.Flow.EntryTeamID {
 			continue
 		}
-		if binding.EffectiveLifecycle().IsIsolated() || binding.UserOnly {
+		if binding.EffectiveLifecycle().IsIsolated() {
 			continue
 		}
 		names = append(names, name)

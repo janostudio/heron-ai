@@ -1,9 +1,9 @@
-# Define 工具：Agent 自建 Agent / Team 定义
+# Define 工具：Agent 自建 Agent / Team / 定时任务定义
 
 ## 它是什么
 
 `Define` 是内置工具，让一个正在运行的 Agent **在对话中**创建或修改
-Agent / Team 定义。调用一次 = 写文件 + 校验 + 发布到运行中的引擎。
+Agent / Team 定义，或创建 / 修改定时任务（cron）。调用一次 = 写文件 + 校验 + 发布到运行中的引擎。
 
 没有 `Define` 时，扩展编排只能靠人改 `.agents/` 再重启；有了它，Agent
 可以在解决一个具体问题的过程中，把「我需要的那个角色/那条流水线」写成
@@ -34,7 +34,7 @@ tools:
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `action` | 是 | `create_agent` 或 `create_team` |
+| `action` | 是 | `create_agent`、`create_team` 或 `create_cron` |
 | `spec` | 是 | 定义内容，形状见下 |
 | `mode` | 否 | `create`（默认）或 `upsert` |
 | `template` | 否 | 内置模板名：`agent.generic` / `team.sequential` / `team.fanout` |
@@ -118,6 +118,29 @@ bind:                              # 绑定进当前 flow（省略则不绑定�
 >
 > `bind.inputs` 与 `spec.calls.<name>.inputs` 是两层：`user_message: true` 在两层各要写一次。只写 `bind.inputs` 时 team 层拿得到派发文本，但 call 的 agent 拿到空输入；只写 call 一侧时 classify 路径报 `state_from "user_message" resolved to an empty input`。
 
+### `action=create_cron` 的 spec
+
+写一条定时任务到 `.agents/crons/<id>.yml`，由引擎调度器按计划在该任务的独立会话里起一轮：
+
+```yaml
+id: daily-review                   # 可选；省略自动生成 cron-<时间>；写了必须与文件名一致
+expr: "0 0 8 * * *"                # 必填，6 段：秒 分 时 日 月 周，最小粒度 1 秒
+prompt: "扫描过去 24 小时的会话，归纳问题并写 reports/YYYYMMDD/daily-review.md"  # 必填，每一拍的任务文本
+tz: "Asia/Shanghai"                # 可选；缺省 = 宿主本地时区
+team: dev-lead                     # 可选；缺省 = flow 的 entry；必须是 shared 绑定（含 meta），不能是 isolated
+enabled: true                      # 可选；缺省 true；false = 先不触发
+```
+
+- `expr` 是 **6 段**（`秒 分 时 日 月 周`），**不接受 5 段简写**，也不认 `@daily` / `@every`。常见写法：
+  - 每天 08:00 → `0 0 8 * * *`；工作日 09:30 → `0 30 9 * * 1-5`
+  - 每小时整点 → `0 0 * * * *`；每 5 分钟 → `0 */5 * * * *`
+  - 每 10 秒 → `*/10 * * * * *`；每月 1 号 00:00 → `0 0 0 1 * *`
+- `prompt` 写清「做什么、范围、产出位置 / 怎么回报」；每次触发在**独立会话**里以 `origin=schedule` 起一轮，不会混入当前对话。
+- `team` 省略就是 flow 的 entry；可选值为 shared binding（含内置 `meta` 这类 `user_only` 入口），`isolated` 绑定会被拒绝。
+- `mode=upsert` + `spec.id`（或 `name`）可修改已存在的 cron：只改 spec 里给出的字段（`expr` / `prompt` / `tz` / `team` / `enabled`），其余保留。
+- 没有删除 action：停用用 `enabled: false`；彻底删除需人工删 `.agents/crons/<id>.yml` 并 reload / 重启。
+- 与 `ScheduleWakeup` 的分工：`ScheduleWakeup` 是当前会话里的一次性 / 短周期自唤醒；**长期周期任务用 `create_cron`**，它持久、可在配置页「定时」tab 查看 / 编辑 / 启停。
+
 ## create 与 upsert
 
 | mode | 目标已存在时 |
@@ -171,6 +194,8 @@ upsert 的合并规则（容易误判，务必记住）：
 | 调用返回 `tool is not allowed for this Agent` | 同上（允许清单拦截） |
 | 调用返回 `define tool is only available inside an Agent execution context` | 不在 Agent 轮次内调用 |
 | 建了 Agent 但没人调用它 | `create_agent` 不负责调度，需 `create_team` 引用 |
+| `create_cron` 报 `must have 6 fields` | `expr` 写了 5 段；补上秒位（`秒 分 时 日 月 周`） |
+| `create_cron` 报 `team ... lifecycle isolated` | 定时目标必须是 shared 绑定，不能是 isolated |
 | upsert 后 `tools.builtin` 变少了 | 列表是整体替换，spec 里要写全 |
 | `body_edits` 报 `old_text matches N times` | 要改的片段在正文里不唯一，把上下文写宽一点再试 |
 | 改完当轮看不到效果 | 正常，下一轮才生效 |
