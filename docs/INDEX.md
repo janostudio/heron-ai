@@ -38,6 +38,7 @@
 | [generic-engine/26-state-redesign.md](./generic-engine/26-state-redesign.md)（中） | State 的当前实现：会话内工作状态如何落盘与注入 |
 | [generic-engine/30-team-sharing.md](./generic-engine/30-team-sharing.md)（中） | Team 分享包：manifest、依赖闭包、安装与导出 |
 | [turn-recall-design.md](./turn-recall-design.md)（中） | 会话轮次撤回：为什么不是删一行、墓碑事件与四处读取过滤、Team 级联与副作用边界 |
+| [SESSIONS-LIST-PERFORMANCE.md](./SESSIONS-LIST-PERFORMANCE.md)（中） | 会话列表与会话读取的性能：为什么 /api/sessions 与打开大会话会随规模变慢、offset 增量摘要与 single-flight 等分期方案、收益与验收指标（方案草案，非现状） |
 
 ## 我要配置某个具体文件
 
