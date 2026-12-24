@@ -63,6 +63,10 @@ type TeamCallSpec struct {
 	// record, which is some earlier Team's output — so a dispatch no longer has
 	// to wait for the caller's own turn to end before its callee can start.
 	DispatchParams map[string]string
+	// Records are Flow record names the caller hands to the callee explicitly.
+	// The callee reads them in addition to its binding inputs; the caller may
+	// name only records it can itself read or produce.
+	Records []string
 	// ResumeCallID and ResumeCheckpointID continue an interrupted call from
 	// its progress checkpoint instead of replaying the event log. Recovery
 	// sets them; a normal dispatch leaves both empty.
@@ -175,6 +179,9 @@ type TeamCatalogEntry struct {
 	// Produces is the record the target publishes when it finishes, so a caller
 	// knows what to read next.
 	Produces string `json:"produces,omitempty"`
+	// OutputDescription is the target's own account of the produced record's
+	// fields: what each field means. Free text; the engine does not validate it.
+	OutputDescription string `json:"output_description,omitempty"`
 	// Lifecycle tells the caller whether handing work over creates a task
 	// instance ("isolated", needs task_key) or reuses the shared session.
 	Lifecycle string `json:"lifecycle,omitempty"`

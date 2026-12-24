@@ -128,8 +128,8 @@ them only when you want a runaway loop to fail earlier.
     "max_agent_rounds": 200,
     "max_parallel": 20,
     "max_coordinate_retries": 20,
-    "max_active_team_sessions": 8,
-    "max_task_context_depth": 3
+    "max_active_team_sessions": 100,
+    "max_task_context_depth": 10
   }
 }
 ```
@@ -141,8 +141,8 @@ them only when you want a runaway loop to fail earlier.
 | `max_agent_rounds` | one `AgentTurn` | `200` | Default model/tool loop iterations for an AgentTurn whose definition does not set `loop.max_rounds`. |
 | `max_parallel` | each batch | `20` | Things running at once at any scheduling point: Teams per batch, Calls per TeamTurn, Tool calls per AgentTurn. Excess is deferred to the next batch, not dropped. |
 | `max_coordinate_retries` | per Team, per `FlowTurn` | `20` | How often one Team may hand a decision back to its activator. Over the limit that route is **skipped**; the turn itself does not fail. |
-| `max_active_team_sessions` | one `FlowSession` | `8` | `isolated` Team instances kept open at once. Closed instances do not count. |
-| `max_task_context_depth` | one `Flow` | `3` | How deeply `isolated` Team instances may nest. |
+| `max_active_team_sessions` | one `FlowSession` | `100` | `isolated` Team instances kept open at once. Closed instances do not count. |
+| `max_task_context_depth` | one `Flow` | `10` | How deeply `isolated` Team instances may nest. |
 
 `max_team_turns` is deliberately per-turn, not a session total: a session-wide
 counter would eventually make a long-running conversation stop accepting input,

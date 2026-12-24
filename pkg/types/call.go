@@ -108,10 +108,14 @@ type InputBinding struct {
 // Record is the convenient one-record form. Records is the explicit form used
 // when a Team publishes several named records.
 type OutputSpec struct {
-	From    string          `yaml:"from,omitempty" json:"from,omitempty"`
-	Record  string          `yaml:"record,omitempty" json:"record,omitempty"`
-	Scope   string          `yaml:"scope,omitempty" json:"scope,omitempty"`
-	Records []OutputBinding `yaml:"records,omitempty" json:"records,omitempty"`
+	From   string `yaml:"from,omitempty" json:"from,omitempty"`
+	Record string `yaml:"record,omitempty" json:"record,omitempty"`
+	Scope  string `yaml:"scope,omitempty" json:"scope,omitempty"`
+	// Description is the natural-language account of the record's fields: what
+	// each field means and when to use it. It is shown to callers in the Team
+	// catalog and never enforced.
+	Description string          `yaml:"description,omitempty" json:"description,omitempty"`
+	Records     []OutputBinding `yaml:"records,omitempty" json:"records,omitempty"`
 }
 
 // OutputBinding promotes a call result to a named SharedRecord.

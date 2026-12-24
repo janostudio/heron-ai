@@ -281,13 +281,16 @@ type CallExecutorProvider interface {
 
 // TeamTurnRequest is the input to TeamRuntime.
 type TeamTurnRequest struct {
-	FlowSession          FlowSession
-	FlowTurn             FlowTurn
-	TeamSession          TeamSession
-	TeamTurn             TeamTurn
-	Binding              FlowTeamBinding
-	Team                 Team
-	AllowedTeams         []string
+	FlowSession  FlowSession
+	FlowTurn     FlowTurn
+	TeamSession  TeamSession
+	TeamTurn     TeamTurn
+	Binding      FlowTeamBinding
+	Team         Team
+	AllowedTeams []string
+	// CarriedRecords are records the dispatcher handed to this Team explicitly;
+	// every call receives them regardless of its declared inputs.
+	CarriedRecords       []SharedRecord
 	Input                string
 	ContextBlocks        []ContextBlock
 	Records              []SharedRecord
@@ -530,10 +533,10 @@ func (l RuntimeLimits) WithDefaults() RuntimeLimits {
 		l.MaxCoordinateRetries = 20
 	}
 	if l.MaxActiveTeamSessions <= 0 {
-		l.MaxActiveTeamSessions = 8
+		l.MaxActiveTeamSessions = 100
 	}
 	if l.MaxTaskContextDepth <= 0 {
-		l.MaxTaskContextDepth = 3
+		l.MaxTaskContextDepth = 10
 	}
 	return l
 }

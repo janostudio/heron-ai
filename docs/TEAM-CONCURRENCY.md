@@ -44,7 +44,7 @@ teams:
 
 - `shared`（默认）：一个共享会话。**串行** —— 同一时刻只跑一轮。
 - `isolated`：每个任务一个独立实例。**可并行**，受 `max_active_team_sessions` 限制
-  （默认 8；本仓库设为 32，见 §6）。
+  （默认 100；本仓库设为 32，见 §6）。
 
 `entry` 不能用 `isolated`：它没有派发者，没人能给它建实例。引擎在加载配置时就拒绝
 （`pkg/types/domain.go:352-370`）。
@@ -186,7 +186,7 @@ dispatcher；若 Flow 打开
 `allow_user_task_continue: true`，用户消息里整词命中既有任务的 `task_key`（或会话唯一
 停在等用户输入、即 `awaiting=user` 的任务）会直达该实例续派，原 dispatcher 归属与授权保持不变。
 普通收口的任务不是 `awaiting=user`，追问由入口用 `Team(continue_of=…)` 接回原实例（已关闭会重开）。
-默认值是 8，而本配置有 10 个 `isolated` team，一次完整任务链路就可能超限
+当时默认值是 8，而本配置有 10 个 `isolated` team，一次完整任务链路就可能超限
 （`session already has 8 active task instances`）。因此 `.agents/settings.json` 把它设为 32。
 
 代价要说清：协调团队也 `isolated` 之后，**两个任务各有一个协调实例，进度不再汇入同一处**。

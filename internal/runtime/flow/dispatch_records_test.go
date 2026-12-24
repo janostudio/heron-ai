@@ -382,3 +382,79 @@ func TestRunTeamSameTaskKeyRecordsSurviveANewTurnWindow(t *testing.T) {
 	require.Len(t, records, 1)
 	require.Equal(t, "same-task", records[0].RecordID, "the same-task record survives the new turn window")
 }
+
+// A dispatcher may carry a Flow record it can read or produces; the callee
+// reads it even when its binding inputs declare nothing.
+func TestRunTeamCarriesCallerVisibleRecord(t *testing.T) {
+	ctx := context.Background()
+	defs := dispatchRecordDefinitions()
+	workerBinding := defs.Flow.Teams["worker"]
+	workerBinding.Inputs = types.InputSpec{UserMessage: true}
+	defs.Flow.Teams["worker"] = workerBinding
+
+	files := storage.NewFileStore(t.TempDir())
+	worker := &recordCapturingTeam{}
+	rt := newTestRuntime(defs, worker,
+		storage.NewJSONLSessionWriter(files), storage.NewJSONLEvidenceStore(files))
+
+	session := types.FlowSession{
+		ID:        "fs_carried_record",
+		FlowID:    "dispatch-records",
+		Status:    types.SessionIdle,
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+	}
+	writeFlowSession(t, rt, session)
+	record := types.SharedRecord{
+		RecordID: "desk-reply-carried", Name: "DeskReply", Kind: "agent_result",
+		Scope: types.RecordScopeFlow, Status: types.RecordActive, Revision: 1,
+		Summary: "carried conclusion", CreatedAt: time.Now().UTC().Add(-time.Minute),
+	}
+	require.NoError(t, rt.evidence.Publish(ctx, session.ID, record))
+
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "desk",
+		TeamID:        "worker",
+		TaskKey:       "task-1",
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs_carried_record:desk", CallID: "call-1"},
+		Records:       []string{"DeskReply"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, outcome.Error)
+	require.Equal(t, []types.SharedRecord{record}, worker.lastRecords())
+}
+
+// A record the caller can neither read nor produce cannot be carried, and the
+// dispatch fails before the callee runs.
+func TestRunTeamRejectsRecordOutsideCallerVisibility(t *testing.T) {
+	ctx := context.Background()
+	files := storage.NewFileStore(t.TempDir())
+	worker := &recordCapturingTeam{}
+	rt := newTestRuntime(dispatchRecordDefinitions(), worker,
+		storage.NewJSONLSessionWriter(files), storage.NewJSONLEvidenceStore(files))
+
+	session := types.FlowSession{
+		ID:        "fs_hidden_record",
+		FlowID:    "dispatch-records",
+		Status:    types.SessionIdle,
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+	}
+	writeFlowSession(t, rt, session)
+	require.NoError(t, rt.evidence.Publish(ctx, session.ID, types.SharedRecord{
+		RecordID: "hidden-1", Name: "HiddenReport", Kind: "agent_result",
+		Scope: types.RecordScopeFlow, Status: types.RecordActive, Revision: 1,
+		Summary: "not this caller's to pass", CreatedAt: time.Now().UTC().Add(-time.Minute),
+	}))
+
+	outcome, err := rt.RunTeam(ctx, types.TeamCallSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "desk",
+		TeamID:        "worker",
+		TaskKey:       "task-1",
+		DispatchedBy:  &types.TeamSessionRef{TeamSessionID: "fs_hidden_record:desk", CallID: "call-1"},
+		Records:       []string{"HiddenReport"},
+	})
+	require.NoError(t, err)
+	require.Contains(t, outcome.Error, "cannot be carried")
+	require.Empty(t, worker.lastRecords())
+}

@@ -135,3 +135,29 @@ func (r *dispatchOnRunTeamRuntime) Run(ctx context.Context, req types.TeamTurnRe
 	})
 	return types.TeamTurnResult{Turn: req.TeamTurn, Reply: "已重新派发", Next: &types.Route{Action: types.NextProceed}}, nil
 }
+
+// A Team's own account of its output fields reaches callers through the
+// catalog next to the produced record name.
+func TestListTeamsExposesOutputDescription(t *testing.T) {
+	defs := testDefinitions()
+	verifyTeam := defs.Teams["verify-team"]
+	verifyTeam.Output = types.OutputSpec{
+		Record:      "VerificationReport",
+		Description: "passed(是否通过)、evidence(证据)",
+	}
+	defs.Teams["verify-team"] = verifyTeam
+
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(defs, &inputRecordingTeamRuntime{}, writer, nil)
+	session := seedMailboxSession(t, rt, "fs-catalog-output-description", types.SessionIdle)
+
+	entries, err := rt.ListTeams(context.Background(), types.TeamCatalogSpec{
+		FlowSessionID: session.ID,
+		CallerTeam:    "default",
+	})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "verify", entries[0].TeamID)
+	require.Equal(t, "VerificationReport", entries[0].Produces)
+	require.Equal(t, "passed(是否通过)、evidence(证据)", entries[0].OutputDescription)
+}

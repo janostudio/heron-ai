@@ -48,6 +48,7 @@
 | `description` | 是 | 3–5 个词，运行期间显示给用户 |
 | `task_key` | 否 | 目标 Team 是 `lifecycle: isolated` 时**必填**：同一个 key 续用同一个实例 |
 | `continue_of` | 否 | 续接既有 isolated 任务：传它的 `task_key`，或 `"last"` 表示本实例派给该目标 Team 的最近一个任务。引擎解析成 `task_key`，已关闭的实例会重开；不能与不同的 `task_key` 同时传 |
+| `records` | 否 | 随派发显式携带的 Flow record 名称列表。对方读得到这些 record，即使它自身的 `inputs` 没声明；调用方只能传自己读得到或自己产出的 record |
 | `run_in_background` | 否 | 见下面「形状与实现不一致的一处」 |
 
 返回固定是这句话加 metadata：
@@ -161,17 +162,17 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
   （`reopen_count` 加一，回传里带 `reopened=true`）；实例还在跑时拒绝（见下表
   `is still running` 行）。
 - 关闭的实际用途是**腾配额**：`isolated` 实例有上限（`runtime.max_active_team_sessions`，
-  默认 8），未关闭的实例一直占着。派不动时先 `close` 再派。
+  默认 100），未关闭的实例一直占着。派不动时先 `close` 再派。
 
 ## ListTeams
 
 无参数，返回数组：
 
 ```json
-[{"subagent_type":"worker","responsibility":"完成被派发的任务。","receives":["user_message"],"produces":"WorkerReply","lifecycle":"shared"}]
+[{"subagent_type":"worker","responsibility":"完成被派发的任务。","receives":["user_message"],"produces":"WorkerReply","output_description":"passed(是否通过)、evidence(证据)","lifecycle":"shared"}]
 ```
 
-- `subagent_type` 就是 `Team` 的入参值；`produces` 是对外的 record 名。
+- `subagent_type` 就是 `Team` 的入参值；`produces` 是对外的 record 名，`output_description` 是该 Team 在 `output.description` 里写的字段含义说明。
 - 只列**你能交给的** Team。不确定该派给谁时先调它，别猜名字。
 
 ## Spawn
@@ -219,8 +220,8 @@ same task)`。**除此之外返回里没有 handle**：handle 在下一轮唤醒
 
 | 限制 | 默认 | 报错 |
 |---|---|---|
-| `runtime.max_active_team_sessions` | 8 | `session already has N active task instances (limit 8); close finished tasks with TeamSession(action=close) before dispatching more` |
-| `runtime.max_task_context_depth` | 3 | `task nesting depth N exceeds the limit 3; hand the work back to the parent task instead of nesting further` |
+| `runtime.max_active_team_sessions` | 100 | `session already has N active task instances (limit 100); close finished tasks with TeamSession(action=close) before dispatching more` |
+| `runtime.max_task_context_depth` | 10 | `task nesting depth N exceeds the limit 10; hand the work back to the parent task instead of nesting further` |
 
 两项都只作用于 `isolated` 实例。默认值够用，见 `tuning.md` 再决定要不要动。
 
@@ -262,8 +263,9 @@ team "worker" finished without calling any tool, so it did not do the work
 | `team "x" only accepts a turn started by a person; the Team tool cannot reach it` | 目标是 `user_only` 的绑定 |
 | `team "x" uses lifecycle isolated; task_key is required so the task can be found again` | `isolated` 目标没给 `task_key` |
 | `task "k" is frozen with a different authorization; continuing it may not change the granted scope` | 续用同一个 `task_key` 却换了授权范围 |
-| `session already has N active task instances (limit 8); close finished tasks with TeamSession(action=close) before dispatching more` | `isolated` 实例占满配额 |
-| `task nesting depth N exceeds the limit 3; hand the work back to the parent task instead of nesting further` | 嵌套太深 |
+| `session already has N active task instances (limit 100); close finished tasks with TeamSession(action=close) before dispatching more` | `isolated` 实例占满配额 |
+| `task nesting depth N exceeds the limit 10; hand the work back to the parent task instead of nesting further` | 嵌套太深 |
+| `records X cannot be carried from team "Y": the caller may pass only active Flow records it reads or produces; available: …` | 携带了调用方读不到或不存在的 record |
 | `task was interrupted by process restart; explicit retry is required` | 进程重启时任务正在跑 |
 | `team "worker" finished without calling any tool, so it did not do the work` | 对方声明了工具却一次没调 |
 | `TeamSession requires action=status\|list\|close` | 没传 `action`（`tree` 同样合法，只是这句提示没列它） |

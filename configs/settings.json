@@ -12,8 +12,8 @@
     "max_agent_rounds": 200,
     "max_parallel": 20,
     "max_coordinate_retries": 20,
-    "max_active_team_sessions": 8,
-    "max_task_context_depth": 3
+    "max_active_team_sessions": 100,
+    "max_task_context_depth": 10
   },
   "web": {
     "provider": "duckduckgo",

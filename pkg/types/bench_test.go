@@ -82,7 +82,6 @@ func makeSharedRecord(dataSize int) SharedRecord {
 		},
 		Status:    RecordActive,
 		Revision:  2,
-		Links:     []RecordLink{{Relation: "supersedes", TargetID: "diagnosis-0"}},
 		CreatedAt: time.Now().UTC(),
 	}
 }

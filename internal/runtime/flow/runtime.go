@@ -1756,6 +1756,10 @@ type activation struct {
 	// dispatchParams are the values the caller handed over with this dispatch:
 	// command calls template them as ${dispatch.<key>} and the prompt lists them.
 	dispatchParams map[string]string
+	// carriedRecords are Flow records the dispatcher named explicitly with the
+	// Team tool; they are readable by the callee without being declared in its
+	// binding inputs.
+	carriedRecords []types.SharedRecord
 	// trigger is the external event identity an event turn was started by, so
 	// the turn-origin block can name the source and type the model sees.
 	trigger            *types.TriggerInfo
@@ -1956,6 +1960,7 @@ func (r *Runtime) executeTeamTurn(
 	}
 
 	teamRecords := selectFlowRecordsForBinding(records, binding, scopeSince, teamSession.TaskContextID, flowTurn.ID, sameTaskSessionsFromContext(ctx))
+	teamRecords = withCarriedRecords(teamRecords, current.carriedRecords)
 	// Record the hand-off before the Team runs: the consumer is what a display
 	// layer needs to draw "B → A" without repeating B's content. Writing it here
 	// (not in the Team) keeps the edge a Flow fact — the Team only knows it
@@ -2014,6 +2019,7 @@ func (r *Runtime) executeTeamTurn(
 		Binding:            binding,
 		Team:               team,
 		AllowedTeams:       effectiveAllowedTeams(defs.Flow, binding.ID),
+		CarriedRecords:     current.carriedRecords,
 		Input:              teamInput(input, binding.Inputs),
 		ContextBlocks:      teamBlocks,
 		Records:            teamRecords,

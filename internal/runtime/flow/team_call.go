@@ -140,6 +140,25 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// is still pending while this task is in flight. Read it as active for this
 	// dispatch; the store keeps saying "work in flight" for everyone else.
 	records = promoteDispatchRecords(records, callerOutputRecord(defs, spec.CallerTeam), dispatchSince)
+	var carriedRecords []types.SharedRecord
+	if len(spec.Records) > 0 {
+		visible := callerVisibleRecordNames(defs, spec.CallerTeam)
+		var unknown []string
+		carriedRecords, unknown = resolveCarriedRecords(records, spec.Records, visible)
+		if len(unknown) > 0 {
+			available := sortedStringSet(visible)
+			if len(available) == 0 {
+				available = []string{"none"}
+			}
+			return types.TeamCallOutcome{
+				Status: "failed",
+				Error: fmt.Sprintf(
+					"records %s cannot be carried from team %q: the caller may pass only active Flow records it reads or produces; available: %s",
+					strings.Join(unknown, ", "), spec.CallerTeam, strings.Join(available, ", ")),
+				TaskKey: spec.TaskKey,
+			}, nil
+		}
+	}
 	input := teamCallInputText(spec.Item)
 	// The slot covers the callee's round only. It is taken right before the
 	// round and released right after: the settle wait below waits for the
@@ -191,6 +210,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			resumeCallID:       spec.ResumeCallID,
 			resumeCheckpointID: spec.ResumeCheckpointID,
 			dispatchParams:     spec.DispatchParams,
+			carriedRecords:     carriedRecords,
 		},
 		teamCallInput(input, spec.DispatchParams), records, recordSince, nil)
 	releaseSlot()
@@ -407,6 +427,7 @@ func (r *Runtime) ListTeams(ctx context.Context, spec types.TeamCatalogSpec) ([]
 		if team, found := defs.Teams[targetBinding.TeamID]; found {
 			entry.Responsibility = teamResponsibility(team)
 			entry.Produces = team.Output.Record
+			entry.OutputDescription = strings.TrimSpace(team.Output.Description)
 		}
 		entries = append(entries, entry)
 	}
@@ -435,6 +456,124 @@ func effectiveAllowedTeams(flow types.Flow, caller string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// callerVisibleRecordNames lists the Flow records a Team may read or produce:
+// the names declared in its binding inputs plus its own Team output record.
+func callerVisibleRecordNames(defs *types.Definitions, caller string) map[string]struct{} {
+	visible := make(map[string]struct{})
+	if defs == nil {
+		return visible
+	}
+	binding, ok := defs.Flow.Teams[caller]
+	if !ok {
+		return visible
+	}
+	for _, name := range binding.Inputs.FlowRecords {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			visible[trimmed] = struct{}{}
+		}
+	}
+	for _, input := range binding.Inputs.Records {
+		if trimmed := strings.TrimSpace(input.Record); trimmed != "" {
+			visible[trimmed] = struct{}{}
+		}
+	}
+	if team, ok := defs.Teams[binding.TeamID]; ok {
+		if output := strings.TrimSpace(team.Output.Record); output != "" {
+			visible[output] = struct{}{}
+		}
+	}
+	return visible
+}
+
+// resolveCarriedRecords resolves record names a dispatch carries to the latest
+// active revision of each named Flow record. Any name outside the caller's
+// visible set, or with no active record, is returned in unknown.
+func resolveCarriedRecords(records []types.SharedRecord, names []string, visible map[string]struct{}) ([]types.SharedRecord, []string) {
+	latestRevision := make(map[string]int, len(records))
+	for index, record := range records {
+		latestRevision[record.RecordID] = index
+	}
+	byName := make(map[string]types.SharedRecord)
+	for index, record := range records {
+		if latestRevision[record.RecordID] != index {
+			continue
+		}
+		if record.Status != "" && record.Status != types.RecordActive {
+			continue
+		}
+		if existing, ok := byName[record.Name]; !ok || record.CreatedAt.After(existing.CreatedAt) {
+			byName[record.Name] = record
+		}
+	}
+	carried := make([]types.SharedRecord, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	var unknown []string
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, duplicate := seen[name]; duplicate {
+			continue
+		}
+		seen[name] = struct{}{}
+		if _, ok := visible[name]; !ok {
+			unknown = append(unknown, name)
+			continue
+		}
+		record, ok := byName[name]
+		if !ok {
+			unknown = append(unknown, name)
+			continue
+		}
+		carried = append(carried, record)
+	}
+	return carried, unknown
+}
+
+func sortedStringSet(set map[string]struct{}) []string {
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// withCarriedRecords adds dispatch-carried records to the binding-selected set;
+// a carried record wins over a same-id or same-name record from the binding.
+func withCarriedRecords(selected, carried []types.SharedRecord) []types.SharedRecord {
+	if len(carried) == 0 {
+		return selected
+	}
+	ids := make(map[string]struct{}, len(carried))
+	names := make(map[string]struct{}, len(carried))
+	for _, record := range carried {
+		if record.RecordID != "" {
+			ids[record.RecordID] = struct{}{}
+		}
+		if record.Name != "" {
+			names[record.Name] = struct{}{}
+		}
+	}
+	out := make([]types.SharedRecord, 0, len(selected)+len(carried))
+	for _, record := range selected {
+		if record.RecordID != "" {
+			if _, ok := ids[record.RecordID]; ok {
+				continue
+			}
+		}
+		if record.Name != "" {
+			if _, ok := names[record.Name]; ok {
+				continue
+			}
+		}
+		out = append(out, record)
+	}
+	out = append(out, carried...)
+	return out
 }
 
 // receivesOf lists what a binding lets the target read, using the same words the

@@ -91,8 +91,8 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 			MaxAgentRounds:        200,
 			MaxParallel:           20,
 			MaxCoordinateRetries:  20,
-			MaxActiveTeamSessions: 8,
-			MaxTaskContextDepth:   3,
+			MaxActiveTeamSessions: 100,
+			MaxTaskContextDepth:   10,
 		}, got)
 	})
 
@@ -113,8 +113,8 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 			MaxAgentRounds:        200,
 			MaxParallel:           20,
 			MaxCoordinateRetries:  20,
-			MaxActiveTeamSessions: 8,
-			MaxTaskContextDepth:   3,
+			MaxActiveTeamSessions: 100,
+			MaxTaskContextDepth:   10,
 		}, got)
 	})
 
