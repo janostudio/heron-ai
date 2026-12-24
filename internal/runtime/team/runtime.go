@@ -392,6 +392,10 @@ func (r *Runtime) runBatch(
 	agents map[string]types.AgentConfig,
 ) (map[string]types.CallResult, error) {
 	results := make(map[string]types.CallResult, len(ready))
+	allowedTeams := req.AllowedTeams
+	if allowedTeams == nil {
+		allowedTeams = req.Binding.CanActivate
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
@@ -408,9 +412,10 @@ func (r *Runtime) runBatch(
 				TeamSession: req.TeamSession,
 				TeamTurn:    req.TeamTurn,
 				Call:        configured,
-				// Visibility is the Flow's decision: a Team may hand work only
-				// to the targets its binding declares.
-				AllowedTeams:       req.Binding.CanActivate,
+				// Reach is the Flow's decision: the resolved AllowedTeams is
+				// the binding's can_activate, or every reachable Team when the
+				// binding declares none.
+				AllowedTeams:       allowedTeams,
 				Input:              buildCallInput(req.Input, req.Records, previous, configured),
 				ContextBlocks:      append([]types.ContextBlock(nil), req.ContextBlocks...),
 				Records:            selectCallRecords(req.Records, previous, configured, state),

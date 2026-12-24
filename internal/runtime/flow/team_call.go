@@ -389,12 +389,12 @@ func (r *Runtime) ListTeams(ctx context.Context, spec types.TeamCatalogSpec) ([]
 		return nil, err
 	}
 	defs := r.definitions.Snapshot()
-	binding, ok := defs.Flow.Teams[spec.CallerTeam]
-	if !ok {
+	if _, ok := defs.Flow.Teams[spec.CallerTeam]; !ok {
 		return nil, fmt.Errorf("team %q is not configured in flow", spec.CallerTeam)
 	}
-	entries := make([]types.TeamCatalogEntry, 0, len(binding.CanActivate))
-	for _, target := range binding.CanActivate {
+	targets := effectiveAllowedTeams(defs.Flow, spec.CallerTeam)
+	entries := make([]types.TeamCatalogEntry, 0, len(targets))
+	for _, target := range targets {
 		targetBinding, ok := defs.Flow.Teams[target]
 		if !ok {
 			continue
@@ -411,6 +411,30 @@ func (r *Runtime) ListTeams(ctx context.Context, spec types.TeamCatalogSpec) ([]
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// effectiveAllowedTeams resolves a binding's reachable targets. A binding that
+// declares no can_activate is unrestricted: every Team in the Flow except the
+// user_only entrances, which the Team tool must never reach. The catalog and
+// the Agent's Team tool enum both read this list, so what the model can see and
+// what the runtime allows cannot drift apart.
+func effectiveAllowedTeams(flow types.Flow, caller string) []string {
+	binding, ok := flow.Teams[caller]
+	if !ok {
+		return nil
+	}
+	if len(binding.CanActivate) > 0 {
+		return append([]string(nil), binding.CanActivate...)
+	}
+	names := make([]string, 0, len(flow.Teams))
+	for name, target := range flow.Teams {
+		if target.UserOnly {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // receivesOf lists what a binding lets the target read, using the same words the

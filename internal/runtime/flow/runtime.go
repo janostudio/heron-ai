@@ -1635,22 +1635,33 @@ func (r *Runtime) runTurnWithOrigin(
 			// exit records it once and a plain fall-through records it once.
 			recordDispatched()
 			if pendingFailure != nil && !hasWaitApproval && !hasWaitTool {
-				// The work this turn was woken to collect did not happen. Ending
-				// "waiting_input" with the model's narration would tell the user
-				// the request succeeded; the turn ends failed and the answer slot
-				// stays empty, with the reason in Error.
-				// Replace the model's narration with a sentence that states the
-				// failure. Leaving it empty would make the failure live only in
-				// the error field, which a client that renders replies never
-				// shows.
-				result.Reply = failureReply(pendingFailure)
-				result.FinalReply = result.Reply
-				logging.Error("flow turn failed on dispatched work", map[string]any{
-					"flow_session_id": session.ID,
-					"flow_turn_id":    turn.ID,
-					"error":           pendingFailure.Error(),
-				})
-				return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, pendingFailure)
+				// A pending failure is only fatal when this turn dispatched no
+				// work of its own: a retry that started is a success with a
+				// failed attempt behind it.
+				if r.turnDispatchedWork(ctx, session.ID, startingTeam, result.TeamResults, turn.StartedAt) {
+					logging.Info("pending failure downgraded: this turn dispatched work", map[string]any{
+						"flow_session_id": session.ID,
+						"flow_turn_id":    turn.ID,
+						"error":           pendingFailure.Error(),
+					})
+				} else {
+					// The work this turn was woken to collect did not happen. Ending
+					// "waiting_input" with the model's narration would tell the user
+					// the request succeeded; the turn ends failed and the answer slot
+					// stays empty, with the reason in Error.
+					// Replace the model's narration with a sentence that states the
+					// failure. Leaving it empty would make the failure live only in
+					// the error field, which a client that renders replies never
+					// shows.
+					result.Reply = failureReply(pendingFailure)
+					result.FinalReply = result.Reply
+					logging.Error("flow turn failed on dispatched work", map[string]any{
+						"flow_session_id": session.ID,
+						"flow_turn_id":    turn.ID,
+						"error":           pendingFailure.Error(),
+					})
+					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, pendingFailure)
+				}
 			}
 			// A dispatch the engine refused or that failed is a failed request,
 			// even when the model narrates it as done. Marking the turn failed is
@@ -2002,6 +2013,7 @@ func (r *Runtime) executeTeamTurn(
 		TeamTurn:           teamTurn,
 		Binding:            binding,
 		Team:               team,
+		AllowedTeams:       effectiveAllowedTeams(defs.Flow, binding.ID),
 		Input:              teamInput(input, binding.Inputs),
 		ContextBlocks:      teamBlocks,
 		Records:            teamRecords,
@@ -2249,6 +2261,36 @@ func failedTeamCalls(results []types.TeamTurnResult) (reasons []string, noneSucc
 		noneSucceeded = false
 	}
 	return reasons, noneSucceeded
+}
+
+// turnDispatchedWork reports whether this turn has a successful dispatch of
+// its own: a routed Team other than the starting one that did not fail, or a
+// Team tool task created by the starting Team after the turn began.
+func (r *Runtime) turnDispatchedWork(ctx context.Context, sessionID, starter string, results []types.TeamTurnResult, turnStartedAt time.Time) bool {
+	for _, result := range results {
+		if result.Turn.TeamID == starter {
+			continue
+		}
+		if result.Turn.StopReason != types.StopFailed && strings.TrimSpace(result.Error) == "" {
+			return true
+		}
+	}
+	if r.tasks == nil || turnStartedAt.IsZero() {
+		return false
+	}
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		if task.FlowSessionID != sessionID || task.ToolName != types.ToolNameTeamRun || task.TeamID != starter {
+			continue
+		}
+		if !task.CreatedAt.Before(turnStartedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 // markRecordDelivered records that a route wake handed the callee's conclusion
