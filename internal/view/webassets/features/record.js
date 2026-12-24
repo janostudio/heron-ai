@@ -1323,7 +1323,8 @@ export function timeline(record) {
     legendItem("mm-tool", "\u5de5\u5177", counts["mm-tool"]),
     legendItem("mm-compact", "\u538b\u7f29", counts["mm-compact"]),
     legendItem("mm-error", "\u9519\u8bef", counts["mm-error"]),
-    legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5", counts["mm-wakeup"])));
+    legendItem("mm-wakeup", "\u5b9a\u65f6\u68c0\u67e5", counts["mm-wakeup"]),
+    legendItem("mm-cron", "\u5b9a\u65f6\u4efb\u52a1", counts["mm-cron"])));
   wrap.appendChild(detail);
   return wrap;
 }

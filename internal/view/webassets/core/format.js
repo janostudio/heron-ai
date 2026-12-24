@@ -139,6 +139,7 @@ export function eventClass(event) {
   if (type === "session.tool_call.started" || type === "session.tool_call.completed" || type === "session.tool_call.failed") { return "mm-tool"; }
   if (type === "session.context.compacted") { return "mm-compact"; }
   if (type.indexOf("session.wakeup.") === 0) { return "mm-wakeup"; }
+  if (type.indexOf("session.cron.") === 0) { return "mm-cron"; }
   // A failed turn reports `turn.status`, not a "failed" event name.
   if (turn.status === "failed" || type === "session.recovery.requested") { return "mm-error"; }
   return "mm-step";

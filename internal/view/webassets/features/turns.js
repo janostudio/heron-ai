@@ -2060,6 +2060,7 @@ export function renderTurn(turn, pageTurn, options) {
   var cls = "turn";
   if (!userTurn && !settings.flat) { cls += " exec"; }
   if (turn.origin === "wakeup") { cls += " wakeup"; }
+  if (turn.origin === "schedule") { cls += " wakeup"; }
   if (settings.depth) { cls += " ts-depth-" + Math.min(settings.depth, 4); }
   /* A cancelled turn carries an error string ("turn cancelled") but is not a
      failure: the person asked for it to stop. Marking it failed painted the
@@ -2104,6 +2105,7 @@ export function renderTurn(turn, pageTurn, options) {
   var headTags = [];
   if (settings.label) { headTags.push(tag(settings.label, null, "\u8fd9\u4e00\u6bb5\u662f\u54ea\u4e2a\u56e2\u961f\u4f1a\u8bdd\u8dd1\u7684")); }
   if (turn.origin === "wakeup") { headTags.push(tag("定时检查", "warn")); }
+  if (turn.origin === "schedule") { headTags.push(tag("定时任务", "warn")); }
   if (turn.origin === "event") { headTags.push(tag("事件触发", "warn")); }
   // "中间回合" is engine vocabulary for "this reply is a step, not the answer".
   // What the reader needs to know is that the work was handed on.

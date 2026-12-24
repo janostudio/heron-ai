@@ -678,6 +678,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// know about: the consumed log is wired in here, next to the file store
 	// everything else under .agents/data is read through.
 	flowRuntime.SetEventDedupe(flow.NewFileEventDedupe(files))
+	// Cron data (leader.lock, state.json, claims/) lives under .agents/data in
+	// the workspace root, which the flow package does not know.
+	flowRuntime.SetCronRoot(workspaceRoot)
 	flowRuntime.SetWaker(func(sessionID string) {
 		go func() {
 			if _, err := flowRuntime.ResumeForMailbox(context.Background(), sessionID); err != nil {
@@ -698,6 +701,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	if pending := flowRuntime.RecoverWakeups(ctx); pending > 0 {
 		flowRuntime.StartWakeupSchedulerAsync()
 	}
+	// The cron scheduler elects a workspace leader itself; a process that does
+	// not win the lock returns immediately and serves only requests.
+	flowRuntime.StartCronSchedulerAsync()
 	onTaskDone := func(doneCtx context.Context, task types.ToolTask) {
 		if task.ToolName == agent.TeamRunToolName {
 			// The startup re-scan replays every terminal task so an answer
@@ -775,19 +781,25 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		Tasks:       taskStore,
 	}
 	return &RuntimeBundle{
-		Files:             files,
-		Flow:              flowRuntime,
-		Definitions:       definitions,
-		ToolExecutor:      toolExecutor,
-		Sessions:          sessionWriter,
-		Tasks:             taskStore,
-		TaskControl:       taskRunner,
-		CleanSession:      cleaner.CleanSession,
-		DefinitionStore:   store,
-		ReloadDefinitions: reloadDefinitions(store),
-		KnowledgeDigest:   knowledgeDigest,
-		MCP:               mcpAdapter,
-		Workspace:         workspaceService,
+		Files:           files,
+		Flow:            flowRuntime,
+		Definitions:     definitions,
+		ToolExecutor:    toolExecutor,
+		Sessions:        sessionWriter,
+		Tasks:           taskStore,
+		TaskControl:     taskRunner,
+		CleanSession:    cleaner.CleanSession,
+		DefinitionStore: store,
+		ReloadDefinitions: func(ctx context.Context) (*types.Definitions, error) {
+			loaded, err := reloadDefinitions(store)(ctx)
+			if err == nil {
+				flowRuntime.SignalCronReload()
+			}
+			return loaded, err
+		},
+		KnowledgeDigest: knowledgeDigest,
+		MCP:             mcpAdapter,
+		Workspace:       workspaceService,
 	}, nil
 }
 

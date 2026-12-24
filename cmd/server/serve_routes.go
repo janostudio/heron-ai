@@ -43,6 +43,10 @@ var routeMethods = map[string][]string{
 	// Read-only views.
 	"/api/health": {http.MethodGet},
 	"/api/media":  {http.MethodGet},
+
+	// Cron schedules: GET reads the table, POST creates one definition.
+	"/api/crons":         {http.MethodGet, http.MethodPost},
+	"/api/crons/preview": {http.MethodPost},
 }
 
 // routePattern is one URL shape that carries an id in the path.
@@ -75,6 +79,7 @@ var routePatterns = []routePattern{
 	{"/api/tool-tasks/{task_id}/cancel", []string{http.MethodPost}},
 	{"/api/tool-tasks/{task_id}/stream", []string{http.MethodGet}},
 	{"/api/agents/{id}/model", []string{http.MethodPut}},
+	{"/api/crons/{id}", []string{http.MethodPatch}},
 }
 
 // allowedMethods reports the methods a path declares, and whether the path is

@@ -38,7 +38,7 @@
 
   /* Timeline event colours: the one place a second hue set is allowed. */
   --ev-user: #3b82f6; --ev-step: #22c55e; --ev-tool: #f59e0b;
-  --ev-compact: #a855f7; --ev-error: #ef4444; --ev-wakeup: #d97706;
+  --ev-compact: #a855f7; --ev-error: #ef4444; --ev-wakeup: #d97706; --ev-cron: #0891b2;
 
   /* Type scale. Each size multiplies --fs-scale, so the appearance setting moves
      the whole page in one step instead of overriding rules one by one; every
@@ -1026,6 +1026,7 @@ tr.hidden { display: none; }
 .mm-user { background: var(--ev-user); } .mm-step { background: var(--ev-step); }
 .mm-tool { background: var(--ev-tool); } .mm-compact { background: var(--ev-compact); }
 .mm-error { background: var(--ev-error); } .mm-wakeup { background: var(--ev-wakeup); }
+.mm-cron { background: var(--ev-cron); }
 .timeline .bar i.sel { opacity: 1; outline: 2px solid var(--text); outline-offset: -2px; }
 /* The event opened from the strip: in place, under the bar it came from, so the
    summary does not send the reader to another tab to answer its own question. */
@@ -2052,3 +2053,34 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
   .task-rail { position: fixed; top: 0; right: 0; bottom: 0; z-index: 35; width: min(360px, 92vw);
     height: auto; box-shadow: var(--shadow-pop); }
 }
+
+/* Cron schedules tab: read strip, table, and the create/edit form. */
+.cron-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: var(--s2); }
+.cron-actions { display: flex; margin-bottom: var(--s2); }
+.cron-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.cron-table th { text-align: left; font-weight: 500; font-size: var(--fs-xs); color: var(--text-3);
+  padding: 4px 8px 6px 0; border-bottom: 1px solid var(--border); }
+.cron-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+.cron-id { font-family: var(--mono); font-weight: 600; }
+.cron-expr { font-family: var(--mono); font-size: var(--fs-xs); }
+.cron-disabled td { color: var(--text-3); }
+.cron-error { color: var(--danger); font-size: var(--fs-xs); margin-top: 2px; cursor: pointer;
+  max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cron-error.expanded { white-space: normal; overflow-wrap: anywhere; max-width: none; }
+.cron-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.event-detail-link.disabled { opacity: .45; cursor: not-allowed; }
+.cron-form { border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 12px;
+  margin-bottom: var(--s3); display: flex; flex-direction: column; gap: 8px; background: var(--bg-subtle); }
+.cron-field { display: flex; gap: 8px; align-items: flex-start; }
+.cron-label { min-width: 72px; color: var(--text-3); font-size: var(--fs-sm); padding-top: 4px; }
+.cron-controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.cron-controls label { display: flex; gap: 4px; align-items: center; font-size: var(--fs-sm); color: var(--text-2); }
+.cron-days { display: flex; gap: 8px; flex-wrap: wrap; }
+.cron-day { display: inline-flex; gap: 4px; align-items: center; font-size: var(--fs-sm); }
+.cron-preview { font-size: var(--fs-sm); min-height: 1.2em; }
+.cron-preview.cron-invalid { color: var(--danger); }
+.cron-notice { margin-bottom: var(--s2); }
+.cron-empty { padding: 8px 0; }
+.cron-form-error { color: var(--danger); font-size: var(--fs-sm); }
+.cron-prompt { min-height: 72px; resize: vertical; font: inherit; padding: 6px 9px; }
+.cron-advanced { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }

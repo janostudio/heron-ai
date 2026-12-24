@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -80,6 +81,8 @@ func (t *DefineTool) Description() string {
 		"so an agent created this way is valid but never scheduled until a create_team call references it. " +
 		"action=create_team writes one team definition, creates any agent its calls reference but the tree does not have, " +
 		"and binds the team into the flow when spec.bind is present. " +
+		"action=create_cron writes one scheduled turn definition under .agents/crons (expr in six fields, prompt required); " +
+		"it does not touch any team or flow binding. " +
 		"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 		"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 		"body is replaced wholesale; omitted fields are preserved)."
@@ -103,8 +106,8 @@ func (t *DefineTool) Parameters() map[string]any {
 	return map[string]any{
 		"action": map[string]any{
 			"type":        "string",
-			"enum":        []string{"create_agent", "create_team"},
-			"description": "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding)",
+			"enum":        []string{"create_agent", "create_team", "create_cron"},
+			"description": "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition",
 			"required":    true,
 		},
 		"mode": map[string]any{
@@ -127,6 +130,8 @@ func (t *DefineTool) Parameters() map[string]any {
 				"calls (map of callName -> {type, agent, responsibility, depends_on, output}), " +
 				"agent_specs (map of agentID -> agent spec, for agents created alongside the team), " +
 				"bind ({key, can_activate, depends_on, inputs, on_proceed}) to wire the team into the current flow. " +
+				"create_cron: expr (required, six fields second minute hour day-of-month month day-of-week), " +
+				"prompt (required, the task text for each fired turn), optional id, tz, team, enabled. " +
 				"name and id are interchangeable.",
 			"required": true,
 		},
@@ -167,6 +172,34 @@ func (t *DefineTool) Execute(ctx context.Context, params map[string]any) (*types
 			Template: template,
 			Spec:     spec,
 		})
+	case "create_cron":
+		cronWriter, ok := t.writer.(interface {
+			CreateCron(ctx context.Context, spec types.CronSpec) (*types.CronSpec, error)
+			UpdateCron(ctx context.Context, id string, patch map[string]any) (*types.CronSpec, error)
+		})
+		if !ok {
+			return &types.ToolResult{Success: false, Error: "this writer cannot create crons"}, nil
+		}
+		created, cronErr := cronWriter.CreateCron(ctx, cronSpecFromMap(spec))
+		resultMode := "created"
+		if errors.Is(cronErr, definitions.ErrCronConflict) && mode == definitions.ModeUpsert {
+			id := cronSpecFromMap(spec).ID
+			if id == "" {
+				return &types.ToolResult{Success: false, Error: "upserting a cron requires spec.id"}, nil
+			}
+			created, cronErr = cronWriter.UpdateCron(ctx, id, cronUpsertPatch(spec))
+			resultMode = "updated"
+		}
+		if cronErr != nil {
+			err = cronErr
+			break
+		}
+		result = &definitions.ApplyResult{
+			Action:   "create_cron",
+			Mode:     resultMode,
+			Files:    []string{".agents/crons/" + created.ID + ".yml"},
+			Reloaded: true,
+		}
 	default:
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("unknown action %q", action)}, nil
 	}
@@ -265,9 +298,59 @@ func defineHint(action string, mode definitions.Mode, result *definitions.ApplyR
 		}
 		return "The team definition exists but is not bound into the flow (no spec.bind was given), " +
 			"so it is valid but not routable. Call create_team again with spec.bind to wire it in."
+	case "create_cron":
+		return "The cron definition exists and will fire one turn per matching occurrence in its own dedicated session. " +
+			"It does not fire immediately: the next occurrence is the first turn. " +
+			"Edit or disable it by calling create_cron again with mode=upsert and the same id."
 	default:
 		return "The definition change becomes effective on the next turn."
 	}
+}
+
+// cronSpecFromMap reads a create_cron spec. id and name are interchangeable,
+// matching the other actions; enabled is only set when the spec carries it.
+func cronSpecFromMap(spec map[string]any) types.CronSpec {
+	readString := func(keys ...string) string {
+		for _, key := range keys {
+			if value, ok := spec[key].(string); ok && strings.TrimSpace(value) != "" {
+				return strings.TrimSpace(value)
+			}
+		}
+		return ""
+	}
+	prompt := ""
+	if value, ok := spec["prompt"].(string); ok {
+		prompt = value
+	}
+	cronSpec := types.CronSpec{
+		ID:       readString("id", "name"),
+		Expr:     readString("expr"),
+		Timezone: readString("tz", "timezone"),
+		Prompt:   prompt,
+		Team:     readString("team"),
+	}
+	if raw, ok := spec["enabled"].(bool); ok {
+		cronSpec.Enabled = &raw
+	}
+	return cronSpec
+}
+
+// cronUpsertPatch keeps only the fields the spec actually carried, so an
+// upsert that changes the expression leaves the prompt alone.
+func cronUpsertPatch(spec map[string]any) map[string]any {
+	patch := map[string]any{}
+	for _, key := range []string{"expr", "prompt", "tz", "team"} {
+		if value, ok := spec[key].(string); ok {
+			patch[key] = strings.TrimSpace(value)
+			if key == "prompt" {
+				patch[key] = value
+			}
+		}
+	}
+	if value, ok := spec["enabled"].(bool); ok {
+		patch["enabled"] = value
+	}
+	return patch
 }
 
 // parseDefineMode reads the optional mode, defaulting to create.

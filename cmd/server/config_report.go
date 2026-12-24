@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/heron-ai/heron-engine/internal/config"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
@@ -69,6 +70,7 @@ func checkConfigOnly(flowPath string) int {
 	printUnknownSettingsWarnings()
 	printDispatchRecordWarnings(defs)
 	printEventSubscriptions(defs)
+	printCronSpecs(defs)
 	// The permission posture is validated here: this mode exists to refuse a
 	// deployment that would behave differently than its author thinks, and a
 	// misspelled decision silently falling back to allow is exactly that.
@@ -330,6 +332,35 @@ func printEventSubscriptions(defs *types.Definitions) {
 	}
 	for _, sub := range defs.Flow.Events {
 		fmt.Printf("event %-20s team=%-12s on=%s/%s\n", sub.ID, sub.Team, sub.On.Source, sub.On.Type)
+	}
+}
+
+// printCronSpecs names each scheduled turn and when it will next fire, so
+// --check-config answers "did the expression parse and when does it run"
+// without waiting for a timer.
+func printCronSpecs(defs *types.Definitions) {
+	if defs == nil || len(defs.Crons) == 0 {
+		return
+	}
+	now := time.Now()
+	for _, spec := range defs.Crons {
+		next := "never"
+		if at, ok := spec.NextFire(now); ok {
+			next = at.UTC().Format(time.RFC3339)
+		}
+		tz := spec.Timezone
+		if strings.TrimSpace(tz) == "" {
+			tz = "local"
+		}
+		team := spec.Team
+		if strings.TrimSpace(team) == "" {
+			team = defs.Flow.EntryTeamID
+		}
+		state := "enabled"
+		if !spec.IsEnabled() {
+			state = "disabled"
+		}
+		fmt.Printf("cron %-20s expr=%q tz=%s team=%s %s next=%s\n", spec.ID, spec.Expr, tz, team, state, next)
 	}
 }
 

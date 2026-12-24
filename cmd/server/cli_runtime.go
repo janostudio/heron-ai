@@ -189,6 +189,13 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	mux.HandleFunc("POST /api/feedback", handler.HandleFeedback)
 	mux.HandleFunc("GET /api/config", handler.HandleConfig)
 	mux.HandleFunc("PATCH /api/config", handler.HandleConfigUpdate)
+	// Cron schedules: read state + definitions, preview an expression, create
+	// one and update it. The scheduler itself lives in the engine process; this
+	// is the HTTP face over the same definition files.
+	mux.HandleFunc("GET /api/crons", handler.HandleCronsList)
+	mux.HandleFunc("POST /api/crons", handler.HandleCronCreate)
+	mux.HandleFunc("POST /api/crons/preview", handler.HandleCronPreview)
+	mux.HandleFunc("PATCH /api/crons/{id}", handler.HandleCronUpdate)
 	// Knowledge digest: the HTTP face of the Knowledge tool. learn processes
 	// one session (or every session when session_id is omitted); gc archives
 	// entries whose expires_at has passed.

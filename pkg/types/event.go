@@ -112,6 +112,15 @@ const (
 	EventEventDuplicate = "session.event.duplicate"
 	EventEventFiltered  = "session.event.filtered"
 	EventEventSkipped   = "session.event.skipped"
+
+	// Cron schedule turns (recorded in the cron's dedicated session flow.jsonl).
+	// One occurrence leaves one of these traces: claimed when the claim file was
+	// taken, then completed, skipped or missed depending on how it ended.
+	EventCronClaimed         = "session.cron.claimed"
+	EventCronCompleted       = "session.cron.completed"
+	EventCronSkipped         = "session.cron.skipped"
+	EventCronMissed          = "session.cron.missed"
+	EventCronSessionReplaced = "session.cron.session_replaced"
 )
 
 // Team event types (team.jsonl).
