@@ -187,7 +187,6 @@
             "flow_turn_id": "ft_a"
           }
         ],
-        "nodes": [],
         "facts": {
           "turns": 1,
           "internal_turns": 2,
@@ -379,7 +378,6 @@
             "flow_turn_id": "ft_b"
           }
         ],
-        "nodes": [],
         "facts": {
           "turns": 1,
           "internal_turns": 2,
@@ -426,6 +424,160 @@
           ],
           "conclusion": "任务 B 的排查：回滚缺失。"
         }
+      }
+    }
+  },
+  "nodes": {
+    "fs_tasks": {
+      "task-a": [
+        {
+          "id": "fs_tasks",
+          "kind": "flow_session",
+          "first_seq": 1,
+          "last_seq": 15
+        },
+        {
+          "id": "ft_user",
+          "kind": "flow_turn",
+          "parent": "fs_tasks",
+          "user_turn": true,
+          "origin": "user",
+          "first_seq": 2,
+          "last_seq": 7
+        },
+        {
+          "id": "ft_a",
+          "kind": "flow_turn",
+          "parent": "ft_user",
+          "origin": "tool",
+          "first_seq": 10,
+          "last_seq": 15
+        },
+        {
+          "id": "fs_tasks:worker:1",
+          "kind": "team_session",
+          "parent": "fs_tasks",
+          "team_id": "worker",
+          "lifecycle": "isolated",
+          "task_key": "task-a",
+          "instance": 1,
+          "dispatch_count": 2,
+          "first_seq": 11,
+          "last_seq": 14
+        },
+        {
+          "id": "tt_a",
+          "kind": "team_turn",
+          "parent": "ft_a",
+          "flow_turn_id": "ft_a",
+          "team_session_id": "fs_tasks:worker:1",
+          "team_turn_id": "tt_a",
+          "team_id": "worker",
+          "first_seq": 12,
+          "last_seq": 14
+        }
+      ],
+      "task-b": [
+        {
+          "id": "fs_tasks",
+          "kind": "flow_session",
+          "first_seq": 1,
+          "last_seq": 21
+        },
+        {
+          "id": "ft_user",
+          "kind": "flow_turn",
+          "parent": "fs_tasks",
+          "user_turn": true,
+          "origin": "user",
+          "first_seq": 2,
+          "last_seq": 7
+        },
+        {
+          "id": "ft_b",
+          "kind": "flow_turn",
+          "parent": "ft_user",
+          "origin": "tool",
+          "first_seq": 16,
+          "last_seq": 21
+        },
+        {
+          "id": "fs_tasks:other:1",
+          "kind": "team_session",
+          "parent": "fs_tasks",
+          "team_id": "other",
+          "lifecycle": "isolated",
+          "task_key": "task-b",
+          "instance": 1,
+          "dispatch_count": 1,
+          "first_seq": 17,
+          "last_seq": 20
+        },
+        {
+          "id": "tt_b",
+          "kind": "team_turn",
+          "parent": "ft_b",
+          "flow_turn_id": "ft_b",
+          "team_session_id": "fs_tasks:other:1",
+          "team_turn_id": "tt_b",
+          "team_id": "other",
+          "first_seq": 18,
+          "last_seq": 20
+        }
+      ]
+    }
+  },
+  "topology": {
+    "fs_tasks": {
+      "task-a": {
+        "flow_id": "demo",
+        "entry": "entry",
+        "teams": [
+          {
+            "name": "worker",
+            "lifecycle": "isolated",
+            "status": "idle",
+            "instances": 1,
+            "calls": [
+              {
+                "name": "patch",
+                "type": "agent",
+                "agent": "fixer"
+              }
+            ],
+            "instance_list": [
+              {
+                "task_key": "task-a",
+                "instance": "fs_tasks:worker:1",
+                "status": "completed",
+                "dispatch_count": 2,
+                "continuable": true
+              }
+            ]
+          }
+        ]
+      },
+      "task-b": {
+        "flow_id": "demo",
+        "entry": "entry",
+        "teams": [
+          {
+            "name": "other",
+            "lifecycle": "isolated",
+            "status": "idle",
+            "instances": 1,
+            "calls": [],
+            "instance_list": [
+              {
+                "task_key": "task-b",
+                "instance": "fs_tasks:other:1",
+                "status": "completed",
+                "dispatch_count": 1,
+                "continuable": true
+              }
+            ]
+          }
+        ]
       }
     }
   }

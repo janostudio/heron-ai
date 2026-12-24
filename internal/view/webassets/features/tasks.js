@@ -79,20 +79,26 @@ export function syncTaskRail() {
   if (!panel) { return; }
   var narrow = window.matchMedia && window.matchMedia("(max-width: 960px)").matches;
   /* On a narrow screen the rail is a drawer: while a task is focused it would
-   * cover the transcript the reader just opened, so the focus strip is the only
-   * control until it is exited. */
+   * cover the transcript the reader just opened, so it stays shut until the
+   * task button opens it (which leaves the task view). */
   panel.hidden = !(railOpen && railSession && !previewOpen() && !(narrow && activeTaskKey));
 }
 
 export function toggleTasksRail() {
+  var narrow = window.matchMedia && window.matchMedia("(max-width: 960px)").matches;
+  /* On a narrow screen the drawer covers the transcript and a task focus hides
+   * it, so pressing the task button is the way back to the list: open the
+   * drawer and leave the task view in one step. */
+  if (narrow && activeTaskKey) {
+    railOpen = true;
+    writeOpen(true);
+    exitTaskView(activeSessionID || railSession);
+    syncTaskRail();
+    if (railSession && !railTasks) { fetchTasks(railSession); }
+    return;
+  }
   railOpen = !railOpen;
   writeOpen(railOpen);
-  /* On a narrow screen the drawer covers the transcript, so it cannot sit
-   * beside a task focus: opening it leaves the focus view. */
-  var narrow = window.matchMedia && window.matchMedia("(max-width: 960px)").matches;
-  if (railOpen && narrow && activeTaskKey) {
-    exitTaskView(activeSessionID || railSession);
-  }
   syncTaskRail();
   if (railOpen && railSession && !railTasks) { fetchTasks(railSession); }
 }
@@ -141,7 +147,6 @@ export function fetchTasks(sessionID) {
       if (!payload) { railTasks = { summary: { total: 0 }, tasks: [] }; paintTasks(); return; }
       railTasks = payload;
       paintTasks();
-      syncFocusState();
     })
     .catch(function (error) {
       if (!error || error.unauthorized) { return; }
@@ -231,14 +236,18 @@ function taskRow(task) {
   if (task.instance_count > 1) { metaParts.push(task.instance_count + " \u4e2a\u5b9e\u4f8b"); }
   if (task.dispatch_count > 1) { metaParts.push(task.dispatch_count + " \u6b21\u6d3e\u53d1"); }
   if (task.updated_at) { metaParts.push(relativeTime(task.updated_at)); }
-  var href = "/s/" + encodeURIComponent(railSession) + "?task=" + encodeURIComponent(task.task_key);
+  /* The selected row is the focus: clicking it again leaves the task view and
+   * returns to the whole conversation. */
+  var href = "/s/" + encodeURIComponent(railSession) +
+    (selected ? "" : "?task=" + encodeURIComponent(task.task_key));
   var row = el("a", {
     class: "task-row" + (selected ? " active" : ""),
     href: href,
     "data-link": "1",
+    "aria-current": selected ? "true" : "",
     "data-task-key": task.task_key,
     "data-state": task.state || "",
-    title: task.title || task.task_key
+    title: selected ? (task.title || task.task_key) + "\uff08\u70b9\u51fb\u9000\u51fa\u4efb\u52a1\u89c6\u56fe\uff09" : (task.title || task.task_key)
   },
     el("span", { class: "task-dot " + (task.state || "") }),
     el("span", { class: "task-body" },
@@ -249,23 +258,6 @@ function taskRow(task) {
     row.appendChild(el("span", { class: "task-row-conclusion" }, task.conclusion));
   }
   return row;
-}
-
-/* The focus strip is painted by the record page; when the rail re-reads the
- * task list its row is fresher than the page's copy, so the strip follows. */
-function syncFocusState() {
-  var strip = document.querySelector(".task-focus");
-  if (!strip || !activeTaskKey || !railTasks) { return; }
-  var match = null;
-  (railTasks.tasks || []).forEach(function (task) {
-    if (task.task_key === activeTaskKey) { match = task; }
-  });
-  if (!match) { return; }
-  strip.dataset.state = match.state || "";
-  var dot = strip.querySelector(".task-dot");
-  if (dot) { dot.className = "task-dot " + (match.state || ""); }
-  var label = strip.querySelector(".task-focus-state");
-  if (label) { label.textContent = taskStateLabel(match.state, match.closed); }
 }
 
 /* Leaving the task view is a route change to the same session: the record

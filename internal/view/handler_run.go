@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -276,10 +277,36 @@ func (h *Handler) HandleTopology(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
+	taskKey, taskErr := taskKeyFromQuery(r.URL.Query())
+	if taskErr != nil {
+		http.Error(w, taskErr.Error(), http.StatusBadRequest)
+		return
+	}
 	topology, err := runtime.Topology(r.Context(), sessionID)
 	if err != nil {
 		writeReadError(w, about("topology", sessionID, err), "flow topology")
 		return
+	}
+	if taskKey != "" {
+		if h.sessions == nil || h.files == nil {
+			http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
+			return
+		}
+		facts, factsErr := h.sessionFacts(r.Context(), sessionID)
+		if factsErr != nil {
+			if errors.Is(factsErr, storage.ErrNotFound) {
+				http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+				return
+			}
+			writeReadError(w, about("session", sessionID, factsErr), "task topology for session "+strconv.Quote(sessionID))
+			return
+		}
+		thread := buildTaskThreads(facts)[taskKey]
+		if thread == nil {
+			http.Error(w, "task "+strconv.Quote(taskKey)+" not found in session "+strconv.Quote(sessionID), http.StatusNotFound)
+			return
+		}
+		topology = taskTopology(facts, thread, topology)
 	}
 	writeJSON(w, topology)
 }

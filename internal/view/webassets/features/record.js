@@ -12,7 +12,7 @@ import { focusComposer, renderComposer } from "./composer.js";
 import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, syncTurnChrome } from "./live.js";
 import { sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { openPreviewBrowser } from "./preview.js";
-import { toggleTasksRail, taskStateLabel } from "./tasks.js";
+import { toggleTasksRail } from "./tasks.js";
 import { currentSessionID, fail } from "../core/router.js";
 import { syncSidebarTitle } from "./sidebar.js";
 import { indexCallAgents, renderChatShell } from "./turns.js";
@@ -77,21 +77,35 @@ export function fetchRecordPage(sessionID, query) {
 
 /* The execution tree is the one part of a record that the transcript never
  * draws: it is fetched when the tree view is opened instead of riding along
- * with every record page. */
+ * with every record page. A task focus reads the tree of that task's thread,
+ * the same line the record page draws. */
 export function fetchSessionNodes(sessionID) {
-  return apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/nodes").then(function (response) {
+  var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/nodes";
+  if (activeTaskKey) { path += "?task_key=" + encodeURIComponent(activeTaskKey); }
+  return apiFetch(path).then(function (response) {
+    if (response.status === 404) {
+      return response.text().then(function (text) {
+        throw new Error(/task /.test(text || "") ? "\u8be5\u4efb\u52a1\u4e0d\u5b58\u5728" : "\u4f1a\u8bdd\u4e0d\u5b58\u5728");
+      });
+    }
     if (!response.ok) { throw new Error("HTTP " + response.status); }
     return response.json();
   });
 }
 
-/* One request per session while a tree fetch is in flight: opening the view
- * and the record refresh that follows a tab click both ask for it. */
+/* One request per session and task focus while a tree fetch is in flight:
+ * opening the view and the record refresh that follows a tab click both ask
+ * for it. */
 var nodesFetch = null;
 
+function nodesScopeKey(sessionID) {
+  return activeTaskKey ? sessionID + "|" + activeTaskKey : sessionID;
+}
+
 function loadNodes(sessionID) {
-  if (nodesFetch && nodesFetch.sessionID === sessionID) { return nodesFetch.promise; }
-  var entry = { sessionID: sessionID, promise: null };
+  var scope = nodesScopeKey(sessionID);
+  if (nodesFetch && nodesFetch.scope === scope) { return nodesFetch.promise; }
+  var entry = { scope: scope, promise: null };
   entry.promise = fetchSessionNodes(sessionID).then(function (payload) {
     if (nodesFetch === entry) { nodesFetch = null; }
     return payload;
@@ -558,8 +572,11 @@ export function renderRecord(sessionID) {
   fetchRecord(sessionID)
     .then(function (record) {
       /* The topology request is optional: an older server answers 404/501 and
-       * the board falls back to the event-derived view it used before. */
-      return apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/topology")
+       * the board falls back to the event-derived view it used before. A task
+       * focus asks for that task's part of the Flow. */
+      var topologyPath = "/api/sessions/" + encodeURIComponent(sessionID) + "/topology";
+      if (requestedTask) { topologyPath += "?task_key=" + encodeURIComponent(requestedTask); }
+      return apiFetch(topologyPath)
         .then(function (response) {
           return response.ok ? response.json() : null;
         })
@@ -794,28 +811,6 @@ export function requestResume(sessionID, interrupted, onError) {
   }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
 }
 
-/* The bar above a task-scoped transcript: which task the page is showing,
- * how it stands, and the way back to the whole conversation. */
-function taskFocusStrip(sessionID, task) {
-  var meta = [];
-  var teams = (task.teams && task.teams.length) ? task.teams.join(" \u2192 ") : task.team;
-  if (teams) { meta.push(teams); }
-  if (task.instance_count) { meta.push(task.instance_count + " \u4e2a\u5b9e\u4f8b"); }
-  if (task.dispatch_count) { meta.push(task.dispatch_count + " \u6b21\u6d3e\u53d1"); }
-  var strip = el("div", { class: "task-focus", "data-state": task.state || "" },
-    el("span", { class: "task-dot " + (task.state || "") }),
-    el("span", { class: "task-focus-state" }, taskStateLabel(task.state, task.closed)),
-    el("span", { class: "task-focus-title", title: task.title || task.task_key }, task.title || task.task_key),
-    el("span", { class: "task-focus-meta" }, meta.join(" \u00b7 ")));
-  if (task.other_tasks_in_thread) {
-    strip.appendChild(el("span", { class: "task-focus-other" },
-      "\u8be5\u95ee\u9898\u8fd8\u6d89\u53ca\u5176\u5b83 " + task.other_tasks_in_thread + " \u4e2a\u4efb\u52a1"));
-  }
-  strip.appendChild(el("a", { class: "task-focus-exit", "data-link": "1",
-    href: "/s/" + encodeURIComponent(sessionID) }, "\u9000\u51fa\u4efb\u52a1\u89c6\u56fe"));
-  return strip;
-}
-
 export function paintRecord(sessionID, record, topology) {
   // A new page: the place remembered from another session's transcript must
   // not be applied to this one.
@@ -968,25 +963,18 @@ export function paintRecord(sessionID, record, topology) {
   }
   statsToggle.addEventListener("click", function () { setStatsPop(!statsOpen); });
 
-  /* A task focus restricts the transcript to that task's thread; the strip is
-   * how the reader knows the page is filtered and the way back out of it. */
-  var focused = record.task && activeTaskKey && record.task.task_key === activeTaskKey ? record.task : null;
-
-  /* The run board and the tree read the session-wide topology and nodes, so a
-   * task-scoped page leaves them out rather than mixing two scopes. */
-  var modeButtons = [
-    modeButton("chat", "\u5bf9\u8bdd", true),
-    modeButton("overview", "概览", false)
-  ];
-  if (!focused) { modeButtons.push(modeButton("run", "\u8fd0\u884c", false)); }
-  modeButtons.push(modeButton("waterfall", "\u65f6\u5e8f", false));
-  if (!focused) { modeButtons.push(modeButton("tree", "\u7ed3\u6784", false)); }
-  modeButtons.push(modeButton("raw", "\u539f\u59cb", false));
+  /* Every view on a task page follows the same task focus: the record, the
+   * run board's topology and the tree's nodes all take task_key, so a task
+   * page describes the task rather than the whole session. */
   app.appendChild(el("div", { class: "modes" },
-    el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" }, modeButtons),
+    el("div", { class: "seg", role: "tablist", "aria-label": "\u89c6\u56fe" },
+      modeButton("chat", "\u5bf9\u8bdd", true),
+      modeButton("overview", "概览", false),
+      modeButton("run", "\u8fd0\u884c", false),
+      modeButton("waterfall", "\u65f6\u5e8f", false),
+      modeButton("tree", "\u7ed3\u6784", false),
+      modeButton("raw", "\u539f\u59cb", false)),
     el("div", { class: "modes-slot" })));
-
-  if (focused) { app.appendChild(taskFocusStrip(sessionID, focused)); }
 
   var body = el("div", { id: "record-body" });
   app.appendChild(body);
