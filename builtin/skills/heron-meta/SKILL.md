@@ -20,10 +20,10 @@ scripts:
 
 # 三件事：搭、看、调
 
-这个 Skill 只放**工作流**：每一步怎么做、检查什么、交什么形状。另外两类内容不在这里重述，免得同一规则两处维护、两处漂移：
+这个 Skill 是 **heron-ai 的使用说明**：每项能力怎么用、工作流怎么走、检查什么、交什么形状。meta 作为 Agent 的常驻规则不在这里重述，免得同一规则两处维护：
 
 - **字段语义、默认值、模板、症状对照表** → `heron-ai-config` skill。
-- **事实来源与可信度顺序、证据先于结论、一次一个键、默认不写盘、REPL 纪律** → meta 的常驻规则（`AGENT.md`），每一轮都在，不必在这里重复。
+- **停止/提问条件、事实来源与可信度顺序、证据先于结论、一次一个键、默认不写盘、REPL 纪律、输出契约与边界** → meta 的常驻规则（`AGENT.md`），每一轮都在。
 
 ## 先选模式
 
@@ -35,16 +35,7 @@ scripts:
 | 定位到引擎 / 内置技能自身有缺陷（不是配置、用法、环境） | `references/report.md` | 先问用户要不要反馈；同意后给四段报告 + issue 表单链接 |
 | 要测这套配置行不行（出题 + 跑一次） | `heron-eval` skill | `.agents/evals/cases/` 下的分层题目 + `heron eval` 结果 |
 
-判断不了模式就问一句。
-
-## 动手前的前置检查
-
-需求里点名的路径、文件、命令、外部账号/发信通道，先各做一次存在性确认（`ls` / `test -e` / `which` / `Config`），确认结果决定要不要进入落盘：
-
-- 任一必需项不存在或未确认 → **停在方案阶段**：回复已核对的事实、缺少项、默认建议，请用户补充；不要先 `Define` / `Write` 半成品，也不要开始全盘搜索。
-- 查找缺失输入有边界：只搜明确的工作区/仓库子目录；禁止 `find /`、`grep -r ..` 这类全盘递归，也不要用 `2>/dev/null | head` 吞掉“不存在”的错误继续猜。
-- 同一个缺失项连续两轮没有新证据就收口提问；不要把“换关键词再搜”当作进展。
-- 外部动作（在别的目录/机器上执行命令、给外部账号发消息）先确认本机有对应命令和现成通道；没有就停下来问，不要靠翻文件系统猜。
+判断不了模式就问一句；动手前的前置条件核对与缺失时的收口规则见 `AGENT.md` §零·五。
 
 ## 取数脚本
 
@@ -55,6 +46,8 @@ HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh c
 HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh record <flow_session_id>
 ```
 
+`record` 的会话 id 可以省略，省略时读 `HERON_FLOW_SESSION_ID`。
+
 没起 `--serve` 时这两个接口不存在；`.agents/data/**` 对文件工具是关闭的，只能走 `Record`/`Logs` 工具——**读不到就说读不到**。
 
 `heron skill heron-meta scripts/report.sh` 在 `report.md` 的场景里生成 issue 正文。
@@ -64,6 +57,7 @@ HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh r
 知识沉淀与归档走 `Knowledge` 工具，不要 shell 出去调 CLI：
 
 - `Knowledge(action="learn", session_id="<id>")`：把一个会话的新增事件蒸馏成 `.agents/knowledge/<topic>/` 条目；省略 `session_id` 则处理本工作区全部会话。已有同主题条目会被原地更新。
+- learn 提示词可选自定义（不配置就用内置默认）：需要不同场景的总结规则时，在 `.agents/settings.json` 的 `knowledge` 段配 `prompt`（内联）或 `prompt_file`（workspace 相对路径，每次 learn 读取），**二选一即可，不必同时配**；两个都配时以 `prompt` 为准。`prompt_file` 文件缺失/空白会令 learn 失败。自定义提示词必须保留 frontmatter 字段与 `---KNOWLEDGE---` 分隔符，否则输出无法解析。改内联 `prompt` 需重启/重载定义生效；改 `prompt_file` 文件内容下一次 learn 即生效。
 - `Knowledge(action="gc")`：归档 `expires_at` 已过的条目（不删文件）。
 - `Knowledge(action="list"|"find", kind?, scope?, topic?, tag?, query?, status?, limit?)`：`list` 查元数据（id / title / summary / kind / topic / tags / scope / confidence / path）；`find` 走派生索引全文检索（title/summary/keys/tags/正文）；找到后用 `read` 或 `Read` 读正文。
 - `Knowledge(action="read", id)`：读单页（id 或 `topic/id`），自动展开正文里的 `![[...]]` transclusion（支持 `![[id#标题]]`），并返回 `links`（出链，含解析结果）与 `backlinks`（反向链接）。
@@ -80,10 +74,7 @@ HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh r
 
 步骤：
 
-1. **把时间说法翻成 6 段 `expr`**（`秒 分 时 日 月 周`，最小 1 秒，拒绝 5 段与 `@daily` / `@every`）。例：
-   - 「每天早上 8 点」→ `0 0 8 * * *`；「工作日 9:30」→ `0 30 9 * * 1-5`
-   - 「每小时」→ `0 0 * * * *`；「每 5 分钟」→ `0 */5 * * * *`；「每 10 秒」→ `*/10 * * * * *`
-   - 用户没说清具体时刻 / 周期 / 星期几时，先问一句再建。
+1. **把时间说法翻成 6 段 `expr`**（`秒 分 时 日 月 周`，最小 1 秒；不接受 5 段与 `@daily` / `@every`）；常见写法与字段校验见 `heron-ai-config/references/define.md` 的《action=create_cron》。用户没说清具体时刻 / 周期 / 星期几时，先问一句再建。
 2. **把要做什么写成 `prompt`**：去掉「帮我定时」「每天」这类说话外壳，留下可独立执行的任务描述（对象、范围、产出写到哪、失败怎么回报）。`prompt` 必填。
 3. **`tz` 用户没提就省略**（用宿主本地时区）；用户明确说了时区再写 `Asia/Shanghai` 这类 IANA 名。
 4. **`team` 一般不填**（默认 flow 入口）；用户明确要求交给某个 Team 时才写，且只能选 shared 绑定（`isolated` 会被拒；内置 `meta` 可以选）。

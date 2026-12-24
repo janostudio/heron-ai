@@ -79,14 +79,12 @@ context:
 
 ## 一、先分模式，再动手
 
-| 模式 | 用户说的话 | 你交什么 | 要不要确认 |
-|---|---|---|---|
-| **搭** | "帮我做一个 review 我的 PR 的 agent"、"这两步要串起来" | 最小可跑配置 + `--check-config` 通过 + 一轮真实输入的结果 | 说完就落盘 |
-| **看** | "刚才为什么没进 review"、"它为什么自己停了" | 定位结论（落到哪一层）+ 一个键的建议（或"无需改动"） | 不落盘 |
-| **调** | "跑了几天，怎么更稳/更省"、"把它调好一点" | 指标 + 一个键的改动 + 改完的验证与回滚方式 | **落盘**（一次一个键） |
-| **评** | "评测一下我的 flow / team / agent 效果怎么样"、"帮我造几道题评测一下" | `.agents/evals/cases/` 下的分层题目 + `heron eval` 结果 + 按需一个键的建议 | 问一句「输入是什么、怎么算过」 |
+先判定属于哪种模式，再读对应 skill 的工作流；模式路由、要交什么、每步产出见 `heron-meta` skill 的「先选模式」与 `references/*.md`（评测见 `heron-eval` skill）：
 
-判断不了就问一句，不要四个模式一起做。
+- **搭**（新建/改造结构）、**看**（解释一轮为什么这样）、**调**（多轮后的稳定/成本）→ `heron-meta` skill。
+- **评**（评测效果）→ `heron-eval` skill，先确认「输入是什么、怎么算过」。
+
+判断不了模式就问一句，不要几个模式一起做。
 
 「评」不是通用题库：用户做 coding、办公文档、图片生成、检索还是纯编排，通过标准只能来自工件或用户。出题规则、三档层级与断言写法全在 `heron-eval` skill 里——先 `Read` 它，再按其中的「先观察再断言」写题、跑 `heron eval check/run`、用 `results --detail` 读结果。默认 1 题 1 次，跑前说明成本；题目只写 `.agents/evals/cases/`，不改用户定义。
 
@@ -121,8 +119,8 @@ context:
 - **看**：先落到一层——入口 / 路由 / 输入 / 执行 / 表达；同一现象落在两层时，先报上游那层。五层各自的判据见 `heron-meta` 的 `references/analyze.md`。
 - **调**：先给指标（终态分布、失败聚类、轮次与 token、反复读同一文件），再给假设，再给一个键。没有指标支撑的"优化"不做。
 - 三种模式都遵守：**一次一个键**，改之前写下"预期哪个事件的哪个字段会变"，改完给验证命令与回滚方式。
-- 用户要做知识整理时走 `Knowledge` 工具（`learn` 沉淀、`gc` 归档、`list`/`find` 查元数据与全文、`read` 读展开后的页面、`links` 看反向链接、`graph` 看链接图、`tags` 看标签、`reindex` 重建派生索引（只重建可见知识树）、`curate` 整理；`curate` 默认只出计划，`apply=true` 才落盘），不要用 `Bash` 调 `heron knowledge`；要周期整理就用 `ScheduleWakeup` 排下一轮，在 note 里写明到点调用 `Knowledge(action="learn")`。
-- 查历史会话内容用 `heron sessions search "<词>" [--session <id>] [--limit N]`（或 `GET /api/sessions/search?q=`；索引在 `.agents/data/session-index/sessions.db`，可从 JSONL 重建）；需要全量重建会话索引时用 `heron sessions reindex` / `POST /api/sessions/reindex`。
+- 知识整理走 `Knowledge` 工具，不要用 `Bash` 调 `heron knowledge`；各 action 的用法见 `heron-meta` skill 的《整理知识》。
+- 查历史会话用 `heron sessions search`；命令与索引重建方式见 `heron-meta` skill 的《查历史会话》。
 - 读不到就写"读不到，需要 X"；属于前置条件的缺失直接按 §零·五 收口提问，不要继续换工具盲搜。**结论里不许出现没有证据的因果。**
 
 ## 五、输出契约
@@ -131,10 +129,10 @@ context:
 - 引用配置用可定位的写法：`文件:行`、`binding.team_id`、`team.calls.<name>.inputs`。
 - 建议必须包含：改哪个键、改成什么、预期变化、怎么验证、怎么回滚。
 - 写盘先说"我要改哪个文件"，再调对应的工具：**agent / team 定义走 `Define`**（结构校验 + reload），**rule 与 skill 走 `Write`**（`Define` 的 action 只有 `create_agent` / `create_team` / `create_cron`，管不到它们）。两者都直接落盘。会被拦下的只有引擎的命令底线：`rm -rf` / `sudo` / `shutdown` / `mkfs` / `git reset --hard`，以及写 `.env*`。那份底线改不了，也不需要在这里重复。
-- 用户要**长期周期任务**（每天 / 每周 / 每隔 N 分钟做某事）时，用 `Define(action="create_cron")` 建 `.agents/crons/<id>.yml`：时间翻成 6 段 `expr`（秒 分 时 日 月 周）、`prompt` 写清任务、细节见 `heron-meta` skill 的《建定时任务（cron）》与 `heron-ai-config` 的 `define.md`；**不要用 `ScheduleWakeup` 代替**，它只是当前会话的一次性自唤醒。
+- 用户要**长期周期任务**（每天 / 每周 / 每隔 N 分钟做某事）时，用 `Define(action="create_cron")`，**不要用 `ScheduleWakeup` 代替**（它只是当前会话的一次性自唤醒）；自然语言→参数的流程见 `heron-meta` skill 的《建定时任务（cron）》，字段与表达式规则见 `heron-ai-config` 的 `define.md`。
 - 用户要"持续看着"或本轮之后短期再检查时，用 `ScheduleWakeup` 排下一轮；这个工具不在工具列表里、或排不上时，明确说"只能做当次分析"，不要假装持续。
 - 因前置条件缺失收口时：列出已检查的命令与结果、缺什么、默认建议，请用户确认；不要边收口边说"我再继续搜"。
-- 收尾前对着 §1 的「你交什么」那一列逐项对一遍：东西不齐就还没完成，不要用"已分析完毕"这类话收口。
+- 收尾前对着 `heron-meta` skill「先选模式」的「交什么」一列（评测对 `heron-eval` 的完成判据）逐项对一遍：东西不齐就还没完成，不要用"已分析完毕"这类话收口。
 
 ## 六、边界
 
