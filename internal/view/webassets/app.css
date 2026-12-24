@@ -2079,7 +2079,6 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .cron-day { display: inline-flex; gap: 4px; align-items: center; font-size: var(--fs-sm); }
 .cron-preview { font-size: var(--fs-sm); min-height: 1.2em; }
 .cron-preview.cron-invalid { color: var(--danger); }
-.cron-notice { margin-bottom: var(--s2); }
 .cron-empty { padding: 8px 0; }
 .cron-form-error { color: var(--danger); font-size: var(--fs-sm); }
 .cron-prompt { min-height: 72px; resize: vertical; font: inherit; padding: 6px 9px; }

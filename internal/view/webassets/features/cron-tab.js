@@ -12,7 +12,6 @@ var refreshTimer = 0;
 var active = false;
 var visibilityBound = false;
 var panelRef = null;
-var editingOtherTab = false;
 var snapshot = { leader: false, leader_heartbeat_at: "", crons: [] };
 var loadNotice = "";
 var form = null;
@@ -64,9 +63,8 @@ export function stopCronTabPolling() {
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = 0; }
 }
 
-export function paintCronTab(panel, options) {
+export function paintCronTab(panel) {
   panelRef = panel;
-  editingOtherTab = Boolean(options && options.editing);
   active = true;
   if (!visibilityBound) {
     visibilityBound = true;
@@ -103,7 +101,6 @@ function refreshCronTab() {
     .then(function (data) {
       if (!active) { return; }
       snapshot = {
-        leader: Boolean(data && data.leader),
         leader_heartbeat_at: (data && data.leader_heartbeat_at) || "",
         crons: (data && data.crons) || []
       };
@@ -134,33 +131,14 @@ function renderCronTab() {
   if (loadNotice) {
     panel.appendChild(el("div", { class: "muted cron-notice" }, loadNotice));
   }
-  if (editingOtherTab) {
-    panel.appendChild(el("div", { class: "muted cron-notice" },
-      "其它标签页有未保存的改动：这里的操作不会提交或丢弃它，保存请回到对应标签页。"));
-  }
   panel.appendChild(statusCard());
   panel.appendChild(tableCard());
-  panel.appendChild(el("div", { class: "muted config-hint" },
-    "表内每行不可直接改。新建用上方「新建定时」；修改走 .agents/crons/*.yml、meta 的 Define 或行内编辑；定义改了调度器自动重算。"));
 }
 
 function statusCard() {
-  var children = [];
-  var leader = snapshot.leader;
   var heartbeat = snapshot.leader_heartbeat_at || "";
-  if (!heartbeat) {
-    children.push(tag("调度器未运行", "warn", "没有 serve 进程持有调度锁，定时不会被触发"));
-  } else {
-    children.push(tag(leader ? "调度中 · 本进程" : "调度中 · 其他进程", leader ? "ok" : "",
-      leader ? "本进程持有调度锁" : "调度由其他进程执行"));
-    var age = Date.now() - Date.parse(heartbeat);
-    children.push(el("span", { class: "muted", title: heartbeat }, "心跳 " + relativeTime(heartbeat)));
-    if (age > LEADER_STALE_MS) {
-      children.push(tag("调度器心跳中断", "warn",
-        "持锁进程可能已退出；锁 30 秒过期后会被其他进程接手，期间 next 为旧值"));
-    }
-  }
-  return el("div", { class: "cron-strip" }, children);
+  var running = heartbeat !== "" && Date.now() - Date.parse(heartbeat) <= LEADER_STALE_MS;
+  return el("div", { class: "cron-strip" }, tag(running ? "运行中" : "未运行", running ? "ok" : "warn"));
 }
 
 function untilText(iso) {
@@ -180,7 +158,7 @@ function statusBadge(status) {
     case "ok": return tag("成功", "ok");
     case "failed": return tag("失败", "danger");
     case "skipped": return tag("跳过", "warn", "上一轮还没结束，这一拍跳过");
-    case "missed": return tag("错过", null, "到点时引擎不在或执行中崩溃");
+    case "missed": return tag("错过", null, "未按时触发");
     case "firing": return tag("执行中", "warn");
     default: return tag("未触发", null, "还没有跑过");
   }
@@ -206,7 +184,7 @@ function tableCard() {
   var rows = snapshot.crons || [];
   if (!rows.length) {
     content.appendChild(el("div", { class: "muted cron-empty" },
-      form ? "还没有别的定时任务。" : "还没有定时任务。用上方「新建定时」创建，或在 .agents/crons/ 新建 <id>.yml、让 meta 用 Define 创建。"));
+      "还没有定时任务"));
     return card("\u5b9a\u65f6\u4efb\u52a1", content);
   }
 
@@ -231,14 +209,14 @@ function cronRowNode(row) {
   if (!row.enabled) { titleCell.appendChild(tag("已停用")); }
   tr.appendChild(titleCell);
 
-  tr.appendChild(el("td", { title: row.team === "entry" ? "flow 的入口 team" : row.team },
+  tr.appendChild(el("td", { title: row.team === "entry" ? "默认 Team" : row.team },
     row.team || "entry"));
 
   var nextText = "—";
   if (row.enabled) {
     nextText = row.next_fire_at
       ? el("span", { title: row.next_fire_at }, untilText(row.next_fire_at))
-      : "待调度器计算";
+      : "待排期";
   }
   tr.appendChild(el("td", null, nextText));
 
@@ -447,18 +425,18 @@ function formNode() {
   if (!form.editing) {
     advBody.appendChild(controlRow("ID（可省）", el("input", {
       class: "config-input cron-control", "data-cron-field": "id",
-      value: form.id, placeholder: "缺省自动生成"
+      value: form.id, placeholder: "自动生成"
     })));
   }
   advBody.appendChild(controlRow("目标 team", el("input", {
     class: "config-input cron-control", "data-cron-field": "team",
-    value: form.team, placeholder: "缺省 = flow 的 entry"
+    value: form.team, placeholder: "默认 Team"
   })));
   var enabledBox = el("input", {
     type: "checkbox", class: "config-toggle", "data-cron-field": "enabled",
     checked: form.enabled ? "checked" : null
   });
-  advBody.appendChild(controlRow("启用", el("label", null, enabledBox, " 启用后按下一次触发")));
+  advBody.appendChild(controlRow("启用", el("label", null, enabledBox)));
   advanced.appendChild(advBody);
   box.appendChild(advanced);
 

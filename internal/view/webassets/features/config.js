@@ -400,7 +400,7 @@ export function configToolbar(container) {
     // no editable field of its own, and saying so is the whole message.
     actions = el("span", { class: "config-notice" }, "team \u5b9a\u4e49\u6682\u4e0d\u652f\u6301\u5728\u9875\u9762\u4e0a\u7f16\u8f91");
   } else if (configState.tab === "cron") {
-    actions = el("span", { class: "config-notice" }, "\u5b9a\u65f6\u4efb\u52a1\uff1a\u65b0\u5efa\u7528\u672c\u9875\u8868\u5355\uff1b\u6539\u5b9a\u4e49\u8d70 .agents/crons/*.yml \u6216\u8ba9 meta \u7528 Define");
+    actions = null;
   } else {
     actions = el("button", { type: "button", class: "config-action", "data-config-action": "edit" }, "\u7f16\u8f91");
   }
@@ -898,7 +898,7 @@ export function paintConfig(container) {
   container.appendChild(panel);
   if (configState.tab === "team") { paintTeamTab(panel, config); return; }
   if (configState.tab === "agent") { paintAgentTab(panel, config); return; }
-  if (configState.tab === "cron") { paintCronTab(panel, { editing: configState.editing }); return; }
+  if (configState.tab === "cron") { paintCronTab(panel); return; }
   paintGlobalTab(panel, config);
 }
 
