@@ -247,12 +247,24 @@ excerpt. Cases are validated the same way as repository cases.
   <case-id>/<arm>/<run-id>/
     result.json         checks, pass/fail, token/round/tool metrics
     observation.json    normalized events summary
-    meta.json           sample/arm/model/scaffold/commit metadata
+    meta.json           sample/arm/model/scaffold metadata
     session/            copied session logs (flow/team/agent jsonl)
     workspace/          final workspace (contains .agents/models.json)
     stream.jsonl        raw JSON-RPC stream
     heron.stderr        stderr of the engine run
 ```
+
+Runs made from different code or case definitions stay distinguishable:
+
+- `heron_commit` / `heron_dirty` in `result.json` and `meta.json` name the git
+  HEAD of the checkout the run used, and whether it had uncommitted changes.
+  Outside a git checkout `heron_commit` is empty and `heron_dirty` is false.
+- `cases_hash` digests every file under the cases and scaffolds roots, so two
+  runs share a value only when they used the same case set.
+- `config_path` names the eval config file the run read, when one was used.
+
+`heron eval results` and `view` print the commit(s) and case-set digest(s)
+found in the run directory, and `results --detail` repeats them per run.
 
 `heron eval results <dir>` and `heron eval view <dir>` aggregate all
 `result.json` files under `<dir>`.

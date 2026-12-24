@@ -33,11 +33,16 @@ type BuildInfo struct {
 	Commit  string
 }
 
-func (b BuildInfo) versionLine() string {
+// versionLine prefers the commit stamped at build time and falls back to the
+// checkout's HEAD when the binary was built without -ldflags.
+func (b BuildInfo) versionLine(fallbackCommit string) string {
 	if b.Version == "" {
 		return ""
 	}
 	commit := b.Commit
+	if commit == "" || commit == "unknown" {
+		commit = fallbackCommit
+	}
 	if commit == "" {
 		commit = "unknown"
 	}
@@ -234,6 +239,9 @@ func runRunCommand(args []string, stdout, stderr io.Writer, info BuildInfo) erro
 	if err != nil || executable == "" {
 		return fmt.Errorf("cannot resolve the current executable: %v", err)
 	}
+	scaffoldsRoot := findScaffoldsRoot(casesDir)
+	cwd, _ := os.Getwd()
+	codeCommit, codeDirty := resolveCodeCommit(cwd, casesDir)
 	opts := RunOptions{
 		CasesDir:      casesDir,
 		Cases:         cases,
@@ -246,8 +254,12 @@ func runRunCommand(args []string, stdout, stderr io.Writer, info BuildInfo) erro
 		Timeout:       time.Duration(defaults.Timeout * float64(time.Second)),
 		VerifyTimeout: DefaultVerifyTimeout,
 		Executable:    executable,
-		Version:       info.versionLine(),
-		ScaffoldsRoot: findScaffoldsRoot(casesDir),
+		Version:       info.versionLine(codeCommit),
+		ScaffoldsRoot: scaffoldsRoot,
+		CodeCommit:    codeCommit,
+		CodeDirty:     codeDirty,
+		CasesHash:     hashCaseSet(casesDir, scaffoldsRoot),
+		ConfigPath:    configPath,
 	}
 	if _, err := Run(opts); err != nil {
 		return err

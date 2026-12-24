@@ -13,6 +13,9 @@ type resultFile struct {
 	SampleID       string         `json:"sample_id"`
 	Arm            string         `json:"arm"`
 	Level          string         `json:"level"`
+	HeronCommit    string         `json:"heron_commit"`
+	HeronDirty     bool           `json:"heron_dirty"`
+	CasesHash      string         `json:"cases_hash"`
 	Target         map[string]any `json:"target"`
 	Passed         bool           `json:"passed"`
 	Quality        float64        `json:"quality"`
@@ -101,11 +104,23 @@ func CollectResults(runDir string, detail bool) (map[string]any, error) {
 	}
 	byArm := map[string]*bucket{}
 	byLevel := map[string]*bucket{}
+	commits := map[string]bool{}
+	casesHashes := map[string]bool{}
+	dirty := false
 	var details []map[string]any
 	for _, entry := range entries {
 		arm := entry.result.Arm
 		if arm == "" {
 			arm = "unknown"
+		}
+		if entry.result.HeronCommit != "" {
+			commits[entry.result.HeronCommit] = true
+		}
+		if entry.result.HeronDirty {
+			dirty = true
+		}
+		if entry.result.CasesHash != "" {
+			casesHashes[entry.result.CasesHash] = true
 		}
 		if byArm[arm] == nil {
 			byArm[arm] = &bucket{}
@@ -132,11 +147,14 @@ func CollectResults(runDir string, detail bool) (map[string]any, error) {
 		levels[level] = b.summary()
 	}
 	summary := map[string]any{
-		"run_dir":      root,
-		"total":        len(entries),
-		"total_tokens": totalTokens,
-		"arms":         arms,
-		"levels":       levels,
+		"run_dir":       root,
+		"total":         len(entries),
+		"total_tokens":  totalTokens,
+		"arms":          arms,
+		"levels":        levels,
+		"heron_commits": sortedKeys(commits),
+		"heron_dirty":   dirty,
+		"cases_hashes":  sortedKeys(casesHashes),
 	}
 	if detail {
 		if details == nil {
@@ -195,6 +213,9 @@ func detailRow(entry runEntry) map[string]any {
 		"sample_id":       item.SampleID,
 		"level":           item.Level,
 		"arm":             item.Arm,
+		"heron_commit":    item.HeronCommit,
+		"heron_dirty":     item.HeronDirty,
+		"cases_hash":      item.CasesHash,
 		"target":          target,
 		"passed":          item.Passed,
 		"quality":         item.Quality,
@@ -231,10 +252,39 @@ func describeBucketTable(title string, buckets map[string]any) string {
 	return b.String()
 }
 
+func sortedKeys(values map[string]bool) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // PrintTable writes the arm and level summaries.
 func PrintTable(out *strings.Builder, summary map[string]any) {
 	fmt.Fprintf(out, "run dir: %s\n", asString(summary["run_dir"]))
 	fmt.Fprintf(out, "runs: %d  tokens: %d\n", int(asIntFloat(summary["total"])), int(asIntFloat(summary["total_tokens"])))
+	commits, _ := summary["heron_commits"].([]string)
+	if len(commits) > 0 {
+		shown := make([]string, 0, len(commits))
+		for _, commit := range commits {
+			shown = append(shown, shortDigest(commit))
+		}
+		line := "commit: " + strings.Join(shown, ", ")
+		if dirty, _ := summary["heron_dirty"].(bool); dirty {
+			line += " (dirty)"
+		}
+		out.WriteString(line + "\n")
+	}
+	casesHashes, _ := summary["cases_hashes"].([]string)
+	if len(casesHashes) > 0 {
+		shown := make([]string, 0, len(casesHashes))
+		for _, hash := range casesHashes {
+			shown = append(shown, shortDigest(hash))
+		}
+		out.WriteString("cases: " + strings.Join(shown, ", ") + "\n")
+	}
 	arms, _ := summary["arms"].(map[string]any)
 	if len(arms) == 0 {
 		out.WriteString("(no result.json found)\n")
@@ -261,10 +311,17 @@ func PrintDetails(out *strings.Builder, details []map[string]any) {
 		if stop == "" {
 			stop = "-"
 		}
-		fmt.Fprintf(out, "[%s] %s%s arm=%s valid=%v quality=%v tokens=%d rounds=%d stop=%s\n",
+		commitPart := ""
+		if commit := asString(item["heron_commit"]); commit != "" {
+			commitPart = " commit=" + shortDigest(commit)
+			if dirty, _ := item["heron_dirty"].(bool); dirty {
+				commitPart += "+dirty"
+			}
+		}
+		fmt.Fprintf(out, "[%s] %s%s arm=%s valid=%v quality=%v tokens=%d rounds=%d stop=%s%s\n",
 			status, asString(item["sample_id"]), level, asString(item["arm"]),
 			item["execution_valid"], item["quality"], int(asIntFloat(item["tokens"])),
-			int(asIntFloat(item["model_rounds"])), stop)
+			int(asIntFloat(item["model_rounds"])), stop, commitPart)
 		if reasons, ok := item["invalid_reasons"].([]any); ok && len(reasons) > 0 {
 			parts := make([]string, 0, len(reasons))
 			for _, reason := range reasons {
