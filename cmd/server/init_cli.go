@@ -18,14 +18,14 @@ import (
 // belong to the user's environment, so init prints the smallest usable one
 // instead.
 const modelsJSONExample = `{
-  "model": "gpt-4o-mini",
+  "model": "deepseek-v4.1-flash",
   "models": [
     {
-      "id": "gpt-4o-mini",
-      "name": "gpt-4o-mini",
+      "id": "deepseek-v4.1-flash",
+      "name": "deepseek-v4.1-flash",
       "protocol": "openai_chat",
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "${OPENAI_API_KEY}"
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key": "${DEEPSEEK_API_KEY}"
     }
   ]
 }`

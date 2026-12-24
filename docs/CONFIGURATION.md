@@ -10,7 +10,7 @@ Four files stand between an empty directory and a working agent; the walk-throug
 is in [getting-started.md](./getting-started.md). The shortest version:
 
 ```bash
-export OPENAI_API_KEY=sk-your-key   # or put api_key in models.json
+export DEEPSEEK_API_KEY=<your-key>  # or put api_key in models.json
 heron --serve                       # HTTP server + Web UI at http://127.0.0.1:8080
 heron --check-config                # optional: validate before spending tokens
 ```

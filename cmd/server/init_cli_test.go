@@ -99,6 +99,8 @@ func TestInitPrintsGuideBeforeWriting(t *testing.T) {
 	require.Less(t, guide, created, "guide comes before the file report")
 	require.Contains(t, out, "heron --serve")
 	require.NotContains(t, out, "--serve --port")
+	require.Contains(t, out, "deepseek-v4.1-flash")
+	require.Contains(t, out, "${DEEPSEEK_API_KEY}")
 
 	// The preset list comes from workspacePreset, so the guide cannot drift.
 	for _, file := range workspacePreset {

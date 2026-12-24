@@ -79,14 +79,14 @@ persona、工具集、回合预算、记忆规则都在 `agents/help/AGENT.md` �
 
 ```json
 {
-  "model": "gpt-4o-mini",
+  "model": "deepseek-v4.1-flash",
   "models": [
     {
-      "id": "gpt-4o-mini",
-      "name": "gpt-4o-mini",
+      "id": "deepseek-v4.1-flash",
+      "name": "deepseek-v4.1-flash",
       "protocol": "openai_chat",
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "${OPENAI_API_KEY}"
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key": "${DEEPSEEK_API_KEY}"
     }
   ]
 }
@@ -151,7 +151,7 @@ persona:
   role: "助手"
   goal: "准确、简洁地回答用户问题"
 model:
-  model: gpt-4o-mini
+  model: deepseek-v4.1-flash
 tools:
   builtin:
     - Read
