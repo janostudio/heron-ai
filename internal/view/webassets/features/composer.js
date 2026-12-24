@@ -9,7 +9,7 @@ import { markSendPending, settleStoppedTurns } from "./live.js";
 import { currentInterrupted, refreshRecord, requestResume } from "./record.js";
 import { isMetaSession, setSidebarTitle } from "./sidebar.js";
 import { exitTaskView } from "./tasks.js";
-import { ASK_PLACEHOLDER, COMPOSER_PLACEHOLDER, META_COMPOSER_PLACEHOLDER, markAskAnswered } from "./turns.js";
+import { ASK_PLACEHOLDER, COMPOSER_PLACEHOLDER, META_COMPOSER_PLACEHOLDER, addPendingUserMessage, markAskAnswered, resolvePendingUserMessage } from "./turns.js";
 import { app } from "../core/refs.js";
 
 /* ---------- composer ---------- */
@@ -499,6 +499,10 @@ export function renderComposer(sessionID) {
     pending = [];
     refreshChips();
     setBusy(true, "\u5df2\u53d1\u9001\uff0c\u6b63\u5728\u6267\u884c\u2026");
+    // Show the sent text at once; the transcript event arrives later (or the
+    // message waits in the queue), and a send that leaves no visible trace
+    // looks like nothing happened.
+    addPendingUserMessage(sessionID, typed);
     setChatFollow(true);
     scrollRecordToBottom();
 
@@ -552,6 +556,7 @@ export function renderComposer(sessionID) {
       })
       .catch(function (error) {
         if (error && error.unauthorized) { return; }
+        resolvePendingUserMessage(sessionID, typed);
         if (token !== runToken) { return; }
         // The send did not land, so the text goes back where it came from
         // instead of only into the error line — and so do the attachments,

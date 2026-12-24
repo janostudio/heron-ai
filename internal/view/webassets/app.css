@@ -1126,6 +1126,7 @@ tr.hidden { display: none; }
 .msg.from-agent { width: auto; background: transparent; border: 0; }
 .msg.from-user { width: fit-content; margin-left: auto; max-width: 34rem; padding: 9px 13px;
   background: var(--accent-soft); border-radius: var(--r-surface); }
+.msg.from-user.pending { opacity: .62; }
 /* A delivery is a message a Team sent the user, not the closing reply: named by
    a tag, separated by a rail rather than by a third border box. */
 .msg.delivery { padding: 8px 12px; background: var(--bg-subtle);
