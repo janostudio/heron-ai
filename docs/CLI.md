@@ -3,7 +3,11 @@
 ## Commands
 
 ```bash
-# TUI interactive mode (default)
+# HTTP server + bundled Web UI (recommended entry point)
+# reads .agents/flows/default.yml from the cwd, binds 127.0.0.1:8080
+heron --serve
+
+# TUI interactive mode (what a bare `heron` does)
 heron
 heron --flow .agents/flows/default.yml
 
@@ -12,9 +16,6 @@ heron --prompt "Hello" --flow .agents/flows/default.yml
 
 # Long-lived JSON-RPC over stdin/stdout
 heron --json-rpc --flow .agents/flows/default.yml
-
-# HTTP server mode
-heron --serve --port 8080 --flow .agents/flows/default.yml
 
 # IM transport only (no HTTP port): every instance in settings.json
 heron --im all --flow .agents/flows/default.yml
@@ -257,12 +258,16 @@ heron --prompt "Review this code..." --flow .agents/code_review.yml > review.md
 ## HTTP Server Mode
 
 ```bash
-heron --serve --port 8080 --flow .agents/flows/default.yml
+heron --serve
 ```
 
-`--serve` requires a Flow config: without `--flow` (and without a
-`.agents/flows/default.yml` in the working directory) the process prints
-`--serve requires a new-format Flow config` and exits 1.
+`--flow` and `--port` are optional: without `--flow` the server picks up
+`.agents/flows/default.yml` (or `.yaml`) from the working directory, and the port
+falls back to `server.port` in `settings.json`, then `$PORT`, then `8080`.
+
+A directory with no Flow at all fails the same way as any other mode: the process
+prints "no Flow config found for --serve: run `heron init` in this directory to
+create a workspace, or pass --flow <path>" and exits 1.
 
 ### Bind address and authentication
 
@@ -281,12 +286,12 @@ rather than warned about. With a token, requests need
 `Authorization: Bearer <token>`; a missing or wrong token returns 401.
 
 ```bash
-# local only (no token needed)
-heron --serve --port 8080 --flow .agents/flows/default.yml
+# local only, no token needed (127.0.0.1:8080)
+heron --serve
 
 # reachable from the network, token required
 HERON_SERVE_TOKEN=$(openssl rand -hex 24) \
-  heron --serve --host 0.0.0.0 --port 8080 --flow .agents/flows/default.yml
+  heron --serve --host 0.0.0.0
 ```
 
 Endpoints (registered in `cmd/server/main.go`):

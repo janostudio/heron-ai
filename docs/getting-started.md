@@ -79,14 +79,14 @@ persona、工具集、回合预算、记忆规则都在 `agents/help/AGENT.md` �
 
 ```json
 {
-  "model": "gpt-4o-mini",
+  "model": "deepseek-v4.1-flash",
   "models": [
     {
-      "id": "gpt-4o-mini",
-      "name": "gpt-4o-mini",
+      "id": "deepseek-v4.1-flash",
+      "name": "deepseek-v4.1-flash",
       "protocol": "openai_chat",
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "${OPENAI_API_KEY}"
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key": "${DEEPSEEK_API_KEY}"
     }
   ]
 }
@@ -151,7 +151,7 @@ persona:
   role: "助手"
   goal: "准确、简洁地回答用户问题"
 model:
-  model: gpt-4o-mini
+  model: deepseek-v4.1-flash
 tools:
   builtin:
     - Read
@@ -167,49 +167,53 @@ tools:
 `agent: assistant` 这个名字来自 `AGENT.md` 的 `name`，不是目录名 —— 但两者保持一致
 是最省事的选择。
 
-## 5. 先验证配置，再跑
+## 5. 跑起来
 
 ```bash
-heron --check-config
+heron --serve
 ```
 
-它加载 flow / team / agent 定义，构建模型客户端以外的一切，然后打印每个 Team 绑定的
-生命周期：
+不用传 `--flow` 也不用传 `--port`：服务从当前目录读 `.agents/flows/default.yml`，默认监听
+`127.0.0.1:8080`，起来后打开 `http://127.0.0.1:8080` 就是内置的 Web UI。回环地址不需要
+token；要对外监听才需要：
+
+```bash
+heron --serve --host 0.0.0.0 --auth-token <token>
+```
+
+TUI（不带 flag 就是它）与单轮 `--prompt` 仍然可用，见下一节。
+
+启动后打印能访问的地址：绑 `127.0.0.1` 只列本机地址；绑 `0.0.0.0` 列出本机各网卡的局域网
+IPv4 地址加回环地址（`0.0.0.0` 本身没法直接打开）。配了 token 会一起打印，省得再去翻配置——
+例外是 token 只来自 `HERON_SERVE_TOKEN`、且 stdout 被重定向（服务单元、日志收集）时不打印值，
+只提示来源：那种场景下 stdout 会进日志，而终端不会。
+
+## 6. 其它可选入口
+
+`--check-config` 不是必需步骤，但它是最便宜的一道门禁：它加载 flow / team / agent 定义，
+构建模型客户端以外的一切，然后打印每个 Team 绑定的生命周期：
 
 ```
 default      team=hello_team   lifecycle=shared
 flow default: 1 bindings ok (0 isolated)
 ```
 
+```bash
+heron --check-config
+```
+
 退出码 0 表示配置合法；非 0 会把 loader 的错误打到 stderr，例如 agent 名对不上、
-record 引用未声明、`isolated` 绑定缺 `inputs.user_message`。**每次改完配置先跑这一步**，
+record 引用未声明、`isolated` 绑定缺 `inputs.user_message`。改完配置跑一次，
 比跑一整轮对话再猜原因快得多。
 
-## 6. 跑起来
+非交互模式，适合脚本和 CI：
 
 ```bash
-# 交互模式（TUI）
-heron
-
-# 非交互：跑一轮就退出，适合脚本和 CI
 heron --prompt "用一句话介绍你自己"
 ```
 
-TUI 里 `/help` 看命令，`/usage` 看**累计** token 消耗（续聊会话会把历史轮次一起累加，
-不是单轮值），`Ctrl+C` 退出。
-非交互模式会把答复打到 stdout。
-
-常驻服务用 `--serve`：
-
-```bash
-heron --serve --port 8080                    # 只给本机
-heron --serve --host 0.0.0.0 --port 8080 --auth-token <token>
-```
-
-启动后打印能访问的地址：绑 `127.0.0.1` 只列本机地址；绑 `0.0.0.0` 列出本机各网卡的局域网
-IPv4 地址加回环地址（`0.0.0.0` 本身没法直接打开）。配了 token 会一起打印，省得再去翻配置——
-例外是 token 只来自 `HERON_SERVE_TOKEN`、且 stdout 被重定向（服务单元、日志收集）时不打印值，
-只提示来源：那种场景下 stdout 会进日志，而终端不会。
+替代入口：交互式 TUI 仍然是 `heron`（不带 flag 就是它），`/help` 看命令，`/usage` 看
+**累计** token 消耗（续聊会话会把历史轮次一起累加，不是单轮值），`Ctrl+C` 退出。
 
 ## 7. 结果落在哪
 

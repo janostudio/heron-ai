@@ -27,19 +27,19 @@ Agent 的 `model.model` 写 profile 的 **`name`**，那里不做 `${}` 展开�
 ## 启动
 
 ```bash
+heron --serve                                # HTTP + Web UI，默认 127.0.0.1:8080（推荐入口）
 heron                                       # TUI
-heron --flow .agents/flows/default.yml
 heron --prompt "..." --flow .agents/flows/default.yml    # 非交互单次
 heron --session <fs_id> --prompt "接着说"                  # 续聊
 heron --list                                # 列会话并选一个
-heron --serve --port 8080                   # HTTP + Web UI
 heron --json-rpc                            # 常驻 JSON-RPC（供 heron-connect）
 heron --im all                              # IM bot（settings.json 里全部实例）
 heron --serve --im wecom                    # HTTP 与 IM 同时开，各驱动自己的会话
 ```
 
-`--flow` 省略时依次找 `.agents/flows/default.yml` / `.yaml`，所以项目根就是 `.agents/` 的上一级、
-flow 叫 default 时 `heron` 或 `heron --serve --port 8080` 就够。
+`--flow` 省略时依次找 `.agents/flows/default.yml` / `.yaml`，`--port` 省略时依次取
+`settings.json` 的 `server.port`、`$PORT`、`8080`，所以项目根就是 `.agents/` 的上一级、
+flow 叫 default 时 `heron --serve` 就够；`heron init` 建好工作区后也只需要再配一个模型。
 
 `init` 把一个空目录变成能跑的工作区：
 

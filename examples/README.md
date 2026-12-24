@@ -10,14 +10,14 @@
 
 ```json
 {
-  "model": "gpt-4o-mini",
+  "model": "deepseek-v4.1-flash",
   "models": [
     {
-      "id": "gpt-4o-mini",
-      "name": "gpt-4o-mini",
+      "id": "deepseek-v4.1-flash",
+      "name": "deepseek-v4.1-flash",
       "protocol": "openai_chat",
-      "base_url": "https://api.openai.com/v1",
-      "api_key": "${OPENAI_API_KEY}"
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key": "${DEEPSEEK_API_KEY}"
     }
   ]
 }
@@ -40,8 +40,9 @@
 
 ```bash
 cd examples/simple-qa
-heron --check-config                       # 先确认定义合法
-heron                                      # 或 heron --prompt "你好"
+heron --serve                              # 起 HTTP 服务与 Web UI，默认 http://127.0.0.1:8080
+heron --check-config                       # 可选：先确认定义合法
+heron --flow .agents/code_review.yml --serve   # 换个 flow 路径
 ```
 
 ## 复制到自己的项目
