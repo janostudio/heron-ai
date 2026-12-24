@@ -107,6 +107,10 @@ func TestSubmit2SecondInputIsQueuedNotRefused(t *testing.T) {
 	if _, first, err := e.do(http.MethodPost, "/api/sessions/"+sessionID+"/turns", map[string]any{"input": "第一句"}); err != nil || first != http.StatusAccepted {
 		t.Fatalf("first submit: status=%d err=%v", first, err)
 	}
+	// Wait until the first turn has actually asked the model: a second input
+	// arriving before that is steered into the first turn instead of queuing.
+	waitForModelRequest(t, e, "You are 接待", 20*time.Second)
+
 	// Second submit must be accepted, not refused.
 	secondBody, secondStatus, err := e.do(
 		http.MethodPost, "/api/sessions/"+sessionID+"/turns", map[string]any{"input": "第二句"},
