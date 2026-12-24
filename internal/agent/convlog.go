@@ -63,9 +63,20 @@ func ReplayConversation(events []storage.SessionEvent, callTurnID string) Replay
 		Messages: make([]types.Message, 0, len(ordered)),
 		Full:     make([]types.Message, 0, len(ordered)),
 	}
+	// Image messages for a tool batch belong after every tool result of that
+	// batch, matching the live conversation; interleaving them breaks the
+	// tool_calls pairing strict providers enforce.
+	var pendingImages []types.Message
+	flushImages := func() {
+		for _, message := range pendingImages {
+			result.append(message)
+		}
+		pendingImages = nil
+	}
 	for _, event := range ordered {
 		switch event.Type {
 		case types.EventAgentTurnStarted:
+			flushImages()
 			input := strings.TrimSpace(payloadString(event.Payload, "input"))
 			if input == "" {
 				// A wake-up turn carries no user message of its own.
@@ -74,6 +85,7 @@ func ReplayConversation(events []storage.SessionEvent, callTurnID string) Replay
 			result.append(types.Message{Role: "user", Content: input})
 
 		case types.EventAgentModelResponse:
+			flushImages()
 			message := modelResponseMessage(event.Payload)
 			if strings.TrimSpace(message.Content) == "" && len(message.ToolCalls) == 0 {
 				continue
@@ -82,8 +94,12 @@ func ReplayConversation(events []storage.SessionEvent, callTurnID string) Replay
 
 		case types.EventToolCallCompleted, types.EventToolCallFailed:
 			result.append(toolResultMessage(event.Payload))
+			if imageMessage, ok := toolResultImageMessage(event.Payload); ok {
+				pendingImages = append(pendingImages, imageMessage)
+			}
 
 		case types.EventContextCompacted:
+			flushImages()
 			result.applyCompaction(ReplayedCompaction{
 				Seq:          event.Seq,
 				Summary:      payloadString(event.Payload, "summary"),
@@ -91,6 +107,7 @@ func ReplayConversation(events []storage.SessionEvent, callTurnID string) Replay
 			})
 		}
 	}
+	flushImages()
 	return result
 }
 

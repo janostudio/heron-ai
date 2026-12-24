@@ -220,6 +220,104 @@ func (m *MessageContextManager) SetToolSchemas(schemas []types.JSONSchema) {
 	m.tools = cloneSchemas(schemas)
 }
 
+// DefaultMaxContextImages bounds how many messages carrying image attachments
+// stay in the active context. Long visual sessions would otherwise pay for
+// every screenshot on every later request.
+const DefaultMaxContextImages = 8
+
+// TrimImageHistory replaces the oldest image attachments once the active
+// context holds more than max image messages. The messages themselves stay so
+// tool_call pairing and message order remain valid; only the attachments become
+// a text note. A non-positive max uses DefaultMaxContextImages.
+func (m *MessageContextManager) TrimImageHistory(max int) {
+	if m == nil {
+		return
+	}
+	if max <= 0 {
+		max = DefaultMaxContextImages
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sanitizeImagesLocked(true, max)
+}
+
+// SanitizeImages enforces the image policy on the active context: a model that
+// does not accept images keeps none, and at most max image messages keep their
+// attachments. Dropped attachments become a text note; the messages stay so
+// tool_call pairing and order remain valid.
+func (m *MessageContextManager) SanitizeImages(acceptImages bool, max int) {
+	if m == nil {
+		return
+	}
+	if max <= 0 {
+		max = DefaultMaxContextImages
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sanitizeImagesLocked(acceptImages, max)
+}
+
+func (m *MessageContextManager) sanitizeImagesLocked(acceptImages bool, max int) {
+	withImages := make([]int, 0, len(m.active))
+	for index := range m.active {
+		if hasImageParts(m.active[index]) {
+			withImages = append(withImages, index)
+		}
+	}
+	if !acceptImages {
+		for _, index := range withImages {
+			m.active[index] = dropImageParts(m.active[index])
+		}
+		return
+	}
+	for len(withImages) > max {
+		index := withImages[0]
+		withImages = withImages[1:]
+		m.active[index] = dropImageParts(m.active[index])
+	}
+}
+
+// contentPartKind resolves one part's media kind the way the model converters
+// do: Media.Kind wins, and an empty Kind falls back to the part type.
+func contentPartKind(part types.ContentPart) string {
+	if part.Media != nil && strings.TrimSpace(part.Media.Kind) != "" {
+		return strings.ToLower(strings.TrimSpace(part.Media.Kind))
+	}
+	return strings.ToLower(strings.TrimSpace(part.Type))
+}
+
+func hasImageParts(message types.Message) bool {
+	for _, part := range message.Parts {
+		if part.Media != nil && contentPartKind(part) == "image" {
+			return true
+		}
+	}
+	return false
+}
+
+func dropImageParts(message types.Message) types.Message {
+	kept := make([]types.ContentPart, 0, len(message.Parts))
+	removed := 0
+	for _, part := range message.Parts {
+		if part.Media != nil && contentPartKind(part) == "image" {
+			removed++
+			continue
+		}
+		kept = append(kept, part)
+	}
+	if removed == 0 {
+		return message
+	}
+	message.Parts = kept
+	note := fmt.Sprintf("[%d earlier image(s) omitted to bound context size]", removed)
+	if message.Content == "" {
+		message.Content = note
+	} else {
+		message.Content += "\n" + note
+	}
+	return message
+}
+
 func (m *MessageContextManager) ToolSchemaHash() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

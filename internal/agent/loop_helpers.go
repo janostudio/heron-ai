@@ -242,7 +242,37 @@ func toolResultEventFields(result *types.ToolResult) map[string]any {
 	for key, value := range result.Metadata {
 		fields[key] = value
 	}
+	if len(result.Media) > 0 {
+		fields["media"] = mediaEventRefs(result.Media)
+	}
 	return fields
+}
+
+// mediaEventRef is the session-event form of one media attachment: references
+// only, because the bytes stay in the media store and a session log must not
+// carry them.
+type mediaEventRef struct {
+	ID         string `json:"id,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	MIMEType   string `json:"mime_type,omitempty"`
+	StorageRef string `json:"storage_ref,omitempty"`
+	SizeBytes  int64  `json:"size_bytes,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+}
+
+func mediaEventRefs(media []types.MediaAttachment) []mediaEventRef {
+	refs := make([]mediaEventRef, 0, len(media))
+	for _, item := range media {
+		refs = append(refs, mediaEventRef{
+			ID:         item.ID,
+			Kind:       item.Kind,
+			MIMEType:   item.MIMEType,
+			StorageRef: item.StorageRef,
+			SizeBytes:  item.SizeBytes,
+			SHA256:     item.SHA256,
+		})
+	}
+	return refs
 }
 
 // toolFailureEventFields is the payload for a failed call. The class and the

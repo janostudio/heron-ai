@@ -42,6 +42,16 @@ func (t *TurnLoop) replayAgentContext(ctx context.Context, req types.AgentReques
 	// and a strict provider rejects the request with "tool calls and tool
 	// results do not match" (ISSUE-replay-missing-tool-call-failed).
 	var pendingCallIDs []string
+	// Image messages for a tool batch are appended after every tool result of
+	// that batch, matching the live conversation: a user message between two
+	// tool results breaks the tool_calls pairing strict providers enforce.
+	var pendingImages []types.Message
+	flushImages := func() {
+		if len(pendingImages) > 0 {
+			current = append(current, pendingImages...)
+			pendingImages = nil
+		}
+	}
 	for _, event := range replay.Events {
 		if event.CallID != req.CallID {
 			continue
@@ -61,6 +71,7 @@ func (t *TurnLoop) replayAgentContext(ctx context.Context, req types.AgentReques
 		}
 		switch event.Type {
 		case types.EventAgentModelResponse:
+			flushImages()
 			msg := modelResponseMessage(event.Payload)
 			current = append(current, msg)
 			pendingCallIDs = callIDsOf(msg)
@@ -77,7 +88,11 @@ func (t *TurnLoop) replayAgentContext(ctx context.Context, req types.AgentReques
 			}
 			pendingCallIDs = dropFirst(pendingCallIDs, msg.ToolCallID)
 			current = append(current, msg)
+			if imageMsg, ok := toolResultImageMessage(event.Payload); ok {
+				pendingImages = append(pendingImages, imageMsg)
+			}
 		case types.EventAgentFeedback:
+			flushImages()
 			// A feedback event may carry the model's raw output (raw_text) when
 			// the retry branch it accompanies did not emit a model_response —
 			// e.g. a structured-output validation failure. Restore the
@@ -88,9 +103,11 @@ func (t *TurnLoop) replayAgentContext(ctx context.Context, req types.AgentReques
 			}
 			current = append(current, types.Message{Role: "user", Content: payloadString(event.Payload, "content")})
 		case types.EventContextCompacted:
+			flushImages()
 			current = foldCompacted(current, initialLen, payloadString(event.Payload, "summary"), payloadInt(event.Payload, "dropped_count"))
 		}
 	}
+	flushImages()
 	return repairToolCallPairing(current)
 }
 

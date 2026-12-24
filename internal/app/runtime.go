@@ -569,7 +569,8 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// unusable, but it must not be silent either, so every failure is logged
 	// with the server name and the reason.
 	mcpAdapter := mcp.NewMCPAdapter(mcp.Options{
-		GlobalEnv: injectEnv,
+		GlobalEnv:  injectEnv,
+		MediaStore: mediaStore,
 		OnProgress: func(server, tool string, progress, total float64, message string) {
 			logging.Info("mcp tool progress", map[string]any{
 				"server":   server,

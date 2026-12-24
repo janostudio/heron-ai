@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,17 @@ const clientName = "heron-engine"
 // maxToolPages bounds tools/list pagination. A server that keeps returning a
 // cursor forever would otherwise hang the handshake.
 const maxToolPages = 100
+
+// Image blocks arrive inline as base64, so they are capped and stored as media
+// references before the result reaches a task record, a checkpoint or a model
+// request.
+const (
+	// MaxToolImageBytes bounds one stored image returned by a tool call.
+	MaxToolImageBytes = 5 << 20
+	// MaxToolImagesPerResult bounds the images kept from one tool result; any
+	// beyond it are dropped and noted in the result text.
+	MaxToolImagesPerResult = 4
+)
 
 // ToolDefinition is one tool as an MCP server describes it.
 type ToolDefinition struct {
@@ -56,6 +68,9 @@ type Client struct {
 	tools   []ToolDefinition
 	server  ServerInfo
 	version string
+	// mediaStore persists image blocks returned by tools. Nil drops them with
+	// a note in the result text.
+	mediaStore types.MediaStore
 
 	// progress maps a tools/call progressToken to the callback waiting for it.
 	// notifications/progress arrives on the transport without a request id, so
@@ -76,6 +91,17 @@ type ServerInfo struct {
 // not here, so a caller that fails to connect never owns a running child.
 func NewClient(name string, transport Transport) *Client {
 	return &Client{name: name, transport: transport}
+}
+
+// SetMediaStore lets a client persist image blocks returned by tool calls.
+// Without a store the image blocks are dropped and the result text says so.
+func (c *Client) SetMediaStore(store types.MediaStore) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.mediaStore = store
+	c.mu.Unlock()
 }
 
 // EnableReconnect lets the client rebuild its transport when the server dies.
@@ -281,7 +307,7 @@ func (c *Client) CallToolWithProgress(
 	if err := json.Unmarshal(res.Result, &out); err != nil {
 		return nil, fmt.Errorf("mcp server %q: decode tools/call result: %w", c.name, err)
 	}
-	return out.toToolResult(c.name), nil
+	return out.toToolResult(ctx, c.name, c.currentMediaStore()), nil
 }
 
 // bindNotifications routes server notifications from the transport to this
@@ -380,6 +406,12 @@ func (c *Client) currentTransport() Transport {
 	return c.transport
 }
 
+func (c *Client) currentMediaStore() types.MediaStore {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.mediaStore
+}
+
 func (c *Client) canReconnect() bool {
 	return c != nil && c.reconnect != nil && c.reconnectAttempts > 0
 }
@@ -467,6 +499,8 @@ type callToolResult struct {
 type contentBlock struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     string `json:"data,omitempty"`
 	Resource *struct {
 		URI      string `json:"uri"`
 		MimeType string `json:"mimeType"`
@@ -482,15 +516,33 @@ type contentBlock struct {
 // result flagged isError is moved into Error and its text cleared, because a
 // failed call whose "content" also looks successful is how an agent ends up
 // treating a stack trace as evidence.
-func (r callToolResult) toToolResult(server string) *types.ToolResult {
+//
+// Image blocks are stored as media references instead of being inlined into
+// the text: Content stays a model-facing string, and the runtime decides
+// whether the selected model can see the images. Anything dropped on the way
+// is noted in the text so the model knows something was omitted.
+func (r callToolResult) toToolResult(ctx context.Context, server string, store types.MediaStore) *types.ToolResult {
 	parts := make([]string, 0, len(r.Content))
+	var imageBlocks []contentBlock
 	for _, block := range r.Content {
 		switch {
+		case block.Type == "image":
+			imageBlocks = append(imageBlocks, block)
 		case block.Text != "":
 			parts = append(parts, block.Text)
 		case block.Resource != nil && block.Resource.Text != "":
 			parts = append(parts, block.Resource.Text)
 		}
+	}
+	var media []types.MediaAttachment
+	if r.IsError {
+		if len(imageBlocks) > 0 {
+			parts = append(parts, fmt.Sprintf("[%d image(s) omitted from failed result]", len(imageBlocks)))
+		}
+	} else {
+		var notes []string
+		media, notes = storeToolImages(ctx, store, imageBlocks)
+		parts = append(parts, notes...)
 	}
 	content := strings.Join(parts, "\n")
 	if content == "" && r.StructuredContent != nil {
@@ -502,6 +554,7 @@ func (r callToolResult) toToolResult(server string) *types.ToolResult {
 		Success:  !r.IsError,
 		Content:  content,
 		Metadata: map[string]any{"mcp_server": server},
+		Media:    media,
 	}
 	if r.IsError {
 		result.Error = content
@@ -509,6 +562,52 @@ func (r callToolResult) toToolResult(server string) *types.ToolResult {
 			result.Error = "MCP tool reported an error without a message"
 		}
 		result.Content = ""
+		result.Media = nil
 	}
 	return result
+}
+
+// storeToolImages persists the image blocks of one result as media references.
+// It returns the stored attachments and the notes that tell the model about any
+// image that could not be stored, so a missing image is visible in the result
+// instead of silently gone.
+func storeToolImages(ctx context.Context, store types.MediaStore, blocks []contentBlock) ([]types.MediaAttachment, []string) {
+	if len(blocks) == 0 {
+		return nil, nil
+	}
+	if store == nil {
+		return nil, []string{"[image omitted: media storage is not configured]"}
+	}
+	media := make([]types.MediaAttachment, 0, len(blocks))
+	var notes []string
+	for index, block := range blocks {
+		if len(media) >= MaxToolImagesPerResult {
+			notes = append(notes, fmt.Sprintf("[%d image(s) omitted: at most %d are kept per tool result]",
+				len(blocks)-index, MaxToolImagesPerResult))
+			break
+		}
+		if block.Data == "" {
+			notes = append(notes, "[image omitted: empty image data]")
+			continue
+		}
+		if size := base64.StdEncoding.DecodedLen(len(block.Data)); size > MaxToolImageBytes {
+			notes = append(notes, fmt.Sprintf("[image omitted: %d bytes exceeds the %d byte limit]", size, MaxToolImageBytes))
+			continue
+		}
+		stored, err := store.Store(ctx, types.MediaAttachment{
+			Kind:       "image",
+			MIMEType:   block.MimeType,
+			Name:       fmt.Sprintf("tool-image-%d", index+1),
+			DataBase64: block.Data,
+		})
+		if err != nil {
+			notes = append(notes, "[image omitted: "+err.Error()+"]")
+			continue
+		}
+		media = append(media, stored)
+	}
+	if len(media) == 0 {
+		return nil, notes
+	}
+	return media, notes
 }

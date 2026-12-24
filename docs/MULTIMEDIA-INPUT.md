@@ -138,6 +138,31 @@ request construction time.
 `ModelRequestStats.media_part_count` records whether a request contained
 structured media parts without persisting the media body.
 
+## Tool results with media
+
+MCP tools may return image content blocks alongside their text (for example a
+screenshot). Those blocks are stored in the media store as references
+(`ToolResult.Media`); the base64 body never enters a tool message, a task
+record, a checkpoint or a session event. One result keeps at most
+`MaxToolImagesPerResult` images of at most `MaxToolImageBytes` each; anything
+dropped is noted in the result text.
+
+When a result carries images and the selected model accepts image input
+(`supportsImages`, default true), the loop appends a user message holding the
+images after the tool results of that round. The images travel as the next user
+message rather than inside the tool message: OpenAI-compatible Chat Completions
+accept only text on a tool message, and strict providers reject another role
+between an assistant `tool_calls` message and its tool results.
+
+When the model does not accept images, the images are omitted and the tool
+result text says so. The active context keeps at most `DefaultMaxContextImages`
+image messages; older images become a text note. Image parts are charged a fixed
+token budget by the context estimator, so screenshots are not treated as free
+while the provider charges for them.
+
+Audio and video tool results are not attached to the model context: a tool that
+produces them returns a file path or a transcript instead.
+
 ## Tests
 
 From `heron-ai`:

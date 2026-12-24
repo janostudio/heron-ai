@@ -583,8 +583,32 @@ func (defaultContextTokenEstimator) EstimateMessages(messages []types.Message) i
 		}
 		total += estimateContextText(message.ToolCallID)
 		total += estimateContextText(message.ToolName)
+		for _, part := range message.Parts {
+			if part.Media != nil {
+				total += estimateMediaTokens(part)
+				continue
+			}
+			total += estimateContextText(part.Text)
+		}
 	}
 	return total
+}
+
+// defaultImageTokenEstimate charges one image part a fixed budget. Providers
+// bill an image by its pixels, not by its stored byte count, and the bytes
+// never appear in the prompt text — without a charge here a turn full of
+// screenshots looks free to the local context budget until the provider rejects
+// the request as too long. Over-estimating compacts earlier, which is the safe
+// direction.
+const defaultImageTokenEstimate = 1024
+
+// estimateMediaTokens charges a media part that is sent to the model. Kinds
+// that stay as stored references (never attached to a request) cost nothing.
+func estimateMediaTokens(part types.ContentPart) int {
+	if contentPartKind(part) == "image" {
+		return defaultImageTokenEstimate
+	}
+	return 0
 }
 
 func (defaultContextTokenEstimator) EstimateTools(tools []types.JSONSchema) int {
