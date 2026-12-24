@@ -20,18 +20,15 @@ import (
 func TestQueue5InputDuringApprovalIsRefusedNotQueued(t *testing.T) {
 	judge(t, "I-QUEUE-2", "dispatch")
 
-	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-QUEUE-2", scriptEnabled: true})
+	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-QUEUE-2"})
 	e.Mock.script(
-		toolStep("REPL", map[string]any{"code": `
-			const pkg = tools.Read({file: "package.json"});
-			return {len: pkg.content.length};
-		`}),
-		textStep("读完了"),
+		toolStep("Write", map[string]any{"file": ".env", "content": "SECRET=1"}),
+		textStep("写完了"),
 	)
 
-	result := e.runTurn(map[string]any{"input": "用脚本读文件"})
+	result := e.runTurn(map[string]any{"input": "写一个环境文件"})
 	if len(result.PendingApprovals) == 0 {
-		t.Fatalf("REPL ran without asking for approval; status=%q", result.Turn.StopReason)
+		t.Fatalf("writing .env did not ask for approval; status=%q", result.Turn.StopReason)
 	}
 	approval := result.PendingApprovals[0]
 

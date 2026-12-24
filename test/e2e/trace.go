@@ -78,6 +78,9 @@ var intentText = map[string]string{
 	"I-OBS-1":        "过程日志能定位到它所属的会话",
 	"I-OBS-2":        "定位会话不依赖 debug 级别（生产默认级别即可定位）",
 	"I-OBS-3":        "一次失败可仅凭产物定位",
+	"I-RECORDS-1":    "派发携带的 Flow record 必须送到未声明它的目标 Team",
+	"I-RECORDS-2":    "ListTeams 暴露 Team 的 output_description 与 produces",
+	"I-RECORDS-3":    "失败派发后的唤醒回合在重新派发时不得被判回合失败",
 }
 
 // intentCatches says which defect class a case is built to expose. It is part of
@@ -114,6 +117,9 @@ var intentCatches = map[string]string{
 	"I-TARGET-3":     "指名后仍在入口起跑：名字解析正确却没有生效",
 	"I-TARGET-4":     "只接受人发起的 Team 被模型自己派进去：诊断对象被自己的模型调用",
 	"I-TARGET-5":     "指名的消息插进正在跑的回合（被问的那个 Team 自己回答），或排队后丢目标在入口起跑",
+	"I-RECORDS-1":    "携带的 record 没有进入目标 Team 的模型上下文",
+	"I-RECORDS-2":    "目录只有 record 名，没有字段说明",
+	"I-RECORDS-3":    "重新派发已开始，唤醒回合仍以 failed 收尾",
 	"I-STREAM-1":     "事件无序号或乱序，无法重放与断点续订",
 	"I-STREAM-2":     "续订重复投递或漏帧（客户端重复渲染/丢结论）",
 	"I-STREAM-3":     "订阅提前关闭，派发后的结论永远收不到",

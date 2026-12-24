@@ -37,13 +37,15 @@ heron-ai/
 
 | Package | Responsibility |
 |---|---|
-| `runtime` | Flow / Team / Call runtimes: turn lifecycle, activation, record routing |
-| `agent` | One AgentTurn: LLM/tool loop, prompt assembly hooks, guardrail, signal parser, HITL, structured output, spawn handling |
-| `agentstore` | Inserts dynamically spawned child calls into the invoking Team's DAG |
+| `runtime/flow` | FlowSession / FlowTurn lifecycle, routing, mailbox dispatch, task ledger, record selection, recovery |
+| `runtime/team` | TeamTurn scheduling, call batching, per-call record inputs, spawn insertion |
+| `runtime/call` | Agent / Command / Webhook / Classify executors, durable tool tasks |
+| `agent` | One AgentTurn: LLM/tool loop, tool schemas, prompt assembly hooks, guardrail, signal parser, HITL, structured output, spawn handling |
+| `agentstore` | Spawned-call insertion, per-agent-instance state locks, call record registry |
 | `prompt` | Builtin prompt fragments and prompt provenance |
 | `model` | Provider abstraction (`openai_chat`, `anthropic_messages`), profile defaults, fallback router |
 | `tool` | Tool registry, executor, builtin tools, Bash policy, path scope |
-| `skill` | Skill registry, loader, and the injector that appends each declared skill's body and tools to the prompt |
+| `skill` | Skill registry, loader, and the injector that renders a skill index (name, purpose, path) and grants each declared skill's tools; bodies are read on demand, only pathless skills are inlined |
 | `knowledge` | Markdown knowledge wiki (topics, tags, `[[links]]`, `![[transclusions]]`, generated indexes), derived SQLite search/link index, knowledge pointer, learn progress and summarizer (agentic search; no injector) |
 | `state` | Session state snapshots (`state.md`) plus per-agent-instance state blocks under `.agents/data/sessions/<fs_id>/agent-state/<instance>/<agent>/` |
 | `storage` | File store and run-state persistence (append-only JSONL) |
@@ -59,7 +61,16 @@ heron-ai/
 | `osenv` | Merges `settings.json` `env` into every subprocess environment |
 | `sessionlist` | Session list, history and chat-event search backed by a derived SQLite index (`.agents/data/session-index/sessions.db`) over the JSONL logs |
 | `eval` | Correlation IDs and fact derivation; consumed by the Web record view (`/api/sessions/{id}/record`), not surfaced in CLI/TUI |
+| `evalrun` | Eval case loading, workspace preparation, model mock observation and result reporting |
+| `decision` | Decision-model client for `classify` calls (yes/no, choice, score) |
+| `flowtarget` | Splits the optional `@team` prefix from user messages (shared by terminal, HTTP, JSON-RPC) |
+| `metrics` | Process-local counters and `GET /metrics` text rendering |
+| `trace` | Trace ID propagation helpers |
+| `searchtext` | Query/text tokenisation shared by search surfaces |
+| `tool/script` | REPL script runtime: execution engine, sandboxed bindings, permission pauses |
+| `transport/im` | IM transport core, platform adapters (Feishu / WeCom), rendering |
 | `extension` | Extension registry (registration only; no script runtime is bundled) |
+| `slotyield` | Context-carried callback letting a running task yield its instance slot to the next queued task |
 
 Two of these are easy to misread:
 
@@ -112,7 +123,7 @@ failed turn never turns the conversation into a dead session.
 Each agent can be configured with:
 
 - **Persona**: Role, goal, backstory
-- **Tools**: Builtin tool schemas are declared in `internal/agent/runtime.go`
+- **Tools**: Builtin tool schemas are declared in `internal/agent/tool_schemas.go`
   (`builtinSchemas`) — Read, Write, Bash, WebSearch, WebFetch, CodeNav,
   AskUserQuestion, Grep, Glob, TodoWrite, TodoRead, Spawn, ListTeams, Team,
   TeamSession, Collect, ScheduleWakeup, CancelWakeup, State, Define, Knowledge. An agent
@@ -132,8 +143,9 @@ Each agent can be configured with:
   (keyless, search only); `tinyfish`, `brave` and `tavily` need an `api_key`
   and fail closed without one, while `direct` fetches locally. See
   `docs/configuration/settings.md` and `docs/configuration/agent.md`.
-- **Skills**: Packaged tool + prompt combinations. The injector appends each
-  declared skill's body in full — there is no listing layer or on-demand load.
+- **Skills**: Packaged tool + prompt combinations. The injector appends a skill
+  index (name, purpose, path) to the prompt and the model reads the body on
+  demand; a skill with no known path still has its body inlined.
 - **Knowledge**: Markdown entries reached by agentic search (the model uses
   `Read` / `Grep` / `Glob`; a pointer block names the directories). There is no
   engine-side index or injector.

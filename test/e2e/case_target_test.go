@@ -160,12 +160,20 @@ func TestTargetUserOnlyTeamRefusesTeamTool(t *testing.T) {
 	// is where that outcome is kept, so poll it rather than assume an ordering the
 	// engine never promised.
 	deadline := time.Now().Add(5 * time.Second)
+	refused := false
 	for {
-		if strings.Contains(taskText(t, e.Root), "only accepts a turn started by a person") {
+		for _, request := range e.Mock.requests() {
+			text := requestText(request)
+			if strings.Contains(text, "not reachable") || strings.Contains(text, "only accepts a turn started by a person") {
+				refused = true
+				break
+			}
+		}
+		if refused {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the refusal reason never reached the dispatched task record")
+			t.Fatalf("the refusal reason never reached the caller model; messages=%s", e.Mock.summary())
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

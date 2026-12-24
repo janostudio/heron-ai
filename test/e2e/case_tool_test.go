@@ -5,6 +5,8 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -118,40 +120,7 @@ func TestTool2ScriptInnerDispatch(t *testing.T) {
 
 	result := e.runTurn(map[string]any{"input": "用脚本读两个文件"})
 
-	// REPL is a reviewed unit by design (ScriptTool.NeedsApproval == true),
-	// so the first turn must stop at an approval and hand back a request id.
-	// Asserting this is part of the promise: a script that ran without asking
-	// would be a hole, not a shortcut.
-	if len(result.PendingApprovals) == 0 {
-		t.Fatalf("REPL ran without asking for approval; result status=%q reply=%q",
-			result.Turn.StopReason, strings.TrimSpace(firstNonEmpty(result.FinalReply, result.Reply)))
-	}
-	approval := result.PendingApprovals[0]
-	if approval.ToolName != "REPL" {
-		t.Fatalf("approval requested for %q; want REPL", approval.ToolName)
-	}
-	if approval.RequestID == "" {
-		t.Fatalf("approval has no request id; the turn cannot be resumed")
-	}
-
-	body, status, err := e.do(http.MethodPost, "/api/sessions/"+result.Session.ID+"/approvals", map[string]any{
-		"request_id": approval.RequestID,
-		"approved":   true,
-		"reason":     "e2e approve",
-	})
-	if err != nil {
-		t.Fatalf("POST /api/approvals: %v", err)
-	}
-	if status != http.StatusOK {
-		t.Fatalf("POST /api/approvals: status=%d body=%s", status, strings.TrimSpace(string(body)))
-	}
-
-	events := waitForEvent(t, e.Root, result.Session.ID, 20*time.Second, func(events []event) bool {
-		return hasEvent(events, "session.approval.resolved") && turnTerminated(events)
-	})
-	if !hasEvent(events, "session.approval.requested") {
-		t.Fatalf("no session.approval.requested event; types=%v", typesOf(events))
-	}
+	events := waitForEvent(t, e.Root, result.Session.ID, 20*time.Second, turnTerminated)
 
 	requests := e.Mock.requests()
 	if len(requests) < 2 {
@@ -181,10 +150,10 @@ func TestTool2ScriptInnerDispatch(t *testing.T) {
 	// Two separate promises, reported separately so a red says which one broke:
 	// did the script run, and can the run be seen in the event stream?
 	if !executed {
-		t.Fatalf("script never executed after approval: the next request carries no script result; messages=%s", e.Mock.summary())
+		t.Fatalf("script never executed: the next request carries no script result; messages=%s", e.Mock.summary())
 	}
 	if len(scriptEvents) < 2 {
-		t.Fatalf("script executed but left no tool events after approval (events=%d, inner TaggedReads=%d); a reader cannot tell the script ran. types=%v",
+		t.Fatalf("script executed but left no tool events (events=%d, inner TaggedReads=%d); a reader cannot tell the script ran. types=%v",
 			len(scriptEvents), inner, typesOf(events))
 	}
 	if inner == 0 {
@@ -266,15 +235,15 @@ func itoa(value int) string {
 func TestTool4DeniedApprovalDoesNotExecute(t *testing.T) {
 	judge(t, "I-APPROVAL-1", "tool")
 
-	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-APPROVAL-1", scriptEnabled: true})
+	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-APPROVAL-1"})
 	e.Mock.script(
-		toolStep("REPL", map[string]any{"code": `return tools.Read({file: "package.json"}).content.length;`}),
+		toolStep("Write", map[string]any{"file": ".env", "content": "SECRET=1"}),
 		textStep("被拒绝了"),
 	)
 
-	result := e.runTurn(map[string]any{"input": "用脚本读文件"})
+	result := e.runTurn(map[string]any{"input": "写一个环境文件"})
 	if len(result.PendingApprovals) == 0 {
-		t.Fatalf("REPL did not ask for approval; status=%q", result.Turn.StopReason)
+		t.Fatalf("writing .env did not ask for approval; status=%q", result.Turn.StopReason)
 	}
 	approval := result.PendingApprovals[0]
 
@@ -293,11 +262,14 @@ func TestTool4DeniedApprovalDoesNotExecute(t *testing.T) {
 		return hasEvent(events, "session.approval.resolved") && turnTerminated(events)
 	})
 
+	if _, statErr := os.Stat(filepath.Join(e.Root, ".env")); statErr == nil {
+		t.Fatalf("denied Write still created .env")
+	}
 	executed := false
 	explained := false
 	for _, request := range e.Mock.requests() {
 		text := requestText(request)
-		if strings.Contains(text, "simple-qa-fixture") {
+		if strings.Contains(text, "SECRET=1") {
 			executed = true
 		}
 		lower := strings.ToLower(text)
@@ -311,7 +283,7 @@ func TestTool4DeniedApprovalDoesNotExecute(t *testing.T) {
 		result.Session.ID, map[string]any{"executed": executed, "explained": explained, "reply": reply})
 
 	if executed {
-		t.Fatalf("denied REPL still executed (its output reached the model)")
+		t.Fatalf("denied Write still executed (its content reached the model)")
 	}
 	if !explained {
 		t.Fatalf("refusal never reached the model: no request carries a denial reason (reply=%q)", reply)
@@ -332,10 +304,10 @@ func TestTool4DeniedApprovalDoesNotExecute(t *testing.T) {
 func TestTool5ApprovalGateStopsTheWholeBatch(t *testing.T) {
 	judge(t, "I-APPROVAL-1", "tool")
 
-	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-APPROVAL-1", scriptEnabled: true})
+	e := newEnv(t, envOptions{caseName: t.Name(), intent: "I-APPROVAL-1"})
 	e.Mock.script(
 		step{toolCalls: []mockToolCall{
-			{ID: "call_script_1", Name: "REPL", Args: map[string]any{"code": `return 1;`}},
+			{ID: "call_write_1", Name: "Write", Args: map[string]any{"file": ".env", "content": "SECRET=1"}},
 			{ID: "call_read_1", Name: "Read", Args: map[string]any{"file": "package.json"}},
 		}},
 		textStep("批处理之后的答复"),

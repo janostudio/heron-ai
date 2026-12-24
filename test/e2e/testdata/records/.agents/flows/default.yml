@@ -1,0 +1,17 @@
+id: e2e_records
+entry: desk
+
+teams:
+  desk:
+    team: desk_team
+    can_activate:
+      - worker
+    inputs:
+      user_message: true
+
+  worker:
+    team: worker_team
+    # No flow_records declared: a record reaches this Team only when the
+    # dispatcher carries it with Team(records: [...]).
+    inputs:
+      user_message: true

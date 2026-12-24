@@ -13,13 +13,28 @@ import (
 )
 
 // taskRecords reads the durable tool-task files the engine wrote. The engine
-// keeps them under tool-tasks/; tasks/ holds the other task flavour, so both
-// are scanned rather than assuming one layout.
+// keeps them per session under .agents/data/sessions/<id>/{tool-tasks,tasks};
+// older layouts put them under .agents/data/, so both places are scanned.
 func taskRecords(t *testing.T, root string) []map[string]any {
 	t.Helper()
+	dataDir := filepath.Join(root, ".agents", "data")
+	dirs := []string{
+		filepath.Join(dataDir, "tool-tasks"),
+		filepath.Join(dataDir, "tasks"),
+	}
+	if entries, err := os.ReadDir(filepath.Join(dataDir, "sessions")); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			dirs = append(dirs,
+				filepath.Join(dataDir, "sessions", entry.Name(), "tool-tasks"),
+				filepath.Join(dataDir, "sessions", entry.Name(), "tasks"),
+			)
+		}
+	}
 	var out []map[string]any
-	for _, dir := range []string{"tool-tasks", "tasks"} {
-		full := filepath.Join(root, ".agents", "data", dir)
+	for _, full := range dirs {
 		entries, err := os.ReadDir(full)
 		if err != nil {
 			continue

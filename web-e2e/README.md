@@ -58,21 +58,11 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 - 断言放 `run.mjs` 的 `run("名字", async () => { ... })` 块里，用 `check` / `checkEqual`
 - 注意 `<details>` 折叠时 `innerText` 为空，读取里面的内容要用 `textContent`
 
-## 没有接 CI
+## CI
 
-CI 现在只有 Go（build / test -race / lint）。接这套要在 workflow 里加 node + 浏览器，会让流水线多一到两分钟并多一个外部依赖，所以暂未接。要接的话：
+已接入 `.github/workflows/ci.yml` 的 `web-e2e` job：装 Node 20、`npm ci`、安装
+Chromium 后执行 `node run.mjs`。本地没有浏览器时可复用已安装的 chromium：
 
-```yaml
-  web-e2e:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
-        with: { node-version: '20' }
-      - run: npm ci
-        working-directory: web-e2e
-      - run: npx playwright install --with-deps chromium
-        working-directory: web-e2e
-      - run: node run.mjs
-        working-directory: web-e2e
+```bash
+CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node run.mjs
 ```

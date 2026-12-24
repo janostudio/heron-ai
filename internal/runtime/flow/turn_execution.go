@@ -1,0 +1,871 @@
+package flow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+func (r *Runtime) runTurnWithContext(ctx context.Context, session types.FlowSession, input string, blocks []types.ContextBlock, target, taskKey string) (types.FlowTurnResult, error) {
+	return r.runTurnWithContextOrigin(ctx, session, input, blocks, target, taskKey, "", nil, nil)
+}
+
+// runTurnWithContextOrigin is runTurnWithContext for a turn that carries an
+// explicit origin (event / schedule) and the dispatch values its event's
+// mapping produced. The origin is "" for an ordinary user turn.
+func (r *Runtime) runTurnWithContextOrigin(
+	ctx context.Context,
+	session types.FlowSession,
+	input string,
+	blocks []types.ContextBlock,
+	target, taskKey, origin string,
+	dispatchParams map[string]string,
+	trigger *types.TriggerInfo,
+) (types.FlowTurnResult, error) {
+	if origin == "" {
+		origin = turnOriginUser
+	}
+	defs := r.definitions.Snapshot()
+	if strings.TrimSpace(target) == "" {
+		return r.runTurnWithOrigin(ctx, defs, session, input, blocks, []activation{
+			{teamID: defs.Flow.EntryTeamID, trigger: trigger},
+		}, origin, time.Time{}, nil, nil)
+	}
+	// An explicitly named Team carries force. The in-turn gate judges depends_on
+	// by what finished inside *this* turn, which cannot see a dependency that ran
+	// in an earlier one; the caller already answered that question against the
+	// session's records before the turn started, so re-asking it here would refuse
+	// exactly the case "@name" exists for: continue from this step.
+	work, err := r.userActivation(ctx, session.ID, target, taskKey, true)
+	if err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	work.dispatchParams = dispatchParams
+	work.trigger = trigger
+	return r.runTurnWithOrigin(ctx, defs, session, input, blocks, []activation{work}, origin, time.Time{}, nil, nil)
+}
+
+func (r *Runtime) runTurnWithActivations(
+	ctx context.Context,
+	session types.FlowSession,
+	input string,
+	initial []activation,
+) (types.FlowTurnResult, error) {
+	return r.runTurnWithActivationsAndContext(ctx, r.definitions.Snapshot(), session, input, nil, initial)
+}
+
+// runTurnWithActivationsAndContext executes one FlowTurn against defs. defs is
+// the single snapshot for the whole turn: the activation queue, the routing
+// decisions and the team/agent resolution all read it, and nothing in the turn
+// re-reads the store. A Swap that lands mid-turn therefore takes effect on the
+// next turn, not on this one.
+func (r *Runtime) runTurnWithActivationsAndContext(
+	ctx context.Context,
+	defs *types.Definitions,
+	session types.FlowSession,
+	input string,
+	blocks []types.ContextBlock,
+	initial []activation,
+) (types.FlowTurnResult, error) {
+	return r.runTurnWithOrigin(ctx, defs, session, input, blocks, initial, turnOriginUser, time.Time{}, nil, nil)
+}
+
+// Turn origin values recorded on FlowTurn.Origin.
+const (
+	// turnOriginUser is a turn started from the caller's input, the only turn
+	// whose reply is an answer to what the user asked.
+	turnOriginUser = "user"
+	// turnOriginMailbox is a turn woken by async dispatch mail: a Team reports
+	// back, or the entry Team summarises what came back.
+	turnOriginMailbox = "mailbox"
+	// turnOriginResume is a turn that continues a paused Tool call or approval.
+	turnOriginResume = "resume"
+	// turnOriginWakeup is a turn the session started for itself, from a note
+	// its own model left earlier. It is not a response to anything the user
+	// said, and its input block is placed in the system section for that
+	// reason.
+	turnOriginWakeup = "wakeup"
+	// turnOriginEvent is a turn an external event started. Nothing in the
+	// session asked for it, so its reply answers an event and not a person.
+	turnOriginEvent = "event"
+	// turnOriginSchedule is a turn a schedule started, on the same footing as
+	// an external event.
+	turnOriginSchedule = "schedule"
+)
+
+// turnOriginText phrases one turn's origin for the model. The input text alone
+// cannot carry this: every wake-up replays the sentence the user originally
+// typed, so a turn that exists because a dispatched Team reported back reads
+// exactly like a fresh request. Answering it as a fresh request dispatches the
+// same work a second time.
+func turnOriginText(origin string) string {
+	switch origin {
+	case turnOriginUser:
+		return "user — the message below is the user's own request."
+	case turnOriginMailbox:
+		return "mailbox — a dispatched team reported back; the user did not send a new message."
+	case turnOriginResume:
+		return "resume — this turn continues a paused tool call or approval."
+	case turnOriginWakeup:
+		return "wakeup — the session scheduled this turn for itself; there is no new user message."
+	case turnOriginEvent:
+		return "event — an external event triggered this turn, not the user; no one is waiting on a reply, so reply silent when there is nothing new to say."
+	case turnOriginSchedule:
+		return "schedule — the scheduler triggered this turn, not the user; no one is waiting on a reply, so reply silent when there is nothing new to say."
+	default:
+		return ""
+	}
+}
+
+// turnOriginWithTrigger names the event behind an event turn: the origin text
+// alone says "an event", not which source or type, and the model needs both to
+// tell one event from another.
+func turnOriginWithTrigger(text string, trigger *types.TriggerInfo) string {
+	if trigger == nil {
+		return text
+	}
+	return fmt.Sprintf("%s (source=%s, type=%s, event_id=%s)", text, trigger.Source, trigger.Type, trigger.EventID)
+}
+
+// runTurnWithOrigin is runTurnWithActivationsAndContext with an explicit
+// origin: caller input, a mailbox wake-up, or a resumed Tool call/approval.
+// Only a mailbox wake-up can be an intermediate turn; a resume is the caller
+// finishing what it started, so its reply answers them.
+func (r *Runtime) runTurnWithOrigin(
+	ctx context.Context,
+	defs *types.Definitions,
+	session types.FlowSession,
+	input string,
+	blocks []types.ContextBlock,
+	initial []activation,
+	origin string,
+	scopeSince time.Time,
+	deliveries []types.UserDelivery,
+	// pendingFailure is a condition the caller already knows is fatal for this
+	// turn — a dispatched Team that came back failed, for instance. The turn
+	// still runs (the model may say something useful about it), but it ends
+	// failed and its text is not published as a conclusion: a turn whose work
+	// did not happen must not read as an answer.
+	pendingFailure error,
+) (types.FlowTurnResult, error) {
+	// Publish that this process owns a live turn for the session, so a message
+	// arriving mid-turn is queued rather than mistaken for a crash leftover.
+	startingTeam := ""
+	if len(initial) > 0 {
+		startingTeam = initial[0].teamID
+	}
+	ctx, clearRunning := r.markTurnRunningFor(ctx, session.ID, startingTeam)
+	defer clearRunning()
+	r.closeInterruptedTurns(ctx, session.ID)
+	if err := r.validateDependencies(session.FlowID); err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	if r.teams == nil {
+		return types.FlowTurnResult{}, errors.New("team runtime is nil")
+	}
+
+	session.Status = types.SessionRunning
+	session.UpdatedAt = time.Now().UTC()
+	flowAttempt := 1
+	recoveryOf := ""
+	for _, initialActivation := range initial {
+		if initialActivation.attempt > flowAttempt {
+			flowAttempt = initialActivation.attempt
+		}
+		if recoveryOf == "" {
+			recoveryOf = initialActivation.recoveryOf
+		}
+	}
+	turn := types.FlowTurn{
+		ID:            newID("ft"),
+		FlowSessionID: session.ID,
+		// Origin of this turn, and whether its reply answers the user. A
+		// wake-up that activates a Team without a caller (the entry Team
+		// summarising its inbox) is the last hop of a chained return and is
+		// the only mailbox turn worth relaying; a wake-up with an activator
+		// just hands work or a result upstream.
+		Origin:        origin,
+		Intermediate:  origin == turnOriginMailbox && callerTeamOf(initial) != "",
+		Attempt:       flowAttempt,
+		RecoveryOf:    recoveryOf,
+		Input:         input,
+		ContextBlocks: blocks,
+		StartedAt:     time.Now().UTC(),
+	}
+	// 用户回合以本轮开始时间为界；被唤起的回合由调用方给出邮箱到达时间。
+	// 早于该时间的记录回答的是上一个问题，不能当作本轮已确认的事实。
+	if scopeSince.IsZero() {
+		scopeSince = turn.StartedAt
+	}
+	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowSessionUpdated,
+			FlowSessionID: session.ID,
+			FlowTurnID:    turn.ID,
+		},
+		Payload: map[string]any{"session": session},
+	}); err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventFlowTurnStarted,
+			FlowSessionID: session.ID,
+			FlowTurnID:    turn.ID,
+			Attempt:       turn.Attempt,
+			RecoveryOf:    turn.RecoveryOf,
+		},
+		Payload: map[string]any{
+			"turn":  turn,
+			"input": input,
+		},
+	}); err != nil {
+		return types.FlowTurnResult{}, err
+	}
+	// Info, not debug: these two lines are the join key between the process log
+	// and the session's event log. Without them a deployment running at the
+	// default level writes nothing that names the session, so "why did this turn
+	// hang" can only be answered by reading jsonl and matching timestamps by eye.
+	// No input text is logged — the id plus the outcome is what a reader needs.
+	logging.Info("flow turn started", map[string]any{
+		"flow_session_id": session.ID,
+		"flow_turn_id":    turn.ID,
+		"origin":          turn.Origin,
+		"attempt":         turn.Attempt,
+	})
+
+	result := types.FlowTurnResult{
+		Session: session,
+		Turn:    turn,
+	}
+	attempts := make(map[string]int)
+	queue := make([]activation, 0, len(initial))
+	enqueue := func(next activation) {
+		if next.attempt <= 0 {
+			attempts[next.teamID]++
+			next.attempt = attempts[next.teamID]
+		} else if next.attempt > attempts[next.teamID] {
+			attempts[next.teamID] = next.attempt
+		}
+		queue = append(queue, next)
+	}
+	// activators remembers, per Team, who activated it. Only an activate route
+	// (or the turn's initial activation) sets it; a return or an on_proceed
+	// route does not, so a Team keeps the same activator however often it is
+	// reached again.
+	activators := make(map[string]string)
+	for _, initialActivation := range initial {
+		initialActivation.activator = initialActivation.callerTeam
+		activators[initialActivation.teamID] = initialActivation.activator
+		enqueue(initialActivation)
+	}
+	routeTo := func(target, from string) activation {
+		return activation{teamID: target, callerTeam: from, activator: activators[target]}
+	}
+	completedTeams := make(map[string]bool)
+	failedTeams := make(map[string]bool)
+	coordinateRetries := make(map[string]int)
+	// asyncDispatched records whether this turn handed work to the background
+	// mailbox dispatcher, and the IDs of the work messages it posted. It only
+	// changes the end-of-turn bookkeeping (an extra batch-dispatched event);
+	// the terminal status stays waiting_input, because a dispatch turn is
+	// meant to end and accept further input.
+	asyncDispatched := false
+	asyncMessageIDs := make([]string, 0)
+	// recordDispatched emits the batch-dispatched fact at most once per turn.
+	// The dispatch itself happened earlier in the turn and is already on
+	// record; this event is only its end-of-turn bookkeeping, so it must be
+	// written at every normal exit but never twice along the fall-through path
+	// (queue-empty → loop exit). Failure exits deliberately skip it along with
+	// the rest of the turn bookkeeping: a turn that ends failed does not
+	// complete its trailing write-out, matching finishTurn's own discipline.
+	dispatchedRecorded := false
+	recordDispatched := func() {
+		if asyncDispatched && !dispatchedRecorded {
+			r.recordBatchDispatched(ctx, session, turn, asyncMessageIDs)
+			dispatchedRecorded = true
+		}
+	}
+	allRecords, err := r.loadHistoricalFlowRecords(ctx, session.ID)
+	if err != nil {
+		logging.Error("load historical flow records", map[string]any{
+			"flow_session_id": session.ID,
+			"flow_turn_id":    turn.ID,
+			"error":           err.Error(),
+		})
+		return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+	}
+	if brief := r.taskBriefRecord(turn, input, initial); brief != nil {
+		allRecords = append(allRecords, *brief)
+		result.Records = append(result.Records, *brief)
+		if err := r.publishFlowRecord(ctx, session, turn, *brief); err != nil {
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+		}
+	}
+	teamTurns := 0
+	// finalReply is the reply of the hop that ends this turn: the Team whose
+	// route leaves nobody to hand the result to. result.Reply concatenates
+	// every hop (an intermediate Team's raw output included), so a caller
+	// that relayed it would show the user a RepoFacts JSON blob instead of
+	// the answer the entry Team wrote for them.
+	//
+	// fromEntry distinguishes "the entry Team answered" from "a dispatched
+	// Team ran out of things to hand off": both end the turn, but only the
+	// first is an answer. A mailbox turn can start with an activator and
+	// still end at the entry Team, which makes it the user-facing hop.
+	recordFinalReply := func(reply string, fromEntry bool, teamID string) {
+		if strings.TrimSpace(reply) != "" {
+			result.FinalReply = reply
+			result.FinalReplyFromEntry = fromEntry
+			result.FinalReplyTeam = teamID
+		}
+	}
+
+	// Wait decisions accumulate across batches instead of being re-declared per
+	// batch. A Team that parks waiting for a Tool task or an approval keeps
+	// that state even when a later batch ends waiting for the user: the Tool
+	// task is still running, and only waiting_tool makes its completion
+	// callback resume the session. Per-batch locals let the last batch's
+	// decision overwrite the earlier one, so the session reported
+	// waiting_input while a Tool task was still outstanding.
+	hasWaitInput := false
+	hasWaitTool := false
+	hasWaitApproval := false
+
+	// Tracked only so a tripped Team-turn backstop can say who looped. A bare
+	// count leaves the reader grepping the event stream for the cycle, and
+	// the moment the backstop fires is the moment that is hardest to do.
+	activationCounts := make(map[string]int)
+	var recentActivations []string
+
+	for len(queue) > 0 {
+		if err := contextErr(ctx); err != nil {
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+		}
+
+		ready, blocked := takeReadyActivations(queue, completedTeams, failedTeams, defs.Flow)
+		ready, deferred := limitActivations(ready, r.limits.WithDefaults().MaxParallel)
+		queue = append(deferred, blocked...)
+		if len(ready) == 0 {
+			// Activations whose dependencies failed are intentionally
+			// discarded. Their work cannot be executed with valid inputs;
+			// the Team that activated the failed one receives the original
+			// TeamFailureReport instead. Do not turn this normal failure propagation into a
+			// generic "activation graph cannot make progress" error.
+			if len(queue) == 0 {
+				break
+			}
+			progressErr := errors.New("flow activation graph cannot make progress")
+			logging.Error("flow activation graph cannot make progress", map[string]any{
+				"flow_session_id": session.ID,
+				"flow_turn_id":    turn.ID,
+				"error":           progressErr.Error(),
+			})
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, progressErr)
+		}
+		// Per-turn count: teamTurns accumulated inside this FlowTurn only.
+		// The same limit is counted over the whole session on the mailbox
+		// path (scheduler.runMessageTurn), because there every round is a
+		// separate turn and a per-turn counter would never trip.
+		for _, act := range ready {
+			pair := activationPair(act)
+			activationCounts[pair]++
+			recentActivations = append(recentActivations, pair)
+		}
+		if len(recentActivations) > recentActivationWindow {
+			recentActivations = recentActivations[len(recentActivations)-recentActivationWindow:]
+		}
+		if teamTurns+len(ready) > r.limits.MaxTeamTurns {
+			limitErr := &limitError{
+				Name:     "max_team_turns",
+				Value:    r.limits.MaxTeamTurns,
+				Observed: teamTurns + len(ready),
+				TopPairs: topActivationPairs(activationCounts),
+				Recent:   recentActivations,
+				Detail:   "usually a routing cycle; raise settings.json runtime.max_team_turns only if the hand-offs are legitimate",
+			}
+			logging.Error("flow turn exceeded max team turns", map[string]any{
+				"flow_session_id": session.ID,
+				"flow_turn_id":    turn.ID,
+				"activated":       limitErr.Observed,
+				"top_pairs":       limitErr.TopPairs,
+				"recent":          limitErr.Recent,
+				"error":           limitErr.Error(),
+			})
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, limitErr)
+		}
+		teamTurns += len(ready)
+
+		executions := make([]teamExecution, len(ready))
+		var wg sync.WaitGroup
+		var firstErr error
+		var errMu sync.Mutex
+		for i, current := range ready {
+			wg.Add(1)
+			go func(index int, current activation) {
+				defer wg.Done()
+				// One Team runs one round at a time across every turn of the
+				// session: two parallel turns routed into the same Team must
+				// queue for its execution slot instead of interleaving.
+				acquireErr := r.acquireTeamSlot(ctx, session.ID, current.teamID, current.sessionSeq)
+				if acquireErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = acquireErr
+					}
+					errMu.Unlock()
+					return
+				}
+				defer r.clearTeamBusySeq(session.ID, current.teamID, current.sessionSeq)
+				execution, executionErr := r.executeTeamTurn(
+					ctx,
+					defs,
+					session,
+					turn,
+					current,
+					input,
+					allRecords,
+					scopeSince,
+					blocks,
+				)
+				executions[index] = execution
+				if executionErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = executionErr
+					}
+					errMu.Unlock()
+				}
+			}(i, current)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			logging.ErrorUnlessCancelled(firstErr, "team turn execution failed", map[string]any{
+				"flow_session_id": session.ID,
+				"flow_turn_id":    turn.ID,
+			})
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, firstErr)
+		}
+
+		for _, execution := range executions {
+			teamResult := execution.result
+			result.TeamResults = append(result.TeamResults, teamResult)
+			result.PendingToolTasks = append(result.PendingToolTasks, teamResult.PendingToolTasks...)
+			result.PendingApprovals = append(result.PendingApprovals, teamResult.PendingApprovals...)
+			result.Reply = joinReply(result.Reply, teamResult.Reply)
+			allRecords = append(allRecords, teamResult.Records...)
+			result.Records = append(result.Records, teamResult.Records...)
+			if teamResult.Error == "" && teamResult.Turn.StopReason != types.StopFailed {
+				completedTeams[execution.activation.teamID] = true
+			} else {
+				failedTeams[execution.activation.teamID] = true
+			}
+			if teamFailure := teamFailureRecord(turn, execution); teamFailure != nil {
+				// A failed intermediate Team is a collaboration result, not
+				// an automatic replay request. Publish the failure as a
+				// Flow-scope record so the Team that activated it can read it
+				// together with the successful sibling Teams' records.
+				allRecords = append(allRecords, *teamFailure)
+				result.Records = append(result.Records, *teamFailure)
+				if err := r.publishFlowRecord(ctx, session, turn, *teamFailure); err != nil {
+					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+				}
+			}
+			if summary := r.taskSummaryRecord(turn, execution); summary != nil {
+				allRecords = append(allRecords, *summary)
+				result.Records = append(result.Records, *summary)
+				if err := r.publishFlowRecord(ctx, session, turn, *summary); err != nil {
+					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, err)
+				}
+				r.notifyTaskSubscribers(ctx, session, turn, execution, *summary)
+			}
+		}
+
+		// Resolve all routes after the batch has finished. A parallel batch
+		// must not terminate on the first branch's wait decision and
+		// accidentally discard sibling results.
+		var routeFailure error
+		var resolvedRoute *types.Route
+		// Several sibling Teams can report to the same Team in one batch. A Team
+		// that has an activator (or is the entry) is an aggregation point: it is
+		// routed once per batch and sees every sibling's records, including
+		// TeamFailureReport, instead of waking once per sibling.
+		batchRoutes := make(map[string]struct{})
+		markDelivered := func(execution teamExecution, target string) {
+			if err := r.markRecordDelivered(ctx, session, turn, execution, target); err != nil {
+				logging.Warn("mark route record delivery failed", map[string]any{
+					"flow_session_id": session.ID,
+					"flow_turn_id":    turn.ID,
+					"target":          target,
+					"error":           err.Error(),
+				})
+			}
+		}
+		enqueueBatchRoute := func(next activation) {
+			key := next.teamID + "\x00" + next.callerTeam
+			if _, aggregates := activators[next.teamID]; aggregates {
+				key = next.teamID
+			}
+			if _, exists := batchRoutes[key]; exists {
+				return
+			}
+			batchRoutes[key] = struct{}{}
+			enqueue(next)
+		}
+		for _, execution := range executions {
+			next := execution.next
+			if next == nil {
+				next = &types.Route{Action: types.NextProceed}
+			}
+			resolvedRoute = next
+			if execution.result.Turn.Awaiting == types.AwaitingUser {
+				// The Team paused mid-execution for user input. Do not route
+				// it onward; the FlowTurn ends resumable instead.
+				hasWaitInput = true
+				recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
+				continue
+			}
+			switch kind, known := classifyRoute(next.Action); {
+			case !known:
+				if routeFailure == nil {
+					routeFailure = fmt.Errorf("unsupported next action %q", next.Action)
+				}
+			case kind == routeForward:
+				targets := fixedTargets(execution.binding, execution.result.Records)
+				if len(targets) == 0 {
+					// With no fixed route the result goes back to whoever activated this Team.
+					// The entry has no activator, so the FlowTurn ends and waits for the user.
+					if execution.activation.activator == "" {
+						hasWaitInput = true
+						recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
+						continue
+					}
+					targets = []string{execution.activation.activator}
+				}
+				for _, target := range targets {
+					markDelivered(execution, target)
+					enqueueBatchRoute(routeTo(target, execution.activation.teamID))
+				}
+			case kind == routeRetiredActivate:
+				// Collaboration is an asynchronous tool now: a Team hands work to another
+				// Team by calling the Team tool, which returns a task handle and delivers the
+				// answer as a tool result.
+				routeFailure = fmt.Errorf(
+					"team %q asked to activate %v: routing dispatch is retired, call the Team tool instead",
+					execution.activation.teamID, next.Teams)
+				continue
+			case kind == routeReturn:
+				target := next.CallerTeam
+				if target == "" {
+					target = execution.activation.activator
+				}
+				if target == "" {
+					hasWaitInput = true
+					recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
+					continue
+				}
+				markDelivered(execution, target)
+				enqueueBatchRoute(routeTo(target, execution.activation.teamID))
+			case kind == routeCoordinate:
+				sourceTeam := execution.activation.teamID
+				if coordinateRetries[sourceTeam] >= r.limits.MaxCoordinateRetries {
+					routeFailure = fmt.Errorf(
+						"team %q exceeded coordinate retry limit (%d): %s",
+						sourceTeam,
+						r.limits.MaxCoordinateRetries,
+						next.Reason,
+					)
+					continue
+				}
+				coordinateRetries[sourceTeam]++
+				// Hand the decision back to whoever activated this Team; with no activator
+				// the user is the one to decide.
+				if execution.activation.activator == "" {
+					hasWaitInput = true
+					recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
+					continue
+				}
+				markDelivered(execution, execution.activation.activator)
+				enqueueBatchRoute(routeTo(execution.activation.activator, execution.activation.teamID))
+			case kind == routeStop:
+				switch next.Action {
+				case types.NextWaitTool:
+					hasWaitTool = true
+				case types.NextWaitApproval:
+					hasWaitApproval = true
+				default:
+					// Legacy lifecycle values (complete / wait_input) describe the Agent
+					// finishing, not an orchestration step. The turn ends on this hop, so its
+					// reply is the answer.
+					recordFinalReply(execution.result.Reply, execution.activation.activator == "", execution.activation.teamID)
+				}
+			case kind == routeFail:
+				if routeFailure == nil {
+					routeFailure = errors.New(next.Reason)
+				}
+			}
+		}
+		if routeFailure != nil {
+			// A cancelled call surfaces here as a route failure whose reason is
+			// text ("call \"x\": llm chat: context canceled"), so the cancel has to
+			// be recognised by text or it is recorded as an incident.
+			logging.ErrorUnlessCancelled(routeFailure, "flow route failure", map[string]any{
+				"flow_session_id": session.ID,
+				"flow_turn_id":    turn.ID,
+			})
+			status := types.SessionFailed
+			if logging.IsCancellation(routeFailure) {
+				status = types.SessionCancelled
+			}
+			return r.finishTurn(ctx, withDeliveries(result, deliveries), status, routeFailure)
+		}
+		result.Turn.Next = resolvedRoute
+		if len(queue) == 0 {
+			result.Turn.RecordIDs = recordIDs(result.Records)
+			// A turn that dispatched work into the background records that
+			// fact before finishing. The terminal status is deliberately not
+			// changed: a dispatch turn ends waiting_input like any other, so
+			// the session stays continuable. Recording here as well as after
+			// the loop is safe: the guard makes it idempotent, so a wait-case
+			// exit records it once and a plain fall-through records it once.
+			recordDispatched()
+			if pendingFailure != nil && !hasWaitApproval && !hasWaitTool {
+				// A pending failure is only fatal when this turn dispatched no
+				// work of its own: a retry that started is a success with a
+				// failed attempt behind it.
+				if r.turnDispatchedWork(ctx, session.ID, startingTeam, result.TeamResults, turn.StartedAt) {
+					logging.Info("pending failure downgraded: this turn dispatched work", map[string]any{
+						"flow_session_id": session.ID,
+						"flow_turn_id":    turn.ID,
+						"error":           pendingFailure.Error(),
+					})
+				} else {
+					// The work this turn was woken to collect did not happen. Ending
+					// "waiting_input" with the model's narration would tell the user
+					// the request succeeded; the turn ends failed and the answer slot
+					// stays empty, with the reason in Error.
+					// Replace the model's narration with a sentence that states the
+					// failure. Leaving it empty would make the failure live only in
+					// the error field, which a client that renders replies never
+					// shows.
+					result.Reply = failureReply(pendingFailure)
+					result.FinalReply = result.Reply
+					logging.Error("flow turn failed on dispatched work", map[string]any{
+						"flow_session_id": session.ID,
+						"flow_turn_id":    turn.ID,
+						"error":           pendingFailure.Error(),
+					})
+					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, pendingFailure)
+				}
+			}
+			// A dispatch the engine refused or that failed is a failed request,
+			// even when the model narrates it as done. Marking the turn failed is
+			// what lets a client show the reason instead of a confident summary of
+			// work that never ran. Only when nothing at all succeeded: a retry that
+			// worked is a success with a failed attempt behind it.
+			if !hasWaitApproval && !hasWaitTool {
+				if reasons, noneSucceeded := failedTeamCalls(result.TeamResults); noneSucceeded && len(reasons) > 0 {
+					failure := fmt.Errorf("dispatched work did not run: %s", strings.Join(reasons, "; "))
+					result.Reply = failureReply(failure)
+					result.FinalReply = result.Reply
+					logging.Error("flow turn failed on dispatched work", map[string]any{
+						"flow_session_id": session.ID,
+						"flow_turn_id":    turn.ID,
+						"error":           failure.Error(),
+					})
+					return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionFailed, failure)
+				}
+			}
+			switch {
+			case hasWaitApproval:
+				return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionWaitingApproval, nil)
+			case hasWaitTool:
+				return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionWaitingTool, nil)
+			case hasWaitInput:
+				return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionIdle, nil)
+			}
+		}
+	}
+
+	result.Turn.RecordIDs = recordIDs(result.Records)
+	recordDispatched()
+	// A normally finished FlowTurn stays continuable: the session lifecycle
+	// is a runtime decision, not a Flow configuration.
+	return r.finishTurn(ctx, withDeliveries(result, deliveries), types.SessionIdle, nil)
+}
+
+// callerTeamOf returns the caller that dispatched the work a wake-up drains,
+// or "" when the wake-up starts at a Team nobody activated (the entry Team).
+func callerTeamOf(initial []activation) string {
+	for _, a := range initial {
+		if a.callerTeam != "" {
+			return a.callerTeam
+		}
+	}
+	return ""
+}
+
+type activation struct {
+	teamID string
+	// callerTeam is the Team whose routing triggered this activation. It
+	// changes every time the Team is reached again, including when a Team it
+	// activated returns to it.
+	callerTeam string
+	// activator is the Team that activated teamID. It is fixed when teamID is
+	// activated and is where the Team's result, failure and escalation go. Empty
+	// means nothing activated it: it is the Flow's entry, so there is no one to
+	// return to.
+	activator string
+	force     bool
+	// userStarted marks an activation a person typed into the session (as
+	// opposed to a dispatch from another Team). Only user-started direct tasks
+	// notify subscribed Teams when they finish; a Team tool result already has
+	// its own delivery to the activator.
+	userStarted bool
+	attempt     int
+	recoveryOf  string
+	// sessionSeq is the isolated instance ordinal. 0 means the shared
+	// session, so a route activation (which carries no ord) cannot silently
+	// run a Team whose binding asks for one instance per task.
+	sessionSeq int
+	// taskKey and taskContextID are the task identity of an isolated dispatch.
+	// They are empty for shared activations.
+	taskKey       string
+	taskContextID string
+	// taskDepth is the nesting depth inside the task context (shared
+	// dispatchers start at 1).
+	taskDepth int
+	// authorization is the frozen permission of the task (nil for shared
+	// sessions and for tasks dispatched without a grant).
+	authorization *types.AuthorizationGrant
+	// subscriptions are the sources whose events belong to this task.
+	subscriptions []string
+	// dispatchCount counts this round; reopenCount counts how often a closed
+	// instance was reused. Both are bookkeeping for the caller, not gates.
+	dispatchCount int
+	reopenCount   int
+	reopened      bool
+	// dispatchedBy is the instance that handed this task over. Ownership is
+	// fixed to it: continue/close/reopen are refused for everybody else.
+	dispatchedBy *types.TeamSessionRef
+	// dispatchParams are the values the caller handed over with this dispatch:
+	// command calls template them as ${dispatch.<key>} and the prompt lists them.
+	dispatchParams map[string]string
+	// carriedRecords are Flow records the dispatcher named explicitly with the
+	// Team tool; they are readable by the callee without being declared in its
+	// binding inputs.
+	carriedRecords []types.SharedRecord
+	// trigger is the external event identity an event turn was started by, so
+	// the turn-origin block can name the source and type the model sees.
+	trigger            *types.TriggerInfo
+	resumeCallID       string
+	resumeCheckpointID string
+	resumeInput        string
+	resumeCallTurnID   string
+	resumeTaskID       string
+	resumeApprovalID   string
+	resumeApproval     *types.HITLResponse
+	resumeResults      map[string]types.CallResult
+	resumeCalls        map[string]types.TeamCallResume
+}
+
+type teamExecution struct {
+	activation activation
+	binding    types.FlowTeamBinding
+	session    types.TeamSession
+	result     types.TeamTurnResult
+	next       *types.Route
+}
+
+func takeReadyActivations(
+	queue []activation,
+	completed map[string]bool,
+	failed map[string]bool,
+	flow types.Flow,
+) ([]activation, []activation) {
+	ready := make([]activation, 0, len(queue))
+	blocked := make([]activation, 0, len(queue))
+	for _, current := range queue {
+		binding, ok := flow.Teams[current.teamID]
+		if current.force || !ok {
+			// A forced activation is an explicit resume/recovery request and
+			// is allowed to bypass dependency state. Ordinary queued work is
+			// never allowed to run after a failed dependency.
+			ready = append(ready, current)
+			continue
+		}
+		if dependenciesFailed(current.teamID, failed, flow) {
+			continue
+		}
+		if dependenciesCompleted(binding.DependsOn, completed) {
+			ready = append(ready, current)
+			continue
+		}
+		blocked = append(blocked, current)
+	}
+	return ready, blocked
+}
+
+func dependenciesFailed(teamID string, failed map[string]bool, flow types.Flow) bool {
+	visiting := make(map[string]bool)
+	var visit func(string) bool
+	visit = func(current string) bool {
+		if failed[current] {
+			return true
+		}
+		if visiting[current] {
+			return false
+		}
+		visiting[current] = true
+		defer delete(visiting, current)
+
+		binding, ok := flow.Teams[current]
+		if !ok {
+			return false
+		}
+		for _, dependency := range binding.DependsOn {
+			if visit(dependency) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(teamID)
+}
+
+func limitActivations(items []activation, max int) ([]activation, []activation) {
+	if max <= 0 || len(items) <= max {
+		return items, nil
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].teamID == items[j].teamID {
+			return items[i].attempt < items[j].attempt
+		}
+		return items[i].teamID < items[j].teamID
+	})
+	return items[:max], items[max:]
+}
+
+// executeTeamTurn resolves one activation to a Team and runs it. defs is the
+// turn's snapshot: it supplies both the flow binding and the Team definition,
+// so the routing that put this activation on the queue and the Team it now
+// runs are guaranteed to come from the same generation. This runs inside the
+// turn's parallel batch, so it must not re-read the store.
+// teamSessionID derives a Team instance id. Shared sessions keep the
+// historical two-part id (so existing transcripts and state files still
+// resolve); isolated sessions append their ordinal, which is what makes two
+// tasks of the same Team independent.
+func teamSessionID(flowSessionID, teamID string, seq int) string {
+	if seq > 0 {
+		return fmt.Sprintf("%s:%s:%d", flowSessionID, teamID, seq)
+	}
+	return fmt.Sprintf("%s:%s", flowSessionID, teamID)
+}
