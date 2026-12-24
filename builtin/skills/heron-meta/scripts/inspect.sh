@@ -10,11 +10,12 @@ token="${HERON_AUTH_TOKEN:-}"
 usage() {
 	cat <<'EOF'
 usage: inspect.sh config
-       inspect.sh record <flow_session_id>
+       inspect.sh record [flow_session_id]
        inspect.sh sessions
 
 HERON_BASE_URL  base URL of a running `heron --serve` (default http://127.0.0.1:8080)
 HERON_AUTH_TOKEN  bearer token, when the server binds beyond localhost
+HERON_FLOW_SESSION_ID  flow session id for `record` when the argument is omitted
 EOF
 }
 
@@ -36,9 +37,9 @@ config)
 	call /api/config
 	;;
 record)
-	id="${2:-}"
+	id="${2:-${HERON_FLOW_SESSION_ID:-}}"
 	if [[ -z "$id" ]]; then
-		echo "record needs a flow session id" >&2
+		echo "record needs a flow session id (argument or HERON_FLOW_SESSION_ID)" >&2
 		usage >&2
 		exit 2
 	fi

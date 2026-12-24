@@ -19,10 +19,10 @@
 
 1. **系统性缺陷**（同一错误 msg 反复出现）——先修，别调参。
 2. **收口问题**（`max_rounds` 占比高）——先修 prompt 的完成判据，别抬预算。判据怎么写才可自测，见 `heron-prompt` 的 `references/agent.md`。
-3. **成本问题**（token 涨 / 变慢）——先看是不是重读/未压缩，再看推理档位（`reasoning.effort`，引擎默认 `medium`）与输出上限（`default_max_output_tokens`，默认 32000），最后才是模型选择。
+3. **成本问题**（token 涨 / 变慢）——先看是不是重读/未压缩，再看推理档位（`reasoning.effort`，引擎默认 `medium`；按 agent 职责分档的推荐见 `heron-ai-config` 的 `references/tuning.md` §1.5）与输出上限（`default_max_output_tokens`，默认 32000），最后才是模型选择。
 4. **体验问题**（表达与职责不符）——只改 prompt 正文。
 
-## 3. 一次一个键，带预期
+## 3. 单键实验的记录形状（规则见 `AGENT.md` §四「一次一个键」）
 
 ```text
 假设：worker 反复读同一文件是因为 prompt 没写"读一次就够"
@@ -56,30 +56,7 @@
 不同——日志按天、事件按会话，别把它们当成同一份数据。需要跨会话对比时，先把要看的指标在
 当前会话里用 `Record` 算一遍，再与 `knowledge/` 里上一轮记下的值比。
 
-## 5. 不该做的优化
+## 5. 本模式特有的禁忌
 
 - **为了通过指标而放宽约束**：`permissions` 放开、预算删掉、`loop.stuck.max_repeated_reads` 调到很大——这些是把问题藏起来。
-- **一次改多个键**：事后无法归因，也无法只回滚一处。
-- **改自己的定义**：这一轮的判据会被下一轮自己改掉，基线就没了。
-- **用配置绕过引擎缺陷**：能绕，但要同时说清代价与已报的问题。
-
-## 6. 可选：把只读取证交给 REPL
-
-引擎里 `REPL` 不是"多一个工具"，而是**把 `Bash`/`Read`/`Write`/`Grep`/`Glob` 整体搬进程序**
-（一个工具只在一个地方出现）。所以默认不给 meta 声明它：没开
-`settings.json.tools.repl.enabled` 的工作区会因此失去这些工具。
-
-想打开时，形状应该是"只读进程序、写入留直连"：
-
-```yaml
-# 该 Agent 的 AGENT.md frontmatter
-tools:
-  builtin: [REPL, Config, Record, Logs, Read, Grep, Glob, Bash, Define, Write, ScheduleWakeup]
-  direct:  [REPL, Define, Write, ScheduleWakeup]
-```
-
-- `direct` 是模型直接可调的那份列表；`builtin − direct` 才是程序里能调的。
-- 于是 `Config`/`Record`/`Logs` 与文件工具只在程序里出现（一次程序取多维、当场聚合），
-  `Define`/`Write` 保持直连——它们的审批不该发生在程序中途。
-- 前提：`settings.json` 里 `tools: {repl: {enabled: true}}`；否则 `--check-config`
-  会报"declares REPL but tools.repl.enabled false"，而 Agent 会失去那份只读面。
+- 其余通用红线（一次改多个键、改自己的定义、用配置绕过引擎缺陷并隐瞒代价）见 `AGENT.md` §四 / §六。
