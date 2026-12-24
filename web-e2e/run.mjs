@@ -1659,7 +1659,9 @@ await run("sidebar: layout, collapse, config", async () => {
   // place that answers "which model does this agent actually run", which is the
   // merged value, not the one in the file it was read from.
   const tabs = await page.locator(".config-tab").allInnerTexts();
-  check("配置页按全局/team/agent 分块", tabs.length === 3 && tabs[0].startsWith("全局"), tabs.join(" | "));
+  check("配置页按全局/team/agent/定时 分块",
+    tabs.length === 4 && tabs[0].startsWith("全局") && tabs.some((tab) => tab.startsWith("定时")),
+    tabs.join(" | "));
 
   await page.locator(".config-tab", { hasText: "Agent" }).click();
   await page.waitForSelector(".config-card h2:has-text('agent planner')", { timeout: 3000 });
@@ -2090,22 +2092,37 @@ await run("record: older turns load on demand, not all at once", async () => {
   check("加载条说明还能更早", bar.includes("加载更早"), bar);
 
   const pane = page.locator("#record-body");
-  // Scrolling to the top alone does not fetch: a conversation that chased the
-  // reader's scroll would keep pulling pages nobody asked for.
+  // Scrolling back to the top fetches the next page on its own. The bar turns
+  // into a status line while it loads: a spinner and the "loading" wording.
   await pane.evaluate((node) => { node.scrollTop = 0; });
-  await page.waitForTimeout(300);
-  checkEqual("滚到顶部不自动翻页", await page.locator(".chat .cs-node").count(), 10);
+  await page.waitForSelector(".load-older.is-loading .spinner", { timeout: 3000 });
+  check("加载中顶部条显示 spinner",
+    (await page.locator(".load-older").innerText()).includes("加载中"),
+    await page.locator(".load-older").innerText());
+  check("加载中顶部条不可点", await page.locator(".load-older").isDisabled());
+  // A reader who keeps tugging at the top must not start a second request.
+  await pane.evaluate((node) => {
+    node.scrollTop = 0;
+    node.dispatchEvent(new Event("scroll"));
+    node.dispatchEvent(new Event("scroll"));
+  });
+  checkEqual("加载中不重复请求更早一页",
+    state.recordRequests.filter((query) => query.includes("before=")).length, 1);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".chat .cs-node").length > 10, null, { timeout: 8000 });
+  checkEqual("滚到顶部自动加载一页", await page.locator(".chat .cs-node").count(), 20);
+  checkEqual("加载完成后 spinner 消失", await page.locator(".load-older .spinner").count(), 0);
 
   for (let step = 0; step < 6; step += 1) {
     if ((await page.locator(".load-older").count()) === 0) { break; }
     const before = await page.locator(".chat .cs-node").count();
-    await page.locator(".load-older").click();
+    await pane.evaluate((node) => { node.scrollTop = 0; });
     await page.waitForFunction(
       (expected) => document.querySelectorAll(".chat .cs-node").length > expected,
       before, { timeout: 8000 });
   }
   const loadedTurns = await page.locator(".chat .cs-node").count();
-  check("点加载条后补上剩余回合", loadedTurns === 60,
+  check("反复滚到顶部补上剩余回合", loadedTurns === 60,
     `loaded=${loadedTurns} requests=${state.recordRequests.join(" | ")}`);
   checkEqual("补完后不再有加载条", await page.locator(".load-older").count(), 0);
   const scrolled = await pane.evaluate((node) => node.scrollTop);
@@ -2205,7 +2222,7 @@ await run("record: switching back restores the reader's place", async () => {
 
 /* ---------- 5b3c. record: a tab switch keeps the reader's place ---------- */
 await run("record: switching tabs returns to the transcript's place", async () => {
-  const { context, page, errors } = await newPage(browser, {});
+  const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
   await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
@@ -2226,6 +2243,21 @@ await run("record: switching tabs returns to the transcript's place", async () =
   const after = await pane.evaluate((node) => node.scrollTop);
   check("切回对话回到原来的滚动位置", Math.abs(after - before) < 80,
     `before=${before} after=${after}`);
+
+  // Returning near the top restores the offset by setting scrollTop, which is
+  // not the reader scrolling up: it must not fetch the previous page.
+  const nearTopRequests = state.recordRequests.filter((query) => query.includes("before=")).length;
+  const nearTopTurns = await page.locator(".chat .cs-node").count();
+  await pane.evaluate((node) => { node.scrollTop = 10; });
+  await page.waitForTimeout(150);
+  await page.click('.seg button[data-mode="raw"]');
+  await page.waitForSelector(".raw-view tbody tr", { timeout: 8000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(1400);
+  checkEqual("切回靠近顶部不自动翻页", await page.locator(".chat .cs-node").count(), nearTopTurns);
+  checkEqual("切回不请求更早一页",
+    state.recordRequests.filter((query) => query.includes("before=")).length, nearTopRequests);
 
   // At the bottom the reader is following the conversation: coming back stays
   // at the bottom rather than freezing at the old offset.
@@ -2278,13 +2310,20 @@ await run("record: a failed older page keeps the rest", async () => {
 
   checkEqual("已取到的回合仍然渲染", await page.locator(".chat .cs-node").count(), 1);
 
-  await page.locator(".load-older").click();
+  const brokenPane = page.locator("#record-body");
+  // The walk back is triggered by reaching the top; a failure is reported once
+  // and does not retry itself while the reader stays there.
+  await brokenPane.evaluate((node) => { node.scrollTop = 0; });
   await page.waitForSelector(".refresh-note", { timeout: 8000 });
   const notice = await page.locator(".refresh-note").innerText();
   check("提示写明取更早的回合失败", notice.includes("读取更早的回合失败"), notice);
   check("失败后留下可重试的加载条", await page.locator(".load-older").count() === 1,
     String(await page.locator(".load-older").count()));
   checkEqual("已有回合仍在", await page.locator(".chat .cs-node").count(), 1);
+  const failedRequests = state.recordRequests.filter((query) => query.includes("before=")).length;
+  await page.waitForTimeout(600);
+  const retriedRequests = state.recordRequests.filter((query) => query.includes("before=")).length;
+  checkEqual("失败后不自动重试", retriedRequests, failedRequests);
   // A page-level 500 is the expected failure here; the browser logs it too.
   const realErrors = errors.filter((text) => !text.includes("500"));
   check("无 console error（500 除外）", realErrors.length === 0, realErrors.join(" | "));
@@ -2646,8 +2685,28 @@ await run("run board: a streamed event patches the board in place", async () => 
   try {
     await page.goto(`${base}/s/fs_run_live`);
     await page.waitForSelector(".composer", { timeout: 5000 });
+    // The tab switch draws the board, then re-reads the open session and redraws
+    // it whole (refreshRecord -> applyRecord -> showMode clear+renderRunners).
+    // Count the canvas generations so the snapshot is taken on the board the
+    // refresh left behind, not on the one it replaces.
+    await page.evaluate(() => {
+      window.__canvasGens = 0;
+      window.__lastCanvas = null;
+      new MutationObserver(() => {
+        const canvas = document.querySelector(".run-canvas");
+        if (canvas && canvas !== window.__lastCanvas) {
+          window.__lastCanvas = canvas;
+          window.__canvasGens += 1;
+        }
+      }).observe(document.getElementById("record-body"), { childList: true, subtree: true });
+    });
     await page.click('.seg button[data-mode="run"]');
+    // The refresh always redraws; the timeout only keeps a future that patches
+    // the canvas instead from stalling the case.
+    await page.waitForFunction(() => window.__canvasGens >= 2, null, { timeout: 5000 }).catch(() => {});
     await page.waitForSelector('.run-node[data-team="planner"].running', { timeout: 5000 });
+    check("快照时 team 仍在运行",
+      await page.locator('.run-node[data-team="planner"].running').count() === 1);
     await page.evaluate(() => {
       window.__runNodes = [...document.querySelectorAll(".run-canvas .run-node")];
       window.__runCanvas = document.querySelector(".run-canvas");
@@ -3268,6 +3327,13 @@ await run("overview: opening an event does not take over the tabs", async () => 
 /* ---------- markdown: inline styles and images ---------- */
 await run("markdown: bold renders, images load from the workspace and are bounded", async () => {
   const { context, page, state, errors } = await newPage(browser, {});
+  // Remote sources are usable as written, so the page fetches them itself; the
+  // bytes come from a stubbed origin instead of the public network.
+  const remotePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAICAIAAABRUclSAAAAEUlEQVR4nGP4z8AARwy04wAAmiIf4YQYTyoAAAAASUVORK5CYII=",
+    "base64");
+  await context.route("https://example.com/**",
+    (route) => route.fulfill({ status: 200, contentType: "image/png", body: remotePng }));
   await page.goto(`${base}/s/fs_images`);
   await page.waitForSelector(".chat .md", { state: "attached", timeout: 5000 });
   await openTimeline(page);
