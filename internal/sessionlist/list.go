@@ -122,7 +122,7 @@ func list(fs storage.FileStore, dir string, opts listOptions) ([]Session, error)
 	indexMu.Lock()
 	defer indexMu.Unlock()
 
-	idx, err := openSessionIndex(fs)
+	idx, err := openSessionIndexWithTimeout(fs, listIndexBusyTimeout)
 	if err != nil {
 		return nil, err
 	}

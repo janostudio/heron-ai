@@ -484,11 +484,20 @@ export function attachSessionStream(body) {
       }
     }
 
+    /* The run board learns from team/agent session events, which do not all
+     * carry a flow turn id; fold them in before the turn-id gate so the board
+     * is not blind to session-level updates. Repaint only when the board's
+     * state actually moved: model/tool chatter would otherwise rebuild the run
+     * view on every event. */
+    var runChanged = applyRunEvent(event);
     var id = event.flow_turn_id;
     /* Notices that belong to no turn (session.created, mailbox enqueued and
      * claimed) used to fall back to the id "flow" and open a card of their
      * own: an empty "flow 运行中…" block above the turn that followed. */
-    if (!id) { return; }
+    if (!id) {
+      if (runChanged) { refreshRunView(); }
+      return;
+    }
     /* Every block repaints from the record on streamed events, so the turn
      * itself needs nothing here but the page chrome that follows it. */
     if (event.type === "session.turn.started" && !known[id]) {
@@ -499,8 +508,11 @@ export function attachSessionStream(body) {
     if (isTerminalTurn(event.type)) {
       settleTurn(id, event);
       syncRecallable(sessionID, lastSeq);
-    } else {
-      applyRunEvent(event);
+      /* The terminal event changes the session runtime the run toolbar reads;
+       * skipping this left the board showing the old running state until the
+       * next event or a view switch. */
+      refreshRunView();
+    } else if (runChanged) {
       refreshRunView();
     }
     followChat();

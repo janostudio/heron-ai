@@ -27,6 +27,16 @@ const IndexDBPath = ".agents/data/session-index/sessions.db"
 
 const sessionIndexVersion = 2
 
+// defaultIndexBusyTimeout is how long a writer (search/reindex) waits for the
+// SQLite write lock held by another process.
+const defaultIndexBusyTimeout = 5000
+
+// listIndexBusyTimeout keeps the read path (session list / state poll) short:
+// a CLI search can hold the write lock for tens of seconds while it rebuilds
+// the event index, and a list request must degrade to uncached rows instead of
+// stalling the page or failing with SQLITE_BUSY.
+const listIndexBusyTimeout = 300
+
 // indexMu serializes index maintenance inside one process. Cross-process
 // writers are serialized by SQLite itself (WAL + busy_timeout).
 var indexMu sync.Mutex
@@ -37,6 +47,10 @@ type sessionIndex struct {
 }
 
 func openSessionIndex(fs storage.FileStore) (*sessionIndex, error) {
+	return openSessionIndexWithTimeout(fs, defaultIndexBusyTimeout)
+}
+
+func openSessionIndexWithTimeout(fs storage.FileStore, busyMillis int) (*sessionIndex, error) {
 	dsn := ":memory:"
 	persistent := false
 	if rp, ok := fs.(interface{ Root() string }); ok {
@@ -54,7 +68,7 @@ func openSessionIndex(fs storage.FileStore) (*sessionIndex, error) {
 		return nil, fmt.Errorf("open session index: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA busy_timeout = 5000;`); err != nil {
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA busy_timeout = %d;`, busyMillis)); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -83,7 +97,13 @@ func (idx *sessionIndex) ensureSchema() error {
 	if err := idx.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != sessionIndexVersion {
+	// An up-to-date schema needs no writes on open: setting user_version on
+	// every connection took the write lock for every list request and failed
+	// the whole list while a CLI reindex was running.
+	if version == sessionIndexVersion {
+		return nil
+	}
+	if version != 0 {
 		for _, table := range []string{"event_terms", "event_search", "events", "event_state", "sessions"} {
 			if _, err := idx.db.Exec(`DROP TABLE IF EXISTS ` + table); err != nil {
 				return err
@@ -206,6 +226,19 @@ func formatSessionTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
+// isIndexBusy reports whether err is SQLite refusing a write because another
+// process holds the write lock. A list request treats that as "cache update
+// skipped": it still returns the rows it read from disk.
+func isIndexBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "sqlite_busy") ||
+		strings.Contains(message, "database is locked") ||
+		strings.Contains(message, "database table is locked")
+}
+
 func (row sessionRow) matchesSizes(flowSize, teamSize int64) bool {
 	return flowSize >= 0 && row.flowSize == flowSize && row.teamSize == teamSize
 }
@@ -307,7 +340,7 @@ func (idx *sessionIndex) syncSummaries(fs storage.FileStore, dir string, opts li
 		if hasRow && row.matchesSizes(flowSize, teamSize) {
 			if row.Archived != archived {
 				row.Archived = archived
-				if err := idx.upsertSession(row); err != nil {
+				if err := idx.upsertSession(row); err != nil && !isIndexBusy(err) {
 					return nil, err
 				}
 			}
@@ -321,7 +354,7 @@ func (idx *sessionIndex) syncSummaries(fs storage.FileStore, dir string, opts li
 			continue
 		}
 		row = sessionRow{Session: session, flowSize: flowSize, teamSize: teamSize}
-		if err := idx.upsertSession(row); err != nil {
+		if err := idx.upsertSession(row); err != nil && !isIndexBusy(err) {
 			return nil, err
 		}
 		if opts.pendingOnly && !pendingState(session.State) {
@@ -339,16 +372,29 @@ func (idx *sessionIndex) syncSummaries(fs storage.FileStore, dir string, opts li
 	if len(stale) > 0 {
 		tx, err := idx.db.BeginTx(context.Background(), nil)
 		if err != nil {
-			return nil, err
-		}
-		for _, id := range stale {
-			if err := deleteSessionIndexRows(context.Background(), tx, id); err != nil {
-				_ = tx.Rollback()
+			if isIndexBusy(err) {
+				tx = nil
+			} else {
 				return nil, err
 			}
 		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
+		if tx != nil {
+			busy := false
+			for _, id := range stale {
+				if err := deleteSessionIndexRows(context.Background(), tx, id); err != nil {
+					_ = tx.Rollback()
+					if isIndexBusy(err) {
+						busy = true
+						break
+					}
+					return nil, err
+				}
+			}
+			if !busy {
+				if err := tx.Commit(); err != nil && !isIndexBusy(err) {
+					return nil, err
+				}
+			}
 		}
 	}
 	sort.Slice(sessions, func(i, j int) bool {

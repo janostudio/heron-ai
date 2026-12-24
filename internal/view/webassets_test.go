@@ -224,3 +224,16 @@ func TestApprovalRequestDoesNotResendSessionID(t *testing.T) {
 	require.Contains(t, script, `channel: "web"`,
 		"the channel lets the server acknowledge the decision without waiting on the runtime")
 }
+
+// TestRunViewRefreshesOnTerminalTurn: the terminal turn event changes the
+// session runtime the run toolbar reads. Skipping the repaint there left the
+// run view showing the old running state until the next event or a tab switch.
+func TestRunViewRefreshesOnTerminalTurn(t *testing.T) {
+	script := pageScript(t)
+	require.Contains(t, script, "var runChanged = applyRunEvent(event)",
+		"run state must be folded before the flow-turn-id gate")
+	repo := strings.Index(script, "syncRecallable(sessionID, lastSeq);")
+	require.GreaterOrEqual(t, repo, 0)
+	require.Contains(t, script[repo:repo+420], "refreshRunView()",
+		"the terminal turn branch must repaint the run view")
+}
