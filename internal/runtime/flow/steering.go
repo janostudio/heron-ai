@@ -20,6 +20,16 @@ import (
 type steeringInbox struct {
 	mu    sync.Mutex
 	items []steeringItem
+	// origin is the running turn's own origin. A turn that exists to relay a
+	// dispatched Team's result or a mailbox message answers work already in
+	// flight: taking a new user request as steering would answer that instead
+	// and drop the pending conclusion. Empty (caller did not say) stays
+	// steerable.
+	origin string
+}
+
+func (i *steeringInbox) steerable() bool {
+	return i.origin == "" || i.origin == turnOriginUser
 }
 
 type steeringItem struct {
@@ -47,13 +57,14 @@ func (i *steeringInbox) take() []steeringItem {
 // registerSteeringInbox publishes the inbox for the turn that is starting and
 // returns the cleanup for when it ends. The inbox is keyed by the Team the turn
 // started at: a message aimed at another Team must never be consumed by this
-// turn's Agent loop.
-func (r *Runtime) registerSteeringInbox(sessionID, teamID string) func() {
+// turn's Agent loop. origin is recorded so a turn that owes its reply to a
+// result or a mailbox message can refuse steering.
+func (r *Runtime) registerSteeringInbox(sessionID, teamID, origin string) func() {
 	if sessionID == "" {
 		return func() {}
 	}
 	key := steeringKey(sessionID, teamID)
-	inbox := &steeringInbox{}
+	inbox := &steeringInbox{origin: origin}
 	r.steerMu.Lock()
 	if r.steering == nil {
 		r.steering = make(map[string]*steeringInbox)
@@ -95,7 +106,7 @@ func (r *Runtime) steerUserInputFor(sessionID, teamID string, message types.Mail
 		// callers) has only the Team-less inbox; it is the only loop running.
 		inbox = r.steeringInboxFor(sessionID, "")
 	}
-	if inbox == nil {
+	if inbox == nil || !inbox.steerable() {
 		return false
 	}
 	inbox.push(steeringItem{message: message, blocks: blocks})

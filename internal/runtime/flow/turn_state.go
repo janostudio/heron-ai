@@ -268,13 +268,15 @@ func (r *Runtime) closeInterruptedTurns(ctx context.Context, sessionID string) {
 // form: it keeps every Team busy, which is what callers that only know a turn
 // is in flight need.
 func (r *Runtime) markTurnRunning(ctx context.Context, sessionID string) (context.Context, func()) {
-	return r.markTurnRunningFor(ctx, sessionID, "")
+	return r.markTurnRunningFor(ctx, sessionID, "", "")
 }
 
 // markTurnRunningFor publishes a turn as live under the Team it started at.
 // Two turns with different starting Teams may be live in one session at the
-// same time; the same Team still runs one turn at a time.
-func (r *Runtime) markTurnRunningFor(ctx context.Context, sessionID, teamID string) (context.Context, func()) {
+// same time; the same Team still runs one turn at a time. origin is this
+// turn's own origin, carried to the steering inbox so only a user-answer turn
+// accepts mid-flight messages.
+func (r *Runtime) markTurnRunningFor(ctx context.Context, sessionID, teamID, origin string) (context.Context, func()) {
 	if sessionID == "" {
 		return ctx, func() {}
 	}
@@ -300,7 +302,7 @@ func (r *Runtime) markTurnRunningFor(ctx context.Context, sessionID, teamID stri
 	// The inbox is published for exactly as long as this turn runs: a message
 	// arriving inside that window is taken by the turn, and one arriving after
 	// it falls back to the queue-and-drain path.
-	clearInbox := r.registerSteeringInbox(sessionID, teamID)
+	clearInbox := r.registerSteeringInbox(sessionID, teamID, origin)
 	return turnCtx, func() {
 		cancel()
 		clearInbox()

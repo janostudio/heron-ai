@@ -97,6 +97,10 @@ func TestResumeForToolResultAppendsToolResult(t *testing.T) {
 	require.Contains(t, result.Content, "5,945,696")
 
 	require.NotEmpty(t, recorder.recorded(), "结果回来后要把 loop 重新跑起来")
+
+	originBlock := recorder.blockOfKind(types.ContextBlockTurnOrigin)
+	require.NotNil(t, originBlock, "结果回流回合要让模型知道这一轮是在转述派出去的结果")
+	require.Contains(t, originBlock.Text, "relay that conclusion")
 }
 
 // 普通回合派发了后台 Team 任务后应按正常回合收尾为 idle；否则结果回调

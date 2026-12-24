@@ -135,6 +135,20 @@ func turnOriginWithTrigger(text string, trigger *types.TriggerInfo) string {
 	return fmt.Sprintf("%s (source=%s, type=%s, event_id=%s)", text, trigger.Source, trigger.Type, trigger.EventID)
 }
 
+// resultRelayBlocks is the origin block a result-relay turn carries. It cannot
+// live in turnOriginText: the "tool" origin also marks the callee's own flow
+// turn, which is doing the dispatched work rather than relaying its result.
+func resultRelayBlocks() []types.ContextBlock {
+	return []types.ContextBlock{{
+		Kind:         types.ContextBlockTurnOrigin,
+		Text:         "tool — a dispatched team returned its result; relay that conclusion to the user; the user did not send a new message.",
+		Source:       "harness",
+		Stability:    "dynamic",
+		Priority:     60,
+		Compressible: false,
+	}}
+}
+
 // runTurnWithOrigin is runTurnWithActivationsAndContext with an explicit
 // origin: caller input, a mailbox wake-up, or a resumed Tool call/approval.
 // Only a mailbox wake-up can be an intermediate turn; a resume is the caller
@@ -162,7 +176,7 @@ func (r *Runtime) runTurnWithOrigin(
 	if len(initial) > 0 {
 		startingTeam = initial[0].teamID
 	}
-	ctx, clearRunning := r.markTurnRunningFor(ctx, session.ID, startingTeam)
+	ctx, clearRunning := r.markTurnRunningFor(ctx, session.ID, startingTeam, origin)
 	defer clearRunning()
 	r.closeInterruptedTurns(ctx, session.ID)
 	if err := r.validateDependencies(session.FlowID); err != nil {

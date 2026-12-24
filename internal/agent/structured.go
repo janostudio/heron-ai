@@ -103,13 +103,17 @@ const structuredRetryBudget = 4
 // was not valid JSON. Naming the required keys is the part that makes it
 // actionable — the model already knows a schema exists, not what is in it at
 // this point in a long context.
+//
+// Carrying the previous answer is the other half: a model asked to convert its
+// prose into an envelope tends to rewrite the envelope from the latest user
+// message alone, dropping what the prose already told the user.
 func structuredRetryInstruction(schema *types.StructuredOutput) string {
 	keys := requiredStructuredKeys(schema)
 	if len(keys) == 0 {
-		return "The previous response was not valid JSON for the required schema. Return one complete JSON object only; do not explain, use Markdown, or omit required fields."
+		return "The previous response was not valid JSON for the required schema. Return one complete JSON object only; do not explain, use Markdown, or omit required fields. Carry everything your previous response told the user into the reply field."
 	}
 	return fmt.Sprintf(
-		"The previous response was not valid JSON for the required schema. Return one complete JSON object with these required keys: %s. No prose, no Markdown, no code fences.",
+		"The previous response was not valid JSON for the required schema. Return one complete JSON object with these required keys: %s. No prose, no Markdown, no code fences. Carry everything your previous response told the user into the reply field — do not drop or shorten it.",
 		strings.Join(keys, ", "))
 }
 
