@@ -23,6 +23,10 @@ type Result struct {
 	Model                string         `json:"model"`
 	HeronBin             string         `json:"heron_bin"`
 	HeronVersion         string         `json:"heron_version"`
+	HeronCommit          string         `json:"heron_commit"`
+	HeronDirty           bool           `json:"heron_dirty"`
+	CasesHash            string         `json:"cases_hash"`
+	ConfigPath           string         `json:"config_path,omitempty"`
 	Epoch                int            `json:"epoch"`
 	RunID                string         `json:"run_id"`
 	ExecutionValid       bool           `json:"execution_valid"`
@@ -61,6 +65,10 @@ type RunOptions struct {
 	Executable    string
 	Version       string
 	ScaffoldsRoot string
+	CodeCommit    string
+	CodeDirty     bool
+	CasesHash     string
+	ConfigPath    string
 }
 
 var levelByKind = map[string]string{"agent": "l1", "team": "l2", "flow": "l3"}
@@ -92,6 +100,10 @@ func runSample(sample Case, opts RunOptions, epoch int) Result {
 		Model:          opts.Model,
 		HeronBin:       opts.Executable,
 		HeronVersion:   opts.Version,
+		HeronCommit:    opts.CodeCommit,
+		HeronDirty:     opts.CodeDirty,
+		CasesHash:      opts.CasesHash,
+		ConfigPath:     opts.ConfigPath,
 		Epoch:          epoch,
 		ExecutionValid: false,
 		InvalidReasons: []string{},
@@ -267,6 +279,10 @@ func finishSample(result Result, runDir, runWorkspace string, sample Case, opts 
 		"workspace_template": sample.WorkspaceTemplate,
 		"heron_bin":          opts.Executable,
 		"heron_version":      opts.Version,
+		"heron_commit":       opts.CodeCommit,
+		"heron_dirty":        opts.CodeDirty,
+		"cases_hash":         opts.CasesHash,
+		"config_path":        opts.ConfigPath,
 	}
 	_ = writeJSON(filepath.Join(runDir, "meta.json"), meta)
 	return result
