@@ -111,6 +111,10 @@ type Options struct {
 	// into a durable background task and returns its handle instead of blocking.
 	// Nil keeps every call synchronous.
 	Background BackgroundFunc
+	// MediaStore persists image blocks returned by tools so they can reach a
+	// model as stored references. Nil drops image blocks and notes that in the
+	// result text.
+	MediaStore types.MediaStore
 }
 
 // BackgroundFunc runs one MCP tool call as a durable background task and waits
@@ -237,6 +241,7 @@ func (a *MCPAdapter) Connect(ctx context.Context, server MCPServer) error {
 		return err
 	}
 	client := NewClient(server.Name, transport)
+	client.SetMediaStore(a.opts.MediaStore)
 	// A stdio server is a child process and can die on its own. Only stdio gets
 	// a factory: an HTTP endpoint is not restarted by us, and re-running the
 	// handshake against a healthy server would be pointless work.

@@ -107,6 +107,12 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 	resolved := 0
 	pending := 0
 	interrupted := ""
+	var collectedMedia []types.MediaAttachment
+	addTaskMedia := func(task *types.ToolTask) {
+		if task != nil && task.Result != nil && len(task.Result.Media) > 0 {
+			collectedMedia = append(collectedMedia, task.Result.Media...)
+		}
+	}
 	for i, handle := range handles {
 		task, err := t.runner.Load(ctx, handle)
 		if err != nil {
@@ -133,11 +139,13 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 			}
 			resolved++
 			entries[i] = collectEntry(handle, task)
+			addTaskMedia(task)
 			continue
 		}
 		if toolTaskTerminal(task.Status) {
 			resolved++
 			entries[i] = collectEntry(handle, task)
+			addTaskMedia(task)
 			continue
 		}
 		remaining := time.Until(deadline)
@@ -154,6 +162,7 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 			if toolTaskTerminal(task.Status) {
 				resolved++
 				entries[i] = collectEntry(handle, task)
+				addTaskMedia(task)
 				continue
 			}
 		}
@@ -166,6 +175,7 @@ func (t *CollectTool) Execute(ctx context.Context, params map[string]any) (*type
 	result := &types.ToolResult{
 		Success: errorsCount == 0,
 		Content: string(content),
+		Media:   collectedMedia,
 		Metadata: map[string]any{
 			"handles":  len(handles),
 			"resolved": resolved,

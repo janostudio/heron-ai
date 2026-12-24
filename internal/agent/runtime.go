@@ -504,9 +504,17 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				t.emitAgentEvent(ctx, req, startRound, types.EventToolCallFailed, fields)
 			}
 			content := toolResultContent(approvedResult)
+			images := toolResultImages(approvedResult)
+			if len(images) > 0 && !t.modelAcceptsImages(agent.Model) {
+				content = degradedToolResultContent(content, len(images))
+				images = nil
+			}
 			if addErr := contextManager.AddMessageContext(ctx, types.Message{
 				Role: "tool", ToolCallID: pending.ToolCallID, Content: content,
 			}); addErr != nil {
+				return nil, addErr
+			}
+			if addErr := appendToolResultImageMessage(ctx, contextManager, pending.ToolName, images); addErr != nil {
 				return nil, addErr
 			}
 			workspaceOps = append(workspaceOps, approvedResult.WorkspaceOps...)
@@ -558,12 +566,21 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				return result, nil
 			}
 			content := task.Error
+			var images []types.MediaAttachment
 			if task.Result != nil {
 				content = toolResultContent(task.Result)
+				images = toolResultImages(task.Result)
+			}
+			if len(images) > 0 && !t.modelAcceptsImages(agent.Model) {
+				content = degradedToolResultContent(content, len(images))
+				images = nil
 			}
 			if addErr := contextManager.AddMessageContext(ctx, types.Message{
 				Role: "tool", ToolCallID: checkpoint.PendingTool.ToolCallID, Content: content,
 			}); addErr != nil {
+				return nil, addErr
+			}
+			if addErr := appendToolResultImageMessage(ctx, contextManager, checkpoint.PendingTool.ToolName, images); addErr != nil {
 				return nil, addErr
 			}
 			if task.Result != nil {
@@ -575,6 +592,20 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 					types.ToolCall{ID: checkpoint.PendingTool.ToolCallID, Name: checkpoint.PendingTool.ToolName},
 					task.Result,
 				)
+				fields := map[string]any{}
+				if task.Result != nil {
+					fields = toolResultEventFields(task.Result)
+				}
+				fields["round"] = startRound
+				fields["tool_name"] = checkpoint.PendingTool.ToolName
+				fields["tool_call_id"] = checkpoint.PendingTool.ToolCallID
+				t.emitAgentEvent(ctx, req, startRound, types.EventToolCallCompleted, fields)
+			} else {
+				fields := toolFailureEventFields(task.Result, task.Error)
+				fields["round"] = startRound
+				fields["tool_name"] = checkpoint.PendingTool.ToolName
+				fields["tool_call_id"] = checkpoint.PendingTool.ToolCallID
+				t.emitAgentEvent(ctx, req, startRound, types.EventToolCallFailed, fields)
 			}
 			if task.Status != types.ToolTaskCompleted {
 				err := fmt.Errorf("async Tool task %q ended with status %s: %s", task.ID, task.Status, task.Error)
@@ -600,6 +631,10 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			}
 		}
 	}
+	// Restored or replayed conversations follow the current model's image
+	// policy: a model that cannot see images keeps none, and the history cap
+	// also applies to images that were loaded rather than appended this turn.
+	contextManager.SanitizeImages(t.modelAcceptsImages(agent.Model), DefaultMaxContextImages)
 	// A resumed approval/task has already appended its Tool result above. It
 	// must not be reintroduced as a fresh user turn, but it does need the
 	// same completion/state accounting as an ordinary Tool round.
@@ -1349,6 +1384,8 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 				"trigger_kind":    note.Kind,
 			})
 		}
+		var pendingImages []pendingToolImages
+		var pendingNotices []string
 		for i, call := range resp.ToolCalls {
 			toolResult := results[i]
 			if toolResult == nil {
@@ -1385,15 +1422,20 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			if toolResult.Next != nil && toolResult.Next.Action == types.NextWaitApproval {
 				continue
 			}
+			images := toolResultImages(toolResult)
+			if len(images) > 0 && !t.modelAcceptsImages(modelConfig) {
+				content = degradedToolResultContent(content, len(images))
+				images = nil
+			}
 			if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "tool", ToolCallID: call.ID, Content: content}); addErr != nil {
 				t.emitErrorHook(ctx, agent, req, round, addErr)
 				return nil, addErr
 			}
+			if len(images) > 0 {
+				pendingImages = append(pendingImages, pendingToolImages{toolName: call.Name, images: images})
+			}
 			if failureNotice != "" {
-				if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: failureNotice}); addErr != nil {
-					t.emitErrorHook(ctx, agent, req, round, addErr)
-					return nil, addErr
-				}
+				pendingNotices = append(pendingNotices, failureNotice)
 			}
 			if signature := readCallSignature(call); signature != "" {
 				if repeatAtWriteGen[signature] != writeGeneration {
@@ -1418,10 +1460,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 							repeatedReads = count
 						}
 					}
-					if addErr := contextManager.AddMessageContext(ctx, types.Message{Role: "user", Content: repeatedReadNotice(call, readCap)}); addErr != nil {
-						t.emitErrorHook(ctx, agent, req, round, addErr)
-						return nil, addErr
-					}
+					pendingNotices = append(pendingNotices, repeatedReadNotice(call, readCap))
 				} else {
 					if repeatReads[signature] > repeatedReads {
 						repeatedReads = repeatReads[signature]
@@ -1446,8 +1485,22 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			}
 			if budgetErr := budget.checkUsage(); budgetErr != nil {
 				t.emitErrorHook(ctx, agent, req, round, budgetErr)
+				if addErr := appendPendingToolImages(ctx, contextManager, pendingImages); addErr != nil {
+					return nil, addErr
+				}
+				if addErr := appendPendingToolNotices(ctx, contextManager, pendingNotices); addErr != nil {
+					return nil, addErr
+				}
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil), nil
 			}
+		}
+		if addErr := appendPendingToolImages(ctx, contextManager, pendingImages); addErr != nil {
+			t.emitErrorHook(ctx, agent, req, round, addErr)
+			return nil, addErr
+		}
+		if addErr := appendPendingToolNotices(ctx, contextManager, pendingNotices); addErr != nil {
+			t.emitErrorHook(ctx, agent, req, round, addErr)
+			return nil, addErr
 		}
 		/* Every result of this batch is in the conversation now. That makes this
 		 * the one place where the turn can be picked up later without re-running

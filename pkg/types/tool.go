@@ -93,6 +93,11 @@ type ToolResult struct {
 	LogContent string         `json:"log_content,omitempty"`
 	Error      string         `json:"error,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	// Media holds stored references to media returned alongside the text (for
+	// example screenshots from a browser tool). Entries must be stored media
+	// references, never inline base64: results are serialized into task records,
+	// checkpoints and session events.
+	Media []MediaAttachment `json:"media,omitempty"`
 	// ErrorClass labels a failed call for the runtime and the event stream.
 	// Producers may leave it empty; the executor fills it in at the single
 	// boundary every tool call passes through.

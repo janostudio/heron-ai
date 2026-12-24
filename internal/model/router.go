@@ -362,6 +362,23 @@ func (r *ProviderRouter) DefaultModel() string {
 	return r.defaultModel
 }
 
+// SupportsImages reports whether the model selected by config accepts image
+// content parts. The agent loop uses it to degrade tool images to a text note
+// instead of sending a request the provider would reject. An unknown model or
+// an undeclared capability is treated as supported, matching the request
+// converters.
+func (r *ProviderRouter) SupportsImages(config types.ModelConfig) bool {
+	modelName := strings.TrimSpace(config.Model)
+	if modelName == "" {
+		modelName = r.defaultModel
+	}
+	profile, ok := r.profiles[modelName]
+	if !ok {
+		return true
+	}
+	return capabilityEnabled(profile.SupportsImages, true)
+}
+
 func (r *ProviderRouter) Profiles() map[string]types.ModelProfile {
 	result := make(map[string]types.ModelProfile, len(r.profiles))
 	for name, profile := range r.profiles {
