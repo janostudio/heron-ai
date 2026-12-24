@@ -5375,8 +5375,14 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   check("整会话包含入口与两个任务",
     whole.includes("入口先分头安排") && whole.includes("任务 A 的排查") && whole.includes("任务 B 的排查"));
 
+  const taskRecordLoaded = page.waitForResponse((response) =>
+    response.url().includes("/record") && response.url().includes("task_key=task-a"));
+  const taskTopologyLoaded = page.waitForResponse((response) =>
+    response.url().includes("/topology") && response.url().includes("task_key=task-a"));
   await page.locator('.task-row[data-task-key="task-a"]').click();
+  await Promise.all([taskRecordLoaded, taskTopologyLoaded]);
   await page.waitForSelector('.task-row.active[data-task-key="task-a"]', { timeout: 5000 });
+  await page.waitForTimeout(100);
   check("地址带 task 参数", page.url().includes("task=task-a"), page.url());
   check("任务列选中行显示标题", (await page.locator(".task-row.active .task-row-title").innerText()).includes("查一下发布失败"));
   checkEqual("任务列选中行写状态", await page.locator(".task-row.active .task-row-state").innerText(), "已完成");
