@@ -88,6 +88,26 @@ func TestBuildUserPromptUsesContextBlocksOnly(t *testing.T) {
 	}
 }
 
+// A reply_task block names the task a message answers. It is harness context:
+// the model reads it inside the reminder, while the trailing user turn keeps
+// only the words the reader typed.
+func TestReplyTaskBlockRendersAsSystemReminder(t *testing.T) {
+	r := NewPromptRenderer(nil)
+	messages, err := r.Render(types.AgentConfig{}, types.AgentRequest{}, RenderContext{ContextBlocks: []types.ContextBlock{
+		{Kind: types.ContextBlockReplyTask, ID: "task-a", Text: "用户这条消息是在回复任务 task_key=task-a。",
+			Placement: "user", Stability: "dynamic"},
+		{Kind: "input", Text: "继续一下", Placement: "user", Stability: "dynamic"},
+	}})
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(messages), 3)
+	require.Contains(t, messages[1].Content, systemReminderOpen)
+	require.Contains(t, messages[1].Content, "task_key=task-a")
+	last := messages[len(messages)-1]
+	require.Contains(t, last.Content, "继续一下")
+	require.NotContains(t, last.Content, "task_key=task-a",
+		"the hidden reminder must not repeat in the user turn")
+}
+
 func TestBuildUserPromptExcludesProvenanceBlocks(t *testing.T) {
 	r := NewPromptRenderer(nil)
 	data, err := json.Marshal([]types.SharedRecord{{Name: "DiagnosisReport", Summary: "The parser is missing a null check."}})

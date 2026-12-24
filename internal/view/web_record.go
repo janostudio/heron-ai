@@ -210,6 +210,11 @@ func (h *Handler) HandleSessionNodes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
+	taskKey, taskErr := taskKeyFromQuery(r.URL.Query())
+	if taskErr != nil {
+		http.Error(w, taskErr.Error(), http.StatusBadRequest)
+		return
+	}
 	if h.sessions == nil || h.files == nil {
 		http.Error(w, "session store is not configured", http.StatusServiceUnavailable)
 		return
@@ -227,14 +232,26 @@ func (h *Handler) HandleSessionNodes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
 		return
 	}
+	var thread *taskThread
+	if taskKey != "" {
+		thread = buildTaskThreads(facts)[taskKey]
+		if thread == nil {
+			http.Error(w, "task "+strconv.Quote(taskKey)+" not found in session "+strconv.Quote(sessionID), http.StatusNotFound)
+			return
+		}
+	}
 	causes, userTurns, origins := turnTreeMaps(facts)
+	nodes := projectSessionNodes(facts, causes, userTurns, origins)
+	if thread != nil {
+		nodes = filterNodesForTask(nodes, thread)
+	}
 	latest := int64(0)
 	if n := len(facts.Events); n > 0 {
 		latest = facts.Events[n-1].Seq
 	}
 	writeJSON(w, map[string]any{
 		"session_id": facts.FlowSessionID,
-		"nodes":      projectSessionNodes(facts, causes, userTurns, origins),
+		"nodes":      nodes,
 		"latest_seq": latest,
 	})
 }

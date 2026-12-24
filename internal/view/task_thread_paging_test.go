@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -216,4 +217,47 @@ func newLongTaskFixture(t *testing.T) (*Handler, string) {
 	handler := NewRuntimeHandlerWithSessionsAndTasks(nil, writer, nil, nil)
 	handler.SetFileStore(files)
 	return handler, sessionID
+}
+
+// The question turn belongs to the shared entry that routed it: its usage must
+// not be reported as the task's cost on either the turn row or the turn_usage
+// map.
+func TestTaskRecordScopesTurnUsage(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	events := []storage.SessionEvent{
+		{EventHeader: types.EventHeader{Seq: 1, Type: types.EventFlowTurnStarted, FlowSessionID: "fs_test_session", FlowTurnID: "ft_u"},
+			Payload: map[string]any{"input": "帮我查一下"}},
+		teamEvent(2, types.EventTeamSessionCreated, "fs_test_session:worker:1", "ft_a", "", "worker", at, map[string]any{
+			"team_session": map[string]any{"id": "fs_test_session:worker:1", "team_id": "worker", "lifecycle": "isolated", "task_key": "task-a", "status": "running"},
+		}),
+		teamEvent(3, types.EventTeamTurnStarted, "fs_test_session:worker:1", "ft_a", "tt_1", "worker", at, map[string]any{"input": "做点事"}),
+		teamEvent(4, types.EventTeamTurnEnded, "fs_test_session:worker:1", "ft_a", "tt_1", "worker", at, map[string]any{"stop_reason": "end_turn"}),
+		teamEvent(5, types.EventFlowTurnEnded, "", "ft_a", "", "", at, map[string]any{"origin": "tool"}),
+		{EventHeader: types.EventHeader{Seq: 6, Type: types.EventFlowTurnEnded, FlowSessionID: "fs_test_session", FlowTurnID: "ft_u"},
+			Payload: map[string]any{"origin": "user", "reply": "已安排"}},
+	}
+	facts := &eval.SessionFacts{
+		FlowSessionID: "fs_test_session",
+		Events:        events,
+		FlowTurns: []eval.FlowTurnFact{
+			{FlowTurnID: "ft_u", Origin: "user", Input: "帮我查一下", Usage: types.TokenUsage{PromptTokens: 900, CompletionTokens: 90}},
+			{FlowTurnID: "ft_a", Origin: "tool", CausedBy: "ft_u", Usage: types.TokenUsage{PromptTokens: 7, CompletionTokens: 2}},
+		},
+	}
+	threads := buildTaskThreads(facts)
+	thread := threads["task-a"]
+	require.NotNil(t, thread)
+	view := buildTurnPageView(facts, recordPageOptions{
+		TurnsLimit: 5, MaxEvents: defaultTurnEvents, MaxBytes: defaultTurnBytes,
+		TaskKey: "task-a", taskThread: thread,
+	}, nil)
+
+	turnUsage, _ := view["turn_usage"].(map[string]any)
+	require.NotNil(t, turnUsage)
+	assert.Contains(t, turnUsage, "ft_a")
+	assert.NotContains(t, turnUsage, "ft_u", "the entry turn's usage is not the task's")
+
+	turns, _ := view["turns"].([]turnPageView)
+	require.Len(t, turns, 1)
+	assert.Nil(t, turns[0].Usage, "the question row does not carry the entry's usage in a task page")
 }

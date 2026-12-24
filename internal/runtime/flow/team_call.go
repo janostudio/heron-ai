@@ -248,10 +248,17 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
 			return failedOutcome(message, true), nil
 		}
-		message := fmt.Sprintf("team %q finished without calling any tool, so it did not do the work", spec.TeamID)
-		execution.result.Error = message
-		r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
-		return failedOutcome(message, true), nil
+		// A continued task already did its work in an earlier round: a follow-up
+		// that only asks about what was found reads the answer from that context
+		// and needs no new tool call. The guard stays for a fresh dispatch and
+		// for a continuation that produced no reply at all.
+		continued := plan.dispatchCount > 1 || plan.reopened
+		if !continued || strings.TrimSpace(execution.result.Reply) == "" {
+			message := fmt.Sprintf("team %q finished without calling any tool, so it did not do the work", spec.TeamID)
+			execution.result.Error = message
+			r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
+			return failedOutcome(message, true), nil
+		}
 	}
 
 	// A caller wants the callee's answer, not its process. When the callee hands

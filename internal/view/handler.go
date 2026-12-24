@@ -222,6 +222,10 @@ type flowInputRequest struct {
 	TaskKey string `json:"task_key,omitempty"`
 	// NewInstance asks for a new isolated instance of Team.
 	NewInstance bool `json:"new_instance,omitempty"`
+	// ReplyTaskKey names the task a message written from a task view replies
+	// to. The message still targets the entry Team; the task travels as a
+	// hidden reply_task context block so the entry can continue that task.
+	ReplyTaskKey string `json:"reply_task_key,omitempty"`
 	// Origin says how the turn was started: empty/"user" is a person, "event"
 	// and "schedule" are external triggers. Any other value is refused.
 	Origin string `json:"origin,omitempty"`

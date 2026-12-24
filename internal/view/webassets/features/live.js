@@ -287,6 +287,31 @@ export function attachSessionStream(body) {
 
   var known = {};   // flow turns already rendered from the record
   groupByTurn(currentRecord.events || []).forEach(function (turn) { known[turn.id] = true; });
+  /* Flow turns the task view already knows about, so an event from another
+   * task (or the shared entry) does not trigger a re-read of this one. */
+  var taskTurns = {};
+  if (activeTaskKey && currentRecord) {
+    (currentRecord.events || []).forEach(function (event) {
+      if (event && event.flow_turn_id) { taskTurns[event.flow_turn_id] = true; }
+    });
+    ((currentRecord.task && currentRecord.task.turn_roots) || []).forEach(function (id) {
+      if (id) { taskTurns[id] = true; }
+    });
+  }
+  function taskEventRelevant(event) {
+    var task = currentRecord && currentRecord.task;
+    if (!task) { return true; }
+    var instances = task.instances || [];
+    if (event.team_session_id && instances.indexOf(event.team_session_id) >= 0) { return true; }
+    var payload = event.payload || {};
+    if (payload.task_key === activeTaskKey) { return true; }
+    var message = payload.message || {};
+    if (message.payload && message.payload.task_key === activeTaskKey) { return true; }
+    if (event.flow_turn_id && taskTurns[event.flow_turn_id]) { return true; }
+    /* A new user message can open a new root of this task; the events of the
+     * instance itself follow with its team_session_id. */
+    return event.type === "session.turn.started" || event.type === "session.turn.ended";
+  }
   // Rebuilding the stream re-derives the counter from the record. Without
   // this reset, switching views back and forth would stack counts and leave
   // the stop button on after the turn ended.
@@ -391,7 +416,7 @@ export function attachSessionStream(body) {
           event.type === "session.team_session.created" || event.type === "session.team_session.updated") {
         scheduleTaskRailRefresh(sessionID);
       }
-      scheduleTaskRefresh(sessionID);
+      if (taskEventRelevant(event)) { scheduleTaskRefresh(sessionID); }
       return;
     }
     /* The header totals are frozen at the record snapshot; fold in what the

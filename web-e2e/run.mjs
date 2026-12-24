@@ -463,7 +463,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {} };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, nodeQueries: [], topologyQueries: [], agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {} };
   // A session created from the UI is in the real index the moment it is
   // created; the fixture list has to grow the same way, or the sidebar
   // assertions would be checking a list the server would never return.
@@ -725,6 +725,16 @@ function apiRouter(options = {}) {
       // The graph has to describe the same Flow as the record being viewed, so
       // the multi-agent session gets its own fixture.
       const graphID = decodeURIComponent(topologyPath[1]);
+      const askedTask = url.searchParams.get("task_key");
+      if (askedTask) {
+        state.topologyQueries.push(url.search);
+        const perTask = files.tasks && files.tasks.topology && files.tasks.topology[graphID];
+        const scoped = perTask && perTask[askedTask];
+        if (!scoped) {
+          return route.fulfill({ status: 404, contentType: "text/plain", body: `task ${askedTask} not found in session ${graphID}` });
+        }
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(scoped) });
+      }
       const graph = graphID === "fs_multi_agent" ? files.topologyMulti
         : graphID === "fs_at_instances" ? files.topologyAtInstances
         : graphID === "fs_at_continuable" ? files.topologyAtContinuable
@@ -1070,6 +1080,20 @@ function apiRouter(options = {}) {
     const nodesMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/nodes$/);
     if (nodesMatch && request.method() === "GET") {
       const id = decodeURIComponent(nodesMatch[1]);
+      const askedTask = url.searchParams.get("task_key");
+      if (askedTask) {
+        state.nodeQueries.push(url.search);
+        const perTask = files.tasks && files.tasks.nodes && files.tasks.nodes[id];
+        const scoped = perTask && perTask[askedTask];
+        if (!scoped) {
+          return route.fulfill({ status: 404, contentType: "text/plain", body: `task ${askedTask} not found in session ${id}` });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ session_id: id, nodes: scoped, latest_seq: 21 }),
+        });
+      }
       const record = recordFor(id);
       state.nodesRequests += 1;
       return route.fulfill({
@@ -5346,52 +5370,91 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   checkEqual("任务计数", await page.locator(".task-head .task-count").innerText(), "2");
   checkEqual("状态筛选带计数",
     await page.locator('.task-chip[data-state="running"] .task-chip-count').innerText(), "1");
-  checkEqual("没有任务时不显示焦点条", await page.locator(".task-focus").count(), 0);
+  checkEqual("未聚焦时任务列没有选中行", await page.locator(".task-row.active").count(), 0);
   const whole = await page.locator(".chat").innerText();
   check("整会话包含入口与两个任务",
     whole.includes("入口先分头安排") && whole.includes("任务 A 的排查") && whole.includes("任务 B 的排查"));
 
+  const taskRecordLoaded = page.waitForResponse((response) =>
+    response.url().includes("/record") && response.url().includes("task_key=task-a"));
+  const taskTopologyLoaded = page.waitForResponse((response) =>
+    response.url().includes("/topology") && response.url().includes("task_key=task-a"));
   await page.locator('.task-row[data-task-key="task-a"]').click();
-  await page.waitForSelector(".task-focus", { timeout: 5000 });
+  await Promise.all([taskRecordLoaded, taskTopologyLoaded]);
+  await page.waitForSelector('.task-row.active[data-task-key="task-a"]', { timeout: 5000 });
+  await page.waitForTimeout(100);
   check("地址带 task 参数", page.url().includes("task=task-a"), page.url());
-  check("焦点条展示任务标题", (await page.locator(".task-focus-title").innerText()).includes("查一下发布失败"));
-  checkEqual("焦点条写状态", await page.locator(".task-focus-state").innerText(), "已完成");
+  check("任务列选中行显示标题", (await page.locator(".task-row.active .task-row-title").innerText()).includes("查一下发布失败"));
+  checkEqual("任务列选中行写状态", await page.locator(".task-row.active .task-row-state").innerText(), "已完成");
+  checkEqual("聊天列不再有置顶焦点条", await page.locator(".task-focus").count(), 0);
   const focused = await page.locator(".chat").innerText();
   check("只显示本任务的执行", focused.includes("任务 A 的排查"));
   check("别的任务不出现", !focused.includes("任务 B 的排查"));
   check("共享入口的过程不出现", !focused.includes("入口先分头安排"));
   check("问题的答复还留着", focused.includes("已安排两路排查"));
-  check("提示同问题还有别的任务", (await page.locator(".task-focus-other").innerText()).includes("1"));
   checkEqual("任务列表里选中行高亮",
     await page.locator(".task-row.active").getAttribute("data-task-key"), "task-a");
 
+  checkEqual("任务视图保留运行与结构页签",
+    (await page.locator('.seg button[data-mode="run"]').count()) +
+    (await page.locator('.seg button[data-mode="tree"]').count()), 2);
+  check("任务页的拓扑请求带 task_key",
+    state.topologyQueries.some((query) => query.includes("task_key=task-a")),
+    state.topologyQueries.join(" | "));
+
+  // The tree view reads the task's nodes through the same filter.
+  const treeRequest = page.waitForRequest((request) => request.url().includes("/nodes?task_key=task-a"), { timeout: 5000 });
+  await page.locator('.seg button[data-mode="tree"]').click();
+  const treeURL = new URL((await treeRequest).url());
+  check("结构页签按任务取执行树", treeURL.searchParams.get("task_key") === "task-a", treeURL.search);
+  await page.waitForTimeout(200);
+  check("任务结构页签无读取错误", await page.locator(".error-box").count() === 0);
+
+  // The run board draws this task's Team only, from the task-scoped topology.
+  await page.locator('.seg button[data-mode="run"]').click();
+  await page.waitForSelector(".run-node", { timeout: 5000 });
+  const runTeams = await page.locator(".run-node").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-team")));
+  check("运行板只画本任务的 team", runTeams.length === 1 && runTeams[0] === "worker", runTeams.join(" | "));
+  await page.locator('.seg button[data-mode="chat"]').click();
+  await page.waitForSelector(".composer-input", { timeout: 5000 });
   checkEqual("输入框带任务目标", await page.locator(".composer-task-key").innerText(), "task-a");
-  checkEqual("默认发给任务所在 team", await page.locator(".composer-task-target").inputValue(), "worker");
+  checkEqual("没有发给下拉框", await page.locator(".composer-task-target").count(), 0);
+  check("任务条说明回复默认发给入口",
+    (await page.locator(".composer-task-hint").innerText()).includes("入口"),
+    await page.locator(".composer-task-hint").innerText());
   await page.fill(".composer-input", "接着看这个问题");
   await page.press(".composer-input", "Enter");
   await page.waitForTimeout(300);
-  check("发送请求体带 team 与 task_key",
-    state.sent && state.sent.body.team === "worker" && state.sent.body.task_key === "task-a",
+  check("发送请求体按默认入口并带 reply_task_key",
+    state.sent && state.sent.body.reply_task_key === "task-a" && !state.sent.body.team && !state.sent.body.task_key,
     JSON.stringify(state.sent && state.sent.body));
+  check("回复后仍留在任务视图",
+    page.url().includes("task=task-a") && await page.locator(".task-row.active").count() === 1, page.url());
 
   // An explicit @ leaves the task: the page returns to the whole conversation.
   await page.fill(".composer-input", "@other 单独问这个");
   await page.press(".composer-input", "Enter");
-  await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-focus"),
+  await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-row.active"),
     null, { timeout: 5000 });
   check("显式 @ 回到整会话", !page.url().includes("task="), page.url());
-  checkEqual("回到整会话后焦点条消失", await page.locator(".task-focus").count(), 0);
+  checkEqual("回到整会话后任务列没有选中行", await page.locator(".task-row.active").count(), 0);
   check("显式 @ 的消息不继承任务目标",
-    state.sent && !state.sent.body.task_key && !state.sent.body.team,
+    state.sent && !state.sent.body.task_key && !state.sent.body.team && !state.sent.body.reply_task_key,
     JSON.stringify(state.sent && state.sent.body));
 
   await page.goto(`${base}/s/fs_tasks?task=task-b`);
-  await page.waitForSelector(".task-focus", { timeout: 5000 });
-  check("直达任务链接生效", (await page.locator(".task-focus-title").innerText()).includes("查一下回滚记录"));
-  await page.locator(".task-focus-exit").click();
-  await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-focus"),
+  await page.waitForSelector('.task-row.active[data-task-key="task-b"]', { timeout: 5000 });
+  check("直达任务链接生效", (await page.locator(".task-row.active .task-row-title").innerText()).includes("查一下回滚记录"));
+  await page.locator('.task-row.active[data-task-key="task-b"]').click();
+  await page.waitForFunction(() => !location.search.includes("task=") && !document.querySelector(".task-row.active"),
     null, { timeout: 5000 });
-  checkEqual("退出任务视图后焦点条消失", await page.locator(".task-focus").count(), 0);
+  check("再点选中任务行退出任务视图", !page.url().includes("task="), page.url());
+  checkEqual("退出后任务列没有选中行", await page.locator(".task-row.active").count(), 0);
+  await page.waitForFunction(() => {
+    const chat = document.querySelector(".chat");
+    return Boolean(chat) && chat.innerText.includes("入口先分头安排");
+  }, null, { timeout: 5000 });
+  check("退出后回到整会话内容", (await page.locator(".chat").innerText()).includes("入口先分头安排"));
 
   check("无 console error", errors.length === 0, errors.join(" | "));
 

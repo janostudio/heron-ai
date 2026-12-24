@@ -126,6 +126,13 @@ const ContextBlockContinuableTasks = "continuable_tasks"
 // carries the same user sentence again.
 const ContextBlockTurnOrigin = "turn_origin"
 
+// ContextBlockReplyTask is the block kind a message written from a task view
+// carries: the message still goes to the Flow's entry Team, and this block
+// names the task it replies to. The renderer puts it in the harness reminder
+// (a <system-reminder>), so the model sees it as context rather than as words
+// the user typed.
+const ContextBlockReplyTask = "reply_task"
+
 // Context block placements and stabilities. Shared rather than spelled in each
 // producer: the renderer switches on placement to decide which message a block
 // travels in, and the ordering rule switches on stability to decide how far up
