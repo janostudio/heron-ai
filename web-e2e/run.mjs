@@ -487,6 +487,17 @@ function apiRouter(options = {}) {
         updated_at: "2026-11-10T00:00:00Z",
       });
     }
+    if (options.metaSession) {
+      sessions.unshift({
+        id: "fs_meta_session",
+        title: "问 meta",
+        turns: 1,
+        tokens: 0,
+        state: "done",
+        source: "meta",
+        updated_at: "2026-11-10T00:00:00Z",
+      });
+    }
     const isArchived = (session) => Boolean(session.archived) || state.archivedIds.has(session.id);
     const archived = sessions.filter(isArchived).map((session) => ({ ...session, archived: true }));
     const active = sessions.filter((session) => !isArchived(session));
@@ -1336,6 +1347,32 @@ await run("new session", async () => {
   checkEqual("重复点新建不再创建", state.createdCount, 1);
   check("提示已在空会话里", await page.locator(".new-notice").isVisible());
 
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- meta: asking meta reuses the workspace's one meta conversation ---------- */
+await run("meta: 问 meta 打开已有的 meta 会话", async () => {
+  const { context, page, state, errors } = await newPage(browser, { metaSession: true });
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".row", { timeout: 5000 });
+  await page.locator(".new-toggle", { hasText: "问 meta" }).click();
+  await page.waitForURL(/\/s\/fs_meta_session$/, { timeout: 5000 });
+  check("点问 meta 进入已有会话", page.url().endsWith("/s/fs_meta_session"));
+  checkEqual("没有再创建 meta 会话", state.createdCount, 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- meta: a list still loading must not produce a second meta conversation ---------- */
+await run("meta: 列表未返回时点问 meta 不重复创建", async () => {
+  const { context, page, state, errors } = await newPage(browser, { metaSession: true, listDelayMs: 600 });
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".new-toggle", { timeout: 5000 });
+  await page.locator(".new-toggle", { hasText: "问 meta" }).click();
+  await page.waitForURL(/\/s\/fs_meta_session$/, { timeout: 5000 });
+  check("列表未返回时仍打开已有会话", page.url().endsWith("/s/fs_meta_session"));
+  checkEqual("没有创建第二个 meta 会话", state.createdCount, 0);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
