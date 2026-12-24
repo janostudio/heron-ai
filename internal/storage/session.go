@@ -91,12 +91,14 @@ type SessionChangeNotifier interface {
 }
 
 // JSONLSessionWriter is a single-writer implementation backed by the current
-// FileStore. A mutex protects sequence allocation and append ordering even
-// when Team calls finish in parallel.
+// FileStore. Per-session locks protect sequence allocation, replay and append
+// ordering even when Team calls finish in parallel; mu guards only the maps
+// holding per-session state, never disk reads or decoding.
 type JSONLSessionWriter struct {
-	fileStore FileStore
-	mu        sync.Mutex
-	nextSeq   map[string]int64
+	fileStore    FileStore
+	mu           sync.Mutex
+	sessionLocks sync.Map // sessionID -> *sync.Mutex
+	nextSeq      map[string]int64
 	// replays is what makes a repeated read cheap: per session it keeps the
 	// merged timeline and the byte offset each layer file was read up to, so a
 	// request after the first one parses only what was appended since.
@@ -105,6 +107,17 @@ type JSONLSessionWriter struct {
 	nextSubID    int
 	allSubs      map[int]chan SessionEventEnvelope
 	nextAllSubID int
+}
+
+// sessionLock serialises one session's append/replay/subscribe work. Callers
+// hold it across disk reads and decoding; the shared mutex above is only taken
+// around the maps, never around I/O, so one session's cold replay cannot stall
+// another session.
+func (w *JSONLSessionWriter) sessionLock(sessionID string) func() {
+	value, _ := w.sessionLocks.LoadOrStore(sessionID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
 }
 
 func NewJSONLSessionWriter(fileStore FileStore) *JSONLSessionWriter {
@@ -130,23 +143,28 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 		return SessionEvent{}, errors.New("event type is required")
 	}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	unlock := w.sessionLock(sessionID)
+	defer unlock()
 
-	if _, ok := w.nextSeq[sessionID]; !ok {
-		replay, err := w.replayLocked(sessionID)
+	w.mu.Lock()
+	next, known := w.nextSeq[sessionID]
+	w.mu.Unlock()
+	if !known {
+		replay, err := w.replayForSessionLocked(sessionID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return SessionEvent{}, err
 		}
 		if replay != nil {
-			w.nextSeq[sessionID] = replay.LastSeq + 1
+			next = replay.LastSeq + 1
 		} else {
-			w.nextSeq[sessionID] = 1
+			next = 1
 		}
 	}
 
-	event.Seq = w.nextSeq[sessionID]
-	w.nextSeq[sessionID]++
+	event.Seq = next
+	w.mu.Lock()
+	w.nextSeq[sessionID] = next + 1
+	w.mu.Unlock()
 	if strings.TrimSpace(event.EventID) == "" {
 		event.EventID = fmt.Sprintf("%s-%d", sessionID, event.Seq)
 	}
@@ -171,7 +189,9 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 	if err := w.fileStore.Append(path, data); err != nil {
 		return SessionEvent{}, fmt.Errorf("append session event: %w", err)
 	}
+	w.mu.Lock()
 	w.publishLocked(sessionID, event)
+	w.mu.Unlock()
 	return event, nil
 }
 
@@ -183,18 +203,16 @@ func (w *JSONLSessionWriter) Subscribe(ctx context.Context, sessionID string, af
 		ctx = context.Background()
 	}
 
-	w.mu.Lock()
-	replay, err := w.replayLocked(sessionID)
+	unlock := w.sessionLock(sessionID)
+	defer unlock()
+	replay, err := w.replayForSessionLocked(sessionID)
 	if errors.Is(err, ErrNotFound) {
-		w.mu.Unlock()
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		w.mu.Unlock()
 		return nil, err
 	}
 	if replay == nil {
-		w.mu.Unlock()
 		return nil, ErrNotFound
 	}
 	// Only the events this subscriber will actually receive need buffer space:
@@ -207,17 +225,20 @@ func (w *JSONLSessionWriter) Subscribe(ctx context.Context, sessionID string, af
 		}
 	}
 	ch := make(chan SessionEvent, ahead+64)
+	for _, event := range replay.Events {
+		if event.Seq > afterSeq {
+			ch <- event
+		}
+	}
+	// Register after filling: the session lock keeps appends out until the
+	// subscriber is visible, so no event can land between replay and subscribe.
+	w.mu.Lock()
 	w.nextSubID++
 	subID := w.nextSubID
 	if w.subs[sessionID] == nil {
 		w.subs[sessionID] = make(map[int]chan SessionEvent)
 	}
 	w.subs[sessionID][subID] = ch
-	for _, event := range replay.Events {
-		if event.Seq > afterSeq {
-			ch <- event
-		}
-	}
 	w.mu.Unlock()
 
 	go func() {
@@ -315,17 +336,22 @@ func (w *JSONLSessionWriter) Replay(ctx context.Context, sessionID string) (*Ses
 		return nil, err
 	}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.replayLocked(sessionID)
+	unlock := w.sessionLock(sessionID)
+	defer unlock()
+	return w.replayForSessionLocked(sessionID)
 }
 
-func (w *JSONLSessionWriter) replayLocked(sessionID string) (*SessionReplay, error) {
+// replayForSessionLocked reads and decodes what is new for one session. The
+// caller must hold that session's lock; the replay state is only touched under
+// it, so two sessions never wait on each other.
+func (w *JSONLSessionWriter) replayForSessionLocked(sessionID string) (*SessionReplay, error) {
+	w.mu.Lock()
 	state := w.replays[sessionID]
 	if state == nil {
 		state = &replayState{offsets: make(map[EventLayer]int64, 3)}
 		w.replays[sessionID] = state
 	}
+	w.mu.Unlock()
 	for _, layer := range []EventLayer{LayerFlow, LayerTeam, LayerAgent} {
 		path := filepath.Join(".agents", "data", "sessions", sessionID, layerFile(layer))
 		data, start, present, err := w.readLayer(path, state.offsets[layer])
