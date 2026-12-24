@@ -133,6 +133,14 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		return nil, fmt.Errorf("validate events: %w", err)
 	}
 
+	crons, err := l.loadCronDefinitions(filepath.Join(configRoot, "crons"))
+	if err != nil {
+		return nil, fmt.Errorf("load crons: %w", err)
+	}
+	if err := validateCronDefinitions(crons, flow); err != nil {
+		return nil, fmt.Errorf("validate crons: %w", err)
+	}
+
 	workspace, err := resolveWorkspace(flow, teams, agents)
 	if err != nil {
 		return nil, err
@@ -143,6 +151,7 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		Agents:    agents,
 		Skills:    skills,
 		Rules:     rules,
+		Crons:     crons,
 		Limits:    l.LoadRuntimeLimits(),
 		Knowledge: l.LoadKnowledgeSettings(),
 		Web:       l.LoadWebSettings(),

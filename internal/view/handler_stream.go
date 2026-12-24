@@ -181,11 +181,13 @@ type wakeupStatsProvider interface {
 // healthResponse is what an embedding client probes before it starts sending
 // work: a process that is up but has no runtime is not ready.
 type healthResponse struct {
-	Ready          bool   `json:"ready"`
-	Version        string `json:"version"`
-	Commit         string `json:"commit"`
-	PendingWakeups int    `json:"pending_wakeups"`
-	SessionsLoaded int    `json:"sessions_loaded"`
+	Ready          bool    `json:"ready"`
+	Version        string  `json:"version"`
+	Commit         string  `json:"commit"`
+	PendingWakeups int     `json:"pending_wakeups"`
+	SessionsLoaded int     `json:"sessions_loaded"`
+	CronLeader     bool    `json:"cron_leader"`
+	CronNext       *string `json:"cron_next"`
 }
 
 // HandleHealth reports readiness and how many wake-ups are waiting. The counts
@@ -200,6 +202,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	if provider, ok := h.runtime.(wakeupStatsProvider); ok {
 		response.PendingWakeups, response.SessionsLoaded = provider.WakeupStats(r.Context())
 	}
+	response.CronLeader, response.CronNext = h.cronHealth()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(response)
 }

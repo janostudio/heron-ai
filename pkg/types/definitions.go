@@ -8,6 +8,7 @@ type Definitions struct {
 	Agents    map[string]AgentConfig
 	Skills    map[string]Skill
 	Rules     map[string]RuleItem
+	Crons     []CronSpec
 	Limits    RuntimeLimits
 	Knowledge KnowledgeConfig
 	// Web 来自 settings.json 的 web 段，已过 WithDefaults（provider / endpoint /

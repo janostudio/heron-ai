@@ -380,11 +380,13 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"so an agent created this way is valid but never scheduled until a create_team call references it. " +
 				"action=create_team writes one team definition, creates any agent its calls reference but the tree does not have, " +
 				"and binds the team into the flow when spec.bind is present. " +
+				"action=create_cron writes one scheduled turn definition under .agents/crons (expr in six fields, prompt required); " +
+				"it does not touch any team or flow binding. " +
 				"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 				"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 				"body is replaced wholesale; omitted fields are preserved).",
 			Properties: map[string]types.JSONProperty{
-				"action": {Type: "string", Enum: []string{"create_agent", "create_team"}, Description: "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding)"},
+				"action": {Type: "string", Enum: []string{"create_agent", "create_team", "create_cron"}, Description: "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition"},
 				"mode":   {Type: "string", Enum: []string{"create", "upsert"}, Description: "create (default) fails if the name already exists; upsert merges the spec into the existing definition, preserving omitted fields"},
 				"template": {Type: "string", Description: "Optional built-in template to start from. Valid names: " +
 					strings.Join(definitions.TemplateNames(), ", ") +
@@ -396,6 +398,8 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					"calls (map of callName -> {type, agent, responsibility, depends_on, output}), " +
 					"agent_specs (map of agentID -> agent spec, for agents created alongside the team), " +
 					"bind ({key, can_activate, depends_on, inputs, on_proceed}) to wire the team into the current flow. " +
+					"create_cron: expr (required, six fields second minute hour day-of-month month day-of-week), " +
+					"prompt (required, the task text for each fired turn), optional id, tz, team, enabled. " +
 					"name and id are interchangeable."},
 			},
 			Required: []string{"action", "spec"},

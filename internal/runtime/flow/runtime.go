@@ -165,6 +165,16 @@ type Runtime struct {
 	wakeRetryInterval time.Duration
 	wakeRetryAttempts int
 
+	// Cron scheduling state. cronRoot is the workspace root that holds
+	// .agents/data/cron; the app layer injects it (see SetCronRoot). cronMu
+	// serialises state.json writes from the leader's fire goroutines.
+	cronRoot        string
+	cronMu          sync.Mutex
+	cronState       cronStateFile
+	cronStateLoaded bool
+	cronOnce        sync.Once
+	cronSignal      chan struct{}
+
 	// asyncDispatch opts the runtime into P0 mailbox dispatch: when the entry
 	// team activates a team, the work is handed to a background goroutine and
 	// the current FlowTurn ends immediately instead of waiting for the

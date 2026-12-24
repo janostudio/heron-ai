@@ -18,6 +18,14 @@ const (
 	metricEventsReceived  = "events_received_total"
 	metricEventsDuplicate = "events_duplicate_total"
 	metricEventsFiltered  = "events_filtered_total"
+	// One per claimed cron occurrence, whatever the turn's outcome. A claim
+	// that lost the race is not counted: it did no work.
+	metricCronFires = "cron_fires_total"
+	// Earliest next occurrence across enabled crons, as a Unix timestamp; 0
+	// when there is nothing scheduled.
+	metricCronNextFire = "cron_next_fire_timestamp_seconds"
+	// 1 while this process holds the cron leader lock, 0 otherwise.
+	metricCronLeaderHeld = "cron_leader_held"
 )
 
 // trackTurn counts a turn from entry to return.

@@ -363,7 +363,7 @@ func TestDefineToolParametersAreValid(t *testing.T) {
 	action, ok := params["action"].(map[string]any)
 	require.True(t, ok, "action must be declared")
 	assert.Equal(t, "string", action["type"])
-	assert.Equal(t, []string{"create_agent", "create_team"}, action["enum"])
+	assert.Equal(t, []string{"create_agent", "create_team", "create_cron"}, action["enum"])
 	assert.Equal(t, true, action["required"])
 	assert.NotEmpty(t, action["description"])
 

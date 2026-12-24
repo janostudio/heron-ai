@@ -224,6 +224,7 @@ export var SOURCE_PLATFORMS = { wecom: "\u4f01\u5fae", feishu: "\u98de\u4e66" };
 
 export function sourceLabel(source) {
   if (source === "meta") { return "@meta"; }
+  if (source === "cron") { return "\u5b9a\u65f6"; }
   var parts = String(source || "").split(":");
   if (parts[0] === "im") {
     return SOURCE_PLATFORMS[parts[1]] || parts[1] || "IM";
