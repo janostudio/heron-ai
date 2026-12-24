@@ -384,7 +384,9 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"it does not touch any team or flow binding. " +
 				"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 				"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
-				"body is replaced wholesale; omitted fields are preserved).",
+				"body is replaced wholesale; omitted fields are preserved). " +
+				"On mode=upsert, spec.body_edits ([{old_text, new_text}]) applies exact unique replacements to the existing body " +
+				"instead of resending it, and cannot be combined with spec.body.",
 			Properties: map[string]types.JSONProperty{
 				"action": {Type: "string", Enum: []string{"create_agent", "create_team", "create_cron"}, Description: "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition"},
 				"mode":   {Type: "string", Enum: []string{"create", "upsert"}, Description: "create (default) fails if the name already exists; upsert merges the spec into the existing definition, preserving omitted fields"},
@@ -393,7 +395,8 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					". Omit for the built-in default shape."},
 				"spec": {Type: "object", Description: "The definition content. " +
 					"create_agent: name (required), persona.role/persona.goal/persona.backstory, model, " +
-					"tools.builtin (list), skills (list), knowledge (list), rules (list), loop, hitl, body (the system prompt markdown). " +
+					"tools.builtin (list), skills (list), knowledge (list), rules (list), loop, hitl, body (the system prompt markdown), " +
+					"body_edits (upsert only: list of {old_text, new_text} applied in order to the existing body; each old_text must match exactly once; cannot be combined with body). " +
 					"create_team: id (required), goal, state, output, " +
 					"calls (map of callName -> {type, agent, responsibility, depends_on, output}), " +
 					"agent_specs (map of agentID -> agent spec, for agents created alongside the team), " +

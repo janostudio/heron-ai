@@ -65,6 +65,19 @@ body: |                            # 正文 = System Prompt
 必须再用 `create_team` 在 `spec.calls` 里引用它（并给 `spec.bind`），
 它才会进编排图。
 
+`mode=upsert` 时，只想改正文里的一处/几处，用 `body_edits` 代替整段 `body`：
+
+```yaml
+name: reviewer
+body_edits:
+  - old_text: "旧的句子"
+    new_text: "新的句子"
+```
+
+每条 `old_text` 在**应用那一刻**的正文里必须恰好出现一次：0 次或多次都报错、
+不写盘；按列表顺序应用，后一条可以修改前一条刚写进去的文本。`body_edits`
+只能用于已存在的 Agent，且不能与 `spec.body` 同时给。
+
 ### `action=create_team` 的 spec
 
 ```yaml
@@ -118,7 +131,7 @@ upsert 的合并规则（容易误判，务必记住）：
   `persona.goal`。
 - **列表整体替换**：`tools.builtin`、`skills`、`knowledge`、`rules`
   都是整体替换，不是追加。想保留原值必须在 spec 里写全。
-- **正文（`body`）整体替换**。
+- **正文（`body`）整体替换**；只改局部用 `body_edits`（见上），不要为了改一句重发整段正文。
 - **未提到的字段保留**。
 
 没有 `patch` 模式：upsert 本身就已经是「只改给定的字段」。
@@ -159,6 +172,7 @@ upsert 的合并规则（容易误判，务必记住）：
 | 调用返回 `define tool is only available inside an Agent execution context` | 不在 Agent 轮次内调用 |
 | 建了 Agent 但没人调用它 | `create_agent` 不负责调度，需 `create_team` 引用 |
 | upsert 后 `tools.builtin` 变少了 | 列表是整体替换，spec 里要写全 |
+| `body_edits` 报 `old_text matches N times` | 要改的片段在正文里不唯一，把上下文写宽一点再试 |
 | 改完当轮看不到效果 | 正常，下一轮才生效 |
 
 验证某次调用是否真的落地，读会话日志里的 `session.tool_call.completed` 事件

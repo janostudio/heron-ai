@@ -67,6 +67,8 @@ func TestBuildToolSchemasIncludesDefine(t *testing.T) {
 	assert.Contains(t, schema.Description, "NOT added to any team")
 	assert.Contains(t, spec.Description, "create_agent")
 	assert.Contains(t, spec.Description, "create_team")
+	assert.Contains(t, spec.Description, "body_edits",
+		"the partial body edit directive must be advertised where the model reads the agent spec shape")
 
 	// An agent that does not declare Define must not receive it: the schema
 	// list is filtered by tools.builtin, and Define is not implicitly granted.

@@ -85,7 +85,9 @@ func (t *DefineTool) Description() string {
 		"it does not touch any team or flow binding. " +
 		"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 		"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
-		"body is replaced wholesale; omitted fields are preserved)."
+		"body is replaced wholesale; omitted fields are preserved). " +
+		"On mode=upsert, spec.body_edits ([{old_text, new_text}]) applies exact unique replacements to the existing body " +
+		"instead of resending it, and cannot be combined with spec.body."
 }
 
 // NeedsApproval is false by product decision: creation is routine and the gate
@@ -125,7 +127,8 @@ func (t *DefineTool) Parameters() map[string]any {
 			"type": "object",
 			"description": "The definition content. " +
 				"create_agent: name (required), persona.role/persona.goal/persona.backstory, model, " +
-				"tools.builtin (list), skills (list), knowledge (list), rules (list), loop, hitl, body (the system prompt markdown). " +
+				"tools.builtin (list), skills (list), knowledge (list), rules (list), loop, hitl, body (the system prompt markdown), " +
+				"body_edits (upsert only: list of {old_text, new_text} applied in order to the existing body; each old_text must match exactly once; cannot be combined with body). " +
 				"create_team: id (required), goal, state, output, " +
 				"calls (map of callName -> {type, agent, responsibility, depends_on, output}), " +
 				"agent_specs (map of agentID -> agent spec, for agents created alongside the team), " +
@@ -278,6 +281,7 @@ func defineHint(action string, mode definitions.Mode, result *definitions.ApplyR
 		return fmt.Sprintf(
 			"Existing %s definition(s) were merged, not replaced: nested objects merged by key, "+
 				"lists (tools.builtin, skills, knowledge, rules) and body replaced wholesale, omitted fields kept. "+
+				"For a partial body change on upsert, pass spec.body_edits instead of spec.body. "+
 				"Verify the merged result on the next turn.",
 			action,
 		)
