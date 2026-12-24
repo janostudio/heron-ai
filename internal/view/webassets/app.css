@@ -682,6 +682,8 @@ body { overflow: hidden; }
   border: 1px dashed var(--border-strong); border-radius: var(--r-block);
   font: inherit; font-size: var(--fs-sm); color: var(--text-2); background: transparent; }
 .load-older:hover { background: var(--bg-subtle); }
+.load-older.is-loading { cursor: progress; }
+.load-older-text { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 /* .turn-expand is a hook, not a look: the control wears .turn-process, the same
    fold the live renderer closes when a turn ends. */
 .history-note { margin: 0 0 14px; font-size: var(--fs-sm); }

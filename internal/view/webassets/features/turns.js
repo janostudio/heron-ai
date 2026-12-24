@@ -420,6 +420,10 @@ function turnPagesOf(record) {
   return pages;
 }
 
+/* The scroll listener that arms the walk back belongs to the transcript on
+ * screen; a redraw makes a new one and drops the previous listener. */
+var olderScrollTeardown = null;
+
 export function renderChat(record) {
   var wrap = el("div", { class: "chat" });
   var turns = groupByTurn(record.events || []);
@@ -438,11 +442,17 @@ export function renderChat(record) {
   }
 
   /* Older turns are not in memory: a walk back asks the server for the page
-   * that ends before the oldest turn already on screen. The bar sits at the
-   * top and the reader clicks it; loading it on sight turned a short look at a
-   * conversation into several record requests. */
+   * that ends before the oldest turn already on screen. The bar stays at the
+   * top as a status line: scrolling back to the top fetches the next page, and
+   * the button stays as the way to retry or for readers who do not scroll. */
   var loadingOlder = false;
   var older = null;
+  var olderLabel = null;
+  /* A scroll to the top only loads once the reader has been away from it: the
+   * page itself sets scrollTop on redraw and when it restores a place, and a
+   * bare "near the top" test would read those as a request. */
+  var olderArmed = false;
+  var OLDER_TOP_SLACK = 48;
 
   function historyState() {
     return (currentRecord && currentRecord.history) || record.history || {};
@@ -452,13 +462,33 @@ export function renderChat(record) {
     return !!historyState().hasMoreBefore;
   }
 
+  function paintOlderState() {
+    if (!older) { return; }
+    older.disabled = loadingOlder;
+    older.classList.toggle("is-loading", loadingOlder);
+    older.setAttribute("aria-busy", loadingOlder ? "true" : "false");
+    clear(olderLabel);
+    if (loadingOlder) {
+      olderLabel.appendChild(el("span", { class: "spinner" }));
+      olderLabel.appendChild(text("\u52a0\u8f7d\u4e2d\u2026"));
+    } else {
+      olderLabel.appendChild(text("\u52a0\u8f7d\u66f4\u65e9\u7684 " + HISTORY_PAGE_TURNS + " \u4e2a\u56de\u5408"));
+    }
+  }
+
   function paintOlderBar() {
-    if (older) { older.remove(); older = null; }
-    if (!hasOlder()) { return; }
-    older = el("button", { type: "button", class: "load-older" },
-      "\u52a0\u8f7d\u66f4\u65e9\u7684 " + HISTORY_PAGE_TURNS + " \u4e2a\u56de\u5408");
-    older.addEventListener("click", loadOlder);
-    wrap.insertBefore(older, wrap.firstChild);
+    if (!older) {
+      olderLabel = el("span", { class: "load-older-text", role: "status", "aria-live": "polite" });
+      older = el("button", { type: "button", class: "load-older" }, olderLabel);
+      older.addEventListener("click", function () { olderArmed = false; loadOlder(); });
+    }
+    if (!hasOlder()) {
+      older.remove();
+      if (olderScrollTeardown) { olderScrollTeardown(); olderScrollTeardown = null; }
+      return;
+    }
+    if (older.parentNode !== wrap) { wrap.insertBefore(older, wrap.firstChild); }
+    paintOlderState();
   }
 
   function loadOlder() {
@@ -467,9 +497,7 @@ export function renderChat(record) {
     var before = historyState().oldestSeq || oldestSeqOf((currentRecord && currentRecord.events) || record.events);
     if (!sessionID || !before) { return; }
     loadingOlder = true;
-    var label = older.textContent;
-    older.textContent = "\u52a0\u8f7d\u4e2d\u2026";
-    older.disabled = true;
+    paintOlderState();
 
     fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS + "&before=" + before)
       .then(function (page) {
@@ -499,11 +527,26 @@ export function renderChat(record) {
       .then(function () {
         loadingOlder = false;
         paintOlderBar();
-        if (older) { older.textContent = label; }
       });
   }
 
+  function onOlderScroll() {
+    var pane = recordPane();
+    if (!wrap.isConnected || !pane) { return; }
+    if (pane.scrollTop > OLDER_TOP_SLACK) { olderArmed = true; return; }
+    if (!olderArmed) { return; }
+    olderArmed = false;
+    if (pane.scrollHeight <= pane.clientHeight + 1) { return; }
+    loadOlder();
+  }
+
+  if (olderScrollTeardown) { olderScrollTeardown(); olderScrollTeardown = null; }
   paintOlderBar();
+  var olderPane = recordPane();
+  if (olderPane && hasOlder()) {
+    olderPane.addEventListener("scroll", onOlderScroll);
+    olderScrollTeardown = function () { olderPane.removeEventListener("scroll", onOlderScroll); };
+  }
 
   /* One block per question, with the Team sessions that answered it inside.
    * The turns themselves are unchanged: they are drawn by the same renderer as

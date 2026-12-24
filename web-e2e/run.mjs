@@ -2066,22 +2066,37 @@ await run("record: older turns load on demand, not all at once", async () => {
   check("加载条说明还能更早", bar.includes("加载更早"), bar);
 
   const pane = page.locator("#record-body");
-  // Scrolling to the top alone does not fetch: a conversation that chased the
-  // reader's scroll would keep pulling pages nobody asked for.
+  // Scrolling back to the top fetches the next page on its own. The bar turns
+  // into a status line while it loads: a spinner and the "loading" wording.
   await pane.evaluate((node) => { node.scrollTop = 0; });
-  await page.waitForTimeout(300);
-  checkEqual("滚到顶部不自动翻页", await page.locator(".chat .cs-node").count(), 10);
+  await page.waitForSelector(".load-older.is-loading .spinner", { timeout: 3000 });
+  check("加载中顶部条显示 spinner",
+    (await page.locator(".load-older").innerText()).includes("加载中"),
+    await page.locator(".load-older").innerText());
+  check("加载中顶部条不可点", await page.locator(".load-older").isDisabled());
+  // A reader who keeps tugging at the top must not start a second request.
+  await pane.evaluate((node) => {
+    node.scrollTop = 0;
+    node.dispatchEvent(new Event("scroll"));
+    node.dispatchEvent(new Event("scroll"));
+  });
+  checkEqual("加载中不重复请求更早一页",
+    state.recordRequests.filter((query) => query.includes("before=")).length, 1);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".chat .cs-node").length > 10, null, { timeout: 8000 });
+  checkEqual("滚到顶部自动加载一页", await page.locator(".chat .cs-node").count(), 20);
+  checkEqual("加载完成后 spinner 消失", await page.locator(".load-older .spinner").count(), 0);
 
   for (let step = 0; step < 6; step += 1) {
     if ((await page.locator(".load-older").count()) === 0) { break; }
     const before = await page.locator(".chat .cs-node").count();
-    await page.locator(".load-older").click();
+    await pane.evaluate((node) => { node.scrollTop = 0; });
     await page.waitForFunction(
       (expected) => document.querySelectorAll(".chat .cs-node").length > expected,
       before, { timeout: 8000 });
   }
   const loadedTurns = await page.locator(".chat .cs-node").count();
-  check("点加载条后补上剩余回合", loadedTurns === 60,
+  check("反复滚到顶部补上剩余回合", loadedTurns === 60,
     `loaded=${loadedTurns} requests=${state.recordRequests.join(" | ")}`);
   checkEqual("补完后不再有加载条", await page.locator(".load-older").count(), 0);
   const scrolled = await pane.evaluate((node) => node.scrollTop);
@@ -2181,7 +2196,7 @@ await run("record: switching back restores the reader's place", async () => {
 
 /* ---------- 5b3c. record: a tab switch keeps the reader's place ---------- */
 await run("record: switching tabs returns to the transcript's place", async () => {
-  const { context, page, errors } = await newPage(browser, {});
+  const { context, page, state, errors } = await newPage(browser, {});
   await page.goto(`${base}/s/fs_long`);
   await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(600);
@@ -2202,6 +2217,21 @@ await run("record: switching tabs returns to the transcript's place", async () =
   const after = await pane.evaluate((node) => node.scrollTop);
   check("切回对话回到原来的滚动位置", Math.abs(after - before) < 80,
     `before=${before} after=${after}`);
+
+  // Returning near the top restores the offset by setting scrollTop, which is
+  // not the reader scrolling up: it must not fetch the previous page.
+  const nearTopRequests = state.recordRequests.filter((query) => query.includes("before=")).length;
+  const nearTopTurns = await page.locator(".chat .cs-node").count();
+  await pane.evaluate((node) => { node.scrollTop = 10; });
+  await page.waitForTimeout(150);
+  await page.click('.seg button[data-mode="raw"]');
+  await page.waitForSelector(".raw-view tbody tr", { timeout: 8000 });
+  await page.click('.seg button[data-mode="chat"]');
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 8000 });
+  await page.waitForTimeout(1400);
+  checkEqual("切回靠近顶部不自动翻页", await page.locator(".chat .cs-node").count(), nearTopTurns);
+  checkEqual("切回不请求更早一页",
+    state.recordRequests.filter((query) => query.includes("before=")).length, nearTopRequests);
 
   // At the bottom the reader is following the conversation: coming back stays
   // at the bottom rather than freezing at the old offset.
@@ -2254,13 +2284,20 @@ await run("record: a failed older page keeps the rest", async () => {
 
   checkEqual("已取到的回合仍然渲染", await page.locator(".chat .cs-node").count(), 1);
 
-  await page.locator(".load-older").click();
+  const brokenPane = page.locator("#record-body");
+  // The walk back is triggered by reaching the top; a failure is reported once
+  // and does not retry itself while the reader stays there.
+  await brokenPane.evaluate((node) => { node.scrollTop = 0; });
   await page.waitForSelector(".refresh-note", { timeout: 8000 });
   const notice = await page.locator(".refresh-note").innerText();
   check("提示写明取更早的回合失败", notice.includes("读取更早的回合失败"), notice);
   check("失败后留下可重试的加载条", await page.locator(".load-older").count() === 1,
     String(await page.locator(".load-older").count()));
   checkEqual("已有回合仍在", await page.locator(".chat .cs-node").count(), 1);
+  const failedRequests = state.recordRequests.filter((query) => query.includes("before=")).length;
+  await page.waitForTimeout(600);
+  const retriedRequests = state.recordRequests.filter((query) => query.includes("before=")).length;
+  checkEqual("失败后不自动重试", retriedRequests, failedRequests);
   // A page-level 500 is the expected failure here; the browser logs it too.
   const realErrors = errors.filter((text) => !text.includes("500"));
   check("无 console error（500 除外）", realErrors.length === 0, realErrors.join(" | "));
