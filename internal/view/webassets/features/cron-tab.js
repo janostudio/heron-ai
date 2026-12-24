@@ -12,7 +12,7 @@ var refreshTimer = 0;
 var active = false;
 var visibilityBound = false;
 var panelRef = null;
-var snapshot = { leader: false, leader_heartbeat_at: "", crons: [] };
+var snapshot = { leader: false, leader_heartbeat_at: "", entry: "", teams: [], crons: [] };
 var loadNotice = "";
 var form = null;
 var preview = { valid: false, error: "", next: [], pending: false };
@@ -102,6 +102,8 @@ function refreshCronTab() {
       if (!active) { return; }
       snapshot = {
         leader_heartbeat_at: (data && data.leader_heartbeat_at) || "",
+        entry: (data && data.entry) || "",
+        teams: (data && data.teams) || [],
         crons: (data && data.crons) || []
       };
       loadNotice = "";
@@ -312,7 +314,8 @@ function formFromRow(row) {
     id: row.id, editing: true, freq: "custom",
     n: 5, minute: 0, second: 0, hour: 8, days: { 1: true }, dom: 1,
     rawExpr: row.expr, tz: row.tz || "", prompt: row.prompt || "",
-    team: row.team === "entry" ? "" : row.team, enabled: row.enabled,
+    team: (row.team && row.team === snapshot.entry) ? "" : (row.team || ""),
+    enabled: row.enabled,
     notice: ""
   };
 }
@@ -329,14 +332,40 @@ function openForm(row) {
   schedulePreview(0);
 }
 
+function teamOptions() {
+  var items = [["", snapshot.entry ? "默认（" + snapshot.entry + "）" : "默认"]];
+  (snapshot.teams || []).forEach(function (name) { items.push([name, name]); });
+  if (form && form.team && !items.some(function (item) { return item[0] === form.team; })) {
+    items.push([form.team, form.team]);
+  }
+  return items;
+}
+
 function formNode() {
   var box = el("div", { class: "cron-form" });
   var title = form.editing ? "编辑定时 " + form.id : "新建定时";
   box.appendChild(el("div", { class: "config-sub" }, title));
 
-  function controlRow(label, node) {
-    return el("div", { class: "cron-field" },
+  function controlRow(label, node, top) {
+    return el("div", { class: "cron-field" + (top ? " cron-field-top" : "") },
       el("span", { class: "cron-label" }, label), node);
+  }
+
+  function timeSelect(value, field) {
+    var node = selectNode(numberRange(0, field === "hour" ? 23 : 59, true), value);
+    node.classList.add("cron-time");
+    node.setAttribute("data-cron-field", field);
+    return node;
+  }
+
+  function timeGroups() {
+    var h = timeSelect(form.hour, "hour");
+    var m = timeSelect(form.minute, "minute");
+    var ss = timeSelect(form.second, "second");
+    return el("div", { class: "cron-controls" },
+      el("label", { class: "cron-inline" }, el("span", { class: "cron-unit" }, "时"), h),
+      el("label", { class: "cron-inline" }, el("span", { class: "cron-unit" }, "分"), m),
+      el("label", { class: "cron-inline" }, el("span", { class: "cron-unit" }, "秒"), ss));
   }
 
   var freqSelect = selectNode([
@@ -352,55 +381,46 @@ function formNode() {
   freqSelect.setAttribute("data-cron-freq", "1");
   box.appendChild(controlRow("频率", freqSelect));
 
-  var controls = el("div", { class: "cron-controls" });
   if (form.freq === "every_n_seconds") {
-    controls.appendChild(el("label", null, "N（2–59）：",
-      el("input", { type: "number", min: "2", max: "59", class: "config-input cron-control",
-        value: String(form.n), "data-cron-field": "n" })));
+    box.appendChild(controlRow("间隔（秒）", el("input", {
+      type: "number", min: "2", max: "59", class: "config-input cron-control",
+      value: String(form.n), "data-cron-field": "n"
+    })));
   } else if (form.freq === "every_minute") {
-    var sec = selectNode(numberRange(0, 59, true), form.second);
-    sec.setAttribute("data-cron-field", "second");
-    controls.appendChild(el("label", null, "秒：", sec));
+    box.appendChild(controlRow("时间", el("label", { class: "cron-inline" },
+      el("span", { class: "cron-unit" }, "秒"), timeSelect(form.second, "second"))));
   } else if (form.freq === "hourly") {
-    var m = selectNode(numberRange(0, 59, true), form.minute);
-    m.setAttribute("data-cron-field", "minute");
-    var s = selectNode(numberRange(0, 59, true), form.second);
-    s.setAttribute("data-cron-field", "second");
-    controls.appendChild(el("label", null, "分：", m));
-    controls.appendChild(el("label", null, "秒：", s));
-  } else if (form.freq === "daily" || form.freq === "weekly" || form.freq === "monthly") {
-    if (form.freq === "weekly") {
-      var days = el("div", { class: "cron-days" });
-      WEEKDAYS.forEach(function (item) {
-        var checked = Boolean(form.days[item[0]]);
-        var box2 = el("input", { type: "checkbox", class: "config-toggle",
-          "data-cron-day": String(item[0]), checked: checked ? "checked" : null });
-        days.appendChild(el("label", { class: "cron-day" }, box2, item[1]));
-      });
-      controls.appendChild(days);
-    }
-    if (form.freq === "monthly") {
-      var dom = selectNode(numberRange(1, 31, false), form.dom);
-      dom.setAttribute("data-cron-field", "dom");
-      controls.appendChild(el("label", null, "几号：", dom));
-    }
-    var h = selectNode(numberRange(0, 23, true), form.hour);
-    h.setAttribute("data-cron-field", "hour");
-    var mm = selectNode(numberRange(0, 59, true), form.minute);
-    mm.setAttribute("data-cron-field", "minute");
-    var ss = selectNode(numberRange(0, 59, true), form.second);
-    ss.setAttribute("data-cron-field", "second");
-    controls.appendChild(el("label", null, "时：", h));
-    controls.appendChild(el("label", null, "分：", mm));
-    controls.appendChild(el("label", null, "秒：", ss));
+    box.appendChild(controlRow("时间", el("div", { class: "cron-controls" },
+      el("label", { class: "cron-inline" }, el("span", { class: "cron-unit" }, "分"), timeSelect(form.minute, "minute")),
+      el("label", { class: "cron-inline" }, el("span", { class: "cron-unit" }, "秒"), timeSelect(form.second, "second")))));
+  } else if (form.freq === "daily") {
+    box.appendChild(controlRow("时间", timeGroups()));
+  } else if (form.freq === "weekly") {
+    var days = el("div", { class: "cron-days" });
+    WEEKDAYS.forEach(function (item) {
+      var checked = Boolean(form.days[item[0]]);
+      var box2 = el("input", { type: "checkbox", class: "config-toggle",
+        "data-cron-day": String(item[0]), checked: checked ? "checked" : null });
+      days.appendChild(el("label", { class: "cron-day" }, box2, item[1]));
+    });
+    box.appendChild(controlRow("星期", days));
+    box.appendChild(controlRow("时间", timeGroups()));
+  } else if (form.freq === "monthly") {
+    var dom = selectNode(numberRange(1, 31, false), form.dom);
+    dom.classList.add("cron-time");
+    dom.setAttribute("data-cron-field", "dom");
+    box.appendChild(controlRow("日期", dom));
+    box.appendChild(controlRow("时间", timeGroups()));
+  } else if (form.freq === "custom") {
+    box.appendChild(controlRow("表达式", el("input", {
+      class: "config-input config-input-wide cron-control", "data-cron-field": "rawExpr",
+      value: form.rawExpr, placeholder: "秒 分 时 日 月 周"
+    })));
   }
-  box.appendChild(controls);
 
-  if (form.freq === "custom") {
-    box.appendChild(controlRow("表达式",
-      el("input", { class: "config-input config-input-wide cron-control", "data-cron-field": "rawExpr",
-        value: form.rawExpr, placeholder: "秒 分 时 日 月 周" })));
-  }
+  var teamSelect = selectNode(teamOptions(), form.team || "");
+  teamSelect.setAttribute("data-cron-field", "team");
+  box.appendChild(controlRow("目标 Team", teamSelect));
 
   var tzSelect = selectNode(TIMEZONES, form.tz);
   if (form.tz && !TIMEZONES.some(function (item) { return item[0] === form.tz; })) {
@@ -412,36 +432,35 @@ function formNode() {
   box.appendChild(controlRow("任务内容", el("textarea", {
     class: "config-input config-input-wide cron-prompt", "data-cron-field": "prompt",
     placeholder: "每个触发轮次要做的事（必填）"
-  }, form.prompt)));
+  }, form.prompt), true));
   var promptNode = box.querySelector(".cron-prompt");
   if (promptNode && form.prompt) { promptNode.value = form.prompt; }
 
   var previewBox = el("div", { class: "cron-preview muted" }, previewText());
-  box.appendChild(previewBox);
+  box.appendChild(el("div", { class: "cron-field" },
+    el("span", { class: "cron-label" }), previewBox));
 
   var advanced = el("details", { class: "config-fold" },
-    el("summary", null, "高级选项（id / 目标 team / 启用）"));
+    el("summary", null, "高级选项（id / 启用）"));
   var advBody = el("div", { class: "cron-advanced" });
   if (!form.editing) {
-    advBody.appendChild(controlRow("ID（可省）", el("input", {
+    advBody.appendChild(controlRow("ID", el("input", {
       class: "config-input cron-control", "data-cron-field": "id",
       value: form.id, placeholder: "自动生成"
     })));
   }
-  advBody.appendChild(controlRow("目标 team", el("input", {
-    class: "config-input cron-control", "data-cron-field": "team",
-    value: form.team, placeholder: "默认 Team"
-  })));
   var enabledBox = el("input", {
     type: "checkbox", class: "config-toggle", "data-cron-field": "enabled",
     checked: form.enabled ? "checked" : null
   });
-  advBody.appendChild(controlRow("启用", el("label", null, enabledBox)));
+  advBody.appendChild(controlRow("启用", enabledBox));
   advanced.appendChild(advBody);
   box.appendChild(advanced);
 
   if (form.notice) {
-    box.appendChild(el("div", { class: "cron-form-error" }, form.notice));
+    box.appendChild(el("div", { class: "cron-field" },
+      el("span", { class: "cron-label" }),
+      el("div", { class: "cron-form-error" }, form.notice)));
   }
 
   var saveLabel = form.editing ? "保存" : "创建";

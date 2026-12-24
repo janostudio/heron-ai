@@ -148,13 +148,41 @@ func buildCronRows(defs *types.Definitions, state cronStateFileView) []cronRow {
 	return rows
 }
 
+// cronTeamOptions lists bindings a cron may target: shared bindings that are
+// not user_only, sorted by name. The entry binding is shown separately as the
+// default choice, so it is left out of this list.
+func cronTeamOptions(defs *types.Definitions) []string {
+	if defs == nil {
+		return []string{}
+	}
+	names := make([]string, 0, len(defs.Flow.Teams))
+	for name, binding := range defs.Flow.Teams {
+		if name == defs.Flow.EntryTeamID {
+			continue
+		}
+		if binding.EffectiveLifecycle().IsIsolated() || binding.UserOnly {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // HandleCronsList answers GET /api/crons.
 func (h *Handler) HandleCronsList(w http.ResponseWriter, r *http.Request) {
-	rows := buildCronRows(h.cronDefinitions(), h.readCronState())
+	defs := h.cronDefinitions()
+	entry := ""
+	if defs != nil {
+		entry = defs.Flow.EntryTeamID
+	}
+	rows := buildCronRows(defs, h.readCronState())
 	leader, heartbeat, _ := h.cronLeaderState()
 	writeJSON(w, map[string]any{
 		"leader":              leader,
 		"leader_heartbeat_at": heartbeat,
+		"entry":               entry,
+		"teams":               cronTeamOptions(defs),
 		"crons":               rows,
 	})
 }

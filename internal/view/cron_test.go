@@ -153,3 +153,42 @@ func TestCronHealthReportsEarliestEnabledNext(t *testing.T) {
 		t.Fatalf("next = %v, want 2026-12-22T08:00:00Z", next)
 	}
 }
+
+func TestCronListReportsTeamOptions(t *testing.T) {
+	root := t.TempDir()
+	defs := &types.Definitions{
+		Flow: types.Flow{ID: "test-flow", EntryTeamID: "main", Teams: map[string]types.FlowTeamBinding{
+			"main":   {ID: "main", TeamID: "main"},
+			"work":   {ID: "work", TeamID: "work"},
+			"iso":    {ID: "iso", TeamID: "iso", Lifecycle: types.TeamLifecycleIsolated},
+			"humans": {ID: "humans", TeamID: "humans", UserOnly: true},
+		}},
+		Crons: []types.CronSpec{{ID: "a", Expr: "0 0 8 * * *", Prompt: "x"}},
+	}
+	h := &Handler{
+		files:       storage.NewFileStore(root),
+		definitions: types.NewDefinitionStore(defs, root, root+"/.agents/flows/default.yml"),
+	}
+	rec := httptest.NewRecorder()
+	h.HandleCronsList(rec, httptest.NewRequest(http.MethodGet, "/api/crons", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var resp struct {
+		Entry string    `json:"entry"`
+		Teams []string  `json:"teams"`
+		Crons []cronRow `json:"crons"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Entry != "main" {
+		t.Fatalf("entry = %q, want main", resp.Entry)
+	}
+	if len(resp.Teams) != 1 || resp.Teams[0] != "work" {
+		t.Fatalf("teams = %v, want [work]", resp.Teams)
+	}
+	if len(resp.Crons) != 1 {
+		t.Fatalf("crons = %d, want 1", len(resp.Crons))
+	}
+}
