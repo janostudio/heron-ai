@@ -274,3 +274,14 @@ func TestQueuedTargetWithUnmetDependencyIsRetired(t *testing.T) {
 	require.Contains(t, retired.Payload["dead_reason"], "Plan",
 		"the retirement reason must name the missing record")
 }
+
+func TestTargetBusyWhileDependencyIsRunning(t *testing.T) {
+	rt, _ := newTargetRuntime(t)
+
+	rt.reserveTeamTurn("fs-1", "default")
+	require.True(t, rt.targetBusyFor(context.Background(), "fs-1", "verify", ""),
+		"a target whose dependency team is running has to wait for the dependency's record")
+
+	rt.releaseTeamTurn("fs-1", "default")
+	require.False(t, rt.targetBusyFor(context.Background(), "fs-1", "verify", ""))
+}

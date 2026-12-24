@@ -141,6 +141,7 @@ func newEnv(t *testing.T, opts envOptions) *env {
 	e.args = args
 	e.port = port
 	e.cmd = exec.Command(binPath, args...)
+	e.cmd.Env = commandEnv()
 	e.cmd.Dir = e.Root
 	output := &lockedBuffer{}
 	e.cmd.Stdout = output
@@ -379,6 +380,7 @@ func (e *env) killAndRestart() {
 	_, _ = e.cmd.Process.Wait()
 
 	e.cmd = exec.Command(binPath, e.args...)
+	e.cmd.Env = commandEnv()
 	e.cmd.Dir = e.Root
 	output := &lockedBuffer{}
 	e.cmd.Stdout = output
@@ -644,4 +646,18 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
+}
+
+// commandEnv returns the process environment without a host HERON_SERVE_TOKEN:
+// the token variable would otherwise supply auth to an env that deliberately
+// starts without one, masking the refusal path.
+func commandEnv() []string {
+	env := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "HERON_SERVE_TOKEN=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
 }

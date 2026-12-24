@@ -220,12 +220,45 @@ func (r *Runtime) prepareUserTarget(target string, in types.UserInput) (types.Us
 // Team running is a different execution, not a reason to hold it back.
 func (r *Runtime) targetBusyFor(ctx context.Context, sessionID, target, taskKey string) bool {
 	if !r.isolatedBinding(target) {
-		return r.targetBusy(sessionID, target)
+		if r.targetBusy(sessionID, target) {
+			return true
+		}
+	} else {
+		if seq := r.instanceSeqOf(ctx, sessionID, target, taskKey); seq > 0 && r.instanceBusy(sessionID, target, seq) {
+			return true
+		}
+		if r.instanceTurnReserved(sessionID, target, taskKey) {
+			return true
+		}
 	}
-	if seq := r.instanceSeqOf(ctx, sessionID, target, taskKey); seq > 0 && r.instanceBusy(sessionID, target, seq) {
-		return true
+	// A dependency whose turn is still running may publish the record this
+	// target is waiting for; starting now would fail a check that is a wait,
+	// not a refusal.
+	return r.dependencyBusyFor(ctx, sessionID, target, map[string]bool{})
+}
+
+func (r *Runtime) dependencyBusyFor(ctx context.Context, sessionID, target string, seen map[string]bool) bool {
+	defs := r.definitions.Snapshot()
+	if defs == nil {
+		return false
 	}
-	return r.instanceTurnReserved(sessionID, target, taskKey)
+	binding, ok := defs.Flow.Teams[target]
+	if !ok || len(binding.DependsOn) == 0 {
+		return false
+	}
+	for _, dependency := range binding.DependsOn {
+		if seen[dependency] {
+			continue
+		}
+		seen[dependency] = true
+		if r.targetBusy(sessionID, dependency) {
+			return true
+		}
+		if r.dependencyBusyFor(ctx, sessionID, dependency, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveTargetName maps the requested name onto a Flow-local binding.

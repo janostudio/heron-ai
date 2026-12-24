@@ -170,3 +170,34 @@ func TestStreamWithoutFollowHasNoHeartbeat(t *testing.T) {
 
 	require.NotContains(t, recorder.Body.String(), ": ping")
 }
+
+// finishTurn writes session.updated right after session.turn.ended. A replay of
+// a finished session must still close on the terminal turn event instead of
+// waiting forever for a terminal event that already passed.
+func TestStreamReplayClosesOnTurnEndedBeforeSessionUpdated(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	writer := storage.NewJSONLSessionWriter(files)
+	const sessionID = "fs_stream_trailing_updated"
+	ctx := context.Background()
+	for _, eventType := range []string{types.EventFlowTurnStarted, types.EventFlowTurnEnded, types.EventFlowSessionUpdated} {
+		_, err := writer.Append(ctx, sessionID, storage.LayerFlow, storage.SessionEvent{
+			EventHeader: types.EventHeader{Type: eventType, FlowSessionID: sessionID},
+			Payload:     map[string]any{},
+		})
+		require.NoError(t, err)
+	}
+	handler := &Handler{sessions: writer}
+
+	boundary, settled := handler.streamReplayBoundary(ctx, sessionID)
+	require.True(t, settled)
+	require.Equal(t, int64(2), boundary)
+
+	request := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream", nil)
+	request.SetPathValue("id", sessionID)
+	recorder := httptest.NewRecorder()
+	handler.HandleStream(recorder, request)
+
+	body := recorder.Body.String()
+	require.Equal(t, 2, strings.Count(body, "data:"), "the trailing session.updated is not part of the turn answer")
+	require.Contains(t, body, types.EventFlowTurnEnded)
+}

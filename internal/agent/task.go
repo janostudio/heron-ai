@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/slotyield"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -533,23 +534,17 @@ func (e *AsyncToolExecutor) acquireInstanceLocked(key, taskID string) bool {
 // InstanceSlotYielder hands this task's instance slot to the next queued task
 // while the current task is still running but no longer needs the instance.
 // It reports whether another task took the slot.
-type InstanceSlotYielder func() bool
-
-type instanceSlotYielderKey struct{}
+type InstanceSlotYielder = slotyield.Yielder
 
 // WithInstanceSlotYielder attaches a slot yielder to the execution context.
 func WithInstanceSlotYielder(ctx context.Context, yielder InstanceSlotYielder) context.Context {
-	return context.WithValue(ctx, instanceSlotYielderKey{}, yielder)
+	return slotyield.With(ctx, yielder)
 }
 
 // InstanceSlotYielderFromContext returns the slot yielder for this task, if
 // the tool runs under the async executor.
 func InstanceSlotYielderFromContext(ctx context.Context) InstanceSlotYielder {
-	if ctx == nil {
-		return nil
-	}
-	yielder, _ := ctx.Value(instanceSlotYielderKey{}).(InstanceSlotYielder)
-	return yielder
+	return slotyield.From(ctx)
 }
 
 // yieldInstance hands the slot to the next queued task without ending this

@@ -3,10 +3,7 @@
 package e2e
 
 import (
-	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -103,24 +100,8 @@ func TestChain1ThreeTeamsInOneTurn(t *testing.T) {
 // in this workspace.
 func completedTeamTasks(t *testing.T, root string) int {
 	t.Helper()
-	dir := filepath.Join(root, ".agents", "data", "tool-tasks")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
 	count := 0
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		data, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if readErr != nil {
-			continue
-		}
-		var record map[string]any
-		if json.Unmarshal(data, &record) != nil {
-			continue
-		}
+	for _, record := range taskRecords(t, root) {
 		if status, _ := record["status"].(string); status == "completed" {
 			count++
 		}

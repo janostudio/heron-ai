@@ -1,0 +1,16 @@
+id: worker_team
+goal: Consume the plan handed over by the dispatcher.
+calls:
+  work:
+    type: agent
+    agent: worker
+    responsibility: Read the plan and answer.
+    inputs:
+      user_message: true
+    output:
+      record: WorkerReply
+output:
+  from: work
+  record: WorkerReply
+  scope: flow
+  description: "answer(一句话答复)、checked(是否核对了 Plan)"

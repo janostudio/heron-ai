@@ -1,0 +1,279 @@
+package knowledge
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
+	entries, err := s.Load(ctx)
+	if err != nil {
+		return err
+	}
+
+	byTopic := map[string][]types.KnowledgeEntry{}
+	tagGroups := map[string][]types.KnowledgeEntry{}
+	var untopiced []types.KnowledgeEntry
+	for _, entry := range entries {
+		if entry.Status != "" && entry.Status != "active" {
+			continue
+		}
+		for _, tag := range normalizeTags(entry.Tags) {
+			tagGroups[tag] = append(tagGroups[tag], entry)
+		}
+		topic := normalizeTopic(entry.Topic)
+		if topic == "" {
+			topic = topicFromPath(s.root, entry.Path)
+		}
+		if topic == "" {
+			untopiced = append(untopiced, entry)
+			continue
+		}
+		byTopic[topic] = append(byTopic[topic], entry)
+	}
+
+	topics := make([]string, 0, len(byTopic))
+	for topic := range byTopic {
+		topics = append(topics, topic)
+	}
+	sort.Strings(topics)
+
+	var rootIndex strings.Builder
+	rootIndex.WriteString("# Knowledge Index\n\n")
+	rootIndex.WriteString("> Generated index. Topics live under <topic>/index.md; entries are Markdown files beside the topic index.\n\n")
+	for _, topic := range topics {
+		group := byTopic[topic]
+		sort.SliceStable(group, func(i, j int) bool { return group[i].ID < group[j].ID })
+		if err := s.rebuildTopicIndex(topic, group); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s/index.md) — %d %s\n", topic, topic, len(group), pluralEntries(len(group)))
+	}
+	if len(tagGroups) > 0 {
+		tags := make([]string, 0, len(tagGroups))
+		for tag := range tagGroups {
+			tags = append(tags, tag)
+		}
+		sort.Strings(tags)
+		rootIndex.WriteString("\n## Tags\n\n")
+		for _, tag := range tags {
+			group := tagGroups[tag]
+			sort.SliceStable(group, func(i, j int) bool { return group[i].ID < group[j].ID })
+			if err := s.rebuildTagPage(tag, group); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(&rootIndex, "- [%s](.tags/%s.md) — %d %s\n", tag, tag, len(group), pluralEntries(len(group)))
+		}
+	}
+	if len(untopiced) > 0 {
+		sort.SliceStable(untopiced, func(i, j int) bool { return untopiced[i].ID < untopiced[j].ID })
+		rootIndex.WriteString("\n")
+		for _, entry := range untopiced {
+			title := entry.Title
+			if title == "" {
+				title = entry.ID
+			}
+			relative, relErr := filepath.Rel(s.root, entry.Path)
+			if relErr != nil {
+				relative = entry.Path
+			}
+			_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
+		}
+	}
+	if err := s.cleanupStaleGeneratedIndexes(byTopic, tagGroups); err != nil {
+		return err
+	}
+	return s.files.Write(filepath.Join(s.root, "index.md"), []byte(rootIndex.String()))
+}
+
+// cleanupStaleGeneratedIndexes removes generated tag pages and topic indexes
+// whose only entries are no longer active. Only files carrying the generated
+// header are removed; anything a person wrote under the same directory stays.
+func (s *MarkdownStore) cleanupStaleGeneratedIndexes(activeTopics, activeTags map[string][]types.KnowledgeEntry) error {
+	tagsDir := filepath.Join(s.root, ".tags")
+	tagFiles, err := s.files.List(tagsDir)
+	if err != nil {
+		return err
+	}
+	for _, name := range tagFiles {
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		tag := strings.TrimSuffix(name, ".md")
+		if _, ok := activeTags[tag]; ok {
+			continue
+		}
+		path := filepath.Join(tagsDir, name)
+		data, readErr := s.files.Read(path)
+		if readErr != nil {
+			continue
+		}
+		if strings.HasPrefix(string(data), "# Tag: ") {
+			if err := s.files.Delete(path); err != nil {
+				return err
+			}
+		}
+	}
+	topicDirs, err := s.files.List(s.root)
+	if err != nil {
+		return err
+	}
+	for _, name := range topicDirs {
+		if strings.HasPrefix(name, ".") || filepath.Ext(name) != "" {
+			continue
+		}
+		topic := normalizeTopic(name)
+		if topic == "" {
+			continue
+		}
+		if _, ok := activeTopics[topic]; ok {
+			continue
+		}
+		path := filepath.Join(s.root, name, "index.md")
+		if !s.files.Exists(path) {
+			continue
+		}
+		data, readErr := s.files.Read(path)
+		if readErr != nil {
+			continue
+		}
+		if strings.HasPrefix(string(data), "# Knowledge Index · ") {
+			if err := s.files.Delete(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.KnowledgeEntry) error {
+	var builder strings.Builder
+	_, _ = fmt.Fprintf(&builder, "# Knowledge Index · %s\n\n", topic)
+	for _, entry := range entries {
+		title := entry.Title
+		if title == "" {
+			title = entry.ID
+		}
+		relative, relErr := filepath.Rel(filepath.Join(s.root, topic), entry.Path)
+		if relErr != nil {
+			relative = entry.Path
+		}
+		_, _ = fmt.Fprintf(&builder, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
+	}
+	return s.files.Write(filepath.Join(s.root, topic, "index.md"), []byte(builder.String()))
+}
+
+// rebuildTagPage writes <root>/.tags/<tag>.md, a generated page listing the
+// entries carrying the tag. The leading dot keeps it out of Load (which skips
+// dot-prefixed names) while leaving it readable by path.
+func (s *MarkdownStore) rebuildTagPage(tag string, entries []types.KnowledgeEntry) error {
+	var builder strings.Builder
+	_, _ = fmt.Fprintf(&builder, "# Tag: %s\n\n", tag)
+	for _, entry := range entries {
+		title := entry.Title
+		if title == "" {
+			title = entry.ID
+		}
+		ref := entry.ID
+		if entry.Topic != "" {
+			ref = entry.Topic + "/" + entry.ID
+		}
+		_, _ = fmt.Fprintf(&builder, "- [[%s|%s]] — %s\n", ref, title, entry.Summary)
+	}
+	return s.files.Write(filepath.Join(s.root, ".tags", tag+".md"), []byte(builder.String()))
+}
+
+func pluralEntries(count int) string {
+	if count == 1 {
+		return "entry"
+	}
+	return "entries"
+}
+
+// topicFromPath derives a topic from the entry's directory relative to the
+// store root when frontmatter carries none (flat legacy entries return "").
+func topicFromPath(root, path string) string {
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
+		return ""
+	}
+	dir := filepath.ToSlash(filepath.Dir(relative))
+	if dir == "." || dir == "" || strings.HasPrefix(dir, "..") {
+		return ""
+	}
+	return normalizeTopic(strings.Split(dir, "/")[0])
+}
+
+func (s *MarkdownStore) listMarkdown(dir string) ([]string, error) {
+	names, err := s.files.List(dir)
+	if err != nil {
+		return nil, err
+	}
+	var result []string
+	for _, name := range names {
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if s.files.Exists(path) {
+			if filepath.Ext(name) == ".md" {
+				result = append(result, path)
+				continue
+			}
+			if filepath.Ext(name) == "" {
+				children, err := s.listMarkdown(path)
+				if err != nil {
+					return nil, err
+				}
+				result = append(result, children...)
+			}
+		}
+	}
+	return result, nil
+}
+
+// ensureWithinRoot is the write-path guard: no Save may place a file outside
+// the tree the store belongs to.
+//
+// "The tree the store belongs to" is the *config* root, not the store root.
+// The two were the same while every entry lived under the store root, but they
+// are not any more: a private knowledge entry belongs at
+// .agents/agents/<id>/knowledge/, one level sideways from the global store
+// rooted at .agents/knowledge. Rejecting that would make Save unable to write
+// the very layout the loader now requires, so the allowed region is widened —
+// from "under the store root" to "under the config root that contains it".
+//
+// The escape this still prevents is the one that matters: a caller passing a
+// path that leaves the configuration tree entirely (.agents/../../etc/passwd,
+// or an unrelated absolute path). A store whose root is not a recognizable
+// knowledge location keeps the old, stricter check, because no wider tree can
+// be derived for it and widening to the filesystem root would be no check at
+// all.
+func (s *MarkdownStore) ensureWithinRoot(path string) error {
+	if !s.withinRoot(s.root, path) {
+		return fmt.Errorf("knowledge path escapes root: %s", path)
+	}
+	return nil
+}
+
+// withinRoot reports whether path sits at or under root, or under the config
+// root that root belongs to.
+func (s *MarkdownStore) withinRoot(root, path string) bool {
+	if isWithinRoot(root, path) {
+		return true
+	}
+	configRoot, ok := s.configRoot()
+	if !ok {
+		return false
+	}
+	return isWithinRoot(configRoot, path)
+}
+
+// encodeMarkdown renders the frontmatter from the entry itself, so a field
+// added to types.KnowledgeEntry is stored without a second field list to keep
+// in step. Content is written as the body, never in the frontmatter.
