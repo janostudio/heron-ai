@@ -9,7 +9,7 @@ import { applyRunEvent, refreshRunView } from "./board.js";
 import { bumpHeaderStat, currentInterrupted, interruptedHint, refreshRecord, reloadRecord } from "./record.js";
 import { scheduleTaskRailRefresh } from "./tasks.js";
 import { applyRowState, ensureSessionRow, noteSessionSeq, scheduleQuickPoll } from "./sidebar.js";
-import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, syncRecallable } from "./turns.js";
+import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, resolvePendingUserMessageForEvent, syncRecallable } from "./turns.js";
 import { app } from "../core/refs.js";
 import { onSessionRuntimeChange, sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 
@@ -99,9 +99,9 @@ export function subscribeSSE(path, lastSeq, onEvent, onError, onEnd) {
   return function () { stopped = true; controller.abort(); };
 }
 
-export function subscribeLive(sessionID, lastSeq, onEvent, onError) {
+export function subscribeLive(sessionID, lastSeq, onEvent, onError, onEnd) {
   return subscribeSSE("/api/sessions/" + encodeURIComponent(sessionID) + "/stream?follow=1",
-    lastSeq || 0, onEvent, onError);
+    lastSeq || 0, onEvent, onError, onEnd);
 }
 
 /* The "this is a new conversation" line is drawn only while there are no turns.
@@ -356,6 +356,7 @@ export function attachSessionStream(body) {
       lastSeq = event.seq;
       noteSessionSeq(sessionID, lastSeq);
     }
+    resolvePendingUserMessageForEvent(sessionID, event);
     /* In a task view the transcript is the server's filtered projection of
      * this task's thread: streamed events are not pushed into it directly, the
      * page is re-read once the burst settles. The running chrome still follows
@@ -505,19 +506,24 @@ export function attachSessionStream(body) {
     followChat();
   }
 
+  function reconnect() {
+    if (stopped || parked) { return; }
+    setTimeout(function () {
+      if (stopped || parked) { return; }
+      retry = Math.min(retry * 2, 15000);
+      connect();
+    }, retry);
+  }
+
   function connect() {
     if (stopped || parked) { return; }
     // One stream at a time: a retry timer that fired before the tab was
     // parked would otherwise land a second connection next to the resumed one.
     if (stopFn) { stopFn(); }
-    stopFn = subscribeLive(sessionID, lastSeq, onEvent, function () {
-      if (stopped || parked) { return; }
-      setTimeout(function () {
-        if (stopped || parked) { return; }
-        retry = Math.min(retry * 2, 15000);
-        connect();
-      }, retry);
-    });
+    // Reconnect on a clean EOF too: a followed stream that the server closes
+    // (a dropped slow subscriber, a proxy cutting an idle one) is not an error,
+    // but without this the page stays disconnected until a reload.
+    stopFn = subscribeLive(sessionID, lastSeq, onEvent, reconnect, reconnect);
   }
 
   function parkStream() {

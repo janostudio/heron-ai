@@ -21,6 +21,75 @@ import { isMetaSession } from "./sidebar.js";
  * while a record is on screen: the streaming path redraws the card after the
  * URL has stopped mentioning it. */
 
+/* Optimistic user messages: drawn as soon as the server accepts the send and
+ * removed when the turn or injection carrying the same text arrives. A send
+ * otherwise waits for the session stream, which lags behind the POST or may
+ * not be connected at all. */
+var pendingUserMessages = {};
+
+export function addPendingUserMessage(sessionID, text) {
+  if (!sessionID || !text) { return; }
+  var list = pendingUserMessages[sessionID] || (pendingUserMessages[sessionID] = []);
+  list.push({ text: String(text), at: new Date().toISOString() });
+  syncPendingUserMessages(sessionID);
+}
+
+export function resolvePendingUserMessage(sessionID, text) {
+  var list = pendingUserMessages[sessionID];
+  if (!list || !list.length) { return; }
+  if (!text) {
+    delete pendingUserMessages[sessionID];
+  } else {
+    var index = -1;
+    for (var position = 0; position < list.length; position += 1) {
+      if (list[position].text === String(text)) { index = position; break; }
+    }
+    if (index < 0) { index = 0; }
+    list.splice(index, 1);
+    if (!list.length) { delete pendingUserMessages[sessionID]; }
+  }
+  syncPendingUserMessages(sessionID);
+}
+
+export function resolvePendingUserMessageForEvent(sessionID, event) {
+  if (!event || !event.type) { return; }
+  var payload = event.payload || {};
+  if (event.type === "session.turn.started") {
+    var started = payload.input || ((payload.turn || {}).input) || "";
+    if (started) { resolvePendingUserMessage(sessionID, started); }
+    return;
+  }
+  if (event.type === INJECTED_EVENT) {
+    var injected = String(payload.input || "");
+    if (injected) { resolvePendingUserMessage(sessionID, injected); }
+  }
+}
+
+function pendingUserNode(item) {
+  return el("div", { class: "msg from-user pending" },
+    el("div", { class: "who" }, "\u4f60", stamp(item.at)),
+    el("div", { class: "body markdown" }, renderMarkdown(item.text)));
+}
+
+function appendPendingUserMessages(host, sessionID) {
+  var list = pendingUserMessages[sessionID];
+  if (!host || !list || !list.length) { return; }
+  var holder = el("div", { class: "chat-pending" });
+  list.forEach(function (item) { holder.appendChild(pendingUserNode(item)); });
+  host.appendChild(holder);
+}
+
+function syncPendingUserMessages(sessionID) {
+  var host = document.querySelector(".chat");
+  if (!host) { return; }
+  var current = recordSessionID(currentRecord) || currentSessionID();
+  var target = sessionID || current;
+  if (current && target && target !== current) { return; }
+  var old = host.querySelector(".chat-pending");
+  if (old && old.parentNode) { old.parentNode.removeChild(old); }
+  appendPendingUserMessages(host, current);
+}
+
 export function currentSessionID() {
   if (activeSessionID) { return activeSessionID; }
   var match = /[?&]session=([^&]+)/.exec(window.location.search || "");
@@ -364,6 +433,7 @@ export function renderChat(record) {
     // The slot exists before the first turn does: a question can be the very
     // first thing that comes back.
     setAskSlot(el("div", { class: "ask-slot" }));
+    appendPendingUserMessages(wrap, recordSessionID(record) || currentSessionID());
     return wrap;
   }
 
@@ -459,6 +529,7 @@ export function renderChat(record) {
    * composer, where a person is already looking when a turn stops to ask. */
   setAskSlot(el("div", { class: "ask-slot" }));
   renderAskInto(askSlot, record);
+  appendPendingUserMessages(wrap, recordSessionID(record) || currentSessionID());
   return wrap;
 }
 
@@ -2041,6 +2112,7 @@ function refreshBlocks() {
     syncAnswerBar();
     followChat();
   }
+  syncPendingUserMessages(recordSessionID(currentRecord) || currentSessionID());
 }
 
 /* A running row's clock ticks without waiting for the next event: a call that
