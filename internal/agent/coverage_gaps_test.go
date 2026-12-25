@@ -153,7 +153,7 @@ func TestToolMetadataSetters(t *testing.T) {
 	loop := &TurnLoop{}
 	loop.SetToolPolicy(nil)
 	loop.SetContextPolicy(nil)
-	require.Nil(t, loop.toolPolicy)
+	require.Nil(t, loop.currentToolPolicy())
 	require.Nil(t, loop.contextPolicy)
 
 	for _, tool := range []interface {

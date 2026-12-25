@@ -343,6 +343,10 @@ func reloadDefinitions(store *types.DefinitionStore) types.DefinitionsReloadFunc
 	}
 	loader := config.NewConfigLoader(filepath.Dir(root))
 	return func(ctx context.Context) (*types.Definitions, error) {
+		// settings.json is read through a process-wide cache; a reload must see
+		// what is on disk now, or update_settings would be invisible until a
+		// restart.
+		config.InvalidateSettingsCache()
 		return loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{FlowPath: flow})
 	}
 }

@@ -24,6 +24,12 @@ func (r *Runtime) runBatch(
 	// rather than read from r.definitions so every goroutine below resolves
 	// against the same tree the Run started with.
 	agents map[string]types.AgentConfig,
+	// rules is the same snapshot's rule definitions, passed for the same
+	// reason: one TeamTurn renders every call's rules from one tree.
+	rules map[string]types.RuleItem,
+	// skills is the same snapshot's skill definitions, so a Skill created or
+	// edited mid-conversation is injected on the next TeamTurn.
+	skills map[string]types.Skill,
 ) (map[string]types.CallResult, error) {
 	results := make(map[string]types.CallResult, len(ready))
 	allowedTeams := req.AllowedTeams
@@ -171,7 +177,7 @@ func (r *Runtime) runBatch(
 					}
 				}
 				if r.skills != nil {
-					prompts, tools := r.skills.Inject(agent.Skills)
+					prompts, tools := r.skills.Inject(skills, agent.Skills)
 					if text := strings.TrimSpace(strings.Join(prompts, "\n\n")); text != "" {
 						callReq.ContextBlocks = append(callReq.ContextBlocks, types.ContextBlock{
 							Kind: "skills", Text: text, Source: "skill",
@@ -193,13 +199,13 @@ func (r *Runtime) runBatch(
 				// travel with the request and are injected by the Agent loop when
 				// a tool touches a matching path. The split is by declaration, not
 				// by guessing: a rule with paths is a directory contract.
-				if text := r.renderResidentRules(ctx, r.rules, agent.Rules, configured.AgentID, req.Team.ID); text != "" {
+				if text := r.renderResidentRules(ctx, rules, agent.Rules, configured.AgentID, req.Team.ID); text != "" {
 					callReq.ContextBlocks = append(callReq.ContextBlocks, types.ContextBlock{
 						Kind: "rules", Text: text, Source: "rule",
 						Placement: "system", Stability: "stable", Priority: 90,
 					})
 				}
-				callReq.ConditionalRules = r.conditionalRules(ctx, r.rules, agent.Rules, configured.AgentID, req.Team.ID)
+				callReq.ConditionalRules = r.conditionalRules(ctx, rules, agent.Rules, configured.AgentID, req.Team.ID)
 				callReq.AgentDefinition = &agent
 				// State routing (design 26): the snapshot is never injected.
 				// Every Agent that declares the State tool gets the pointer,

@@ -10,19 +10,24 @@ model registry (endpoints and keys), `settings.json` is engine behavior.
 
 ## Sections at a glance
 
-| Section | Read by | Effect |
-|---------|---------|--------|
-| `server` | `ConfigLoader.LoadServerSettings` | Listen address, bearer token, default flow, parent-exit behaviour |
-| `logging` | `ConfigLoader.LoadLoggingSettings` | Execution log level, destination, rotation |
-| `runtime` | `ConfigLoader.LoadRuntimeLimits` | Safety backstops on orchestration loops |
-| `knowledge` | `ConfigLoader.LoadKnowledgeSettings` | Which model summarizes learned knowledge |
-| `web` | `ConfigLoader.LoadWebSettings` | Data source for the `WebSearch` / `WebFetch` tools |
-| `mcp` | `ConfigLoader.LoadMCPServers` | MCP servers connected at startup |
-| `tools` | `LoadToolPolicyPhrases`, `LoadScriptSettings`, `LoadImageToolSettings`, `LoadJudgeToolSettings`, `LoadSpeechToolSettings` | Extra Bash policy phrases, and the four optional sub-sections (`repl`, `image`, `judge`, `speech`) |
-| `permissions` | `ConfigLoader.LoadPermissions` | Global posture: what a run on this machine may do without a human |
-| `agents` | `ConfigLoader.LoadAgentOverrides` | Per-agent overrides of the model, tools and every other agent field |
-| `env` | `ConfigLoader.LoadGlobalEnv` | Env vars injected into every subprocess |
-| `im` | `ConfigLoader.LoadIMSettings`, `ValidateIMSettings` | IM bot instances served by `--im` |
+| Section | Read by | Effect | Reload |
+|---------|---------|--------|--------|
+| `server` | `ConfigLoader.LoadServerSettings` | Listen address, bearer token, default flow, parent-exit behaviour | restart |
+| `logging` | `ConfigLoader.LoadLoggingSettings` | Execution log level, destination, rotation | restart |
+| `runtime` | `ConfigLoader.LoadRuntimeLimits` | Safety backstops on orchestration loops | hot (`Define(action="update_settings")`) |
+| `knowledge` | `ConfigLoader.LoadKnowledgeSettings` | Which model summarizes learned knowledge | hot (`update_settings`) |
+| `web` | `ConfigLoader.LoadWebSettings` | Data source for the `WebSearch` / `WebFetch` tools | restart |
+| `mcp` | `ConfigLoader.LoadMCPServers` | MCP servers connected at startup | restart |
+| `tools.restricted_bash_phrases` | `LoadToolPolicyPhrases` | Extra Bash policy phrases | hot (`update_settings`) |
+| `tools.bash` / `tools.repl` / `tools.image` / `tools.judge` / `tools.speech` | `LoadScriptSettings`, `LoadImageToolSettings`, `LoadJudgeToolSettings`, `LoadSpeechToolSettings` | Optional tool sub-sections | restart |
+| `permissions` | `ConfigLoader.LoadPermissions` | Global posture: what a run on this machine may do without a human | hot (`update_settings`) |
+| `agents` | `ConfigLoader.LoadAgentOverrides` | Per-agent overrides of the model, tools and every other agent field | hot (`update_settings`) |
+| `env` | `ConfigLoader.LoadGlobalEnv` | Env vars injected into every subprocess | restart |
+| `im` | `ConfigLoader.LoadIMSettings`, `ValidateIMSettings` | IM bot instances served by `--im` | restart |
+
+`hot` sections can be changed at runtime through `Define(action="update_settings")`
+and take effect on the next turn; `restart` sections are read once at startup and
+need a process restart after editing the file by hand.
 
 Sections that are **not** read by any code path are listed in
 [Inert sections](#inert-sections). Writing one does not fail, but it is not

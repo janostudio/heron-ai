@@ -170,6 +170,9 @@ func (r *Runtime) runTurnWithOrigin(
 	// did not happen must not read as an answer.
 	pendingFailure error,
 ) (types.FlowTurnResult, error) {
+	// One snapshot for the whole turn: the limits are resolved once here, so a
+	// reload mid-turn changes the next turn, not this one.
+	limits := r.effectiveLimits(defs)
 	// Publish that this process owns a live turn for the session, so a message
 	// arriving mid-turn is queued rather than mistaken for a crash leftover.
 	startingTeam := ""
@@ -366,7 +369,7 @@ func (r *Runtime) runTurnWithOrigin(
 		}
 
 		ready, blocked := takeReadyActivations(queue, completedTeams, failedTeams, defs.Flow)
-		ready, deferred := limitActivations(ready, r.limits.WithDefaults().MaxParallel)
+		ready, deferred := limitActivations(ready, limits.MaxParallel)
 		queue = append(deferred, blocked...)
 		if len(ready) == 0 {
 			// Activations whose dependencies failed are intentionally
@@ -397,10 +400,10 @@ func (r *Runtime) runTurnWithOrigin(
 		if len(recentActivations) > recentActivationWindow {
 			recentActivations = recentActivations[len(recentActivations)-recentActivationWindow:]
 		}
-		if teamTurns+len(ready) > r.limits.MaxTeamTurns {
+		if teamTurns+len(ready) > limits.MaxTeamTurns {
 			limitErr := &limitError{
 				Name:     "max_team_turns",
-				Value:    r.limits.MaxTeamTurns,
+				Value:    limits.MaxTeamTurns,
 				Observed: teamTurns + len(ready),
 				TopPairs: topActivationPairs(activationCounts),
 				Recent:   recentActivations,
@@ -590,11 +593,11 @@ func (r *Runtime) runTurnWithOrigin(
 				enqueueBatchRoute(routeTo(target, execution.activation.teamID))
 			case kind == routeCoordinate:
 				sourceTeam := execution.activation.teamID
-				if coordinateRetries[sourceTeam] >= r.limits.MaxCoordinateRetries {
+				if coordinateRetries[sourceTeam] >= limits.MaxCoordinateRetries {
 					routeFailure = fmt.Errorf(
 						"team %q exceeded coordinate retry limit (%d): %s",
 						sourceTeam,
-						r.limits.MaxCoordinateRetries,
+						limits.MaxCoordinateRetries,
 						next.Reason,
 					)
 					continue

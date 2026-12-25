@@ -202,7 +202,7 @@ func (t *TurnLoop) withheldTools(ctx context.Context, agent types.AgentConfig, r
 	// or it learns that refusals are noise and keeps retrying. This part needs no
 	// file store, so it is evaluated before the knowledge gate's early return.
 	withheld := map[string]string{}
-	denied := t.deniedTools()
+	denied := t.deniedToolsFor(ctx)
 	for _, name := range agent.Tools.CallableBuiltin() {
 		if denied[name] {
 			withheld[name] = fmt.Sprintf("this runtime's permissions refuse %s", name)

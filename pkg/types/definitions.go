@@ -11,6 +11,12 @@ type Definitions struct {
 	Crons     []CronSpec
 	Limits    RuntimeLimits
 	Knowledge KnowledgeConfig
+	// Permissions 来自 settings.json 的 permissions 段：全局权限 posture。
+	// 每轮 TurnLoop 从快照读取，使 update_settings 后下一轮生效。
+	Permissions PermissionsConfig
+	// ToolPolicyPhrases 来自 settings.json 的 tools.restricted_bash_phrases：
+	// 附加的 Bash 受限短语，与内置底线合并、只增不减。
+	ToolPolicyPhrases []string
 	// Web 来自 settings.json 的 web 段，已过 WithDefaults（provider / endpoint /
 	// 超时 / format 的空值都已补齐），运行时直接用来构造 web 工具。
 	Web       WebConfig

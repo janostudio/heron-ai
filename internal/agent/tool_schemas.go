@@ -373,7 +373,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		},
 		"Define": {
 			Name: "Define", Type: "object",
-			Description: "Create or update this engine's Agent and Team definitions from a spec. " +
+			Description: "Create or update this engine's definitions and hot settings from a spec. " +
 				"The definitions are written, validated and published immediately, but they take effect on the NEXT turn — " +
 				"nothing already scheduled in the current turn can be retargeted to them. " +
 				"action=create_agent writes one agent definition only: it is NOT added to any team and NOT bound into the flow, " +
@@ -382,13 +382,18 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"and binds the team into the flow when spec.bind is present. " +
 				"action=create_cron writes one scheduled turn definition under .agents/crons (expr in six fields, prompt required); " +
 				"it does not touch any team or flow binding. " +
+				"action=create_skill writes .agents/skills/<name>/SKILL.md (name required; description, tools, allowed_tools, scripts, body, body_edits, optional files map relative skill-dir path -> content). " +
+				"action=create_rule writes .agents/rules/<id>.md, or .agents/agents/<agent>/rules/<id>.md when spec.agent is set (id required; content, body_edits, scope, paths). " +
+				"action=update_settings patches .agents/settings.json hot sections only: runtime, knowledge, permissions, agents, tools.restricted_bash_phrases — " +
+				"other sections (server, logging, web, mcp, env, im, tools.bash/image/judge/speech/repl) need a restart and are rejected; " +
+				"mode is not used by update_settings; objects merge by key and lists/scalars replace wholesale; unmentioned keys are kept. " +
 				"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 				"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 				"body is replaced wholesale; omitted fields are preserved). " +
-				"On mode=upsert, spec.body_edits ([{old_text, new_text}]) applies exact unique replacements to the existing body " +
+				"On mode=upsert, spec.body_edits ([{old_text, new_text}]) — or spec.body_edits on a rule's content — applies exact unique replacements to the existing body " +
 				"instead of resending it, and cannot be combined with spec.body.",
 			Properties: map[string]types.JSONProperty{
-				"action": {Type: "string", Enum: []string{"create_agent", "create_team", "create_cron"}, Description: "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition"},
+				"action": {Type: "string", Enum: []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"}, Description: "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition, create_skill writes one skill definition, create_rule writes one rule definition, update_settings patches the hot sections of .agents/settings.json"},
 				"mode":   {Type: "string", Enum: []string{"create", "upsert"}, Description: "create (default) fails if the name already exists; upsert merges the spec into the existing definition, preserving omitted fields"},
 				"template": {Type: "string", Description: "Optional built-in template to start from. Valid names: " +
 					strings.Join(definitions.TemplateNames(), ", ") +
@@ -403,6 +408,15 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					"bind ({key, can_activate, depends_on, inputs, on_proceed}) to wire the team into the current flow. " +
 					"create_cron: expr (required, six fields second minute hour day-of-month month day-of-week), " +
 					"prompt (required, the task text for each fired turn), optional id, tz, team, enabled. " +
+					"create_skill: name (required), description, tools (list), allowed_tools, scripts (list, relative to the skill directory and existing), " +
+					"body (the skill markdown), body_edits (upsert only: same {old_text, new_text} semantics as agent body), " +
+					"optional files (map of path relative to the skill directory -> file content, e.g. scripts/run.sh). " +
+					"create_rule: id (required), content (the rule markdown), body_edits (upsert only: same semantics on content), " +
+					"scope ({type: all|team|agents, teams, agents}), paths (list of workspace-relative patterns; an absolute or malformed pattern is rejected), " +
+					"optional agent (write to .agents/agents/<agent>/rules/<id>.md instead of .agents/rules/<id>.md). " +
+					"update_settings: a patch object of hot sections only — runtime, knowledge, permissions, agents, tools.restricted_bash_phrases; " +
+					"objects merge by key, lists and scalars replace wholesale, unmentioned keys are kept; " +
+					"any other section needs a restart and is rejected with an error saying so. " +
 					"name and id are interchangeable."},
 			},
 			Required: []string{"action", "spec"},
@@ -465,7 +479,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"Intermediate results stay inside the program; only the returned value and console output come back. " +
 				"Use it for batch work: scan many files, aggregate, filter, then return only the conclusion.",
 			Properties: map[string]types.JSONProperty{
-				"code": {Type: "string", Description: t.scriptDescriber(scriptVisibleTools(agent, t.deniedTools()))},
+				"code": {Type: "string", Description: t.scriptDescriber(scriptVisibleTools(agent, t.deniedToolsFor(ctx)))},
 				"timeout_ms": {Type: "integer", Description: "Compute budget in milliseconds. Tool calls do not count against it. " +
 					"Default 300000, max 1800000."},
 			},

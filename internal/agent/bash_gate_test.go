@@ -80,7 +80,7 @@ func TestBashDeniedForAgentWithPrivateKnowledge(t *testing.T) {
 
 	// The refusal must survive being asked through toolDecision, which is what
 	// the three real call paths use.
-	loop.toolPolicy = NewDefaultToolPolicy()
+	loop.SetToolPolicy(NewDefaultToolPolicy())
 	decision, reason, err := loop.toolDecision(ctx, agent, types.AgentRequest{}, types.ToolCall{Name: "Bash"})
 	require.NoError(t, err)
 	assert.Equal(t, ToolDeny, decision)
@@ -374,7 +374,7 @@ func TestOtherToolsUnaffectedByBashGate(t *testing.T) {
 	}
 	writePrivateKnowledge(t, files, "holder", "secret")
 
-	loop.toolPolicy = NewDefaultToolPolicy()
+	loop.SetToolPolicy(NewDefaultToolPolicy())
 	withheld := mustWithheld(t, loop, agent)
 	require.Equal(t, map[string]string{"Bash": withheld["Bash"]}, withheld,
 		"only Bash may be withheld, though the reason is carried alongside it")
@@ -412,7 +412,7 @@ func TestBashGateAppliesToEveryCallPath(t *testing.T) {
 		Tools: types.ToolConfig{Builtin: []string{"Bash"}},
 	}
 	writePrivateKnowledge(t, files, "holder", "secret")
-	loop.toolPolicy = NewDefaultToolPolicy()
+	loop.SetToolPolicy(NewDefaultToolPolicy())
 
 	// The approval-resume path (runtime.go, the checkpoint.PendingApproval
 	// branch) re-checks policy before executing. Simulate exactly that call:

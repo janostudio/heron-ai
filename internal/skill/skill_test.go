@@ -174,65 +174,53 @@ Body of linked.`), 0644))
 }
 
 func TestSkillInjector_Inject(t *testing.T) {
-	reg := NewSkillRegistry()
-	_ = reg.Register(types.Skill{
-		Name:  "s1",
-		Body:  "prompt for s1",
-		Tools: []string{"t1", "t2"},
-	})
-	_ = reg.Register(types.Skill{
-		Name:  "s2",
-		Body:  "prompt for s2",
-		Tools: []string{"t3"},
-	})
+	skills := map[string]types.Skill{
+		"s1": {Name: "s1", Body: "prompt for s1", Tools: []string{"t1", "t2"}},
+		"s2": {Name: "s2", Body: "prompt for s2", Tools: []string{"t3"}},
+	}
 
-	injector := NewSkillInjector(reg)
-	prompts, tools := injector.Inject([]string{"s1", "s2"})
+	injector := NewSkillInjector()
+	prompts, tools := injector.Inject(skills, []string{"s1", "s2"})
 	assert.Equal(t, []string{"prompt for s1", "prompt for s2"}, prompts)
 	assert.Equal(t, []string{"t1", "t2", "t3"}, tools)
 }
 
 func TestSkillInjector_Inject_UnknownSkill(t *testing.T) {
-	reg := NewSkillRegistry()
-	_ = reg.Register(types.Skill{
-		Name:  "s1",
-		Body:  "prompt",
-		Tools: []string{"t1"},
-	})
+	skills := map[string]types.Skill{
+		"s1": {Name: "s1", Body: "prompt", Tools: []string{"t1"}},
+	}
 
-	injector := NewSkillInjector(reg)
-	prompts, tools := injector.Inject([]string{"s1", "unknown"})
+	injector := NewSkillInjector()
+	prompts, tools := injector.Inject(skills, []string{"s1", "unknown"})
 	assert.Equal(t, []string{"prompt"}, prompts)
 	assert.Equal(t, []string{"t1"}, tools)
 }
 
 func TestSkillInjector_Inject_EmptyBody(t *testing.T) {
-	reg := NewSkillRegistry()
-	_ = reg.Register(types.Skill{
-		Name:  "no-body",
-		Body:  "",
-		Tools: []string{"t1"},
-	})
+	skills := map[string]types.Skill{
+		"no-body": {Name: "no-body", Body: "", Tools: []string{"t1"}},
+	}
 
-	injector := NewSkillInjector(reg)
-	prompts, tools := injector.Inject([]string{"no-body"})
+	injector := NewSkillInjector()
+	prompts, tools := injector.Inject(skills, []string{"no-body"})
 	assert.Empty(t, prompts)
 	assert.Equal(t, []string{"t1"}, tools)
 }
 
 // 有路径的技能只进索引：正文按需读，不再每次调用都为它付费。
 func TestSkillInjector_IndexesSkillWithPath(t *testing.T) {
-	reg := NewSkillRegistry()
-	_ = reg.Register(types.Skill{
-		Name:        "task-ledger",
-		Description: "记录与查询派出的任务",
-		Body:        "很长的操作说明……",
-		Path:        ".agents/skills/task-ledger/SKILL.md",
-		Tools:       []string{"t1"},
-	})
+	skills := map[string]types.Skill{
+		"task-ledger": {
+			Name:        "task-ledger",
+			Description: "记录与查询派出的任务",
+			Body:        "很长的操作说明……",
+			Path:        ".agents/skills/task-ledger/SKILL.md",
+			Tools:       []string{"t1"},
+		},
+	}
 
-	injector := NewSkillInjector(reg)
-	prompts, tools := injector.Inject([]string{"task-ledger"})
+	injector := NewSkillInjector()
+	prompts, tools := injector.Inject(skills, []string{"task-ledger"})
 
 	require.Len(t, prompts, 1)
 	index := prompts[0]
@@ -245,11 +233,12 @@ func TestSkillInjector_IndexesSkillWithPath(t *testing.T) {
 
 // 没有路径的技能只能内联：没地方可读，丢掉正文等于静默删掉这个能力。
 func TestSkillInjector_InlinesSkillWithoutPath(t *testing.T) {
-	reg := NewSkillRegistry()
-	_ = reg.Register(types.Skill{Name: "legacy", Body: "正文仍然内联"})
+	skills := map[string]types.Skill{
+		"legacy": {Name: "legacy", Body: "正文仍然内联"},
+	}
 
-	injector := NewSkillInjector(reg)
-	prompts, _ := injector.Inject([]string{"legacy"})
+	injector := NewSkillInjector()
+	prompts, _ := injector.Inject(skills, []string{"legacy"})
 
 	require.Len(t, prompts, 1)
 	assert.Equal(t, "正文仍然内联", prompts[0])

@@ -30,7 +30,6 @@ type Runtime struct {
 	states      *state.Store
 	knowledge   *knowledge.KnowledgePointer
 	skills      *skill.SkillInjector
-	rules       map[string]types.RuleItem
 	ruleLoader  func(ctx context.Context, path string) (string, error)
 	sessions    storage.SessionWriter
 }
@@ -65,12 +64,6 @@ func (r *Runtime) SetKnowledgePointer(pointer *knowledge.KnowledgePointer) {
 // call boundary.
 func (r *Runtime) SetSkillInjector(injector *skill.SkillInjector) {
 	r.skills = injector
-}
-
-// SetRuleDefinitions wires the global rule definitions. Rules are rendered
-// into the Agent prompt without becoming a second orchestration protocol.
-func (r *Runtime) SetRuleDefinitions(rules map[string]types.RuleItem) {
-	r.rules = rules
 }
 
 // SetRuleLoader wires a loader that resolves a rule's body from its source
@@ -111,8 +104,12 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 	// inside the goroutine would both race with a concurrent Swap and let a
 	// single batch resolve calls against two different generations.
 	var agents map[string]types.AgentConfig
+	var rules map[string]types.RuleItem
+	var skills map[string]types.Skill
 	if snapshot := r.definitions.Snapshot(); snapshot != nil {
 		agents = snapshot.Agents
+		rules = snapshot.Rules
+		skills = snapshot.Skills
 	}
 
 	var teamState types.StateSnapshot
@@ -218,7 +215,7 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 		}
 		teamCalls += len(ready)
 
-		batchResults, err := r.runBatch(ctx, states, req, state, ready, result.CallResults, agents)
+		batchResults, err := r.runBatch(ctx, states, req, state, ready, result.CallResults, agents, rules, skills)
 		if err != nil {
 			for _, name := range sortedCallResultNames(batchResults) {
 				callResult := batchResults[name]

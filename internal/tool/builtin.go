@@ -168,6 +168,9 @@ func (t *WriteTool) Execute(ctx context.Context, params map[string]any) (*types.
 	if t.workspace == nil {
 		return &types.ToolResult{Success: false, Error: "workspace is not configured"}, nil
 	}
+	if err := configWriteGuardError(t.workspace.Root(), file); err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
 	result, err := t.workspace.Write(ctx, workspace.WriteRequest{
 		Path:         file,
 		Content:      content,

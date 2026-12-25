@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
@@ -30,8 +31,13 @@ type TurnLoop struct {
 	checkpoints    types.AgentCheckpointStore
 	// transcripts is the per-session conversation this Agent continues across
 	// turns. Optional: without it every turn rebuilds from recorded events.
-	transcripts   types.AgentTranscriptStore
-	taskRunner    *AsyncToolExecutor
+	transcripts types.AgentTranscriptStore
+	taskRunner  *AsyncToolExecutor
+	// toolPolicy is the policy governing this loop's tool calls. It is replaced
+	// atomically (SetPermissions/SetToolPolicy) when settings.json's permissions
+	// section is reloaded, so every read goes through currentToolPolicy (or the
+	// per-turn copy pinned in the context by Run).
+	toolPolicyMu  sync.RWMutex
 	toolPolicy    ToolPolicy
 	contextPolicy ContextPolicy
 	sessionWriter storage.SessionWriter
@@ -103,8 +109,6 @@ type RenderContext struct {
 	ContextBlocks []types.ContextBlock
 }
 
-// WithPermissions rebuilds the tool policy from the runtime's global posture. The
-// built-in floor is merged in, so this can only add restrictions.
 func (t *TurnLoop) emitAgentEvent(ctx context.Context, req types.AgentRequest, round int, eventType string, payload map[string]any) {
 	if t == nil || t.sessionWriter == nil || strings.TrimSpace(req.FlowSessionID) == "" {
 		return
@@ -168,6 +172,9 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	// Expose this turn's Agent/request to Tool implementations (Spawn) without
 	// widening the Tool interface. The value is inert for every other tool.
 	ctx = withSpawnIdentity(ctx, agent, req)
+	// One policy for the whole turn: a permissions reload landing mid-turn must
+	// change the next turn's decisions, not this turn's half-way through.
+	ctx = withToolPolicy(ctx, t.currentToolPolicy())
 	var requestStats []types.ModelRequestStats
 	var approvalDecision *types.HITLResponse
 	defer func() {

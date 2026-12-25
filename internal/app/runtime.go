@@ -47,6 +47,17 @@ type buildOptions struct {
 	// capabilities are the non-chat models a tool can call. They arrive from the
 	// model layer because only it knows what the provider catalogs reported.
 	capabilities []types.CapabilityModel
+	// limitOverrides are explicit command-line limits (--max-rounds etc.). They
+	// are stored separately from the definitions snapshot and applied on top of
+	// it every turn, so a reload does not lose them.
+	limitOverrides types.RuntimeLimits
+}
+
+// WithLimitOverrides records explicit limit overrides (CLI flags). Non-zero
+// fields win over the definitions snapshot for every turn, including after a
+// reload.
+func WithLimitOverrides(limits types.RuntimeLimits) BuildOption {
+	return func(options *buildOptions) { options.limitOverrides = limits }
 }
 
 // WithWakeupTools exposes the wake-up tools to models. It is enabled by the
@@ -243,8 +254,8 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		agent.NewHookExecutorWithEnv(injectEnv),
 		promptRenderer,
 	).WithPermissions(
-		config.NewConfigLoader(workspaceRoot).LoadPermissions(),
-		config.NewConfigLoader(workspaceRoot).LoadToolPolicyPhrases(),
+		definitions.Permissions,
+		definitions.ToolPolicyPhrases,
 	)
 
 	executors := call.NewRegistry()
@@ -425,14 +436,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		setter.SetMediaResolver(mediaStore)
 	}
 	teamRuntime.SetStateStore(stateStore)
-	skillRegistry := skill.NewSkillRegistry()
-	for _, definition := range definitions.Skills {
-		if err := skillRegistry.Register(definition); err != nil {
-			return nil, err
-		}
-	}
-	teamRuntime.SetSkillInjector(skill.NewSkillInjector(skillRegistry))
-	teamRuntime.SetRuleDefinitions(definitions.Rules)
+	teamRuntime.SetSkillInjector(skill.NewSkillInjector())
 	// 规则正文的解析只在 config 包里有一份定义（config.LoadRuleBody）；
 	// 这个闭包只负责把它接到 files 这个 workspace FileStore 上。ctx 未使用
 	// 是因为签名由 team runtime 规定，而读取是同步的本地 IO。
@@ -621,6 +625,19 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		sessionWriter,
 		evidenceStore,
 	)
+	flowRuntime.SetLimits(buildOpts.limitOverrides)
+	// One refresh point for everything that is not resolved from the snapshot
+	// on its own: permissions (TurnLoop's policy) and cron reconciliation.
+	// Registered here so every Reload/Swap — Writer's reload, Web edits, cron
+	// edits — refreshes these too, and the callback runs after the store's
+	// publish lock is released.
+	store.OnChange(func(defs *types.Definitions) {
+		if defs == nil {
+			return
+		}
+		turnLoop.SetPermissions(defs.Permissions, defs.ToolPolicyPhrases)
+		flowRuntime.SignalCronReload()
+	})
 	// The flow runtime is the only place that knows the session, the Team
 	// bindings and how to persist a Team turn, so it is the Team tool's
 	// executor. It is built after the tool registry, hence the late wiring.
@@ -658,7 +675,6 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// result. The flow needs the store directly: the caller's transcript is the
 	// only place the answer belongs.
 	flowRuntime.SetTranscriptStore(transcriptStore)
-	flowRuntime.SetLimits(definitions.Limits)
 	flowRuntime.SetTaskStore(taskStore)
 	// A recall deletes the checkpoints its turn left behind; a checkpoint holds
 	// that turn's messages, and leaving it would let a resume bring the recalled

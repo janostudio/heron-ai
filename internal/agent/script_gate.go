@@ -99,7 +99,11 @@ func scriptVisibleTools(agent types.AgentConfig, denied map[string]bool) []strin
 // It is the same set a direct model call is limited to, which is what makes the
 // program and the model two callers of one policy rather than two systems.
 func (t *TurnLoop) scriptBindableTools(agent types.AgentConfig) []string {
-	denied := t.deniedTools()
+	return t.scriptBindableToolsFor(context.Background(), agent)
+}
+
+func (t *TurnLoop) scriptBindableToolsFor(ctx context.Context, agent types.AgentConfig) []string {
+	denied := t.deniedToolsFor(ctx)
 	var out []string
 	for _, name := range agentToolUniverse(agent) {
 		if isScriptTool(name) {
@@ -117,11 +121,12 @@ func (t *TurnLoop) scriptBindableTools(agent types.AgentConfig) []string {
 	return out
 }
 
-// scriptBlockedTools lists the Agent's tools the posture denies, so the sandbox can
-// refuse them by name with the reason. A tool that silently disappears reads like
-// a missing feature; a refusal that names the posture reads like a decision.
-func (t *TurnLoop) scriptBlockedTools(agent types.AgentConfig) []string {
-	denied := t.deniedTools()
+// scriptBlockedToolsFor lists the Agent's tools the posture denies, so the
+// sandbox can refuse them by name with the reason. A tool that silently
+// disappears reads like a missing feature; a refusal that names the posture
+// reads like a decision. It reads the policy pinned in ctx (the turn's).
+func (t *TurnLoop) scriptBlockedToolsFor(ctx context.Context, agent types.AgentConfig) []string {
+	denied := t.deniedToolsFor(ctx)
 	var out []string
 	for _, name := range agentToolUniverse(agent) {
 		if isScriptTool(name) {
@@ -136,8 +141,16 @@ func (t *TurnLoop) scriptBlockedTools(agent types.AgentConfig) []string {
 }
 
 func (t *TurnLoop) deniedTools() map[string]bool {
+	return t.deniedToolsFor(context.Background())
+}
+
+func (t *TurnLoop) deniedToolsFor(ctx context.Context) map[string]bool {
+	return deniedToolsOf(t.toolPolicyFor(ctx))
+}
+
+func deniedToolsOf(toolPolicy ToolPolicy) map[string]bool {
 	out := map[string]bool{}
-	policy, ok := t.toolPolicy.(PosturePolicy)
+	policy, ok := toolPolicy.(PosturePolicy)
 	if !ok {
 		return out
 	}
@@ -206,7 +219,7 @@ func (t *TurnLoop) withScriptGate(ctx context.Context, agent types.AgentConfig, 
 	if len(scriptCalls) == 0 {
 		return ctx
 	}
-	bindable := t.scriptBindableTools(agent)
+	bindable := t.scriptBindableToolsFor(ctx, agent)
 	allowed := make(map[string]struct{}, len(bindable))
 	for _, name := range bindable {
 		allowed[name] = struct{}{}
@@ -214,7 +227,7 @@ func (t *TurnLoop) withScriptGate(ctx context.Context, agent types.AgentConfig, 
 	// The whitelist travels with the turn: the sandbox lists it and binds it, so the
 	// catalog and the callable set are the same list by construction.
 	ctx = script.WithToolNames(ctx, bindable)
-	ctx = script.WithBlocked(ctx, t.scriptBlockedTools(agent))
+	ctx = script.WithBlocked(ctx, t.scriptBlockedToolsFor(ctx, agent))
 	// A resumed program carries the step a human just answered for. The grant is
 	// pinned to it, not to the tool: the program re-runs from the top, and a
 	// tool-wide grant would silently cover every later call of the same tool.

@@ -455,41 +455,61 @@ func (w *Writer) apply(
 		return fmt.Errorf("candidate config is invalid: %w", err)
 	}
 
-	// Step 5: commit, referenced files first. Optimistic concurrency: each file
-	// is re-read and compared against what step 1 saw, so a Define racing a
-	// human edit aborts instead of silently discarding the edit.
-	committed, commitErr := commitPlan(root, plan)
-	if commitErr != nil {
-		// Step 7: restore what already landed, newest write first, so the tree
-		// never sits in a state that does not load. A rollback that itself fails
-		// must name the files left behind — that is the one outcome a human has
-		// to finish by hand.
-		if rb := rollback(root, committed); !rb.OK() {
-			return fmt.Errorf("%w; %s", commitErr, rb.Error())
+	// Steps 5-6 run under the cross-process write lock: two processes on the
+	// same workspace would otherwise interleave their commits against the same
+	// baseline. Writer.mu only covers this process.
+	return withWriteLock(root, func() error {
+		// Step 5: commit, referenced files first. Optimistic concurrency: each file
+		// is re-read and compared against what step 1 saw, so a Define racing a
+		// human edit aborts instead of silently discarding the edit.
+		committed, commitErr := commitPlan(root, plan)
+		if commitErr != nil {
+			// Step 7: restore what already landed, newest write first, so the tree
+			// never sits in a state that does not load. A rollback that itself fails
+			// must name the files left behind — that is the one outcome a human has
+			// to finish by hand.
+			if rb := rollback(root, committed); !rb.OK() {
+				return fmt.Errorf("%w; %s", commitErr, rb.Error())
+			}
+			return commitErr
 		}
-		return commitErr
-	}
 
-	result.Files = absolutePaths(root, plan.InCommitOrder())
+		result.Files = absolutePaths(root, plan.InCommitOrder())
 
-	// Step 6: publish. The loader here is rooted at the REAL tree, not staging.
-	loader := w.loader(root)
-	if err := w.store.Reload(ctx, func(ctx context.Context) (*types.Definitions, error) {
-		return loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{FlowPath: flowPath})
-	}); err != nil {
-		// No rollback. The files passed validation moments ago, so a failure
-		// here means something outside this writer changed between step 4 and
-		// now; the committed tree is the one the user asked for, and undoing it
-		// would throw their change away on the strength of an unrelated
-		// failure. The error names the files so the situation is not silent.
-		return fmt.Errorf(
-			"definitions were written to %s but reloading them failed (%w): the new files are on disk, reload or restart to pick them up",
-			strings.Join(result.Files, ", "),
-			err,
-		)
+		// Step 6: publish. The loader here is rooted at the REAL tree, not staging.
+		// settings.json is read through a process-wide cache; drop it so this
+		// reload (and the OnChange callbacks it triggers) observes what is on disk.
+		config.InvalidateSettingsCache()
+		loader := w.loader(root)
+		if err := w.store.Reload(ctx, func(ctx context.Context) (*types.Definitions, error) {
+			return loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{FlowPath: flowPath})
+		}); err != nil {
+			// No rollback. The files passed validation moments ago, so a failure
+			// here means something outside this writer changed between step 4 and
+			// now; the committed tree is the one the user asked for, and undoing it
+			// would throw their change away on the strength of an unrelated
+			// failure. The error names the files so the situation is not silent.
+			return fmt.Errorf(
+				"definitions were written to %s but reloading them failed (%w): the new files are on disk, reload or restart to pick them up",
+				strings.Join(result.Files, ", "),
+				err,
+			)
+		}
+		result.Reloaded = true
+		return nil
+	})
+}
+
+// withWriteLock runs fn holding the cross-process config write lock rooted at
+// root. Every path that commits config files (Writer.apply and the cron write
+// path) goes through it so two processes on one workspace serialize.
+func withWriteLock(root string, fn func() error) error {
+	release, err := acquireWriteLock(root)
+	if err != nil {
+		return err
 	}
-	result.Reloaded = true
-	return nil
+	defer release()
+	return fn()
 }
 
 // planFlowBinding turns a `bind` block into a replacement for the current flow

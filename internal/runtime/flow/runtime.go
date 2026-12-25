@@ -31,8 +31,12 @@ type Runtime struct {
 	teams       types.TeamRuntime
 	sessions    storage.SessionWriter
 	evidence    storage.EvidenceStore
-	limits      types.RuntimeLimits
-	tasks       types.ToolTaskStore
+	// limits is an explicit override layer (CLI flags such as --max-rounds),
+	// never the snapshot itself: every turn reads defs.Limits from its own
+	// snapshot and overlays the non-zero fields here, so a reload keeps the
+	// command-line override in force.
+	limits types.RuntimeLimits
+	tasks  types.ToolTaskStore
 	// taskControl stops a durable Tool task. The store can only record what a
 	// task is doing; stopping it needs the executor that owns its context.
 	// Optional, and nil-safe: without it Cancel reports what it could not stop
@@ -210,7 +214,7 @@ func NewRuntime(
 		teams:          teamRuntime,
 		sessions:       sessionWriter,
 		evidence:       evidenceStore,
-		limits:         types.RuntimeLimits{}.WithDefaults(),
+		limits:         types.RuntimeLimits{},
 		busyTeams:      make(map[teamKey]bool),
 		pendingWakes:   make(map[string]bool),
 		wakeupIndex:    make(map[string]*wakeupIndex),
@@ -259,8 +263,43 @@ func (r *Runtime) wakeupSemaphore() chan struct{} {
 	return r.wakeupSem
 }
 
+// SetLimits records explicit limit overrides. Fields left zero keep reading
+// from the definitions snapshot (defs.Limits), so a reload is not undone by
+// the override and the override does not silently pin settings-owned fields.
 func (r *Runtime) SetLimits(limits types.RuntimeLimits) {
-	r.limits = limits.WithDefaults()
+	r.limits = limits
+}
+
+// effectiveLimits overlays the explicit overrides onto the snapshot limits and
+// fills the defaults: the per-turn values every FlowTurn/TeamTurn reads.
+func (r *Runtime) effectiveLimits(defs *types.Definitions) types.RuntimeLimits {
+	limits := types.RuntimeLimits{}
+	if defs != nil {
+		limits = defs.Limits
+	}
+	overrides := r.limits
+	if overrides.MaxTeamTurns > 0 {
+		limits.MaxTeamTurns = overrides.MaxTeamTurns
+	}
+	if overrides.MaxCallsPerTeamTurn > 0 {
+		limits.MaxCallsPerTeamTurn = overrides.MaxCallsPerTeamTurn
+	}
+	if overrides.MaxAgentRounds > 0 {
+		limits.MaxAgentRounds = overrides.MaxAgentRounds
+	}
+	if overrides.MaxParallel > 0 {
+		limits.MaxParallel = overrides.MaxParallel
+	}
+	if overrides.MaxActiveTeamSessions > 0 {
+		limits.MaxActiveTeamSessions = overrides.MaxActiveTeamSessions
+	}
+	if overrides.MaxTaskContextDepth > 0 {
+		limits.MaxTaskContextDepth = overrides.MaxTaskContextDepth
+	}
+	if overrides.MaxCoordinateRetries > 0 {
+		limits.MaxCoordinateRetries = overrides.MaxCoordinateRetries
+	}
+	return limits.WithDefaults()
 }
 
 func (r *Runtime) SetTaskStore(tasks types.ToolTaskStore) {
