@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/definitions"
+	"github.com/heron-ai/heron-engine/internal/eval"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
@@ -46,6 +48,10 @@ type Handler struct {
 	// records keeps the last replay of a session: a record request rebuilds the
 	// same graph the previous one did while the event files stand still.
 	records *recordCache
+	// factsOnce builds factSourceInstance lazily: one FileFactSource per handler
+	// keeps its session replays reusable and inside the shared memory budget.
+	factsOnce          sync.Once
+	factSourceInstance *eval.FileFactSource
 	// modelDefault/modelPool publish the model registry the process built.
 	// They are only meaningful when hasModelPool is set; a handler built
 	// without one has the config snapshot read models.json instead.

@@ -16,7 +16,6 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
       "protocol": "openai_chat",
       "base_url": "http://127.0.0.1:15721/v1",
       "api_key": "${OPENAI_API_KEY}",
-      "stream": true,
       "maxInputTokens": 192000,
       "maxOutputTokens": 64000,
       "temperature": 0.7,
@@ -65,7 +64,6 @@ Agent 文件只需要指定模型名称；没有在 Agent 上显式配置的参�
 的 `recommended_api` 会自动决定这两项，用不着手写。
 | `base_url` | string | Provider API 基地址 |
 | `api_key` | string | API Key，支持 `${ENV_VAR}` |
-| `stream` | boolean | 仅 `openai_chat` 生效：为 `true` 时发流式请求（SSE）并在本地聚合，同时用 `stream_options` 取 usage；缺省 `false` 走非流式请求。只接受流式的兼容网关必须打开（`heron init` 生成的 `openai_chat` 条目默认写 `true`） |
 | `maxAllowedSize` | integer | 预留字段，**当前无读取方**；上下文上限实际取 `maxInputTokens` |
 | `maxInputTokens` | integer | 最大输入 token 数 |
 | `maxOutputTokens` | integer | 模型自身的单次输出上限；未显式配置时的引擎默认取它与 `default_max_output_tokens` 的较小值 |

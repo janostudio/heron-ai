@@ -155,7 +155,6 @@ type initModelEntry struct {
 	Protocol string `json:"protocol"`
 	BaseURL  string `json:"base_url"`
 	APIKey   string `json:"api_key"`
-	Stream   bool   `json:"stream,omitempty"`
 }
 
 type initModelDocument struct {
@@ -218,9 +217,6 @@ func (p *initPrompter) configureModel(modelsPath string) error {
 			Protocol: protocol,
 			BaseURL:  baseURL,
 			APIKey:   apiKey,
-			// OpenAI-compatible gateways commonly reject a non-streaming chat
-			// request, and the provider only streams when the profile says so.
-			Stream: protocol == "openai_chat",
 		}},
 	}
 	encoded, err := json.MarshalIndent(document, "", "  ")

@@ -100,7 +100,6 @@ func TestBuildRuntimeToleratesAbsentKnowledgeDirectory(t *testing.T) {
 	bundle, err := BuildRuntime(context.Background(), store, &inertModel{}, workspaceRoot, "error")
 	require.NoError(t, err, "a workspace with no knowledge must still start")
 	require.NotNil(t, bundle)
-	t.Cleanup(func() { _ = bundle.Close() })
 }
 
 // TestBuildRuntimeLoadsAgentPrivateKnowledge is the round-trip through the
@@ -136,7 +135,6 @@ func TestBuildRuntimeLoadsAgentPrivateKnowledge(t *testing.T) {
 	bundle, err := BuildRuntime(context.Background(), store, &inertModel{}, workspaceRoot, "error")
 	require.NoError(t, err, "a correct private knowledge tree must not stop the build")
 	require.NotNil(t, bundle)
-	t.Cleanup(func() { _ = bundle.Close() })
 
 	// The same store shape BuildRuntime constructs for this agent, over the
 	// same workspace root.

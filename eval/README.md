@@ -147,8 +147,8 @@ eval/cases/<id>/
 ```
 
 - `scaffold`: template directory under `eval/scaffolds/`
-  (`agent`, `agent-compact`, `team`, `team-isolation`, `flow`, `flow-route`,
-  `flow-handoff`), or `user` to evaluate the workspace's own `.agents/` (see below)
+  (`agent`, `team`, `team-isolation`, `flow`, `flow-route`, `flow-handoff`), or
+  `user` to evaluate the workspace's own `.agents/` (see below)
 - `turns` (optional): when present, `heron eval run` sends each entry as a
   consecutive turn on the same session instead of using `input` once
 - `workspace_template`: path under `eval/cases/` (optional with `scaffold: user`)

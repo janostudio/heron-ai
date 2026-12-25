@@ -26,18 +26,8 @@ func (r *Runtime) ListTasks(ctx context.Context, spec types.TaskCatalogSpec) ([]
 		return nil, err
 	}
 	tasks := make([]types.TaskInfo, 0, len(sessions))
-	seen := map[string]bool{}
 	for _, session := range sessions {
-		info := taskInfoOf(session, replies[session.ID])
-		seen[info.TaskKey] = true
-		tasks = append(tasks, info)
-	}
-	for _, info := range r.sharedDispatchInfos(ctx, spec) {
-		if info.TaskKey != "" && seen[info.TaskKey] {
-			continue
-		}
-		seen[info.TaskKey] = true
-		tasks = append(tasks, info)
+		tasks = append(tasks, taskInfoOf(session, replies[session.ID]))
 	}
 	sort.SliceStable(tasks, func(i, j int) bool {
 		return tasks[i].TeamSessionID < tasks[j].TeamSessionID
@@ -130,11 +120,6 @@ func (r *Runtime) GetTask(ctx context.Context, spec types.TaskCatalogSpec, taskK
 			return taskInfoOf(session, replies[session.ID]), nil
 		}
 	}
-	for _, info := range r.sharedDispatchInfos(ctx, spec) {
-		if info.TaskKey == taskKey {
-			return info, nil
-		}
-	}
 	return types.TaskInfo{}, fmt.Errorf("task %q not found among the tasks this instance dispatched", taskKey)
 }
 
@@ -199,80 +184,6 @@ func taskInfoOf(session types.TeamSession, lastReply string) types.TaskInfo {
 	}
 }
 
-// sharedDispatchInfos lists the Team tool dispatches to a shared Team as task
-// entries. Those have no isolated instance in the event stream, so the durable
-// TeamRun task record is the fact source and its status is what the handle the
-// Team tool returned stands for.
-func (r *Runtime) sharedDispatchInfos(ctx context.Context, spec types.TaskCatalogSpec) []types.TaskInfo {
-	if r == nil || r.tasks == nil {
-		return nil
-	}
-	records, err := r.tasks.List(ctx)
-	if err != nil {
-		return nil
-	}
-	out := make([]types.TaskInfo, 0)
-	for _, task := range records {
-		if task.ToolName != types.ToolNameTeamRun || !dispatchedBy(task, spec.CallerTeamSessionID) {
-			continue
-		}
-		if task.FlowSessionID != "" && task.FlowSessionID != spec.FlowSessionID {
-			continue
-		}
-		teamID, _ := task.Arguments["team_id"].(string)
-		taskKey, _ := task.Arguments["task_key"].(string)
-		if strings.TrimSpace(teamID) == "" || strings.TrimSpace(taskKey) == "" {
-			continue
-		}
-		out = append(out, types.TaskInfo{
-			TaskKey:       taskKey,
-			TeamID:        teamID,
-			TeamSessionID: teamSessionID(spec.FlowSessionID, teamID, 0),
-			Status:        taskInfoStatus(task.Status),
-			DispatchCount: 1,
-		})
-	}
-	return out
-}
-
-func taskInfoStatus(status types.ToolTaskStatus) types.SessionStatus {
-	switch status {
-	case types.ToolTaskQueued, types.ToolTaskRunning:
-		return types.SessionRunning
-	case types.ToolTaskFailed:
-		return types.SessionFailed
-	case types.ToolTaskCancelled:
-		return types.SessionCancelled
-	default:
-		return types.SessionIdle
-	}
-}
-
-// sharedDispatchTask finds the shared Team dispatch behind one task_key, so a
-// close request can say why there is nothing to close instead of reporting the
-// task as unknown.
-func (r *Runtime) sharedDispatchTask(ctx context.Context, spec types.TaskCatalogSpec, taskKey string) (types.ToolTask, bool) {
-	if r == nil || r.tasks == nil {
-		return types.ToolTask{}, false
-	}
-	records, err := r.tasks.List(ctx)
-	if err != nil {
-		return types.ToolTask{}, false
-	}
-	for _, task := range records {
-		if task.ToolName != types.ToolNameTeamRun || !dispatchedBy(task, spec.CallerTeamSessionID) {
-			continue
-		}
-		if task.FlowSessionID != "" && task.FlowSessionID != spec.FlowSessionID {
-			continue
-		}
-		if key, _ := task.Arguments["task_key"].(string); key == taskKey {
-			return task, true
-		}
-	}
-	return types.ToolTask{}, false
-}
-
 // activeTaskCount counts the open isolated instances of one Flow session. Closed
 // instances do not count: the limit is about work in flight, not about history.
 func (r *Runtime) activeTaskCount(ctx context.Context, sessionID string) (int, error) {
@@ -331,9 +242,6 @@ func (r *Runtime) CloseTask(ctx context.Context, spec types.TaskCatalogSpec, tas
 		}
 	}
 	if !found {
-		if _, shared := r.sharedDispatchTask(ctx, spec, taskKey); shared {
-			return types.TaskInfo{}, fmt.Errorf("task %q was dispatched to a shared team; it has no instance to close", taskKey)
-		}
 		return types.TaskInfo{}, fmt.Errorf("task %q not found among the tasks this instance dispatched", taskKey)
 	}
 

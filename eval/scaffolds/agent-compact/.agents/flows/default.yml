@@ -1,8 +1,0 @@
-id: eval
-entry: main
-
-teams:
-  main:
-    team: eval_team
-    inputs:
-      user_message: true

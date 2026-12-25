@@ -132,20 +132,6 @@ const ContextBlockStateTodo = "state_todo"
 // carries the same user sentence again.
 const ContextBlockTurnOrigin = "turn_origin"
 
-// ContextBlockSessionEnv is the block kind that names the session this turn
-// belongs to: the flow/team session ids and the session temporary directory,
-// the same values a Bash process receives as HERON_* environment variables.
-// Without it a model addressing `.agents/data/sessions/<flow_session_id>/tmp/`
-// has to guess the id instead of reading it.
-const ContextBlockSessionEnv = "session_env"
-
-// ContextBlockReadFiles is the block kind that lists the files this session
-// already opened and the revision each last call left behind. Compaction folds
-// the tool results that carried the file contents; this block is rebuilt every
-// turn, so the model knows what it has read instead of opening the same files
-// again.
-const ContextBlockReadFiles = "read_files"
-
 // ContextBlockReplyTask is the block kind a message written from a task view
 // carries: the message still goes to the Flow's entry Team, and this block
 // names the task it replies to. The renderer puts it in the harness reminder
@@ -575,6 +561,14 @@ type FlowRuntime interface {
 	Resume(ctx context.Context, sessionID string, input string) (FlowTurnResult, error)
 	Cancel(ctx context.Context, sessionID string) error
 	Status(ctx context.Context, sessionID string) (FlowSession, error)
+}
+
+// SessionStatusRuntime is implemented by a runtime that can answer a session's
+// current status without deriving recovery state. Its optional shape mirrors
+// the other extensions: a test double that only answers Start/Resume keeps
+// working and the caller falls back to Status.
+type SessionStatusRuntime interface {
+	SessionStatus(ctx context.Context, sessionID string) (FlowSession, error)
 }
 
 // Recall errors. They live here rather than in the runtime so the HTTP layer can

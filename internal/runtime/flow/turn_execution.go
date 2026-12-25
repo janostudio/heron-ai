@@ -135,21 +135,6 @@ func turnOriginWithTrigger(text string, trigger *types.TriggerInfo) string {
 	return fmt.Sprintf("%s (source=%s, type=%s, event_id=%s)", text, trigger.Source, trigger.Type, trigger.EventID)
 }
 
-// sessionEnvironmentText names the session a turn belongs to and its temporary
-// directory. The same values reach a Bash process as HERON_* environment
-// variables, and the file tools take the workspace-relative path.
-func sessionEnvironmentText(flowSessionID, teamSessionID string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "- flow_session_id: %s (Bash: $HERON_FLOW_SESSION_ID)\n", flowSessionID)
-	if strings.TrimSpace(teamSessionID) != "" {
-		fmt.Fprintf(&b, "- team_session_id: %s (Bash: $HERON_TEAM_SESSION_ID)\n", teamSessionID)
-	}
-	if tmp := storage.SessionTmpDir(flowSessionID); tmp != "" {
-		fmt.Fprintf(&b, "- session temp dir, workspace-relative: %s/ (Bash: $HERON_TMP_DIR is its absolute path)\n", tmp)
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
 // resultRelayBlocks is the origin block a result-relay turn carries. It cannot
 // live in turnOriginText: the "tool" origin also marks the callee's own flow
 // turn, which is doing the dispatched work rather than relaying its result.

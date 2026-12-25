@@ -192,7 +192,7 @@ func newFactIndex(events []storage.SessionEvent) *factIndex {
 				index.teamTurns[turn.ID] = turn
 			}
 		case types.EventTeamTurnEnded:
-			if result, ok := payloadAs[types.TeamTurnResult](event.Payload, "team_result"); ok {
+			if result, ok := payloadAsEvent[types.TeamTurnResult](event, "team_result"); ok {
 				if result.Turn.ID != "" {
 					index.teamResults[result.Turn.ID] = result
 					index.teamTurns[result.Turn.ID] = result.Turn
@@ -202,7 +202,7 @@ func newFactIndex(events []storage.SessionEvent) *factIndex {
 			types.EventAgentTurnWaitingInput, types.EventAgentTurnWaitingTool, types.EventAgentTurnWaitingApproval:
 			// A retried call repeats its call_turn_id; the newest result wins,
 			// which is also how the runtime folds state on resume.
-			if result, ok := payloadAs[types.CallResult](event.Payload, "call_result"); ok {
+			if result, ok := payloadAsEvent[types.CallResult](event, "call_result"); ok {
 				id := event.CallTurnID
 				if result.CallTurnID != "" {
 					id = result.CallTurnID

@@ -178,9 +178,6 @@ type Runtime struct {
 	cronStateLoaded bool
 	cronOnce        sync.Once
 	cronSignal      chan struct{}
-	// cronDone closes when the scheduling goroutine returns; Stop waits on it
-	// so a stopped runtime leaves no writer behind for the workspace it used.
-	cronDone chan struct{}
 
 	// asyncDispatch opts the runtime into P0 mailbox dispatch: when the entry
 	// team activates a team, the work is handed to a background goroutine and
@@ -243,9 +240,6 @@ func (r *Runtime) Stop() {
 		return
 	}
 	r.stopLifecycle()
-	if r.cronDone != nil {
-		<-r.cronDone
-	}
 }
 
 // lifecycleContext is the context background work runs under. A runtime built
@@ -452,21 +446,28 @@ func (r *Runtime) loadSession(ctx context.Context, sessionID string) (types.Flow
 	if err != nil {
 		return types.FlowSession{}, err
 	}
-	var session types.FlowSession
-	for _, event := range replay.Events {
+	// The last event carrying a session payload is the current state, so the
+	// scan runs from the tail and decodes only that one. Earlier entries are
+	// not read: a damaged older payload no longer fails the load, only the
+	// latest one must decode.
+	for index := len(replay.Events) - 1; index >= 0; index-- {
+		event := replay.Events[index]
 		if event.Payload == nil {
 			continue
 		}
-		if raw, ok := event.Payload["session"]; ok {
-			if err := decodeValue(raw, &session); err != nil {
-				return types.FlowSession{}, err
-			}
+		if _, ok := event.Payload["session"]; !ok {
+			continue
 		}
+		var session types.FlowSession
+		if err := decodePayloadValue(event, "session", &session); err != nil {
+			return types.FlowSession{}, err
+		}
+		if session.ID == "" {
+			return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
+		}
+		return session, nil
 	}
-	if session.ID == "" {
-		return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
-	}
-	return session, nil
+	return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
 }
 
 func (r *Runtime) appendSessionEvent(ctx context.Context, sessionID string, event storage.SessionEvent) error {

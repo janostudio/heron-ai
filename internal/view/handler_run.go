@@ -255,7 +255,7 @@ func (h *Handler) HandleStatus(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "session id is required", http.StatusBadRequest)
 			return
 		}
-		session, err := h.runtime.Status(r.Context(), sessionID)
+		session, err := h.sessionStatus(r.Context(), sessionID)
 		if err != nil {
 			writeReadError(w, about("session", sessionID, err), "session "+strconv.Quote(sessionID))
 			return
@@ -334,7 +334,7 @@ func (h *Handler) HandleResult(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session id is required", http.StatusBadRequest)
 		return
 	}
-	session, err := h.runtime.Status(r.Context(), sessionID)
+	session, err := h.sessionStatus(r.Context(), sessionID)
 	if err != nil {
 		writeReadError(w, about("session", sessionID, err), "session "+strconv.Quote(sessionID))
 		return

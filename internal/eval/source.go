@@ -39,11 +39,43 @@ type FileFactSource struct {
 
 // NewFileFactSource builds a FileFactSource over a FileStore whose base
 // directory is the configuration directory containing .agents/data.
+//
+// The source has no memory budget: a fact source is often built for one call,
+// and a transient writer must not attach itself to a process-wide budget. A
+// long-lived source that should share the budget is built with
+// NewFileFactSourceWithBudget and released when its owner is done.
 func NewFileFactSource(store storage.FileStore) *FileFactSource {
 	return &FileFactSource{
 		writer:   storage.NewJSONLSessionWriter(store),
 		evidence: storage.NewJSONLEvidenceStore(store),
 	}
+}
+
+// NewFileFactSourceWithBudget is the bounded form: its replay writer charges
+// the caller's budget and listens for eviction.
+func NewFileFactSourceWithBudget(store storage.FileStore, budget *storage.MemoryBudget) *FileFactSource {
+	return &FileFactSource{
+		writer:   storage.NewJSONLSessionWriterWithBudget(store, budget),
+		evidence: storage.NewJSONLEvidenceStore(store),
+	}
+}
+
+// Release releases the replay cache's budget charge and listener. Calling it
+// on a source without a budget is a no-op.
+func (s *FileFactSource) Release() {
+	if s == nil || s.writer == nil {
+		return
+	}
+	s.writer.Release()
+}
+
+// Writer exposes the replay writer for callers that need to share its budget
+// (tests inspect the charges; view passes the shared budget at construction).
+func (s *FileFactSource) Writer() *storage.JSONLSessionWriter {
+	if s == nil {
+		return nil
+	}
+	return s.writer
 }
 
 // Events replays the three per-layer files into one timeline.

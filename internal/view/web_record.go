@@ -191,7 +191,7 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	// The record's session line is folded from events; ask the runtime for the
 	// live answer so an idle-looking snapshot does not hide a running Team.
 	if h.runtime != nil {
-		if session, statusErr := h.runtime.Status(r.Context(), sessionID); statusErr == nil && session.Status != "" {
+		if session, statusErr := h.sessionStatus(r.Context(), sessionID); statusErr == nil && session.Status != "" {
 			if view, ok := response["session"].(map[string]any); ok {
 				view["status"] = string(session.Status)
 			}

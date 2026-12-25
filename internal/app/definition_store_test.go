@@ -209,7 +209,6 @@ func TestBuildRuntimeAcceptsLimitOverrides(t *testing.T) {
 		WithLimitOverrides(types.RuntimeLimits{MaxAgentRounds: 9}))
 	require.NoError(t, err)
 	require.NotNil(t, bundle)
-	t.Cleanup(func() { _ = bundle.Close() })
 
 	require.NotNil(t, bundle.Flow, "BuildRuntime must wire the flow runtime with the overrides applied")
 }

@@ -301,63 +301,6 @@ func TestTeamFlowChecks(t *testing.T) {
 	}
 }
 
-func writeTranscript(t *testing.T, workspace, sessionID, callID, text string) {
-	t.Helper()
-	dir := filepath.Join(workspace, ".agents", "data", "sessions", sessionID, "transcripts")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(map[string]any{
-		"version": 1,
-		"id":      sessionID + ":main:" + callID,
-		"call_id": callID,
-		"messages": []map[string]any{
-			{"role": "assistant", "content": text},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := sessionID + ":main:" + callID + ".json"
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestTranscriptIsolatedReadsSessionTranscripts(t *testing.T) {
-	checks, err := parseChecksFromJSON(t, []any{
-		map[string]any{"transcript_isolated": map[string]any{
-			"calls":   []any{"a", "b"},
-			"markers": []any{"FACT_A", "FACT_B"},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	obs := writeSessionEvents(t, baseEvents())
-
-	workspace := t.TempDir()
-	writeTranscript(t, workspace, "fs_demo", "a", "my fact is FACT_A")
-	writeTranscript(t, workspace, "fs_demo", "b", "my fact is FACT_B")
-	if results := Evaluate(checks, obs, workspace, time.Second); results[0].Passed == nil || !*results[0].Passed {
-		t.Fatalf("isolated transcripts should pass: %s", results[0].Detail)
-	}
-
-	workspace = t.TempDir()
-	writeTranscript(t, workspace, "fs_demo", "a", "my facts are FACT_A and FACT_B")
-	writeTranscript(t, workspace, "fs_demo", "b", "my fact is FACT_B")
-	if results := Evaluate(checks, obs, workspace, time.Second); results[0].Passed == nil || *results[0].Passed {
-		t.Fatalf("cross-call marker should fail: %s", results[0].Detail)
-	}
-
-	workspace = t.TempDir()
-	writeTranscript(t, workspace, "fs_demo", "a", "my fact is FACT_A")
-	results := Evaluate(checks, obs, workspace, time.Second)
-	if results[0].Passed == nil || *results[0].Passed || !strings.Contains(results[0].Detail, "missing transcripts for calls: b") {
-		t.Fatalf("missing transcript should fail: %s", results[0].Detail)
-	}
-}
-
 func sourceWorkspace(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()

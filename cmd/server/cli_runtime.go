@@ -80,6 +80,13 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 	// line on stderr and nothing in .agents/data/logs, so "it never came up" and
 	// "it was never started" looked the same afterwards.
 	bootLogger := installBootstrapLogger(o.logLevel)
+	if o.pprof {
+		if _, stopPprof, err := startPprofServer(os.Stdout); err != nil {
+			failServe(bootLogger, "pprof-start", map[string]any{}, err)
+		} else {
+			defer stopPprof()
+		}
+	}
 
 	// Serving is not the same job as setting a workspace up: a directory with no
 	// Flow gets the command that creates one, not a workspace written on the way

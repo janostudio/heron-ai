@@ -539,13 +539,28 @@ func checkRecordConsumed(arg RecordConsumedArg, obs *Observation) CheckResult {
 }
 
 func checkTranscriptIsolated(arg TranscriptIsolatedArg, workspace string) CheckResult {
+	root := filepath.Join(workspace, ".agents", "data", "agent-transcripts")
 	transcripts := map[string]string{}
-	sessionsRoot := filepath.Join(workspace, ".agents", "data", "sessions")
-	sessions, err := os.ReadDir(sessionsRoot)
+	entries, err := os.ReadDir(root)
 	if err == nil {
-		for _, session := range sessions {
-			if session.IsDir() {
-				readTranscripts(filepath.Join(sessionsRoot, session.Name(), "transcripts"), arg.Calls, transcripts)
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			raw, readErr := os.ReadFile(filepath.Join(root, entry.Name()))
+			if readErr != nil {
+				continue
+			}
+			var data map[string]any
+			if json.Unmarshal(raw, &data) != nil {
+				continue
+			}
+			callID := asString(data["call_id"])
+			for _, wanted := range arg.Calls {
+				if callID == wanted {
+					encoded, _ := json.Marshal(data)
+					transcripts[callID] = string(encoded)
+				}
 			}
 		}
 	}
@@ -589,33 +604,6 @@ func checkTranscriptIsolated(arg TranscriptIsolatedArg, workspace string) CheckR
 		return checkResult("transcript_isolated", false, "transcripts for distinct calls are identical")
 	}
 	return checkResult("transcript_isolated", true, fmt.Sprintf("%d transcripts present and distinct", len(arg.Calls)))
-}
-
-func readTranscripts(root string, calls []string, transcripts map[string]string) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		raw, readErr := os.ReadFile(filepath.Join(root, entry.Name()))
-		if readErr != nil {
-			continue
-		}
-		var data map[string]any
-		if json.Unmarshal(raw, &data) != nil {
-			continue
-		}
-		callID := asString(data["call_id"])
-		for _, wanted := range calls {
-			if callID == wanted {
-				encoded, _ := json.Marshal(data)
-				transcripts[callID] = string(encoded)
-			}
-		}
-	}
 }
 
 func checkNoParallelTeamTurn(arg NoParallelTeamTurnArg, obs *Observation) CheckResult {

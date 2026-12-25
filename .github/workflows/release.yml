@@ -12,9 +12,9 @@ jobs:
   build-and-publish:
     runs-on: ubuntu-latest
     env:
-      # @jjworks/heron-ai 使用的 npm token（沿用仓库 secret JJW_TEST_AI）；
-      # secret 未配置时为空，jjworks 相关步骤跳过，只发原包 @qinghuangniao/heron-ai。
-      JJWORKS_NPM_TOKEN: ${{ secrets.JJW_TEST_AI }}
+      # jjw-test-ai 与 @jjworks/heron-ai 共用的 token；
+      # secret 未配置时为空，相关步骤跳过，只发原包。
+      MIRROR_NPM_TOKEN: ${{ secrets.JJW_TEST_AI }}
     steps:
       - uses: actions/checkout@v5
 
@@ -55,6 +55,11 @@ jobs:
           # 二进制随平台包发布，主包只带包装脚本；版本由 tag 注入，
           # 模板里的 0.0.0-dev 只作占位（脚本会拒绝按占位版本发布）。
           node npm/make-platform-packages.js --dist dist --out npm-dist --version "$VERSION"
+          # jjw-test-ai 与 @jjworks/heron-ai 共用 JJW_TEST_AI；v0.0.81 只发 @jjworks/heron-ai，
+          # 其余 tag 恢复发布 jjw-test-ai。
+          if [ "$GITHUB_REF" != "refs/tags/v0.0.81" ]; then
+            node npm/make-platform-packages.js --dist dist --out npm-dist-mirror --version "$VERSION" --package-name jjw-test-ai
+          fi
 
       - name: Publish platform packages to npm
         env:
@@ -81,8 +86,34 @@ jobs:
           cd npm-dist/main
           npm publish --access public
 
+      - name: Publish mirror platform packages to npm
+        # 原包发布失败不拦镜像：两个账号互不影响，!cancelled() 让镜像照样发。
+        if: ${{ !cancelled() && env.MIRROR_NPM_TOKEN != '' && github.ref != 'refs/tags/v0.0.81' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.JJW_TEST_AI }}
+        run: |
+          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
+          npm whoami || { echo "::error::JJW_TEST_AI 无效或已过期（npm whoami 失败）；请到该 npm 账户重新生成 token 并更新仓库 secret JJW_TEST_AI"; exit 1; }
+          VERSION=${GITHUB_REF#refs/tags/v}
+          for dir in npm-dist-mirror/platform-*; do
+            key="${dir#npm-dist-mirror/platform-}"
+            echo "::group::publish mirror ${key}"
+            ( cd "$dir" && npm publish --access public --tag "platform-${VERSION}-${key}" )
+            echo "::endgroup::"
+          done
+
+      - name: Publish mirror main package to npm
+        if: ${{ !cancelled() && env.MIRROR_NPM_TOKEN != '' && github.ref != 'refs/tags/v0.0.81' }}
+        run: |
+          cd npm-dist-mirror/main
+          npm publish --access public
+
+      - name: Mirror publish skipped
+        if: ${{ !cancelled() && (env.MIRROR_NPM_TOKEN == '' || github.ref == 'refs/tags/v0.0.81') }}
+        run: echo "::warning::未配置 JJW_TEST_AI 或本次为 v0.0.81 tag，跳过 jjw-test-ai 的发布"
+
       - name: Build jjworks npm packages
-        # 单独成 step 并带 !cancelled()：构建失败不得连带跳过上面的原包发布步骤。
+        # 单独成 step 并带 !cancelled()：构建失败不得连带跳过上面的原包/镜像发布步骤。
         if: ${{ !cancelled() }}
         run: |
           VERSION=${GITHUB_REF#refs/tags/v}
@@ -91,7 +122,7 @@ jobs:
       - name: Publish jjworks packages to npm
         # 平台包与主包放在同一步内顺序发布：bash 的 -e 让任一平台包失败即中止，
         # 主包（optionalDependencies 指向这些平台包）不会在平台包缺失时发上 latest。
-        if: ${{ !cancelled() && env.JJWORKS_NPM_TOKEN != '' }}
+        if: ${{ !cancelled() && env.MIRROR_NPM_TOKEN != '' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.JJW_TEST_AI }}
         run: |
@@ -108,5 +139,5 @@ jobs:
           npm publish --access public
 
       - name: Jjworks publish skipped
-        if: ${{ !cancelled() && env.JJWORKS_NPM_TOKEN == '' }}
+        if: ${{ !cancelled() && env.MIRROR_NPM_TOKEN == '' }}
         run: echo "::warning::未配置 JJW_TEST_AI，跳过 @jjworks/heron-ai 的发布"

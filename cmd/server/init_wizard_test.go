@@ -53,7 +53,6 @@ func TestInitWizardDefaultsToCurrentDirectoryAndWritesModel(t *testing.T) {
 	require.Equal(t, "openai_chat", entry.Protocol)
 	require.Equal(t, "https://api.openai.com/v1", entry.BaseURL)
 	require.Equal(t, "${OPENAI_API_KEY}", entry.APIKey)
-	require.True(t, entry.Stream, "兼容网关常拒绝非流式请求，openai_chat 默认要打开 stream")
 
 	text := out.String()
 	require.Contains(t, text, "created  .agents/models.json")
@@ -91,7 +90,6 @@ func TestInitWizardCustomDirectoryAnthropicAndKey(t *testing.T) {
 	require.Equal(t, "anthropic_messages", doc.Models[0].Protocol)
 	require.Equal(t, "https://api.anthropic.com/v1", doc.Models[0].BaseURL)
 	require.Equal(t, "sk-test-key", doc.Models[0].APIKey)
-	require.False(t, doc.Models[0].Stream)
 	require.Contains(t, out.String(), "请勿提交到版本库")
 }
 

@@ -190,7 +190,6 @@ func TestDefineToolReachesStoreThroughAnAgentTurn(t *testing.T) {
 	bundle, err := BuildRuntime(context.Background(), store, model, workspaceRoot, "info")
 	require.NoError(t, err)
 	require.NotNil(t, bundle)
-	t.Cleanup(func() { _ = bundle.Close() })
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

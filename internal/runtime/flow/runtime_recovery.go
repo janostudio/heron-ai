@@ -112,9 +112,9 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			}
 		case types.EventAgentTurnCompleted, types.EventCommandTurnCompleted, types.EventWebhookTurnCompleted:
 			completedCalls[event.CallTurnID] = true
-			if raw, ok := event.Payload["call_result"]; ok {
+			if _, ok := event.Payload["call_result"]; ok || hasRawPayload(event, "call_result") {
 				var result types.CallResult
-				if err := decodeValue(raw, &result); err == nil &&
+				if err := decodePayloadValue(event, "call_result", &result); err == nil &&
 					(result.Status == types.TurnFailed || result.Status == types.TurnCancelled) {
 					failedCalls[event.CallTurnID] = true
 				}
@@ -474,9 +474,9 @@ func pendingTeamResumeFromEvent(event storage.SessionEvent) (pendingTeamResumeIn
 		Attempt:     event.Attempt,
 		CallResults: make(map[string]types.CallResult),
 	}
-	if raw, ok := event.Payload["team_result"]; ok {
+	if _, ok := event.Payload["team_result"]; ok || hasRawPayload(event, "team_result") {
 		var result types.TeamTurnResult
-		if err := decodeValue(raw, &result); err == nil {
+		if err := decodePayloadValue(event, "team_result", &result); err == nil {
 			info.TeamID = result.Turn.TeamID
 			if info.TeamID == "" {
 				info.TeamID = event.TeamID
@@ -580,9 +580,9 @@ func pendingAgentResume(events []storage.SessionEvent) (pendingAgentResumeInfo, 
 			continue
 		}
 		checkpointID := payloadString(event.Payload, "checkpoint_id")
-		if raw, ok := event.Payload["call_result"]; ok {
+		if _, ok := event.Payload["call_result"]; ok || hasRawPayload(event, "call_result") {
 			var result types.CallResult
-			if err := decodeValue(raw, &result); err == nil {
+			if err := decodePayloadValue(event, "call_result", &result); err == nil {
 				if checkpointID == "" {
 					checkpointID = result.CheckpointID
 				}
