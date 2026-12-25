@@ -123,7 +123,7 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			waitingCalls[event.CallTurnID] = true
 			waitingTeams[event.TeamTurnID] = true
 			waitingFlows[event.FlowTurnID] = true
-		case types.EventRecoveryCompleted:
+		case types.EventRecoveryCompleted, types.EventRecoveryFailed:
 			if event.CallTurnID != "" {
 				resolvedCalls[event.CallTurnID] = true
 			}
@@ -649,6 +649,8 @@ func recoveryHistory(events []storage.SessionEvent) []types.RecoveryEvent {
 			status = "requested"
 		case types.EventRecoveryCompleted:
 			status = "completed"
+		case types.EventRecoveryFailed:
+			status = "failed"
 		case types.EventRecoveryAbandoned:
 			status = "abandoned"
 		default:

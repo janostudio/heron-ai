@@ -17,7 +17,7 @@ func eventLayer(eventType string) string {
 	case types.EventFlowSessionCreated, types.EventFlowSessionUpdated,
 		types.EventFlowTurnStarted, types.EventFlowTurnEnded,
 		types.EventSharedRecordPublished, types.EventSharedRecordConsumed, types.EventSharedRecordDelivered,
-		types.EventRecoveryRequested, types.EventRecoveryCompleted, types.EventRecoveryAbandoned,
+		types.EventRecoveryRequested, types.EventRecoveryCompleted, types.EventRecoveryFailed, types.EventRecoveryAbandoned,
 		types.EventMailboxMessageEnqueued, types.EventMailboxMessageClaimed,
 		types.EventMailboxMessageDelivered, types.EventMailboxMessageDead,
 		types.EventMailboxBatchDispatched,
