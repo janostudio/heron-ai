@@ -293,12 +293,11 @@ func (r *Runtime) recoveryTurnOutcome(
 		if teamID != "" && event.TeamID != teamID {
 			continue
 		}
-		raw, ok := event.Payload["team_result"]
-		if !ok {
+		if _, ok := event.Payload["team_result"]; !ok {
 			continue
 		}
 		var result types.TeamTurnResult
-		if err := decodeValue(raw, &result); err != nil {
+		if err := decodePayloadValue(event, "team_result", &result); err != nil {
 			continue
 		}
 		outcome := types.TeamCallOutcome{

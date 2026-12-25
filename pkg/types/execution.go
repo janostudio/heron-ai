@@ -577,6 +577,14 @@ type FlowRuntime interface {
 	Status(ctx context.Context, sessionID string) (FlowSession, error)
 }
 
+// SessionStatusRuntime is implemented by a runtime that can answer a session's
+// current status without deriving recovery state. Its optional shape mirrors
+// the other extensions: a test double that only answers Start/Resume keeps
+// working and the caller falls back to Status.
+type SessionStatusRuntime interface {
+	SessionStatus(ctx context.Context, sessionID string) (FlowSession, error)
+}
+
 // Recall errors. They live here rather than in the runtime so the HTTP layer can
 // map them to status codes without importing the runtime.
 var (

@@ -49,6 +49,36 @@ func TestHandleSessionTitleAppendsTheName(t *testing.T) {
 	require.Equal(t, "idle", session["status"])
 }
 
+// A session's origin is written with its creation event only. The rename has
+// to carry those fields forward: the reader that takes the latest session
+// payload alone no longer sees the creation event.
+func TestHandleSessionTitleKeepsSourceFields(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	writer := storage.NewJSONLSessionWriter(files)
+	if _, err := writer.Append(context.Background(), "fs-sourced", storage.LayerFlow, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventFlowSessionCreated, FlowSessionID: "fs-sourced"},
+		Payload: map[string]any{"session": map[string]any{
+			"id": "fs-sourced", "flow_id": "default", "status": "idle",
+			"created_at": "2026-11-01T00:00:00Z",
+			"source":     "im:chat",
+			"source_ref": "conv-1",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewRuntimeHandlerWithSessions(&handlerFlowRuntime{}, writer)
+
+	rec := patchSessionRequest(t, handler, "fs-sourced", `{"title":"renamed"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	replay, err := writer.Replay(context.Background(), "fs-sourced")
+	require.NoError(t, err)
+	last := replay.Events[len(replay.Events)-1]
+	session, _ := last.Payload["session"].(map[string]any)
+	require.Equal(t, "im:chat", session["source"])
+	require.Equal(t, "conv-1", session["source_ref"])
+}
+
 func TestHandleSessionTitleRejectsLongNames(t *testing.T) {
 	handler, _ := newTitleHandler(t)
 	long, _ := json.Marshal(map[string]any{"title": strings.Repeat("长", 200)})

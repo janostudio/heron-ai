@@ -347,7 +347,7 @@ func (g *Graph) applyTurnLifecycle(event storage.SessionEvent, teamSession *Node
 				finished = *turn.FinishedAt
 			}
 		}
-		if result, ok := payloadAs[types.TeamTurnResult](event.Payload, "team_result"); ok {
+		if result, ok := payloadAsEvent[types.TeamTurnResult](event, "team_result"); ok {
 			if result.Turn.ID != "" {
 				id = result.Turn.ID
 			}
@@ -366,7 +366,7 @@ func (g *Graph) applyTurnLifecycle(event storage.SessionEvent, teamSession *Node
 		}
 		g.track(NodeCallTurn, event.CallTurnID, event, callState(turnStatusForEvent(event.Type)), time.Time{}, time.Time{}, event.Attempt)
 	case types.EventAgentTurnCompleted, types.EventCommandTurnCompleted, types.EventWebhookTurnCompleted:
-		if result, ok := payloadAs[types.CallResult](event.Payload, "call_result"); ok {
+		if result, ok := payloadAsEvent[types.CallResult](event, "call_result"); ok {
 			id := event.CallTurnID
 			if result.CallTurnID != "" {
 				id = result.CallTurnID
@@ -378,7 +378,7 @@ func (g *Graph) applyTurnLifecycle(event storage.SessionEvent, teamSession *Node
 		}
 	case types.EventAgentTurnWaitingInput, types.EventAgentTurnWaitingTool, types.EventAgentTurnWaitingApproval:
 		status := turnStatusForEvent(event.Type)
-		if result, ok := payloadAs[types.CallResult](event.Payload, "call_result"); ok && result.Status != "" {
+		if result, ok := payloadAsEvent[types.CallResult](event, "call_result"); ok && result.Status != "" {
 			status = result.Status
 		}
 		g.track(NodeCallTurn, event.CallTurnID, event, callState(status), time.Time{}, time.Time{}, event.Attempt)
@@ -460,12 +460,41 @@ func payloadAs[T any](payload map[string]any, key string) (T, bool) {
 	if !ok {
 		return value, false
 	}
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return value, false
+	// A value already carrying the target type needs no JSON round trip: the
+	// encoder would produce the same struct back.
+	if typed, ok := raw.(T); ok {
+		return typed, true
+	}
+	var data []byte
+	switch typed := raw.(type) {
+	case json.RawMessage:
+		data = typed
+	default:
+		var err error
+		data, err = json.Marshal(raw)
+		if err != nil {
+			return value, false
+		}
 	}
 	if err := json.Unmarshal(data, &value); err != nil {
 		return value, false
 	}
 	return value, true
+}
+
+// payloadAsEvent decodes one payload entry of an event. When the replay kept
+// the original JSON bytes for that entry (the large team_result / call_result
+// entries), they are decoded straight into the target; the decoded map is the
+// fallback for events built in memory. Re-encoding the decoded map would make
+// every read of a multi-megabyte snapshot cost as much as decoding it the
+// first time.
+func payloadAsEvent[T any](event storage.SessionEvent, key string) (T, bool) {
+	var value T
+	if raw, ok := event.RawPayload(key); ok {
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return value, false
+		}
+		return value, true
+	}
+	return payloadAs[T](event.Payload, key)
 }

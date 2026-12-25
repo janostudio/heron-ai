@@ -100,6 +100,11 @@ type Runtime struct {
 	// already been given a terminal event by this process. One pass is enough:
 	// the terminal it writes is what subsequent replays read.
 	closedInterrupts map[string]bool
+	// pendingResumeMu guards pendingResumes: the waiting Teams found in a
+	// session's event log, cached at the lastSeq they were derived from so a
+	// status read does not decode the large team_result snapshots again.
+	pendingResumeMu sync.Mutex
+	pendingResumes  map[string]pendingTeamResumeCacheEntry
 	// pendingWakes de-duplicates wake retries for sessions that were still
 	// running when their wake-up arrived.
 	pendingWakes map[string]bool
@@ -452,21 +457,28 @@ func (r *Runtime) loadSession(ctx context.Context, sessionID string) (types.Flow
 	if err != nil {
 		return types.FlowSession{}, err
 	}
-	var session types.FlowSession
-	for _, event := range replay.Events {
+	// The last event carrying a session payload is the current state, so the
+	// scan runs from the tail and decodes only that one. Earlier entries are
+	// not read: a damaged older payload no longer fails the load, only the
+	// latest one must decode.
+	for index := len(replay.Events) - 1; index >= 0; index-- {
+		event := replay.Events[index]
 		if event.Payload == nil {
 			continue
 		}
-		if raw, ok := event.Payload["session"]; ok {
-			if err := decodeValue(raw, &session); err != nil {
-				return types.FlowSession{}, err
-			}
+		if _, ok := event.Payload["session"]; !ok {
+			continue
 		}
+		var session types.FlowSession
+		if err := decodePayloadValue(event, "session", &session); err != nil {
+			return types.FlowSession{}, err
+		}
+		if session.ID == "" {
+			return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
+		}
+		return session, nil
 	}
-	if session.ID == "" {
-		return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
-	}
-	return session, nil
+	return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
 }
 
 func (r *Runtime) appendSessionEvent(ctx context.Context, sessionID string, event storage.SessionEvent) error {

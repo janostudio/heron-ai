@@ -396,20 +396,39 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	if err != nil {
 		return types.RecoveryStatus{}, err
 	}
-	interrupted := interruptedExecutions(replay.Events, r.liveIndexFor(sessionID))
+	session, interrupted, history := r.foldRecovery(ctx, sessionID, replay.LastSeq, replay.Events, session)
+	return types.RecoveryStatus{
+		Session:         session,
+		Interrupted:     interrupted,
+		RecoveryHistory: history,
+	}, nil
+}
+
+// foldRecovery is the recovery derivation shared by RecoveryStatus and the
+// status-only queries: it reports the interrupted executions and rewrites the
+// session status to interrupted when there is any. Both entry points run this
+// same function so the session row they answer cannot drift apart.
+func (r *Runtime) foldRecovery(
+	ctx context.Context,
+	sessionID string,
+	lastSeq int64,
+	events []storage.SessionEvent,
+	session types.FlowSession,
+) (types.FlowSession, []types.InterruptedExecution, []types.RecoveryEvent) {
+	interrupted := interruptedExecutions(events, r.liveIndexFor(sessionID))
 	// A Team parked on a Tool whose task record is gone is not covered by the
 	// check above: that check treats every waiting turn as resumable, which is
 	// right until the thing it is waiting for no longer exists. Left out, such a
 	// session has no path at all — Resume fails with "task not found",
 	// HandleInput refuses a session waiting on a Tool, and Recover reports
 	// nothing to recover.
-	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, replay.Events)...)
+	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, sessionID, lastSeq, events)...)
 	sortInterrupted(interrupted)
-	r.markResumableIsolatedTasks(ctx, sessionID, replay.Events, interrupted)
+	r.markResumableIsolatedTasks(ctx, sessionID, events, interrupted)
 	/* A progress checkpoint is a resume point that re-runs nothing: the turn
 	 * continues from where the tools left it. The replay policy that withdraws
 	 * "safe to retry" guards a whole-turn retry, which is a different thing. */
-	if progress, ok := pendingProgressResume(replay.Events); ok {
+	if progress, ok := pendingProgressResume(events); ok {
 		for index := range interrupted {
 			if interrupted[index].FlowTurnID != progress.FlowTurnID {
 				continue
@@ -422,18 +441,14 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	// restarted, and both still run the Team's calls around the checkpoint.
 	// A Team with a call that forbids replay stays withdrawn.
 	r.markReplayBlocked(r.definitions.Snapshot(), interrupted)
-	history := recoveryHistory(replay.Events)
+	history := recoveryHistory(events)
 	if len(interrupted) > 0 &&
 		session.Status != types.SessionCompleted &&
 		session.Status != types.SessionFailed &&
 		session.Status != types.SessionCancelled {
 		session.Status = types.SessionInterrupted
 	}
-	return types.RecoveryStatus{
-		Session:         session,
-		Interrupted:     interrupted,
-		RecoveryHistory: history,
-	}, nil
+	return session, interrupted, history
 }
 
 func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.RecoveryRequest) (types.FlowTurnResult, error) {
@@ -695,6 +710,29 @@ func (r *Runtime) Status(ctx context.Context, sessionID string) (types.FlowSessi
 		return types.FlowSession{}, err
 	}
 	return status.Session, nil
+}
+
+// SessionStatus answers the session row without returning the recovery lists:
+// the session row it produces is the one Status produces, including the
+// interrupted fold, and it skips the recovery payload (interrupted executions
+// and recovery history) that only RecoveryStatus callers read.
+func (r *Runtime) SessionStatus(ctx context.Context, sessionID string) (types.FlowSession, error) {
+	session, err := r.loadSession(ctx, sessionID)
+	if err != nil {
+		return types.FlowSession{}, err
+	}
+	if running := r.SessionBusy(ctx, sessionID); running {
+		if session.Status == types.SessionIdle || session.Status == types.SessionCreated {
+			session.Status = types.SessionRunning
+		}
+		return session, nil
+	}
+	replay, err := r.sessions.Replay(ctx, sessionID)
+	if err != nil {
+		return types.FlowSession{}, err
+	}
+	session, _, _ = r.foldRecovery(ctx, sessionID, replay.LastSeq, replay.Events, session)
+	return session, nil
 }
 
 // runTurnWithContext starts a turn under the definitions currently published.

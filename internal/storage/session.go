@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -41,9 +43,29 @@ func layerFile(layer EventLayer) string {
 // types.EventHeader plus the business Payload. A single type keeps
 // Replay/Subscribe able to merge the three per-layer files into one
 // globally-ordered timeline.
+//
+// payloadRaw carries the JSON a few large payload entries were decoded from.
+// Payload stays map[string]any (its shape is used everywhere), but for the
+// entries a reader decodes into a typed value the original bytes let it
+// unmarshal once instead of re-encoding a multi-megabyte decoded map first.
+// Only the keys in rawPayloadKeys are kept: the whole payload is not retained
+// twice.
 type SessionEvent struct {
 	types.EventHeader
-	Payload map[string]any `json:"payload,omitempty"`
+	Payload    map[string]any `json:"payload,omitempty"`
+	payloadRaw map[string][]byte
+}
+
+// rawPayloadKeys are the payload entries a reader decodes into a typed struct.
+// Keeping their source bytes saves a re-encode on every read; other entries
+// are small and decoded straight from the map.
+var rawPayloadKeys = []string{"team_result", "call_result"}
+
+// RawPayload returns the JSON bytes the named payload entry was decoded from,
+// when the event came from a JSONL replay. Events built in memory have none.
+func (e SessionEvent) RawPayload(key string) ([]byte, bool) {
+	raw, ok := e.payloadRaw[key]
+	return raw, ok
 }
 
 // SessionReplay is the ordered event view reconstructed from the three layer
@@ -102,7 +124,14 @@ type JSONLSessionWriter struct {
 	// replays is what makes a repeated read cheap: per session it keeps the
 	// merged timeline and the byte offset each layer file was read up to, so a
 	// request after the first one parses only what was appended since.
-	replays      map[string]*replayState
+	replays map[string]*replayState
+	// budget bounds the decoded bytes the cached replays hold; nil means no cap
+	// beyond the caller's own lifetime of this writer. Charges are keyed
+	// "replay:<writer>:<session>" so every writer, and every other cache,
+	// shares one pool without overwriting each other's entries.
+	budget       *MemoryBudget
+	unlisten     func()
+	id           int64
 	subs         map[string]map[int]chan SessionEvent
 	nextSubID    int
 	allSubs      map[int]chan SessionEventEnvelope
@@ -120,6 +149,10 @@ func (w *JSONLSessionWriter) sessionLock(sessionID string) func() {
 	return lock.Unlock
 }
 
+// NewJSONLSessionWriter builds a writer with no memory budget: its replay
+// cache is not charged anywhere and no budget listener refers to it. A writer
+// whose lifetime is one call (a transient fact source, a CLI read) must not
+// attach itself to a budget the process keeps for the whole run.
 func NewJSONLSessionWriter(fileStore FileStore) *JSONLSessionWriter {
 	return &JSONLSessionWriter{
 		fileStore: fileStore,
@@ -127,6 +160,160 @@ func NewJSONLSessionWriter(fileStore FileStore) *JSONLSessionWriter {
 		subs:      make(map[string]map[int]chan SessionEvent),
 		replays:   make(map[string]*replayState),
 		allSubs:   make(map[int]chan SessionEventEnvelope),
+		id:        nextWriterID.Add(1),
+	}
+}
+
+// NewJSONLSessionWriterWithBudget is the bounded form: the cached replays are
+// charged to budget and dropped when it evicts them.
+func NewJSONLSessionWriterWithBudget(fileStore FileStore, budget *MemoryBudget) *JSONLSessionWriter {
+	w := NewJSONLSessionWriter(fileStore)
+	w.SetMemoryBudget(budget)
+	return w
+}
+
+// SetMemoryBudget makes the writer charge its cached replays to budget and drop
+// them when the budget evicts them. Nil leaves the writer unbounded and drops
+// the previous listener.
+//
+// The eviction callback holds no strong reference to the writer: a budget
+// outlives the writers that charge to it, so the listener resolves the writer
+// through a weak pointer and a collected writer is simply skipped. Release
+// unregisters the listener and releases the charges when the caller knows the
+// writer's lifetime is over.
+func (w *JSONLSessionWriter) SetMemoryBudget(budget *MemoryBudget) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.budget == budget {
+		w.mu.Unlock()
+		return
+	}
+	previous := w.budget
+	previousUnlisten := w.unlisten
+	w.budget = budget
+	w.unlisten = nil
+	// Cached replays carry the charge of the previous budget; dropping them
+	// makes the next read charge the current one from scratch.
+	w.replays = make(map[string]*replayState)
+	w.mu.Unlock()
+	if previousUnlisten != nil {
+		previousUnlisten()
+	}
+	if previous != nil {
+		previous.dropPrefix(fmt.Sprintf("%s%d:", replayBudgetKeyPrefix, w.id))
+	}
+	if budget == nil {
+		return
+	}
+	prefix := fmt.Sprintf("%s%d:", replayBudgetKeyPrefix, w.id)
+	weakWriter := weak.Make(w)
+	unlisten := budget.AddEvictListener(func(key string) {
+		sessionID, ok := strings.CutPrefix(key, prefix)
+		if !ok {
+			return
+		}
+		owner := weakWriter.Value()
+		if owner == nil {
+			return
+		}
+		owner.mu.Lock()
+		delete(owner.replays, sessionID)
+		owner.mu.Unlock()
+	})
+	w.mu.Lock()
+	w.unlisten = unlisten
+	w.mu.Unlock()
+}
+
+// Release drops the budget listener, releases every charge this writer holds
+// and drops the cached replays. The writer stays usable but unbounded until a
+// budget is set again.
+func (w *JSONLSessionWriter) Release() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	budget := w.budget
+	unlisten := w.unlisten
+	w.budget = nil
+	w.unlisten = nil
+	w.replays = make(map[string]*replayState)
+	w.mu.Unlock()
+	if unlisten != nil {
+		unlisten()
+	}
+	if budget != nil {
+		budget.dropPrefix(fmt.Sprintf("%s%d:", replayBudgetKeyPrefix, w.id))
+	}
+}
+
+// dropPrefix drops every charge whose key starts with prefix and tells their
+// owners through the evict listeners. It is how a writer's Release and a
+// budget rebind give back the bytes the writer held.
+func (b *MemoryBudget) dropPrefix(prefix string) {
+	if b == nil || prefix == "" {
+		return
+	}
+	b.mu.Lock()
+	var dropped []string
+	for key := range b.charges {
+		if strings.HasPrefix(key, prefix) {
+			dropped = append(dropped, key)
+		}
+	}
+	for _, key := range dropped {
+		b.used -= b.charges[key]
+		delete(b.charges, key)
+		b.removeOrderLocked(key)
+	}
+	listeners := b.listenersLocked()
+	b.mu.Unlock()
+	notifyEvicted(listeners, dropped)
+}
+
+const replayBudgetKeyPrefix = "replay:"
+
+// nextWriterID hands each writer its own budget key namespace. Two writers in
+// one process (the runtime's and the fact source's) can hold a replay of the
+// same session at once; sharing a key would count the two copies as one charge
+// and let one writer's eviction drop the other's entry.
+var nextWriterID atomic.Int64
+
+// budgetKey names this writer's charge for a session.
+func (w *JSONLSessionWriter) budgetKey(sessionID string) string {
+	return fmt.Sprintf("%s%d:%s", replayBudgetKeyPrefix, w.id, sessionID)
+}
+
+// chargeReplay records the decoded size of the cached replay for sessionID.
+// The estimate walks the whole timeline, so it only runs when the cached
+// events grew; a read that appended nothing just refreshes the recency.
+// It must be called without w.mu held: the budget notifies its evict listeners
+// synchronously, and this writer's listener takes w.mu.
+func (w *JSONLSessionWriter) chargeReplay(sessionID string, state *replayState) {
+	w.mu.Lock()
+	budget := w.budget
+	w.mu.Unlock()
+	if budget == nil {
+		return
+	}
+	key := w.budgetKey(sessionID)
+	if state.charged == len(state.events) {
+		budget.Touch(key)
+		return
+	}
+	state.charged = len(state.events)
+	if !budget.Register(key, EstimateEventsBytes(state.events)) {
+		budget.Evict(key)
+		// A budget can drop the entry before this writer's listener is
+		// registered (SetMemoryBudget binds them in sequence), so the cache
+		// drops it here too instead of holding an uncharged replay.
+		w.mu.Lock()
+		if w.replays[sessionID] == state {
+			delete(w.replays, sessionID)
+		}
+		w.mu.Unlock()
 	}
 }
 
@@ -382,6 +569,7 @@ func (w *JSONLSessionWriter) replayForSessionLocked(sessionID string) (*SessionR
 	if len(state.events) == 0 {
 		return nil, ErrNotFound
 	}
+	w.chargeReplay(sessionID, state)
 	if state.skipped > 0 {
 		// Visible, not silent: the session still works, but whoever reads the
 		// log should know a line is missing from it.
@@ -442,6 +630,10 @@ type replayState struct {
 	events  []SessionEvent
 	lastSeq int64
 	skipped int
+	// charged is the event count the current budget charge was computed from:
+	// a read that appended nothing reuses the charge instead of walking the
+	// whole timeline again.
+	charged int
 }
 
 // readLayer returns the bytes appended to one layer file since offset. start is
@@ -534,10 +726,32 @@ func decodeEventLines(data []byte, replay *SessionReplay) error {
 			continue
 		}
 
-		var event SessionEvent
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
+		var envelope struct {
+			types.EventHeader
+			Payload json.RawMessage `json:"payload,omitempty"`
+		}
+		if err := json.Unmarshal([]byte(line), &envelope); err != nil {
 			replay.Skipped++
 			continue
+		}
+		event := SessionEvent{EventHeader: envelope.EventHeader}
+		if len(envelope.Payload) > 0 {
+			if err := json.Unmarshal(envelope.Payload, &event.Payload); err != nil {
+				replay.Skipped++
+				continue
+			}
+			var entries map[string]json.RawMessage
+			if err := json.Unmarshal(envelope.Payload, &entries); err == nil {
+				for _, key := range rawPayloadKeys {
+					if raw, ok := entries[key]; ok && len(raw) > 0 {
+						if event.payloadRaw == nil {
+							event.payloadRaw = make(map[string][]byte, len(rawPayloadKeys))
+						}
+						// The RawMessage already is a copy of the entry's bytes.
+						event.payloadRaw[key] = raw
+					}
+				}
+			}
 		}
 		replay.Events = append(replay.Events, event)
 		if event.Seq > replay.LastSeq {

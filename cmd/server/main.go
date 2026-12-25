@@ -96,6 +96,7 @@ func main() {
 	denyID := flag.String("deny", "", "Refuse a pending approval of an existing session (requires --session)")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
 	checkConfig := flag.Bool("check-config", false, "Load the flow/team/agent definitions, print each Team binding's lifecycle, and exit (0 = valid)")
+	pprofFlag := flag.Bool("pprof", false, "Expose /debug/pprof/ on a loopback-only listener (default off)")
 	flag.Usage = usage
 	flag.Parse()
 
@@ -182,6 +183,7 @@ func main() {
 		// a log file, and a settings-file token echoed there turns the file into
 		// a second copy of the secret — one that never expires and reads easily.
 		showToken := token != "" && isTerminal(os.Stdout)
+		overrides.pprof = *pprofFlag
 		startServer(flowPath, serveBindAddress(host), port, serveAuthToken(token), showToken, *exitWithParent, *imPlatform, overrides)
 		return
 	}
@@ -466,6 +468,8 @@ type cliOverrides struct {
 	model     string
 	logLevel  string
 	maxRounds int
+	// pprof turns on the loopback-only /debug/pprof/ listener for --serve.
+	pprof bool
 }
 
 func buildCurrentRuntime(ctx context.Context, flowPath string, o cliOverrides, options ...app.BuildOption) (*app.RuntimeBundle, string, error) {

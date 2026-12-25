@@ -44,6 +44,9 @@ type serveLifecycle struct {
 	// stream). Shutdown only waits for idle connections, so releasing these
 	// first is what lets the drain complete inside the deadline.
 	cancelStreams context.CancelFunc
+	// closeHandler releases the process-level caches the HTTP handler owns.
+	// Optional: nil when the lifecycle is driven without one.
+	closeHandler func()
 
 	stopOnce     sync.Once
 	stopRequest  chan struct{}
@@ -72,6 +75,9 @@ func (l *serveLifecycle) exitProcess(code int) {
 		if err := l.bundle.Close(); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: error shutting down runtime: %v\n", err)
 		}
+	}
+	if l.closeHandler != nil {
+		l.closeHandler()
 	}
 	l.exit(code)
 }

@@ -89,6 +89,11 @@ func (b *RuntimeBundle) Close() error {
 	if stopper, ok := b.Flow.(types.FlowRuntimeStopper); ok {
 		stopper.Stop()
 	}
+	// The session writer's replay cache charges the process-wide memory budget;
+	// releasing it gives back the bytes and unregisters its eviction listener.
+	if releaser, ok := b.Sessions.(interface{ Release() }); ok {
+		releaser.Release()
+	}
 	if b.MCP == nil {
 		return nil
 	}

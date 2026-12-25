@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -554,12 +555,52 @@ func joinReply(current, next string) string {
 	return current + "\n\n" + next
 }
 
+// decodeValue fills target from a payload value that survived the JSONL round
+// trip as map[string]any. It decodes raw JSON bytes straight into target and
+// copies a value that already has the target's type: neither path re-encodes
+// the payload, which for a multi-megabyte team_result is the dominant cost.
 func decodeValue(value any, target any) error {
+	if value == nil || target == nil {
+		return nil
+	}
+	switch typed := value.(type) {
+	case json.RawMessage:
+		return json.Unmarshal(typed, target)
+	}
+	src := reflect.ValueOf(value)
+	dst := reflect.ValueOf(target)
+	// Only structs take the direct path: copying a map or slice would alias the
+	// payload instead of decoding an independent copy.
+	if dst.Kind() == reflect.Pointer && !dst.IsNil() &&
+		dst.Elem().Kind() == reflect.Struct &&
+		src.Type().AssignableTo(dst.Elem().Type()) {
+		dst.Elem().Set(src)
+		return nil
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(data, target)
+}
+
+// decodePayloadValue fills target from one payload entry. When the event
+// carries the original JSON bytes for that entry (a replayed team_result),
+// they are unmarshaled directly; otherwise the decoded map goes through
+// decodeValue. This is the read path for the large entries: without it every
+// read re-encodes the whole decoded tree just to decode it again.
+func decodePayloadValue(event storage.SessionEvent, key string, target any) error {
+	if raw, ok := event.RawPayload(key); ok {
+		return json.Unmarshal(raw, target)
+	}
+	if event.Payload == nil {
+		return nil
+	}
+	raw, ok := event.Payload[key]
+	if !ok {
+		return nil
+	}
+	return decodeValue(raw, target)
 }
 
 func contextErr(ctx context.Context) error {

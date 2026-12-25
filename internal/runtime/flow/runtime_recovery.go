@@ -112,9 +112,9 @@ func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []type
 			}
 		case types.EventAgentTurnCompleted, types.EventCommandTurnCompleted, types.EventWebhookTurnCompleted:
 			completedCalls[event.CallTurnID] = true
-			if raw, ok := event.Payload["call_result"]; ok {
+			if _, ok := event.Payload["call_result"]; ok {
 				var result types.CallResult
-				if err := decodeValue(raw, &result); err == nil &&
+				if err := decodePayloadValue(event, "call_result", &result); err == nil &&
 					(result.Status == types.TurnFailed || result.Status == types.TurnCancelled) {
 					failedCalls[event.CallTurnID] = true
 				}
@@ -375,6 +375,75 @@ func pendingTeamResumes(events []storage.SessionEvent) []pendingTeamResumeInfo {
 	return resumes
 }
 
+// pendingTeamResumeSummary is the part of pendingTeamResumeInfo the recovery
+// fold reads. The full info carries the decoded call results, whose
+// checkpoints hold the whole conversation, so the cache keeps only this.
+type pendingTeamResumeSummary struct {
+	FlowTurnID       string
+	TeamID           string
+	TeamTurnID       string
+	CallerTeam       string
+	Attempt          int
+	PendingToolTasks []types.PendingToolTask
+}
+
+type pendingTeamResumeCacheEntry struct {
+	lastSeq int64
+	items   []pendingTeamResumeSummary
+}
+
+// pendingTeamResumeSummaries answers pendingTeamResumes for one session and
+// keeps the result at lastSeq: the waiting Teams change only when the events
+// do, and decoding the team_result payloads that carry them is the expensive
+// half of a status read on a large session.
+func (r *Runtime) pendingTeamResumeSummaries(
+	sessionID string,
+	lastSeq int64,
+	events []storage.SessionEvent,
+) []pendingTeamResumeSummary {
+	if lastSeq > 0 {
+		r.pendingResumeMu.Lock()
+		entry, ok := r.pendingResumes[sessionID]
+		r.pendingResumeMu.Unlock()
+		if ok && entry.lastSeq == lastSeq {
+			return entry.items
+		}
+	}
+	resumes := pendingTeamResumes(events)
+	// An empty answer is not cached: the scan that produces it decodes nothing,
+	// and keeping one entry per idle session would grow the map forever.
+	if len(resumes) == 0 {
+		if lastSeq > 0 {
+			r.pendingResumeMu.Lock()
+			delete(r.pendingResumes, sessionID)
+			r.pendingResumeMu.Unlock()
+		}
+		return nil
+	}
+	items := make([]pendingTeamResumeSummary, 0, len(resumes))
+	for _, info := range resumes {
+		items = append(items, pendingTeamResumeSummary{
+			FlowTurnID: info.FlowTurnID,
+			TeamID:     info.TeamID,
+			TeamTurnID: info.TeamTurnID,
+			CallerTeam: info.CallerTeam,
+			Attempt:    info.Attempt,
+			// The cached entry is shared by every reader; callers treat it as
+			// read-only.
+			PendingToolTasks: info.PendingToolTasks,
+		})
+	}
+	if lastSeq > 0 {
+		r.pendingResumeMu.Lock()
+		if r.pendingResumes == nil {
+			r.pendingResumes = make(map[string]pendingTeamResumeCacheEntry)
+		}
+		r.pendingResumes[sessionID] = pendingTeamResumeCacheEntry{lastSeq: lastSeq, items: items}
+		r.pendingResumeMu.Unlock()
+	}
+	return items
+}
+
 // orphanedWaitingExecutions reports Teams paused on a Tool task that is no
 // longer in the store.
 //
@@ -389,13 +458,13 @@ func pendingTeamResumes(events []storage.SessionEvent) []pendingTeamResumeInfo {
 // Only a definite "not found" counts. Any other read error means the store
 // could not answer, which is not evidence the task is gone: turning a transient
 // IO failure into "your session is unrecoverable" is the worse mistake.
-func (r *Runtime) orphanedWaitingExecutions(ctx context.Context, events []storage.SessionEvent) []types.InterruptedExecution {
+func (r *Runtime) orphanedWaitingExecutions(ctx context.Context, sessionID string, lastSeq int64, events []storage.SessionEvent) []types.InterruptedExecution {
 	if r.tasks == nil {
 		return nil
 	}
-	// pendingTeamResumeInfo carries no TeamSessionID, and recovery targets the
-	// instance rather than the Team, so take it from the last event naming the
-	// turn.
+	// pendingTeamResumeSummary carries no TeamSessionID, and recovery targets
+	// the instance rather than the Team, so take it from the last event naming
+	// the turn.
 	lastEvent := make(map[string]storage.SessionEvent)
 	for _, event := range events {
 		if event.TeamTurnID != "" {
@@ -404,7 +473,7 @@ func (r *Runtime) orphanedWaitingExecutions(ctx context.Context, events []storag
 	}
 
 	var orphaned []types.InterruptedExecution
-	for _, team := range pendingTeamResumes(events) {
+	for _, team := range r.pendingTeamResumeSummaries(sessionID, lastSeq, events) {
 		if len(team.PendingToolTasks) == 0 {
 			continue
 		}
@@ -474,9 +543,9 @@ func pendingTeamResumeFromEvent(event storage.SessionEvent) (pendingTeamResumeIn
 		Attempt:     event.Attempt,
 		CallResults: make(map[string]types.CallResult),
 	}
-	if raw, ok := event.Payload["team_result"]; ok {
+	if _, ok := event.Payload["team_result"]; ok {
 		var result types.TeamTurnResult
-		if err := decodeValue(raw, &result); err == nil {
+		if err := decodePayloadValue(event, "team_result", &result); err == nil {
 			info.TeamID = result.Turn.TeamID
 			if info.TeamID == "" {
 				info.TeamID = event.TeamID
@@ -580,9 +649,9 @@ func pendingAgentResume(events []storage.SessionEvent) (pendingAgentResumeInfo, 
 			continue
 		}
 		checkpointID := payloadString(event.Payload, "checkpoint_id")
-		if raw, ok := event.Payload["call_result"]; ok {
+		if _, ok := event.Payload["call_result"]; ok {
 			var result types.CallResult
-			if err := decodeValue(raw, &result); err == nil {
+			if err := decodePayloadValue(event, "call_result", &result); err == nil {
 				if checkpointID == "" {
 					checkpointID = result.CheckpointID
 				}

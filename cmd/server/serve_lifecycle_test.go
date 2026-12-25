@@ -77,3 +77,21 @@ func TestServeLifecycleReleasesLongLivedResponses(t *testing.T) {
 		t.Fatal("a stop request must cancel the responses that never finish on their own")
 	}
 }
+
+// The handler's caches are released on the same exit path as the runtime.
+func TestServeLifecycleClosesHandlerOnExit(t *testing.T) {
+	lifecycle := newServeLifecycle(&http.Server{}, nil, nil)
+	closed := make(chan struct{}, 1)
+	lifecycle.closeHandler = func() { closed <- struct{}{} }
+	exited := make(chan int, 1)
+	lifecycle.exit = func(code int) { exited <- code }
+
+	lifecycle.exitProcess(0)
+
+	require.Equal(t, 0, <-exited)
+	select {
+	case <-closed:
+	default:
+		t.Fatal("the handler closer must run on exit")
+	}
+}

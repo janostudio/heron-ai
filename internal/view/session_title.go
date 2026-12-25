@@ -55,6 +55,14 @@ func (h *Handler) renameSession(w http.ResponseWriter, r *http.Request, sessionI
 		if status, _ := record["status"].(string); status != "" {
 			session.Status = types.SessionStatus(status)
 		}
+		// Source/SourceRef only appear on the creation event: a reader that
+		// keeps the latest session payload alone would drop them here.
+		if source, _ := record["source"].(string); source != "" {
+			session.Source = source
+		}
+		if sourceRef, _ := record["source_ref"].(string); sourceRef != "" {
+			session.SourceRef = sourceRef
+		}
 		if created, _ := record["created_at"].(string); created != "" {
 			if at, err := time.Parse(time.RFC3339Nano, created); err == nil {
 				session.CreatedAt = at
