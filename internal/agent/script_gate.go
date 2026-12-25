@@ -121,13 +121,10 @@ func (t *TurnLoop) scriptBindableToolsFor(ctx context.Context, agent types.Agent
 	return out
 }
 
-// scriptBlockedTools lists the Agent's tools the posture denies, so the sandbox can
-// refuse them by name with the reason. A tool that silently disappears reads like
-// a missing feature; a refusal that names the posture reads like a decision.
-func (t *TurnLoop) scriptBlockedTools(agent types.AgentConfig) []string {
-	return t.scriptBlockedToolsFor(context.Background(), agent)
-}
-
+// scriptBlockedToolsFor lists the Agent's tools the posture denies, so the
+// sandbox can refuse them by name with the reason. A tool that silently
+// disappears reads like a missing feature; a refusal that names the posture
+// reads like a decision. It reads the policy pinned in ctx (the turn's).
 func (t *TurnLoop) scriptBlockedToolsFor(ctx context.Context, agent types.AgentConfig) []string {
 	denied := t.deniedToolsFor(ctx)
 	var out []string
