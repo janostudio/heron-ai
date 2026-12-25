@@ -99,10 +99,10 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 	}
 
 	// One TeamTurn resolves against exactly one definitions tree. The
-	// snapshot is taken here, before runBatch dispatches the call goroutines,
+	// snapshot is taken here, before the scheduler starts any call goroutine,
 	// and the local map is the only thing those goroutines read. Taking it
 	// inside the goroutine would both race with a concurrent Swap and let a
-	// single batch resolve calls against two different generations.
+	// single TeamTurn resolve calls against two different generations.
 	var agents map[string]types.AgentConfig
 	var rules map[string]types.RuleItem
 	var skills map[string]types.Skill
@@ -167,168 +167,245 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 	// Spawned child insertion (design 21 §4.4): from here the run state owns
 	// the scheduling sets, so Spawn(wait=false, deliver=downstream) inside a
 	// parent call can append synthetic calls under the run mutex while the
-	// main loop is blocked in runBatch.
+	// scheduler loop waits for running calls.
 	state := newRunState(remaining, completed)
 	defer state.close()
 	ctx = agentstore.WithChildInserter(ctx, state)
 
-	for state.hasRemaining() {
+	// Calls start as soon as their dependencies are satisfied and a parallel
+	// slot is free: the loop waits for any one completion instead of the whole
+	// ready set, so a slow call does not hold back calls that depend only on
+	// its faster siblings.
+	type callOutcome struct {
+		name   string
+		result types.CallResult
+		err    error
+	}
+	type pendingToolTaskEntry struct {
+		name string
+		task types.PendingToolTask
+	}
+	outcomes := make(chan callOutcome, limits.MaxParallel)
+	inFlight := make(map[string]bool)
+	resumePending := req.ResumeCallID != ""
+
+	stopScheduling := false
+	var (
+		infraErr      error
+		fatalCallName string
+		fatalCallErr  string
+
+		hasWaitingInput    bool
+		hasWaitingTool     bool
+		hasWaitingApproval bool
+		waitingInputs      []callOutcome
+		waitingToolTasks   []pendingToolTaskEntry
+	)
+
+	apply := func(outcome callOutcome) {
+		name := outcome.name
+		callResult := outcome.result
+		result.CallResults[name] = callResult
+		if callResult.Status == types.TurnCompleted {
+			state.complete(name)
+		}
+		allRecords = append(allRecords, callResult.Records...)
+		if strings.TrimSpace(callResult.Reply) != "" {
+			allReply = append(allReply, callResult.Reply)
+		}
+		addUsage(&result.Usage, callResult.Usage)
+
+		if outcome.err != nil {
+			if infraErr == nil {
+				infraErr = outcome.err
+			}
+			stopScheduling = true
+			return
+		}
+		switch callResult.Status {
+		case types.TurnWaitingInput:
+			hasWaitingInput = true
+			waitingInputs = append(waitingInputs, outcome)
+			stopScheduling = true
+		case types.TurnWaitingTool:
+			hasWaitingTool = true
+			waitingToolTasks = append(waitingToolTasks, pendingToolTaskEntry{
+				name: name,
+				task: pendingToolTaskForCall(req, name, callResult),
+			})
+			stopScheduling = true
+		case types.TurnWaitingApproval:
+			hasWaitingApproval = true
+			if callResult.PendingApproval != nil {
+				result.PendingApprovals = append(result.PendingApprovals, *callResult.PendingApproval)
+			}
+			stopScheduling = true
+		case types.TurnCompleted:
+		default:
+			if callAllowsFailure(req.Team, name) {
+				// The call's record still carries its verdict; the turn goes
+				// on so work the earlier calls already produced is not
+				// reported as a failed Team turn.
+				state.complete(name)
+				allReply = append(allReply, fmt.Sprintf("%s failed: %s", name, callResult.Error))
+				logging.Warn("team call failed but is allowed to", map[string]any{
+					"flow_session_id": req.FlowSession.ID,
+					"team_id":         req.Team.ID,
+					"team_turn_id":    req.TeamTurn.ID,
+					"call_id":         name,
+					"error":           callResult.Error,
+				})
+				return
+			}
+			if fatalCallName == "" || name < fatalCallName {
+				fatalCallName = name
+				fatalCallErr = callResult.Error
+			}
+			stopScheduling = true
+		}
+	}
+
+	for {
 		if err := contextErr(ctx); err != nil {
 			result.Error = err.Error()
 			result.Next = &types.Route{Action: types.NextFail, Reason: result.Error}
 			return result, err
 		}
-
-		ready := state.readyCalls()
-		if req.ResumeCallID != "" {
-			resumeCall, ok := state.call(req.ResumeCallID)
-			if !ok {
-				return result, fmt.Errorf("resume call %q not found in Team %q", req.ResumeCallID, req.Team.ID)
-			}
-			ready = map[string]types.Call{req.ResumeCallID: resumeCall}
-		}
-		ready = limitCalls(ready, limits.MaxParallel)
-		if len(ready) == 0 {
-			result.Error = "team call dependency graph cannot make progress"
-			result.Next = &types.Route{Action: types.NextFail, Reason: result.Error}
-			logging.Error("team call dependency graph cannot make progress", map[string]any{
-				"flow_session_id": req.FlowSession.ID,
-				"team_id":         req.Team.ID,
-				"team_turn_id":    req.TeamTurn.ID,
-				"error":           result.Error,
-			})
-			return result, fmt.Errorf("%s", result.Error)
-		}
-		// Per-TeamTurn count. Exceeding it is not a failure: the Team routes
-		// NextCoordinate so its activator decides whether to continue, and
-		// the caller sees the reason in result.Error.
-		if teamCalls+len(ready) > limits.MaxCallsPerTeamTurn {
-			result.Error = fmt.Sprintf(
-				"team turn exceeded max calls: %d (team %q already ran %d: %s; this batch wanted %d more)",
-				limits.MaxCallsPerTeamTurn, req.Team.ID, teamCalls,
-				summarizeCallNames(executedCalls, 8), len(ready))
-			result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
-			return result, fmt.Errorf("%s", result.Error)
-		}
-		for name := range ready {
-			executedCalls = append(executedCalls, name)
-		}
-		teamCalls += len(ready)
-
-		batchResults, err := r.runBatch(ctx, states, req, state, ready, result.CallResults, agents, rules, skills)
-		if err != nil {
-			for _, name := range sortedCallResultNames(batchResults) {
-				callResult := batchResults[name]
-				result.CallResults[name] = callResult
-				allRecords = append(allRecords, callResult.Records...)
-				if strings.TrimSpace(callResult.Reply) != "" {
-					allReply = append(allReply, callResult.Reply)
+		if !stopScheduling {
+			var ready map[string]types.Call
+			if resumePending {
+				resumeCall, ok := state.call(req.ResumeCallID)
+				if !ok {
+					return result, fmt.Errorf("resume call %q not found in Team %q", req.ResumeCallID, req.Team.ID)
 				}
-				addUsage(&result.Usage, callResult.Usage)
-				if callResult.Status == types.TurnWaitingApproval && callResult.PendingApproval != nil {
-					result.PendingApprovals = append(result.PendingApprovals, *callResult.PendingApproval)
-				}
+				ready = map[string]types.Call{resumeCall.ID: resumeCall}
+				resumePending = false
+			} else {
+				ready = state.readyCalls()
 			}
-			result.Error = err.Error()
-			result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
-			result.Turn.StopReason = types.StopFailed
-			keepCompletedWork(&result, req, state, allRecords, allReply)
-			logging.ErrorUnlessCancelled(err, "team batch failed", map[string]any{
-				"flow_session_id": req.FlowSession.ID,
-				"team_id":         req.Team.ID,
-				"team_turn_id":    req.TeamTurn.ID,
-			})
-			return result, err
-		}
-
-		hasWaitingInput := false
-		hasWaitingTool := false
-		hasWaitingApproval := false
-		var waitingInput *types.CallResult
-		for _, name := range sortedCallResultNames(batchResults) {
-			callResult := batchResults[name]
-			result.CallResults[name] = callResult
-			if callResult.Status == types.TurnCompleted {
-				state.complete(name)
-			}
-			allRecords = append(allRecords, callResult.Records...)
-			if strings.TrimSpace(callResult.Reply) != "" {
-				allReply = append(allReply, callResult.Reply)
-			}
-			addUsage(&result.Usage, callResult.Usage)
-
-			if callResult.Status == types.TurnWaitingInput {
-				hasWaitingInput = true
-				if waitingInput == nil {
-					copy := callResult
-					waitingInput = &copy
-				}
-				continue
-			}
-			if callResult.Status == types.TurnWaitingTool {
-				hasWaitingTool = true
-				result.PendingToolTasks = append(result.PendingToolTasks,
-					pendingToolTaskForCall(req, name, callResult))
-				continue
-			}
-			if callResult.Status == types.TurnWaitingApproval {
-				hasWaitingApproval = true
-				if callResult.PendingApproval != nil {
-					result.PendingApprovals = append(result.PendingApprovals, *callResult.PendingApproval)
-				}
-				continue
-			}
-			if callResult.Status != types.TurnCompleted {
-				if callAllowsFailure(req.Team, name) {
-					// The call's record still carries its verdict; the turn goes
-					// on so work the earlier calls already produced is not
-					// reported as a failed Team turn.
-					state.complete(name)
-					allReply = append(allReply, fmt.Sprintf("%s failed: %s", name, callResult.Error))
-					logging.Warn("team call failed but is allowed to", map[string]any{
-						"flow_session_id": req.FlowSession.ID,
-						"team_id":         req.Team.ID,
-						"team_turn_id":    req.TeamTurn.ID,
-						"call_id":         name,
-						"error":           callResult.Error,
-					})
+			names := make([]string, 0, len(ready))
+			for name := range ready {
+				if inFlight[name] {
 					continue
 				}
-				result.Error = fmt.Sprintf("call %q failed: %s", name, callResult.Error)
-				result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
-				result.Turn.StopReason = types.StopFailed
-				keepCompletedWork(&result, req, state, allRecords, allReply)
-				logging.Error("team call failed", map[string]any{
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			if slots := limits.MaxParallel - len(inFlight); slots <= 0 {
+				names = nil
+			} else if len(names) > slots {
+				names = names[:slots]
+			}
+			if len(names) == 0 && len(inFlight) == 0 && state.hasRemaining() {
+				result.Error = "team call dependency graph cannot make progress"
+				result.Next = &types.Route{Action: types.NextFail, Reason: result.Error}
+				logging.Error("team call dependency graph cannot make progress", map[string]any{
 					"flow_session_id": req.FlowSession.ID,
 					"team_id":         req.Team.ID,
 					"team_turn_id":    req.TeamTurn.ID,
-					"call_id":         name,
 					"error":           result.Error,
 				})
 				return result, fmt.Errorf("%s", result.Error)
 			}
-		}
-		if hasWaitingTool || hasWaitingInput || hasWaitingApproval {
-			// The whole ready batch is now represented by this TeamTurn.
-			// Keep all pending calls together so Flow.Resume can wait for and
-			// resume them as one aggregate rather than selecting one event.
-			// Waiting is not a way to end: the turn finished (end_turn) and is
-			// held open by whoever it waits for.
-			result.Turn.StopReason = types.StopEndTurn
-			switch {
-			case hasWaitingApproval:
-				result.Turn.Awaiting = types.AwaitingApproval
-				result.Next = &types.Route{Action: types.NextWaitApproval, Reason: "one or more Agent Tool calls require approval"}
-			case hasWaitingTool:
-				result.Turn.Awaiting = types.AwaitingTool
-				result.Next = &types.Route{Action: types.NextWaitTool, Reason: "one or more Agent Tool tasks are still running"}
-			case waitingInput != nil:
-				result.Turn.Awaiting = types.AwaitingUser
-				result.Next = waitingInput.Next
+			if len(names) > 0 {
+				// Per-TeamTurn count. Exceeding it is not a failure: the Team
+				// routes NextCoordinate so its activator decides whether to
+				// continue, and the caller sees the reason in result.Error.
+				if teamCalls+len(names) > limits.MaxCallsPerTeamTurn {
+					result.Error = fmt.Sprintf(
+						"team turn exceeded max calls: %d (team %q already ran %d: %s; this pass wanted %d more)",
+						limits.MaxCallsPerTeamTurn, req.Team.ID, teamCalls,
+						summarizeCallNames(executedCalls, 8), len(names))
+					result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
+					return result, fmt.Errorf("%s", result.Error)
+				}
+				executedCalls = append(executedCalls, names...)
+				teamCalls += len(names)
+				for _, name := range names {
+					configured := ready[name]
+					inFlight[name] = true
+					// A call reads the results settled before it starts. The
+					// copy keeps that view stable while sibling calls finish
+					// and the loop writes new results into result.CallResults.
+					previous := make(map[string]types.CallResult, len(result.CallResults))
+					for callName, callResult := range result.CallResults {
+						previous[callName] = callResult
+					}
+					go func(name string, configured types.Call, previous map[string]types.CallResult) {
+						callResult, err := r.runCall(ctx, states, req, state, name, configured, previous, agents, rules, skills)
+						outcomes <- callOutcome{name: name, result: callResult, err: err}
+					}(name, configured, previous)
+				}
 			}
-			result.Reply = strings.Join(allReply, "\n\n")
-			return result, nil
 		}
+		if len(inFlight) == 0 {
+			if stopScheduling || !state.hasRemaining() {
+				break
+			}
+			continue
+		}
+		outcome := <-outcomes
+		delete(inFlight, outcome.name)
+		apply(outcome)
+	}
+
+	if infraErr != nil {
+		result.Error = infraErr.Error()
+		result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
+		result.Turn.StopReason = types.StopFailed
+		keepCompletedWork(&result, req, state, allRecords, allReply)
+		logging.ErrorUnlessCancelled(infraErr, "team batch failed", map[string]any{
+			"flow_session_id": req.FlowSession.ID,
+			"team_id":         req.Team.ID,
+			"team_turn_id":    req.TeamTurn.ID,
+		})
+		return result, infraErr
+	}
+	if fatalCallName != "" {
+		result.Error = fmt.Sprintf("call %q failed: %s", fatalCallName, fatalCallErr)
+		result.Next = &types.Route{Action: types.NextCoordinate, Reason: result.Error}
+		result.Turn.StopReason = types.StopFailed
+		keepCompletedWork(&result, req, state, allRecords, allReply)
+		logging.Error("team call failed", map[string]any{
+			"flow_session_id": req.FlowSession.ID,
+			"team_id":         req.Team.ID,
+			"team_turn_id":    req.TeamTurn.ID,
+			"call_id":         fatalCallName,
+			"error":           result.Error,
+		})
+		return result, fmt.Errorf("%s", result.Error)
+	}
+	if hasWaitingTool || hasWaitingInput || hasWaitingApproval {
+		// The waiting calls now represent this TeamTurn. Keep all pending
+		// calls together so Flow.Resume can wait for and resume them as one
+		// aggregate rather than selecting one event. Waiting is not a way to
+		// end: the turn finished (end_turn) and is held open by whoever it
+		// waits for.
+		result.Turn.StopReason = types.StopEndTurn
+		if hasWaitingTool {
+			sort.SliceStable(waitingToolTasks, func(i, j int) bool {
+				return waitingToolTasks[i].name < waitingToolTasks[j].name
+			})
+			for _, entry := range waitingToolTasks {
+				result.PendingToolTasks = append(result.PendingToolTasks, entry.task)
+			}
+		}
+		switch {
+		case hasWaitingApproval:
+			result.Turn.Awaiting = types.AwaitingApproval
+			result.Next = &types.Route{Action: types.NextWaitApproval, Reason: "one or more Agent Tool calls require approval"}
+		case hasWaitingTool:
+			result.Turn.Awaiting = types.AwaitingTool
+			result.Next = &types.Route{Action: types.NextWaitTool, Reason: "one or more Agent Tool tasks are still running"}
+		case hasWaitingInput:
+			result.Turn.Awaiting = types.AwaitingUser
+			sort.SliceStable(waitingInputs, func(i, j int) bool {
+				return waitingInputs[i].name < waitingInputs[j].name
+			})
+			result.Next = waitingInputs[0].result.Next
+		}
+		result.Reply = strings.Join(allReply, "\n\n")
+		return result, nil
 	}
 
 	result.Records = selectTeamRecords(req.Team, result.CallResults, allRecords, state)
@@ -373,6 +450,16 @@ func sortedCallResultNames(results map[string]types.CallResult) []string {
 	return names
 }
 
+// addUsage folds one call's token usage into the TeamTurn aggregate.
+//
+// TeamTurnResult.Usage is that aggregate: the sum of every
+// CallResults[].Usage of the same TeamTurn, including synthetic spawn
+// children, which the Run loop executes as ordinary calls of the turn. It is
+// therefore NOT an independent measurement and must not be added to
+// CallResults[].Usage — a consumer reads the team layer or the call layer,
+// never both. The one usage a TeamTurn does not contain is the usage of a
+// call that resumes in a later TeamTurn (an async tool task or an approval);
+// that belongs to the turn that finishes it.
 func addUsage(total *types.TokenUsage, usage types.TokenUsage) {
 	if total == nil {
 		return
@@ -449,18 +536,4 @@ func (r *Runtime) saveAgentState(
 		})
 	}
 	return states.SaveAgent(ctx, snapshot)
-}
-
-func limitCalls(calls map[string]types.Call, max int) map[string]types.Call {
-	if max <= 0 || len(calls) <= max {
-		return calls
-	}
-	limited := make(map[string]types.Call, max)
-	for name, configured := range calls {
-		if len(limited) >= max {
-			break
-		}
-		limited[name] = configured
-	}
-	return limited
 }

@@ -550,6 +550,166 @@ func TestRuntimeKeepsCompletedCallsWhenALaterCallFails(t *testing.T) {
 	require.Equal(t, "已提交并创建 PR #306", result.CallResults["fix"].Reply)
 }
 
+// A call waiting on an external event must not strand its running siblings:
+// the turn still returns as waiting, but only after the in-flight call's
+// result is recorded.
+func TestRuntimeDrainsInFlightCallsWhenSiblingWaits(t *testing.T) {
+	registry := call.NewRegistry()
+	require.NoError(t, registry.Register(&waitingCallExecutor{}))
+	require.NoError(t, registry.Register(&slowFinisherExecutor{}))
+	runtime := newTestRuntime(registry, map[string]types.AgentConfig{
+		"agent-a": {},
+	})
+
+	result, err := runtime.Run(context.Background(), types.TeamTurnRequest{
+		TeamTurn: types.TeamTurn{ID: "tt-drain", TeamID: "parallel"},
+		Team: types.Team{
+			ID: "parallel",
+			Calls: map[string]types.Call{
+				"waiting": {ID: "waiting", Type: types.CallAgent, AgentID: "agent-a"},
+				"finisher": {
+					ID:   "finisher",
+					Type: types.CallCommand,
+					Command: &types.CommandSpec{
+						Command: "finisher",
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, types.AwaitingTool, result.Turn.Awaiting)
+	require.Equal(t, types.NextWaitTool, result.Next.Action)
+	require.Equal(t, types.TurnCompleted, result.CallResults["finisher"].Status)
+	require.Len(t, result.PendingToolTasks, 1)
+	require.Equal(t, "waiting", result.PendingToolTasks[0].CallID)
+}
+
+type slowFinisherExecutor struct{}
+
+func (e *slowFinisherExecutor) Type() types.CallType { return types.CallCommand }
+
+func (e *slowFinisherExecutor) Execute(_ context.Context, req types.CallRequest) (types.CallResult, error) {
+	time.Sleep(20 * time.Millisecond)
+	return types.CallResult{
+		Status: types.TurnCompleted,
+		Reply:  "finisher done",
+		Next:   &types.Route{Action: types.NextProceed},
+	}, nil
+}
+
+// A call whose dependencies are satisfied must start without waiting for
+// unrelated calls that are still running.
+func TestRuntimeStartsDependentCallWhenItsDependencyCompletes(t *testing.T) {
+	executor := &eagerScheduleExecutor{
+		afterFastStarted: make(chan struct{}),
+		releaseSlow:      make(chan struct{}),
+		slowFinished:     make(chan struct{}),
+	}
+	registry := call.NewRegistry()
+	require.NoError(t, registry.Register(executor))
+	runtime := newTestRuntime(registry, nil)
+
+	req := types.TeamTurnRequest{
+		FlowSession: types.FlowSession{ID: "fs-1"},
+		FlowTurn:    types.FlowTurn{ID: "ft-1"},
+		TeamSession: types.TeamSession{ID: "ts-1"},
+		TeamTurn:    types.TeamTurn{ID: "tt-1", TeamID: "check"},
+		Team: types.Team{
+			ID: "check",
+			Calls: map[string]types.Call{
+				"fast": {
+					ID:      "fast",
+					Type:    types.CallCommand,
+					Command: &types.CommandSpec{Command: "fast"},
+				},
+				"slow": {
+					ID:      "slow",
+					Type:    types.CallCommand,
+					Command: &types.CommandSpec{Command: "slow"},
+				},
+				"after_fast": {
+					ID:        "after_fast",
+					Type:      types.CallCommand,
+					Command:   &types.CommandSpec{Command: "after-fast"},
+					DependsOn: []string{"fast"},
+				},
+			},
+		},
+	}
+
+	type runOutcome struct {
+		result types.TeamTurnResult
+		err    error
+	}
+	done := make(chan runOutcome, 1)
+	go func() {
+		result, err := runtime.Run(context.Background(), req)
+		done <- runOutcome{result: result, err: err}
+	}()
+
+	select {
+	case <-executor.afterFastStarted:
+	case <-time.After(5 * time.Second):
+		close(executor.releaseSlow)
+		<-done
+		t.Fatal("after_fast did not start while slow was still running")
+	}
+	select {
+	case <-executor.slowFinished:
+		t.Fatal("slow finished before after_fast started; the test did not hold slow")
+	default:
+	}
+	close(executor.releaseSlow)
+
+	out := <-done
+	require.NoError(t, out.err)
+	require.Equal(t, types.NextProceed, out.result.Next.Action)
+	require.Equal(t, types.TurnCompleted, out.result.CallResults["fast"].Status)
+	require.Equal(t, types.TurnCompleted, out.result.CallResults["slow"].Status)
+	require.Equal(t, types.TurnCompleted, out.result.CallResults["after_fast"].Status)
+}
+
+type eagerScheduleExecutor struct {
+	afterFastStarted chan struct{}
+	afterFastOnce    sync.Once
+	releaseSlow      chan struct{}
+	slowFinished     chan struct{}
+}
+
+func (e *eagerScheduleExecutor) Type() types.CallType { return types.CallCommand }
+
+func (e *eagerScheduleExecutor) Execute(ctx context.Context, req types.CallRequest) (types.CallResult, error) {
+	switch req.Call.ID {
+	case "fast":
+		return types.CallResult{
+			Status: types.TurnCompleted,
+			Reply:  "fast done",
+			Next:   &types.Route{Action: types.NextProceed},
+		}, nil
+	case "slow":
+		select {
+		case <-e.releaseSlow:
+		case <-ctx.Done():
+			return types.CallResult{Status: types.TurnFailed, Error: ctx.Err().Error()}, ctx.Err()
+		}
+		close(e.slowFinished)
+		return types.CallResult{
+			Status: types.TurnCompleted,
+			Reply:  "slow done",
+			Next:   &types.Route{Action: types.NextProceed},
+		}, nil
+	case "after_fast":
+		e.afterFastOnce.Do(func() { close(e.afterFastStarted) })
+		return types.CallResult{
+			Status: types.TurnCompleted,
+			Reply:  "after_fast done",
+			Next:   &types.Route{Action: types.NextProceed},
+		}, nil
+	}
+	return types.CallResult{Status: types.TurnFailed, Error: "unexpected call " + req.Call.ID}, nil
+}
+
 // A call that only reports a verdict must not turn work already done into a
 // failed Team turn: with allow_failure the failure stays in CallResults and the
 // reply names it, while the turn ends normally.
