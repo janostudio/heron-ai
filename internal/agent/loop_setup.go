@@ -1,13 +1,30 @@
 package agent
 
 import (
+	"context"
+
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
+// WithPermissions rebuilds the tool policy from the runtime's global posture.
+// The built-in floor is merged in, so this can only add restrictions.
 func (t *TurnLoop) WithPermissions(posture types.PermissionsConfig, extraPhrases []string) *TurnLoop {
-	t.toolPolicy = NewPermissionPolicy(posture, extraPhrases)
+	t.SetPermissions(posture, extraPhrases)
 	return t
+}
+
+// SetPermissions replaces the tool policy in place. Safe to call while turns
+// are running: readers take the policy through currentToolPolicy (or the copy
+// pinned in the turn's context), never the field directly.
+func (t *TurnLoop) SetPermissions(posture types.PermissionsConfig, extraPhrases []string) {
+	t.SetToolPolicy(NewPermissionPolicy(posture, extraPhrases))
+}
+
+func (t *TurnLoop) currentToolPolicy() ToolPolicy {
+	t.toolPolicyMu.RLock()
+	defer t.toolPolicyMu.RUnlock()
+	return t.toolPolicy
 }
 
 func NewTurnLoop(
@@ -69,9 +86,12 @@ func (t *TurnLoop) SetMCPTools(provider MCPToolProvider) {
 }
 
 func (t *TurnLoop) SetToolPolicy(policy ToolPolicy) {
-	if policy != nil {
-		t.toolPolicy = policy
+	if policy == nil {
+		return
 	}
+	t.toolPolicyMu.Lock()
+	t.toolPolicy = policy
+	t.toolPolicyMu.Unlock()
 }
 
 func (t *TurnLoop) SetContextPolicy(policy ContextPolicy) {
@@ -84,3 +104,26 @@ func (t *TurnLoop) SetContextPolicy(policy ContextPolicy) {
 // a no-op when no session writer is wired or the request carries no flow
 // session to write into. All events share the call/turn identity fields so
 // they can be correlated back to the team/flow layers.
+
+// toolPolicyContextKey carries the ToolPolicy a turn pinned at its start.
+type toolPolicyContextKey struct{}
+
+// withToolPolicy pins policy for the calls under ctx.
+func withToolPolicy(ctx context.Context, policy ToolPolicy) context.Context {
+	if policy == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, toolPolicyContextKey{}, policy)
+}
+
+// toolPolicyFor returns the policy pinned for this turn when there is one, and
+// the loop's current policy otherwise (a direct toolDecision call in tests, or a
+// call path that did not enter through Run).
+func (t *TurnLoop) toolPolicyFor(ctx context.Context) ToolPolicy {
+	if ctx != nil {
+		if policy, ok := ctx.Value(toolPolicyContextKey{}).(ToolPolicy); ok && policy != nil {
+			return policy
+		}
+	}
+	return t.currentToolPolicy()
+}

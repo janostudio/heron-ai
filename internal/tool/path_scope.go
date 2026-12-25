@@ -2,7 +2,11 @@ package tool
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path"
+	"path/filepath"
+	"strings"
 
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/internal/workspace"
@@ -150,6 +154,140 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 		restriction.Allowed = append(restriction.Allowed, tmpDir)
 	}
 	return restriction
+}
+
+// configWriteGuardError checks a Write target against the Define-owned config
+// paths. Writing .agents/{agents,teams,flows,skills,rules,crons}/** or
+// .agents/settings.json with the file tool bypasses Define's validation and
+// never triggers a reload — the write looks successful and takes effect only
+// after a restart. Refusing the write points the caller at the Define action
+// that owns the path.
+//
+// Knowledge trees are explicitly NOT guarded: .agents/knowledge/** and
+// .agents/agents/<id>/knowledge/** are read on demand by path, so writing them
+// is visible immediately.
+//
+// The check runs on the RESOLVED path: relative spellings, "..", absolute
+// paths and symlinked directories all reach the same file, so comparing the
+// raw string the caller typed would let any of them write through. The lexical
+// path is checked too, so a symlink sitting AT a config path cannot point the
+// write elsewhere.
+func configWriteGuardError(root, file string) error {
+	if err := configWriteGuardForPath(root, file, false); err != nil {
+		return err
+	}
+	return configWriteGuardForPath(root, file, true)
+}
+
+func configWriteGuardForPath(root, file string, resolveLinks bool) error {
+	rel, ok := configRelativePath(root, file, resolveLinks)
+	if !ok {
+		return nil
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 2 || parts[0] != ".agents" {
+		return nil
+	}
+	if len(parts) == 2 && parts[1] == "settings.json" {
+		return errors.New("refusing to write .agents/settings.json with Write: use Define(action='update_settings') so the change is validated and takes effect on the next turn")
+	}
+	segment := parts[1]
+	switch segment {
+	case "knowledge", "data":
+		return nil
+	case "agents", "teams":
+		// Private knowledge trees under an owner directory stay writable.
+		if len(parts) >= 4 && parts[3] == "knowledge" {
+			return nil
+		}
+	}
+	switch segment {
+	case "agents":
+		return errors.New("refusing to write .agents/agents with Write: use Define(action='create_agent') or Define(action='create_rule') so the change is validated and takes effect on the next turn")
+	case "teams":
+		return errors.New("refusing to write .agents/teams with Write: use Define(action='create_team') so the change is validated and takes effect on the next turn")
+	case "flows":
+		return errors.New("refusing to write .agents/flows with Write: the flow graph is bound by Define(action='create_team') (spec.bind); edit it by hand and restart")
+	case "skills":
+		return errors.New("refusing to write .agents/skills with Write: use Define(action='create_skill') so the change is validated and takes effect on the next turn")
+	case "rules":
+		return errors.New("refusing to write .agents/rules with Write: use Define(action='create_rule') so the change is validated and takes effect on the next turn")
+	case "crons":
+		return errors.New("refusing to write .agents/crons with Write: use Define(action='create_cron') so the change is validated and takes effect on the next turn")
+	}
+	return nil
+}
+
+// configRelativePath turns file into a workspace-relative slash path, or
+// reports ok=false when the target is not inside the workspace root. When
+// resolveLinks is set both sides are resolved through symlinks on the deepest
+// existing ancestor, so the comparison happens against the same file the write
+// will actually open.
+func configRelativePath(root, file string, resolveLinks bool) (string, bool) {
+	normalized := strings.ReplaceAll(file, "\\", string(filepath.Separator))
+	if strings.TrimSpace(normalized) == "" {
+		return "", false
+	}
+	absRoot := strings.TrimSpace(root)
+	if absRoot == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", false
+		}
+		absRoot = cwd
+	}
+	resolvedRoot, err := filepath.Abs(absRoot)
+	if err != nil {
+		return "", false
+	}
+	resolvedRoot = filepath.Clean(resolvedRoot)
+
+	var abs string
+	if filepath.IsAbs(normalized) {
+		abs = normalized
+	} else {
+		abs = filepath.Join(resolvedRoot, normalized)
+	}
+	abs = filepath.Clean(abs)
+
+	if resolveLinks {
+		resolvedRoot = resolveExistingSymlinks(resolvedRoot)
+		abs = resolveExistingSymlinks(abs)
+	}
+	rel, err := filepath.Rel(resolvedRoot, abs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+// resolveExistingSymlinks resolves symlinks on the deepest existing ancestor of
+// path and rejoins the missing tail. A path that cannot be resolved (an Lstat
+// error other than not-exist, or a remote root) is returned unchanged.
+func resolveExistingSymlinks(path string) string {
+	existing := path
+	var missing []string
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return path
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return path
+		}
+		missing = append([]string{filepath.Base(existing)}, missing...)
+		existing = parent
+	}
+	resolved, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return path
+	}
+	for _, segment := range missing {
+		resolved = filepath.Join(resolved, segment)
+	}
+	return filepath.Clean(resolved)
 }
 
 // dataDirectory is the engine's runtime session data: .agents/data/sessions/

@@ -141,12 +141,13 @@ func TestTeamRuntimeSkillToolsDoNotMutatePublishedDefinition(t *testing.T) {
 				Tools:  types.ToolConfig{Builtin: builtin},
 			},
 		},
+		Skills: map[string]types.Skill{
+			"reporter": {Name: "reporter", Tools: []string{"Collect"}},
+		},
 	}, "", "")
 
 	runtime := NewRuntime(registry, store)
-	skillRegistry := skill.NewSkillRegistry()
-	require.NoError(t, skillRegistry.Register(types.Skill{Name: "reporter", Tools: []string{"Collect"}}))
-	runtime.SetSkillInjector(skill.NewSkillInjector(skillRegistry))
+	runtime.SetSkillInjector(skill.NewSkillInjector())
 
 	team := agentCallTeam("review", "skill-agent")
 	require.Equal(t, types.StopEndTurn, runAgentCall(t, runtime, team).Turn.StopReason)

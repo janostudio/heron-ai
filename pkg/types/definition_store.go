@@ -30,6 +30,12 @@ type DefinitionStore struct {
 	mu  sync.RWMutex
 	cur *Definitions
 
+	// onChange are the callbacks a successful publish (Swap or Reload) runs
+	// after the new tree is live. They are invoked OUTSIDE the store lock so a
+	// callback may call Snapshot (or even Reload) without deadlocking on a lock
+	// it would otherwise re-enter.
+	onChange []func(*Definitions)
+
 	// root and flow are frozen at construction: they describe where this
 	// store's definitions come from, and a reload must read the same
 	// environment the running engine was started against.
@@ -95,8 +101,50 @@ func (s *DefinitionStore) Swap(d *Definitions) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.cur = d
+	s.mu.Unlock()
+	s.notify(d)
+}
+
+// OnChange registers a callback run once per successful publish with the tree
+// that was just published. A failed Reload never notifies: the previous tree
+// stays published and nothing downstream should refresh against it.
+//
+// Callbacks run in registration order, after the publish lock is released. A
+// callback may call Snapshot (it sees the newly published tree) or Reload. If a
+// callback causes a nested publish, the remaining callbacks are handed the
+// newer tree instead of the stale one, so no callback is ever invoked with a
+// tree older than one it has already seen.
+func (s *DefinitionStore) OnChange(fn func(*Definitions)) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onChange = append(s.onChange, fn)
+}
+
+// notify runs the registered callbacks outside the lock. Read-only snapshot of
+// the callback list is taken under the read lock, so OnChange concurrent with a
+// publish is race-free.
+func (s *DefinitionStore) notify(d *Definitions) {
+	s.mu.RLock()
+	cbs := make([]func(*Definitions), len(s.onChange))
+	copy(cbs, s.onChange)
+	s.mu.RUnlock()
+	if len(cbs) == 0 {
+		return
+	}
+	latest := d
+	for _, fn := range cbs {
+		if fn == nil {
+			continue
+		}
+		if cur := s.Snapshot(); cur != nil && cur != latest {
+			latest = cur
+		}
+		fn(latest)
+	}
 }
 
 // Reload re-reads definitions through load and publishes the result. The load
@@ -124,19 +172,21 @@ func (s *DefinitionStore) Reload(ctx context.Context, load DefinitionsReloadFunc
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	d, err := load(ctx)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	// A loader that reports success while returning nothing would leave the
 	// store pointing at nil; that is a loader bug, so fail loudly and keep the
 	// old tree instead of silently clearing the engine's definitions.
 	if d == nil {
+		s.mu.Unlock()
 		return &DefinitionsReloadError{Reason: "loader returned nil definitions"}
 	}
 	s.cur = d
+	s.mu.Unlock()
+	s.notify(d)
 	return nil
 }
 

@@ -19,13 +19,16 @@ import (
 // writer, so a fake is the whole surface this test needs. No filesystem tree
 // appears here on purpose: writer_test.go owns that.
 type fakeDefinitionWriter struct {
-	agentReq   *definitions.CreateAgentRequest
-	teamReq    *definitions.CreateTeamRequest
-	calls      int
-	result     *definitions.ApplyResult
-	err        error
-	createFunc func(context.Context, definitions.CreateAgentRequest) (*definitions.ApplyResult, error)
-	teamFunc   func(context.Context, definitions.CreateTeamRequest) (*definitions.ApplyResult, error)
+	agentReq    *definitions.CreateAgentRequest
+	teamReq     *definitions.CreateTeamRequest
+	skillReq    *definitions.CreateSkillRequest
+	ruleReq     *definitions.CreateRuleRequest
+	settingsReq *definitions.UpdateSettingsRequest
+	calls       int
+	result      *definitions.ApplyResult
+	err         error
+	createFunc  func(context.Context, definitions.CreateAgentRequest) (*definitions.ApplyResult, error)
+	teamFunc    func(context.Context, definitions.CreateTeamRequest) (*definitions.ApplyResult, error)
 }
 
 func (f *fakeDefinitionWriter) CreateAgent(_ context.Context, req definitions.CreateAgentRequest) (*definitions.ApplyResult, error) {
@@ -43,6 +46,24 @@ func (f *fakeDefinitionWriter) CreateTeam(_ context.Context, req definitions.Cre
 	if f.teamFunc != nil {
 		return f.teamFunc(context.Background(), req)
 	}
+	return f.result, f.err
+}
+
+func (f *fakeDefinitionWriter) CreateSkill(_ context.Context, req definitions.CreateSkillRequest) (*definitions.ApplyResult, error) {
+	f.calls++
+	f.skillReq = &req
+	return f.result, f.err
+}
+
+func (f *fakeDefinitionWriter) CreateRule(_ context.Context, req definitions.CreateRuleRequest) (*definitions.ApplyResult, error) {
+	f.calls++
+	f.ruleReq = &req
+	return f.result, f.err
+}
+
+func (f *fakeDefinitionWriter) UpdateSettings(_ context.Context, req definitions.UpdateSettingsRequest) (*definitions.ApplyResult, error) {
+	f.calls++
+	f.settingsReq = &req
 	return f.result, f.err
 }
 
@@ -363,7 +384,7 @@ func TestDefineToolParametersAreValid(t *testing.T) {
 	action, ok := params["action"].(map[string]any)
 	require.True(t, ok, "action must be declared")
 	assert.Equal(t, "string", action["type"])
-	assert.Equal(t, []string{"create_agent", "create_team", "create_cron"}, action["enum"])
+	assert.Equal(t, []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"}, action["enum"])
 	assert.Equal(t, true, action["required"])
 	assert.NotEmpty(t, action["description"])
 

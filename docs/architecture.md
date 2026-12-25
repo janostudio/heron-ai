@@ -94,6 +94,25 @@ Two of these are easy to misread:
 
 The data directory is fixed; `settings.json` has no key that moves it.
 
+## Configuration Lifecycle
+
+The active definitions tree is published by `types.DefinitionStore` and read
+per turn: a FlowTurn takes one `Snapshot()` at its start, a TeamTurn takes one
+for its agents/skills/rules, and a TurnLoop pins its permission policy for the
+turn. Reload publishes a fresh tree and runs the store's `OnChange` callbacks
+outside the publish lock.
+
+The only hot-reload entry point is the `Define` tool: its actions
+(`create_agent`, `create_team`, `create_cron`, `create_skill`,
+`create_rule`, `update_settings`) write through `internal/definitions`
+(staging tree → real loader validation → commit → reload) under a cross-process
+write lock, so a failed change never touches the tree and two processes on one
+workspace cannot overwrite each other. `update_settings` accepts only the hot
+`settings.json` sections (`runtime`, `knowledge`, `permissions`, `agents`,
+`tools.restricted_bash_phrases`); the remaining sections, `models.json` and
+manual edits to `.agents/` need a restart. File tools refuse writes to the
+Define-owned config paths.
+
 ## Signal Routing
 
 Agent Calls produce signals that control Flow execution:

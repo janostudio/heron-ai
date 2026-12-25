@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -159,4 +160,110 @@ func TestDefinitionStoreConcurrentAccess(t *testing.T) {
 	wg.Wait()
 
 	require.NotNil(t, store.Snapshot())
+}
+
+// OnChange notifies once per successful publish with the tree that was just
+// published, and never on a failed Reload (the old tree stays live and nothing
+// downstream should refresh against it).
+func TestDefinitionStoreOnChangeNotifiesOnlyOnSuccess(t *testing.T) {
+	original := &Definitions{Flow: Flow{ID: "original"}}
+	store := NewDefinitionStore(original, "/config", "/config/flows/default.yml")
+
+	var seen []string
+	store.OnChange(func(d *Definitions) { seen = append(seen, d.Flow.ID) })
+
+	replacement := &Definitions{Flow: Flow{ID: "reloaded"}}
+	if err := store.Reload(context.Background(), func(context.Context) (*Definitions, error) {
+		return replacement, nil
+	}); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if len(seen) != 1 || seen[0] != "reloaded" {
+		t.Fatalf("expected one notification with the new tree, got %v", seen)
+	}
+
+	if err := store.Reload(context.Background(), func(context.Context) (*Definitions, error) {
+		return nil, errors.New("broken config")
+	}); err == nil {
+		t.Fatal("expected reload error")
+	}
+	if len(seen) != 1 {
+		t.Fatalf("failed reload must not notify, got %v", seen)
+	}
+
+	store.Swap(&Definitions{Flow: Flow{ID: "swapped"}})
+	if len(seen) != 2 || seen[1] != "swapped" {
+		t.Fatalf("swap must notify too, got %v", seen)
+	}
+}
+
+// A callback may call Snapshot (and even Reload) without deadlocking on a lock
+// held across the notification. It must observe the newly published tree.
+func TestDefinitionStoreOnChangeCallbackCanCallSnapshot(t *testing.T) {
+	original := &Definitions{Flow: Flow{ID: "original"}}
+	store := NewDefinitionStore(original, "/config", "/config/flows/default.yml")
+
+	done := make(chan *Definitions, 1)
+	store.OnChange(func(*Definitions) {
+		done <- store.Snapshot()
+	})
+
+	if err := store.Reload(context.Background(), func(context.Context) (*Definitions, error) {
+		return &Definitions{Flow: Flow{ID: "fresh"}}, nil
+	}); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	select {
+	case d := <-done:
+		if d == nil || d.Flow.ID != "fresh" {
+			t.Fatalf("callback saw %v, want freshly published tree", d)
+		}
+	default:
+		t.Fatal("OnChange callback did not run")
+	}
+}
+
+// OnChange concurrent with publish and Snapshot is race-free (run with -race).
+// Every goroutine runs a bounded number of iterations: an unbounded subscriber
+// loop would grow the onChange slice for the whole test and keep -race busy
+// until the package timeout.
+func TestDefinitionStoreOnChangeConcurrentWithReloadIsRaceFree(t *testing.T) {
+	store := NewDefinitionStore(&Definitions{Flow: Flow{ID: "v0"}}, "/config", "/config/flows/default.yml")
+
+	var wg sync.WaitGroup
+	const iterations = 200
+
+	// Subscribers registering while publishes happen.
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				store.OnChange(func(d *Definitions) { _ = d.Flow.ID })
+				_ = store.Snapshot()
+			}
+		}()
+	}
+	// Publishers swapping trees concurrently.
+	for g := 0; g < 2; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				store.Swap(&Definitions{Flow: Flow{ID: "v" + string(rune('a'+(i+g)%26))}})
+			}
+		}(g)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("concurrent OnChange/Swap did not converge")
+	}
+	require.NotEmpty(t, store.Snapshot().Flow.ID)
 }

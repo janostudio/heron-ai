@@ -136,27 +136,33 @@ func (w *Writer) UpdateCron(ctx context.Context, id string, patch map[string]any
 }
 
 func (w *Writer) writeCronAndReload(ctx context.Context, root, flowPath, path string, data []byte) error {
-	previous, readErr := os.ReadFile(path)
-	existed := readErr == nil
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return err
-	}
-	loader := w.loader(root)
-	reloadErr := w.store.Reload(ctx, func(ctx context.Context) (*types.Definitions, error) {
-		return loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{FlowPath: flowPath})
-	})
-	if reloadErr != nil {
-		if existed {
-			_ = os.WriteFile(path, previous, 0o644)
-		} else {
-			_ = os.Remove(path)
+	// The cron path writes the real file directly instead of going through
+	// apply, so it takes the same cross-process write lock: a cron write racing
+	// a Define would otherwise overwrite each other's tree.
+	return withWriteLock(root, func() error {
+		previous, readErr := os.ReadFile(path)
+		existed := readErr == nil
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
 		}
-		return reloadErr
-	}
-	return nil
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return err
+		}
+		config.InvalidateSettingsCache()
+		loader := w.loader(root)
+		reloadErr := w.store.Reload(ctx, func(ctx context.Context) (*types.Definitions, error) {
+			return loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{FlowPath: flowPath})
+		})
+		if reloadErr != nil {
+			if existed {
+				_ = os.WriteFile(path, previous, 0o644)
+			} else {
+				_ = os.Remove(path)
+			}
+			return reloadErr
+		}
+		return nil
+	})
 }
 
 func cronExists(cur *types.Definitions, root, id string) bool {

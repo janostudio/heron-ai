@@ -169,7 +169,7 @@ func (r *Runtime) executeTeamTurn(
 		ContextBlocks:      teamBlocks,
 		Records:            teamRecords,
 		DispatchParams:     current.dispatchParams,
-		Limits:             r.limits,
+		Limits:             r.effectiveLimits(defs),
 		ResumeCallID:       current.resumeCallID,
 		ResumeCheckpointID: current.resumeCheckpointID,
 		ResumeInput:        current.resumeInput,

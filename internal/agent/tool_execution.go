@@ -324,7 +324,7 @@ func (t *TurnLoop) toolDecision(ctx context.Context, agent types.AgentConfig, re
 	if decision, reason, denied := t.knowledgeGateDecision(ctx, agent, req, call); denied {
 		return decision, reason, nil
 	}
-	decision, reason, err := t.toolPolicy.Check(ctx, ToolPolicyRequest{
+	decision, reason, err := t.toolPolicyFor(ctx).Check(ctx, ToolPolicyRequest{
 		Agent: agent, Call: call, FlowID: req.FlowSessionID, TeamID: req.TeamID, CallID: req.CallID,
 	})
 	if err != nil {

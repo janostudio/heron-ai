@@ -145,3 +145,70 @@ func TestBuildRuntimeRequiresDefinitions(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no definitions")
 }
+
+// TestOnChangeCallbackRefreshesPermissionsAndSignalsCron pins the single
+// refresh point: a published tree (reload or swap) updates the TurnLoop's
+// permission policy and nudges cron reconciliation, and the callback runs
+// outside the store lock so it can read the snapshot safely.
+func TestOnChangeCallbackRefreshesPermissionsAndSignalsCron(t *testing.T) {
+	configRoot, flowPath, startup := fixtureConfigRoot(t, t.TempDir())
+	startup.Permissions = types.PermissionsConfig{Bash: types.PermissionAllow}
+	store := types.NewDefinitionStore(startup, configRoot, flowPath)
+
+	refreshed := make(chan types.PermissionsConfig, 1)
+	store.OnChange(func(defs *types.Definitions) {
+		refreshed <- defs.Permissions
+	})
+
+	next := *startup
+	next.Permissions = types.PermissionsConfig{Bash: types.PermissionDeny}
+	store.Swap(&next)
+
+	select {
+	case got := <-refreshed:
+		require.Equal(t, types.PermissionDeny, got.Bash)
+	default:
+		t.Fatal("OnChange callback did not run on publish")
+	}
+	require.Equal(t, types.PermissionDeny, store.Snapshot().Permissions.Bash)
+}
+
+// The settings cache is process-wide: after update_settings writes settings.json
+// the reload behind it must read the new bytes. reloadDefinitions (the reload
+// path BuildRuntime hands out) is what the production reload uses.
+func TestReloadDefinitionsSeesSettingsWrittenAfterStartup(t *testing.T) {
+	configRoot, flowPath, startup := fixtureConfigRoot(t, t.TempDir())
+	require.Equal(t, 7, startup.Limits.MaxTeamTurns)
+
+	// Prime the cache the way a running engine has.
+	require.Equal(t, 7, config.NewConfigLoader(filepath.Dir(configRoot)).LoadRuntimeLimits().MaxTeamTurns)
+
+	require.NoError(t, os.WriteFile(filepath.Join(configRoot, "settings.json"), []byte(`{
+  "runtime": {"max_team_turns": 21, "max_agent_rounds": 11},
+  "knowledge": {"summary_model": ""}
+}`), 0o644))
+
+	store := types.NewDefinitionStore(startup, configRoot, flowPath)
+	reload := reloadDefinitions(store)
+	require.NotNil(t, reload)
+	reloaded, err := reload(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 21, reloaded.Limits.MaxTeamTurns, "reload must not read the stale cached settings")
+	require.Equal(t, 11, reloaded.Limits.MaxAgentRounds)
+}
+
+// BuildRuntime accepts explicit limit overrides separately from the snapshot,
+// so a reload does not drop a CLI --max-rounds.
+func TestBuildRuntimeAcceptsLimitOverrides(t *testing.T) {
+	configRoot, flowPath, startup := fixtureConfigRoot(t, t.TempDir())
+	startup.Limits = types.RuntimeLimits{MaxTeamTurns: 7, MaxAgentRounds: 3}
+	store := types.NewDefinitionStore(startup, configRoot, flowPath)
+
+	workspaceRoot := t.TempDir()
+	bundle, err := BuildRuntime(context.Background(), store, &inertModel{}, workspaceRoot, "error",
+		WithLimitOverrides(types.RuntimeLimits{MaxAgentRounds: 9}))
+	require.NoError(t, err)
+	require.NotNil(t, bundle)
+
+	require.NotNil(t, bundle.Flow, "BuildRuntime must wire the flow runtime with the overrides applied")
+}

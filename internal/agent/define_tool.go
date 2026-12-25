@@ -54,6 +54,9 @@ type DefineTool struct {
 type DefinitionWriter interface {
 	CreateAgent(ctx context.Context, req definitions.CreateAgentRequest) (*definitions.ApplyResult, error)
 	CreateTeam(ctx context.Context, req definitions.CreateTeamRequest) (*definitions.ApplyResult, error)
+	CreateSkill(ctx context.Context, req definitions.CreateSkillRequest) (*definitions.ApplyResult, error)
+	CreateRule(ctx context.Context, req definitions.CreateRuleRequest) (*definitions.ApplyResult, error)
+	UpdateSettings(ctx context.Context, req definitions.UpdateSettingsRequest) (*definitions.ApplyResult, error)
 }
 
 // NewDefineTool creates the Define tool over a writer and the store the
@@ -74,7 +77,7 @@ func (t *DefineTool) Name() string { return "Define" }
 // the next turn, create_agent does not schedule anything, and upsert merges
 // rather than replaces.
 func (t *DefineTool) Description() string {
-	return "Create or update this engine's Agent and Team definitions from a spec. " +
+	return "Create or update this engine's definitions and hot settings from a spec. " +
 		"The definitions are written, validated and published immediately, but they take effect on the NEXT turn — " +
 		"nothing already scheduled in the current turn can be retargeted to them. " +
 		"action=create_agent writes one agent definition only: it is NOT added to any team and NOT bound into the flow, " +
@@ -83,10 +86,15 @@ func (t *DefineTool) Description() string {
 		"and binds the team into the flow when spec.bind is present. " +
 		"action=create_cron writes one scheduled turn definition under .agents/crons (expr in six fields, prompt required); " +
 		"it does not touch any team or flow binding. " +
+		"action=create_skill writes .agents/skills/<name>/SKILL.md (name required; description, tools, allowed_tools, scripts, body, body_edits, optional files map relative skill-dir path -> content). " +
+		"action=create_rule writes .agents/rules/<id>.md, or .agents/agents/<agent>/rules/<id>.md when spec.agent is set (id required; content, body_edits, scope, paths). " +
+		"action=update_settings patches .agents/settings.json hot sections only: runtime, knowledge, permissions, agents, tools.restricted_bash_phrases — " +
+		"other sections (server, logging, web, mcp, env, im, tools.bash/image/judge/speech/repl) need a restart and are rejected; " +
+		"objects merge by key and lists/scalars replace wholesale; unmentioned keys are kept. " +
 		"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 		"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 		"body is replaced wholesale; omitted fields are preserved). " +
-		"On mode=upsert, spec.body_edits ([{old_text, new_text}]) applies exact unique replacements to the existing body " +
+		"On mode=upsert, spec.body_edits ([{old_text, new_text}]) — or spec.body_edits on a rule's content — applies exact unique replacements to the existing body " +
 		"instead of resending it, and cannot be combined with spec.body."
 }
 
@@ -108,8 +116,8 @@ func (t *DefineTool) Parameters() map[string]any {
 	return map[string]any{
 		"action": map[string]any{
 			"type":        "string",
-			"enum":        []string{"create_agent", "create_team", "create_cron"},
-			"description": "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition",
+			"enum":        []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"},
+			"description": "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition, create_skill writes one skill definition, create_rule writes one rule definition, update_settings patches the hot sections of .agents/settings.json",
 			"required":    true,
 		},
 		"mode": map[string]any{
@@ -135,6 +143,15 @@ func (t *DefineTool) Parameters() map[string]any {
 				"bind ({key, can_activate, depends_on, inputs, on_proceed}) to wire the team into the current flow. " +
 				"create_cron: expr (required, six fields second minute hour day-of-month month day-of-week), " +
 				"prompt (required, the task text for each fired turn), optional id, tz, team, enabled. " +
+				"create_skill: name (required), description, tools (list), allowed_tools, scripts (list, relative to the skill directory and existing), " +
+				"body (the skill markdown), body_edits (upsert only: same {old_text, new_text} semantics as agent body), " +
+				"optional files (map of path relative to the skill directory -> file content, e.g. scripts/run.sh). " +
+				"create_rule: id (required), content (the rule markdown), body_edits (upsert only: same semantics on content), " +
+				"scope ({type: all|team|agents, teams, agents}), paths (list of workspace-relative patterns; an absolute or malformed pattern is rejected), " +
+				"optional agent (write to .agents/agents/<agent>/rules/<id>.md instead of .agents/rules/<id>.md). " +
+				"update_settings: a patch object of hot sections only — runtime, knowledge, permissions, agents, tools.restricted_bash_phrases; " +
+				"objects merge by key, lists and scalars replace wholesale, unmentioned keys are kept; " +
+				"any other section needs a restart and is rejected with an error saying so. " +
 				"name and id are interchangeable.",
 			"required": true,
 		},
@@ -174,6 +191,20 @@ func (t *DefineTool) Execute(ctx context.Context, params map[string]any) (*types
 			Mode:     mode,
 			Template: template,
 			Spec:     spec,
+		})
+	case "create_skill":
+		result, err = t.writer.CreateSkill(ctx, definitions.CreateSkillRequest{
+			Mode: mode,
+			Spec: spec,
+		})
+	case "create_rule":
+		result, err = t.writer.CreateRule(ctx, definitions.CreateRuleRequest{
+			Mode: mode,
+			Spec: spec,
+		})
+	case "update_settings":
+		result, err = t.writer.UpdateSettings(ctx, definitions.UpdateSettingsRequest{
+			Patch: spec,
 		})
 	case "create_cron":
 		cronWriter, ok := t.writer.(interface {
@@ -306,6 +337,15 @@ func defineHint(action string, mode definitions.Mode, result *definitions.ApplyR
 		return "The cron definition exists and will fire one turn per matching occurrence in its own dedicated session. " +
 			"It does not fire immediately: the next occurrence is the first turn. " +
 			"Edit or disable it by calling create_cron again with mode=upsert and the same id."
+	case "create_skill":
+		return "The skill definition is live on the next turn: any agent whose skills list names it gets its index entry and tool grants. " +
+			"Edit it by calling create_skill again with mode=upsert and the same name (body_edits for partial body changes)."
+	case "create_rule":
+		return "The rule definition is live on the next turn for the agents it applies to (resident rules join the system prompt; rules with paths are injected when a matching path is touched). " +
+			"Edit it by calling create_rule again with mode=upsert and the same id."
+	case "update_settings":
+		return "The hot settings sections are live on the next turn (runtime limits, knowledge, permissions, tools.restricted_bash_phrases, agents overrides). " +
+			"Sections that need a restart were rejected — tell the user to edit .agents/settings.json and restart."
 	default:
 		return "The definition change becomes effective on the next turn."
 	}

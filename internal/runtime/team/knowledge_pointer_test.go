@@ -29,6 +29,18 @@ func (r *blockCapturingRunner) Run(_ context.Context, _ types.AgentConfig, req t
 	return &types.AgentResult{Status: types.TurnCompleted, Reply: "ok"}, nil
 }
 
+func (r *blockCapturingRunner) blocksOfKind(kind string) []types.ContextBlock {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []types.ContextBlock
+	for _, block := range r.blocks {
+		if block.Kind == kind {
+			out = append(out, block)
+		}
+	}
+	return out
+}
+
 func (r *blockCapturingRunner) knowledgeBlocks() []types.ContextBlock {
 	r.mu.Lock()
 	defer r.mu.Unlock()

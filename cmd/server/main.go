@@ -475,6 +475,11 @@ func buildCurrentRuntime(ctx context.Context, flowPath string, o cliOverrides, o
 		return nil, "", err
 	}
 	applyMaxRounds(&definitions.Limits, o.maxRounds)
+	// The CLI override is also handed to the runtime as a separate overlay:
+	// after a reload, definitions.Limits comes from settings.json again and
+	// the override must still win.
+	limitOverrides := types.RuntimeLimits{}
+	applyMaxRounds(&limitOverrides, o.maxRounds)
 	// The store freezes the absolute config root and flow path so a later
 	// reload re-reads the same files regardless of cwd. Everything the runtime
 	// does today is cwd-relative; resolving here, once, is what makes the
@@ -484,7 +489,7 @@ func buildCurrentRuntime(ctx context.Context, flowPath string, o cliOverrides, o
 		return nil, "", fmt.Errorf("resolve flow path %q: %w", flowPath, err)
 	}
 	store := types.NewDefinitionStore(definitions, config.ConfigRootForFlow(absFlow), absFlow)
-	options = append(options, app.WithCapabilityModels(resolved.Capabilities))
+	options = append(options, app.WithCapabilityModels(resolved.Capabilities), app.WithLimitOverrides(limitOverrides))
 	bundle, err := app.BuildRuntime(ctx, store, provider, ".", o.logLevel, options...)
 	if err != nil {
 		return nil, "", err

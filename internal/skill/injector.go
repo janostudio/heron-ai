@@ -7,12 +7,15 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-type SkillInjector struct {
-	registry *SkillRegistry
-}
+// SkillInjector renders an Agent's Skills into prompt blocks and tool grants.
+//
+// It holds no Skill state of its own: the Skills are the ones in force for the
+// current turn (snapshot.Skills), so a Skill created or edited through Define
+// is picked up on the next turn without a restart.
+type SkillInjector struct{}
 
-func NewSkillInjector(registry *SkillRegistry) *SkillInjector {
-	return &SkillInjector{registry: registry}
+func NewSkillInjector() *SkillInjector {
+	return &SkillInjector{}
 }
 
 // Inject returns the Skill index and the tools each Skill grants.
@@ -26,15 +29,15 @@ func NewSkillInjector(registry *SkillRegistry) *SkillInjector {
 // A Skill with no known path keeps its body inline: without a path there is
 // nowhere for the model to read it from, and dropping the text would silently
 // remove the capability instead of deferring it.
-func (i *SkillInjector) Inject(skillNames []string) (prompts []string, tools []string) {
+func (i *SkillInjector) Inject(skills map[string]types.Skill, skillNames []string) (prompts []string, tools []string) {
 	if len(skillNames) == 0 {
 		return nil, nil
 	}
 	index := make([]string, 0, len(skillNames)+1)
 	index = append(index, "What exists, where it lives. Read a Skill's file when the task matches it; the body is not inlined here.")
 	for _, name := range skillNames {
-		skill, err := i.registry.Lookup(name)
-		if err != nil {
+		skill, ok := skills[name]
+		if !ok {
 			continue
 		}
 		if skill.Body != "" {
