@@ -149,6 +149,7 @@ func TestClassifyToolError(t *testing.T) {
 	require.Equal(t, ToolErrorPermission, ClassifyToolError("permission denied by policy"))
 	require.Equal(t, ToolErrorTimeout, ClassifyToolError("request timed out"))
 	require.Equal(t, ToolErrorInvalidInput, ClassifyToolError("file is required"))
+	require.Equal(t, ToolErrorInvalidInput, ClassifyToolError("script error: TypeError: Object has no member 'map'"))
 	require.Equal(t, ToolErrorNotFound, ClassifyToolError("no such file or directory"))
 	require.Equal(t, ToolErrorCommandFailed, ClassifyToolError("command exited with code 2"))
 }

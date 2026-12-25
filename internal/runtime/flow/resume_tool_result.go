@@ -68,6 +68,21 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 	transcriptID := callerTranscriptID(sessionID, signal.CallerTeam, signal.CallID)
 	transcript, loadErr := r.transcripts.Load(ctx, transcriptID)
 	if loadErr != nil || transcript == nil {
+		// The caller's own turn may still be running: its transcript is written
+		// when that turn ends, while the completion callback fires only once.
+		// Wait for the session to settle and read again instead of dropping the
+		// answer that arrived a few milliseconds early.
+		if waitErr := r.waitForIdle(ctx, sessionID); waitErr != nil {
+			logging.Info("resume for tool result deferred", map[string]any{
+				"flow_session_id": sessionID,
+				"transcript_id":   transcriptID,
+				"error":           waitErr.Error(),
+			})
+			return nil
+		}
+		transcript, loadErr = r.transcripts.Load(ctx, transcriptID)
+	}
+	if loadErr != nil || transcript == nil {
 		logging.Info("resume for tool result skipped: no transcript", map[string]any{
 			"flow_session_id": sessionID,
 			"transcript_id":   transcriptID,

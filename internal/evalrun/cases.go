@@ -14,7 +14,7 @@ import (
 // or a misspelled check name would become a check that never runs and a sample
 // that passes for the wrong reason.
 
-var scaffolds = []string{"agent", "team", "team-isolation", "flow", "flow-route", "flow-handoff", "user"}
+var scaffolds = []string{"agent", "agent-compact", "team", "team-isolation", "flow", "flow-route", "flow-handoff", "user"}
 
 var targetKinds = []string{"agent", "team", "flow"}
 var fixtureKinds = []string{"empty", "workspace"}
