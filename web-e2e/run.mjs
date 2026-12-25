@@ -4902,11 +4902,32 @@ await run("tree: execution turns nest under the user turn", async () => {
   check("派发轮标为执行轮", execText.includes("执行轮"), execText.replace(/\n/g, " "));
   checkEqual("执行轮挂在用户回合下", await execRow.getAttribute("data-parent"), "ft_multi");
 
-  const indent = async (selector) => page.locator(selector)
+  const indentOf = (selector) => page.locator(selector)
     .evaluate((node) => parseFloat(getComputedStyle(node).paddingLeft) || 0);
-  const userPad = await indent('.tnode[data-node="ft_multi"]');
-  const execPad = await indent('.tnode[data-node="ft_exec"]');
-  check("执行轮缩进更深", execPad > userPad, userPad + " -> " + execPad);
+  // The indent comes from CSS, and a re-render can replace a node right after
+  // the row shows up. Poll until the deeper indent is measurable instead of
+  // snapshotting paddingLeft once, which can land on 0 before layout settles.
+  let pads;
+  try {
+    const settled = await page.waitForFunction(() => {
+      const userNode = document.querySelector('.tnode[data-node="ft_multi"]');
+      const execNode = document.querySelector('.tnode[data-node="ft_exec"]');
+      if (!userNode || !execNode) { return false; }
+      const userPad = parseFloat(getComputedStyle(userNode).paddingLeft) || 0;
+      const execPad = parseFloat(getComputedStyle(execNode).paddingLeft) || 0;
+      if (execPad <= userPad || execPad <= 0 || userPad <= 0) { return false; }
+      return { user: userPad, exec: execPad };
+    }, null, { timeout: 3000 });
+    pads = await settled.jsonValue();
+  } catch {
+    // Fall through to a one-shot read so the assertion still reports the
+    // values it saw instead of dying on the wait.
+    pads = {
+      user: await indentOf('.tnode[data-node="ft_multi"]'),
+      exec: await indentOf('.tnode[data-node="ft_exec"]'),
+    };
+  }
+  check("执行轮缩进更深", pads.exec > pads.user, pads.user + " -> " + pads.exec);
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
@@ -4926,21 +4947,42 @@ await run("raw: filter by type and copy a payload", async () => {
     (await page.locator(".raw-count").innerText()).startsWith(String(total)),
     await page.locator(".raw-count").innerText());
 
-  await page.fill(".raw-filter", "tool_call");
-  await page.waitForTimeout(150);
-  const filtered = await page.locator(".raw-view tbody tr:not(.hidden)").count();
+  // The raw view is rebuilt whenever the session record repaints (the stream
+  // is attached on every view), which replaces the filter input and drops what
+  // was typed. A fixed sleep cannot tell "the filter applied" from "the input
+  // was wiped and the table shows everything again", so apply the value and
+  // wait until the input still holds it AND the visible row count is the
+  // expected one; if a repaint wiped the input, fill it again and retry.
+  const visibleRows = () => page.locator(".raw-view tbody tr:not(.hidden)").count();
+  const applyFilter = async (value, want) => {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await page.fill(".raw-filter", value);
+      try {
+        await page.waitForFunction(({ expected, wanted }) => {
+          const input = document.querySelector(".raw-filter");
+          if (!input || input.value !== wanted) { return false; }
+          return document.querySelectorAll(".raw-view tbody tr:not(.hidden)").length === expected;
+        }, { expected: want, wanted: value }, { timeout: 500 });
+        return;
+      } catch (e) {
+        // timeout: the input was reset by a repaint or the filter is slow;
+        // re-fill and try again.
+      }
+    }
+  };
+
+  await applyFilter("tool_call", 2);
+  const filtered = await visibleRows();
   check("按 type 过滤后只剩工具事件", filtered === 2, String(filtered));
   check("过滤后计数同步更新",
     (await page.locator(".raw-count").innerText()) === `${filtered} / ${total} 条`,
     await page.locator(".raw-count").innerText());
 
-  await page.fill(".raw-filter", "no-such-type");
-  await page.waitForTimeout(150);
-  checkEqual("无匹配时没有行", await page.locator(".raw-view tbody tr:not(.hidden)").count(), 0);
+  await applyFilter("no-such-type", 0);
+  checkEqual("无匹配时没有行", await visibleRows(), 0);
 
-  await page.fill(".raw-filter", "");
-  await page.waitForTimeout(150);
-  checkEqual("清空过滤后恢复全部", await page.locator(".raw-view tbody tr:not(.hidden)").count(), total);
+  await applyFilter("", total);
+  checkEqual("清空过滤后恢复全部", await visibleRows(), total);
   checkEqual("每行都有复制按钮", await page.locator(".raw-view .copy-payload").count(), total);
 
   check("无 console error", errors.length === 0, errors.join(" | "));
