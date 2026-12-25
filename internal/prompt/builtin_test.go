@@ -452,6 +452,25 @@ func TestBuildSystemPromptExplainsRemindersAndCompaction(t *testing.T) {
 	require.Contains(t, prompt, "survive compaction")
 }
 
+// The session identity belongs in the per-turn reminder so a model can name
+// its own temp directory without guessing, and must not also ride the trailing
+// user turn.
+func TestSessionEnvBlockTravelsInHarnessReminder(t *testing.T) {
+	blocks := []types.ContextBlock{{
+		Kind:      types.ContextBlockSessionEnv,
+		Text:      "- flow_session_id: fs_demo (Bash: $HERON_FLOW_SESSION_ID)\n- session temp dir, workspace-relative: .agents/data/sessions/fs_demo/tmp/ (Bash: $HERON_TMP_DIR is its absolute path)",
+		Source:    "harness",
+		Stability: "dynamic",
+	}}
+	reminder := harnessReminder(blocks)
+	require.Contains(t, reminder, "## Session Environment")
+	require.Contains(t, reminder, "fs_demo")
+	require.Contains(t, reminder, ".agents/data/sessions/fs_demo/tmp/")
+
+	body := NewPromptRenderer(nil).BuildUserPrompt(types.AgentConfig{}, types.AgentRequest{}, RenderContext{ContextBlocks: blocks})
+	require.NotContains(t, body, "fs_demo", "the same block must not be rendered a second time in the trailing user turn")
+}
+
 // Delegation policy only binds an Agent that can hand work to a spawned
 // instance or another Team; handing it to a lone Agent is an instruction it
 // cannot follow.
