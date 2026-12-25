@@ -137,3 +137,41 @@ func TestRecordCacheDoesNotHoldEvents(t *testing.T) {
 	refilled := withEvents(stored, events)
 	assert.Len(t, refilled.Events, 1)
 }
+
+// close drops the entries, releases their charges and removes the budget
+// listener, so a finished handler leaves nothing behind in the shared budget.
+func TestRecordCacheCloseReleasesCharges(t *testing.T) {
+	budget := storage.NewMemoryBudget(1 << 20)
+	cache := newRecordCacheWithBudget(budget)
+	cache.put("fs_a", &eval.SessionFacts{FlowSessionID: "fs_a"}, 1, 50)
+	require.Equal(t, int64(50), budget.Used())
+
+	cache.close()
+
+	assert.Equal(t, int64(0), budget.Used(), "close must give the charges back")
+	cache.mu.Lock()
+	left := len(cache.entries)
+	cache.mu.Unlock()
+	assert.Zero(t, left, "close must drop the cached derivations")
+	if _, ok := cache.get("fs_a", 1); ok {
+		t.Fatal("a closed cache cannot answer")
+	}
+	// A second close is a no-op rather than a double release.
+	cache.close()
+	assert.Equal(t, int64(0), budget.Used())
+}
+
+// The handler owns the record cache and the fact source; Close gives back the
+// budget they charged so the process-wide budget does not keep them.
+func TestHandlerCloseReleasesOwnedCaches(t *testing.T) {
+	budget := storage.NewMemoryBudget(1 << 20)
+	handler := &Handler{records: newRecordCacheWithBudget(budget)}
+	handler.records.put("fs_a", &eval.SessionFacts{FlowSessionID: "fs_a"}, 1, 50)
+	require.Equal(t, int64(50), budget.Used())
+
+	handler.Close()
+
+	assert.Equal(t, int64(0), budget.Used())
+	var nilHandler *Handler
+	nilHandler.Close() // must not panic
+}

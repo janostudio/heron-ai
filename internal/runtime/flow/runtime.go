@@ -100,6 +100,11 @@ type Runtime struct {
 	// already been given a terminal event by this process. One pass is enough:
 	// the terminal it writes is what subsequent replays read.
 	closedInterrupts map[string]bool
+	// pendingResumeMu guards pendingResumes: the waiting Teams found in a
+	// session's event log, cached at the lastSeq they were derived from so a
+	// status read does not decode the large team_result snapshots again.
+	pendingResumeMu sync.Mutex
+	pendingResumes  map[string]pendingTeamResumeCacheEntry
 	// pendingWakes de-duplicates wake retries for sessions that were still
 	// running when their wake-up arrived.
 	pendingWakes map[string]bool

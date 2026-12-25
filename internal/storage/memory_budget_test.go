@@ -64,7 +64,7 @@ func TestMemoryBudgetConservesAccounting(t *testing.T) {
 	}
 }
 
-func TestMemoryBudgetEvictsWhenOversizedEntryCannotFit(t *testing.T) {
+func TestMemoryBudgetRefusesOversizedEntryWithoutEvictingOthers(t *testing.T) {
 	budget := NewMemoryBudget(100)
 	evicted := make(map[string]int)
 	budget.AddEvictListener(func(key string) { evicted[key]++ })
@@ -75,16 +75,32 @@ func TestMemoryBudgetEvictsWhenOversizedEntryCannotFit(t *testing.T) {
 	if budget.Register("big", 200) {
 		t.Fatal("an entry larger than the whole budget must not be kept")
 	}
-	if got := budget.Used(); got != 0 {
-		t.Fatalf("used = %d, want 0: everything, including the oversized entry, must go", got)
+	if got := budget.Used(); got != 40 {
+		t.Fatalf("used = %d, want 40: the refused entry must leave the others charged", got)
 	}
-	for _, key := range []string{"small", "big"} {
-		if evicted[key] == 0 {
-			t.Fatalf("eviction listener must be told about %q, got %v", key, evicted)
-		}
+	if _, ok := budget.charges["small"]; !ok {
+		t.Fatal("small must stay charged")
 	}
-	if _, ok := budget.charges["big"]; ok {
-		t.Fatal("the oversized entry must not stay charged")
+	if evicted["big"] == 0 {
+		t.Fatal("the owner of a refused entry must be told it cannot be kept")
+	}
+	if evicted["small"] != 0 {
+		t.Fatalf("the other entries must not be evicted, got %v", evicted)
+	}
+
+	// Growing an existing charge past the limit drops that charge alone.
+	budget.Register("medium", 50)
+	if budget.Adjust("medium", 200) {
+		t.Fatal("a charge larger than the whole budget must not be kept")
+	}
+	if _, ok := budget.charges["medium"]; ok {
+		t.Fatal("the oversized charge must be dropped")
+	}
+	if _, ok := budget.charges["small"]; !ok {
+		t.Fatal("the other charges must survive an oversized Adjust")
+	}
+	if got := budget.Used(); got != 40 {
+		t.Fatalf("used after oversized Adjust = %d, want 40", got)
 	}
 }
 
@@ -194,6 +210,112 @@ func TestWriterChargesExplicitBudgetAndReleaseClearsIt(t *testing.T) {
 	shared.mu.Unlock()
 	if listeners != 0 {
 		t.Fatalf("Release must unregister the eviction listener: listeners=%d", listeners)
+	}
+	writer.mu.Lock()
+	cached := len(writer.replays)
+	writer.mu.Unlock()
+	if cached != 0 {
+		t.Fatalf("Release must drop the cached replays: %d left", cached)
+	}
+}
+
+// Reading the same session again must not walk the timeline to re-estimate
+// it: only a read that appended events charges a new size.
+func TestReplayReusesChargeWhenNoEventsWereAdded(t *testing.T) {
+	ctx := context.Background()
+	budget := NewMemoryBudget(1 << 20)
+	writer := NewJSONLSessionWriterWithBudget(NewFileStore(t.TempDir()), budget)
+	if _, err := writer.Append(ctx, "fs-steady", LayerFlow, SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventFlowSessionCreated, FlowSessionID: "fs-steady"},
+		Payload:     map[string]any{"text": "0123456789"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Replay(ctx, "fs-steady"); err != nil {
+		t.Fatal(err)
+	}
+	usedAfterFirst := budget.Used()
+	if usedAfterFirst <= 0 {
+		t.Fatalf("the replay must be charged: used=%d", usedAfterFirst)
+	}
+
+	// A second read finds nothing new and keeps the same charge.
+	writer.mu.Lock()
+	state := writer.replays["fs-steady"]
+	charged := state.charged
+	writer.mu.Unlock()
+	if charged != 1 {
+		t.Fatalf("charged = %d, want 1", charged)
+	}
+	if _, err := writer.Replay(ctx, "fs-steady"); err != nil {
+		t.Fatal(err)
+	}
+	if budget.Used() != usedAfterFirst {
+		t.Fatalf("used after a read with no new events = %d, want %d", budget.Used(), usedAfterFirst)
+	}
+
+	// Appending an event makes the next read charge the larger timeline.
+	if _, err := writer.Append(ctx, "fs-steady", LayerFlow, SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventFlowSessionUpdated, FlowSessionID: "fs-steady"},
+		Payload:     map[string]any{"text": strings.Repeat("x", 4096)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Replay(ctx, "fs-steady"); err != nil {
+		t.Fatal(err)
+	}
+	if budget.Used() <= usedAfterFirst {
+		t.Fatalf("used after an append = %d, want > %d", budget.Used(), usedAfterFirst)
+	}
+	writer.mu.Lock()
+	charged = writer.replays["fs-steady"].charged
+	writer.mu.Unlock()
+	if charged != 2 {
+		t.Fatalf("charged after the append = %d, want 2", charged)
+	}
+}
+
+// A session whose replay cannot fit the budget is still readable, but it is
+// not kept cached, and it does not evict the sessions that do fit.
+func TestOversizedReplayIsNotCachedAndKeepsTheOthers(t *testing.T) {
+	ctx := context.Background()
+	budget := NewMemoryBudget(5000)
+	writer := NewJSONLSessionWriterWithBudget(NewFileStore(t.TempDir()), budget)
+	appendEvent := func(sessionID string, payload map[string]any) {
+		t.Helper()
+		if _, err := writer.Append(ctx, sessionID, LayerFlow, SessionEvent{
+			EventHeader: types.EventHeader{Type: types.EventFlowSessionCreated, FlowSessionID: sessionID},
+			Payload:     payload,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	appendEvent("fs-small", map[string]any{"text": "tiny"})
+	if _, err := writer.Replay(ctx, "fs-small"); err != nil {
+		t.Fatal(err)
+	}
+	usedSmall := budget.Used()
+	if usedSmall <= 0 || usedSmall > budget.Limit() {
+		t.Fatalf("the small replay must be charged within the budget: used=%d", usedSmall)
+	}
+
+	appendEvent("fs-huge", map[string]any{"pad": strings.Repeat("x", 8192)})
+	if _, err := writer.Replay(ctx, "fs-huge"); err != nil {
+		t.Fatalf("replay oversized session: %v", err)
+	}
+	if budget.Used() != usedSmall {
+		t.Fatalf("used = %d, want %d: the oversized replay neither charges nor evicts the others", budget.Used(), usedSmall)
+	}
+	writer.mu.Lock()
+	_, hugeCached := writer.replays["fs-huge"]
+	_, smallCached := writer.replays["fs-small"]
+	writer.mu.Unlock()
+	if hugeCached {
+		t.Fatal("an oversized replay must not stay cached")
+	}
+	if !smallCached {
+		t.Fatal("the cached replay that fits must survive")
 	}
 }
 

@@ -4,22 +4,13 @@ import (
 	"bytes"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-// The pprof endpoint is opt-in and lives on its own loopback listener; a plain
-// API mux must not carry /debug/pprof.
+// The pprof endpoint is opt-in and lives on its own loopback listener; that
+// listener carries only the profiling paths, never the API routes.
 func TestPprofServerIsLoopbackOnlyAndOptIn(t *testing.T) {
-	// An API mux built without the opt-in does not answer pprof paths.
-	plain := http.NewServeMux()
-	rec := httptest.NewRecorder()
-	plain.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("an opt-out mux must not serve /debug/pprof, status = %d", rec.Code)
-	}
-
 	var out bytes.Buffer
 	listener, stop, err := startPprofServer(&out)
 	if err != nil {
@@ -40,5 +31,16 @@ func TestPprofServerIsLoopbackOnlyAndOptIn(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "pprof listening on") {
 		t.Fatalf("expected the pprof address on stdout, got %q", out.String())
+	}
+	// The profiling listener is separate so profile access never widens the
+	// API surface: an API path must not resolve there.
+	apiResponse, err := http.Get("http://" + listener.Addr().String() + "/api/sessions")
+	if err != nil {
+		t.Fatalf("GET API path on the pprof listener: %v", err)
+	}
+	defer apiResponse.Body.Close()
+	_, _ = io.ReadAll(apiResponse.Body)
+	if apiResponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("the pprof listener must not serve API routes, status = %d", apiResponse.StatusCode)
 	}
 }

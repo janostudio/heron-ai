@@ -566,8 +566,6 @@ func decodeValue(value any, target any) error {
 	switch typed := value.(type) {
 	case json.RawMessage:
 		return json.Unmarshal(typed, target)
-	case []byte:
-		return json.Unmarshal(typed, target)
 	}
 	src := reflect.ValueOf(value)
 	dst := reflect.ValueOf(target)
@@ -584,12 +582,6 @@ func decodeValue(value any, target any) error {
 		return err
 	}
 	return json.Unmarshal(data, target)
-}
-
-// hasRawPayload reports whether the event kept the JSON bytes for key.
-func hasRawPayload(event storage.SessionEvent, key string) bool {
-	_, ok := event.RawPayload(key)
-	return ok
 }
 
 // decodePayloadValue fills target from one payload entry. When the event

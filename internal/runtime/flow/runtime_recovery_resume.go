@@ -293,7 +293,7 @@ func (r *Runtime) recoveryTurnOutcome(
 		if teamID != "" && event.TeamID != teamID {
 			continue
 		}
-		if _, ok := event.Payload["team_result"]; !ok && !hasRawPayload(event, "team_result") {
+		if _, ok := event.Payload["team_result"]; !ok {
 			continue
 		}
 		var result types.TeamTurnResult

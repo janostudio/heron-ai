@@ -188,6 +188,26 @@ func NewRuntimeHandlerWithSessions(runtime types.FlowRuntime, sessions storage.S
 	return &Handler{runtime: runtime, sessions: sessions, records: newRecordCache()}
 }
 
+// Close releases what the handler caches: the derived record cache with its
+// budget listener, and the fact source's replay cache. The process calls it on
+// shutdown; a handler dropped without it leaves its listener in the shared
+// budget for the rest of the run. A closed handler is not used again.
+func (h *Handler) Close() {
+	if h == nil {
+		return
+	}
+	if h.records != nil {
+		h.records.close()
+	}
+	// Waiting on the once keeps this safe against a request that is building
+	// the source right now; when nothing built it yet the constructor is cheap
+	// and its cache is released immediately below.
+	h.factsOnce.Do(func() {})
+	if h.factSourceInstance != nil {
+		h.factSourceInstance.Release()
+	}
+}
+
 // NewRuntimeHandlerWithSessionsAndTasks wires the Flow APIs together with
 // durable Tool task inspection/control. Task endpoints intentionally depend
 // only on the public task interfaces, not on the Agent implementation.

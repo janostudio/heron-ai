@@ -289,7 +289,9 @@ func startServer(flowPath, host, port, token string, showToken, exitWithParent b
 		failServe(bootLogger, "im-start", map[string]any{"platform": imPlatform}, imErr)
 	}
 
-	newServeLifecycle(server, bundle, stopStreams).run(exitWithParent)
+	lifecycle := newServeLifecycle(server, bundle, stopStreams)
+	lifecycle.closeHandler = handler.Close
+	lifecycle.run(exitWithParent)
 
 	if imEngine != nil {
 		imEngine.Stop()

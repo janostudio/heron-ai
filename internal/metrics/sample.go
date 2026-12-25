@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"io"
 	"runtime"
 	"runtime/pprof"
 )
@@ -31,7 +32,7 @@ func SampleMemStats() MemStatsSample {
 	}
 }
 
-// HeapProfile writes the live heap profile to w (e.g. pprof.Lookup("heap").WriteTo).
-func HeapProfile(w interface{ Write([]byte) (int, error) }, debug int) error {
+// HeapProfile writes the live heap profile to w.
+func HeapProfile(w io.Writer, debug int) error {
 	return pprof.Lookup("heap").WriteTo(w, debug)
 }

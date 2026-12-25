@@ -194,6 +194,9 @@ func (w *JSONLSessionWriter) SetMemoryBudget(budget *MemoryBudget) {
 	previousUnlisten := w.unlisten
 	w.budget = budget
 	w.unlisten = nil
+	// Cached replays carry the charge of the previous budget; dropping them
+	// makes the next read charge the current one from scratch.
+	w.replays = make(map[string]*replayState)
 	w.mu.Unlock()
 	if previousUnlisten != nil {
 		previousUnlisten()
@@ -224,8 +227,9 @@ func (w *JSONLSessionWriter) SetMemoryBudget(budget *MemoryBudget) {
 	w.mu.Unlock()
 }
 
-// Release drops the budget listener and releases every charge this writer
-// holds. The writer stays usable but unbounded until a budget is set again.
+// Release drops the budget listener, releases every charge this writer holds
+// and drops the cached replays. The writer stays usable but unbounded until a
+// budget is set again.
 func (w *JSONLSessionWriter) Release() {
 	if w == nil {
 		return
@@ -235,6 +239,7 @@ func (w *JSONLSessionWriter) Release() {
 	unlisten := w.unlisten
 	w.budget = nil
 	w.unlisten = nil
+	w.replays = make(map[string]*replayState)
 	w.mu.Unlock()
 	if unlisten != nil {
 		unlisten()
@@ -282,9 +287,11 @@ func (w *JSONLSessionWriter) budgetKey(sessionID string) string {
 }
 
 // chargeReplay records the decoded size of the cached replay for sessionID.
+// The estimate walks the whole timeline, so it only runs when the cached
+// events grew; a read that appended nothing just refreshes the recency.
 // It must be called without w.mu held: the budget notifies its evict listeners
 // synchronously, and this writer's listener takes w.mu.
-func (w *JSONLSessionWriter) chargeReplay(sessionID string, events []SessionEvent) {
+func (w *JSONLSessionWriter) chargeReplay(sessionID string, state *replayState) {
 	w.mu.Lock()
 	budget := w.budget
 	w.mu.Unlock()
@@ -292,8 +299,21 @@ func (w *JSONLSessionWriter) chargeReplay(sessionID string, events []SessionEven
 		return
 	}
 	key := w.budgetKey(sessionID)
-	if !budget.Register(key, EstimateEventsBytes(events)) {
+	if state.charged == len(state.events) {
+		budget.Touch(key)
+		return
+	}
+	state.charged = len(state.events)
+	if !budget.Register(key, EstimateEventsBytes(state.events)) {
 		budget.Evict(key)
+		// A budget can drop the entry before this writer's listener is
+		// registered (SetMemoryBudget binds them in sequence), so the cache
+		// drops it here too instead of holding an uncharged replay.
+		w.mu.Lock()
+		if w.replays[sessionID] == state {
+			delete(w.replays, sessionID)
+		}
+		w.mu.Unlock()
 	}
 }
 
@@ -549,7 +569,7 @@ func (w *JSONLSessionWriter) replayForSessionLocked(sessionID string) (*SessionR
 	if len(state.events) == 0 {
 		return nil, ErrNotFound
 	}
-	w.chargeReplay(sessionID, state.events)
+	w.chargeReplay(sessionID, state)
 	if state.skipped > 0 {
 		// Visible, not silent: the session still works, but whoever reads the
 		// log should know a line is missing from it.
@@ -610,6 +630,10 @@ type replayState struct {
 	events  []SessionEvent
 	lastSeq int64
 	skipped int
+	// charged is the event count the current budget charge was computed from:
+	// a read that appended nothing reuses the charge instead of walking the
+	// whole timeline again.
+	charged int
 }
 
 // readLayer returns the bytes appended to one layer file since offset. start is
@@ -723,7 +747,8 @@ func decodeEventLines(data []byte, replay *SessionReplay) error {
 						if event.payloadRaw == nil {
 							event.payloadRaw = make(map[string][]byte, len(rawPayloadKeys))
 						}
-						event.payloadRaw[key] = append([]byte(nil), raw...)
+						// The RawMessage already is a copy of the entry's bytes.
+						event.payloadRaw[key] = raw
 					}
 				}
 			}

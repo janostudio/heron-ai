@@ -29,11 +29,12 @@ import (
 // left empty in the cache and refilled with a shallow copy on read, so evicting
 // an entry releases its timeline instead of pinning it.
 type recordCache struct {
-	mu      sync.Mutex
-	maxKeep int
-	entries map[string]recordCacheEntry
-	order   []string // least recently used first
-	budget  *storage.MemoryBudget
+	mu       sync.Mutex
+	maxKeep  int
+	entries  map[string]recordCacheEntry
+	order    []string // least recently used first
+	budget   *storage.MemoryBudget
+	unlisten func()
 }
 
 type recordCacheEntry struct {
@@ -57,7 +58,7 @@ func newRecordCacheWithBudget(budget *storage.MemoryBudget) *recordCache {
 	}
 	if budget != nil {
 		weakCache := weak.Make(cache)
-		budget.AddEvictListener(func(key string) {
+		cache.unlisten = budget.AddEvictListener(func(key string) {
 			sessionID, ok := strings.CutPrefix(key, recordBudgetKeyPrefix)
 			if !ok {
 				return
@@ -73,6 +74,34 @@ func newRecordCacheWithBudget(budget *storage.MemoryBudget) *recordCache {
 		})
 	}
 	return cache
+}
+
+// close drops the cached derivations, gives their charges back and removes the
+// budget listener. A cache whose owning handler is done would otherwise leave
+// its listener in the process-wide budget for the rest of the run.
+func (c *recordCache) close() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	ids := make([]string, 0, len(c.entries))
+	for sessionID := range c.entries {
+		ids = append(ids, sessionID)
+	}
+	c.entries = make(map[string]recordCacheEntry, c.maxKeep)
+	c.order = nil
+	budget := c.budget
+	unlisten := c.unlisten
+	c.unlisten = nil
+	c.mu.Unlock()
+	if unlisten != nil {
+		unlisten()
+	}
+	if budget != nil {
+		for _, sessionID := range ids {
+			budget.Evict(recordBudgetKeyPrefix + sessionID)
+		}
+	}
 }
 
 // sessionStatus asks the runtime for the session's live status through the
@@ -115,6 +144,7 @@ func (c *recordCache) put(sessionID string, facts *eval.SessionFacts, lastSeq in
 	stored.Events = nil
 	if size > 0 && c.budget != nil && !c.budget.Register(recordBudgetKeyPrefix+sessionID, size) {
 		// Larger than the whole budget: the entry cannot be kept.
+		c.budget.Evict(recordBudgetKeyPrefix + sessionID)
 		c.remove(sessionID)
 		return
 	}

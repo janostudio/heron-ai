@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,5 +133,91 @@ func BenchmarkSessionStatus(b *testing.B) {
 		if _, err := rt.SessionStatus(ctx, session.ID); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// pendingToolTeamEvents is one Team turn ended waiting on a Tool, the shape
+// pendingTeamResumes decodes a team_result for.
+func pendingToolTeamEvents(sessionID string) []storage.SessionEvent {
+	return []storage.SessionEvent{{
+		EventHeader: types.EventHeader{
+			Type:          types.EventTeamTurnEnded,
+			FlowSessionID: sessionID,
+			FlowTurnID:    "ft_1",
+			TeamID:        "dev",
+			TeamTurnID:    "tt_1",
+		},
+		Payload: map[string]any{
+			"awaiting": string(types.AwaitingTool),
+			"team_result": types.TeamTurnResult{
+				Turn: types.TeamTurn{ID: "tt_1", TeamID: "dev"},
+				PendingToolTasks: []types.PendingToolTask{
+					{CallID: "call-1", TaskID: "task-1", Status: types.TurnWaitingTool},
+				},
+			},
+		},
+	}}
+}
+
+// pendingTeamResumes decodes the large team_result payloads; a status read
+// must not do that again for the same event sequence. The cache is keyed by
+// lastSeq: the same seq answers from it, a newer seq re-derives.
+func TestPendingTeamResumeSummariesCacheBySeq(t *testing.T) {
+	rt := &Runtime{}
+	events := pendingToolTeamEvents("fs_cache")
+
+	first := rt.pendingTeamResumeSummaries("fs_cache", 7, events)
+	require.Len(t, first, 1)
+	require.Len(t, first[0].PendingToolTasks, 1, "the waiting task must be part of the summary")
+
+	// The payload no longer decodes: the cached answer at seq 7 must not
+	// notice, because the events it was derived from are the ones at seq 7.
+	events[0].Payload["team_result"] = "not a team result"
+	same := rt.pendingTeamResumeSummaries("fs_cache", 7, events)
+	require.Equal(t, first, same)
+
+	// A newer seq re-derives from the events it is given, and an empty answer
+	// leaves nothing cached for that session.
+	require.Empty(t, rt.pendingTeamResumeSummaries("fs_cache", 8, events))
+	rt.pendingResumeMu.Lock()
+	_, cached := rt.pendingResumes["fs_cache"]
+	rt.pendingResumeMu.Unlock()
+	require.False(t, cached, "an empty answer must not stay cached")
+}
+
+// Without a sequence number there is no cache key: the answer is derived from
+// the events on every call and nothing is stored.
+func TestPendingTeamResumeSummariesWithoutSeqIsNotCached(t *testing.T) {
+	rt := &Runtime{}
+	events := pendingToolTeamEvents("fs_cache")
+
+	require.Len(t, rt.pendingTeamResumeSummaries("fs_cache", 0, events), 1)
+	events[0].Payload["team_result"] = "not a team result"
+	require.Empty(t, rt.pendingTeamResumeSummaries("fs_cache", 0, events),
+		"a seq of zero must not serve a cached answer")
+	rt.pendingResumeMu.Lock()
+	_, cached := rt.pendingResumes["fs_cache"]
+	rt.pendingResumeMu.Unlock()
+	require.False(t, cached, "a seq of zero must not store an entry")
+}
+
+// Concurrent first reads of the same session all get the same answer.
+func TestPendingTeamResumeSummariesConcurrentMisses(t *testing.T) {
+	rt := &Runtime{}
+	events := pendingToolTeamEvents("fs_cache")
+
+	var wg sync.WaitGroup
+	results := make([][]pendingTeamResumeSummary, 4)
+	for index := range results {
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			results[slot] = rt.pendingTeamResumeSummaries("fs_cache", 7, events)
+		}(index)
+	}
+	wg.Wait()
+	for index, result := range results {
+		require.Len(t, result, 1, "goroutine %d", index)
+		require.Equal(t, results[0], result)
 	}
 }

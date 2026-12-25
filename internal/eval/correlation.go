@@ -469,8 +469,6 @@ func payloadAs[T any](payload map[string]any, key string) (T, bool) {
 	switch typed := raw.(type) {
 	case json.RawMessage:
 		data = typed
-	case []byte:
-		data = typed
 	default:
 		var err error
 		data, err = json.Marshal(raw)

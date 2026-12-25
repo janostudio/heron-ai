@@ -396,7 +396,7 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 	if err != nil {
 		return types.RecoveryStatus{}, err
 	}
-	session, interrupted, history := r.foldRecovery(ctx, sessionID, replay.Events, session)
+	session, interrupted, history := r.foldRecovery(ctx, sessionID, replay.LastSeq, replay.Events, session)
 	return types.RecoveryStatus{
 		Session:         session,
 		Interrupted:     interrupted,
@@ -411,6 +411,7 @@ func (r *Runtime) RecoveryStatus(ctx context.Context, sessionID string) (types.R
 func (r *Runtime) foldRecovery(
 	ctx context.Context,
 	sessionID string,
+	lastSeq int64,
 	events []storage.SessionEvent,
 	session types.FlowSession,
 ) (types.FlowSession, []types.InterruptedExecution, []types.RecoveryEvent) {
@@ -421,7 +422,7 @@ func (r *Runtime) foldRecovery(
 	// session has no path at all — Resume fails with "task not found",
 	// HandleInput refuses a session waiting on a Tool, and Recover reports
 	// nothing to recover.
-	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, events)...)
+	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, sessionID, lastSeq, events)...)
 	sortInterrupted(interrupted)
 	r.markResumableIsolatedTasks(ctx, sessionID, events, interrupted)
 	/* A progress checkpoint is a resume point that re-runs nothing: the turn
@@ -730,7 +731,7 @@ func (r *Runtime) SessionStatus(ctx context.Context, sessionID string) (types.Fl
 	if err != nil {
 		return types.FlowSession{}, err
 	}
-	session, _, _ = r.foldRecovery(ctx, sessionID, replay.Events, session)
+	session, _, _ = r.foldRecovery(ctx, sessionID, replay.LastSeq, replay.Events, session)
 	return session, nil
 }
 

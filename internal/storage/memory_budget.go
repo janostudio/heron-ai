@@ -84,9 +84,10 @@ func (b *MemoryBudget) AddEvictListener(fn func(key string)) func() {
 
 // Register records key at bytes and makes it the most recently used entry,
 // evicting least-recently-used entries until the total fits. When the entry is
-// larger than the whole limit it cannot fit at all: every charge ahead of it
-// is evicted and the entry itself is dropped, so the total never stays over
-// the cap and the caller is told the entry was not kept.
+// larger than the whole limit it cannot fit at all: any charge it had is
+// dropped, its owner is told through the evict listeners, and the other
+// entries stay charged — evicting them would only thrash the pool for an entry
+// that cannot be kept either way.
 func (b *MemoryBudget) Register(key string, bytes int64) bool {
 	if b == nil || key == "" {
 		return false
@@ -95,6 +96,17 @@ func (b *MemoryBudget) Register(key string, bytes int64) bool {
 		bytes = 0
 	}
 	b.mu.Lock()
+	if bytes > b.limit {
+		if previous, known := b.charges[key]; known {
+			delete(b.charges, key)
+			b.used -= previous
+			b.removeOrderLocked(key)
+		}
+		listeners := b.listenersLocked()
+		b.mu.Unlock()
+		notifyEvicted(listeners, []string{key})
+		return false
+	}
 	previous, known := b.charges[key]
 	if known {
 		b.used -= previous
@@ -111,7 +123,9 @@ func (b *MemoryBudget) Register(key string, bytes int64) bool {
 }
 
 // Adjust changes the charge of an existing key without changing its recency.
-// It reports false when key was not registered.
+// It reports false when key was not registered, or when the new size no longer
+// fits the whole limit: that charge is dropped and its owner told, and the
+// other entries stay charged.
 func (b *MemoryBudget) Adjust(key string, bytes int64) bool {
 	if b == nil || key == "" {
 		return false
@@ -123,6 +137,15 @@ func (b *MemoryBudget) Adjust(key string, bytes int64) bool {
 	previous, known := b.charges[key]
 	if !known {
 		b.mu.Unlock()
+		return false
+	}
+	if bytes > b.limit {
+		delete(b.charges, key)
+		b.used -= previous
+		b.removeOrderLocked(key)
+		listeners := b.listenersLocked()
+		b.mu.Unlock()
+		notifyEvicted(listeners, []string{key})
 		return false
 	}
 	b.charges[key] = bytes
