@@ -4947,41 +4947,34 @@ await run("raw: filter by type and copy a payload", async () => {
     (await page.locator(".raw-count").innerText()).startsWith(String(total)),
     await page.locator(".raw-count").innerText());
 
-  // The raw view is rebuilt whenever the session record repaints (the stream
-  // is attached on every view), which replaces the filter input and drops what
-  // was typed. A fixed sleep cannot tell "the filter applied" from "the input
-  // was wiped and the table shows everything again", so apply the value and
-  // wait until the input still holds it AND the visible row count is the
-  // expected one; if a repaint wiped the input, fill it again and retry.
+  // The raw view is rebuilt whenever the session record repaints, so the wait
+  // goes on the visible row count rather than on a fixed sleep, and the filter
+  // text has to survive the rebuild that replaces the input.
   const visibleRows = () => page.locator(".raw-view tbody tr:not(.hidden)").count();
-  const applyFilter = async (value, want) => {
-    for (let attempt = 0; attempt < 20; attempt++) {
-      await page.fill(".raw-filter", value);
-      try {
-        await page.waitForFunction(({ expected, wanted }) => {
-          const input = document.querySelector(".raw-filter");
-          if (!input || input.value !== wanted) { return false; }
-          return document.querySelectorAll(".raw-view tbody tr:not(.hidden)").length === expected;
-        }, { expected: want, wanted: value }, { timeout: 500 });
-        return;
-      } catch (e) {
-        // timeout: the input was reset by a repaint or the filter is slow;
-        // re-fill and try again.
-      }
-    }
-  };
+  const waitVisibleRows = (want) => page.waitForFunction(
+    (expected) => document.querySelectorAll(".raw-view tbody tr:not(.hidden)").length === expected,
+    want, { timeout: 3000 }).catch(() => {});
 
-  await applyFilter("tool_call", 2);
+  await page.fill(".raw-filter", "tool_call");
+  await waitVisibleRows(2);
   const filtered = await visibleRows();
   check("按 type 过滤后只剩工具事件", filtered === 2, String(filtered));
   check("过滤后计数同步更新",
     (await page.locator(".raw-count").innerText()) === `${filtered} / ${total} 条`,
     await page.locator(".raw-count").innerText());
 
-  await applyFilter("no-such-type", 0);
+  await page.click('.seg button[data-mode="tree"]');
+  await page.click('.seg button[data-mode="raw"]');
+  await page.waitForSelector(".raw-filter", { timeout: 3000 });
+  checkEqual("重绘后过滤词仍在", await page.inputValue(".raw-filter"), "tool_call");
+  checkEqual("重绘后过滤结果仍在", await visibleRows(), 2);
+
+  await page.fill(".raw-filter", "no-such-type");
+  await waitVisibleRows(0);
   checkEqual("无匹配时没有行", await visibleRows(), 0);
 
-  await applyFilter("", total);
+  await page.fill(".raw-filter", "");
+  await waitVisibleRows(total);
   checkEqual("清空过滤后恢复全部", await visibleRows(), total);
   checkEqual("每行都有复制按钮", await page.locator(".raw-view .copy-payload").count(), total);
 
