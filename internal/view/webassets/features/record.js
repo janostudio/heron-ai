@@ -1131,7 +1131,23 @@ export function showMode(body, mode) {
     return;
   }
   body.appendChild(renderChatShell(currentRecord));
+  mountAskSlot();
   attachSessionStream(body);
+}
+
+/* renderChat builds a fresh ask slot on every paint: without mounting it here,
+ * a card that arrives on the stream or on a tab switch stays in a detached
+ * node and only shows up after the page is reloaded. */
+function mountAskSlot() {
+  var staleSlot = document.querySelector(".ask-slot");
+  if (staleSlot && staleSlot !== askSlot) { staleSlot.remove(); }
+  if (!askSlot) { return; }
+  var composerBox = document.querySelector(".composer");
+  if (composerBox && composerBox.parentElement) {
+    composerBox.parentElement.insertBefore(askSlot, composerBox);
+    return;
+  }
+  app.appendChild(askSlot);
 }
 
 /* The strip that says the current view holds the newest turns, not all of

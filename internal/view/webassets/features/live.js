@@ -305,9 +305,18 @@ export function attachSessionStream(body) {
     if (event.team_session_id && instances.indexOf(event.team_session_id) >= 0) { return true; }
     var payload = event.payload || {};
     if (payload.task_key === activeTaskKey) { return true; }
+    var teamSession = payload.team_session || {};
+    if (teamSession.task_key === activeTaskKey) { return true; }
     var message = payload.message || {};
     if (message.payload && message.payload.task_key === activeTaskKey) { return true; }
     if (event.flow_turn_id && taskTurns[event.flow_turn_id]) { return true; }
+    /* A pause or an approval is what keeps the composer's card and the stop
+     * control current while the task runs; a recall changes which turns exist,
+     * which only the server's projection can answer. */
+    if (event.type === "session.agent_turn.idle" ||
+        event.type === "session.approval.requested" ||
+        event.type === "session.approval.resolved" ||
+        event.type === "session.turn.recalled") { return true; }
     /* A new user message can open a new root of this task; the events of the
      * instance itself follow with its team_session_id. */
     return event.type === "session.turn.started" || event.type === "session.turn.ended";
@@ -382,39 +391,55 @@ export function attachSessionStream(body) {
       noteSessionSeq(sessionID, lastSeq);
     }
     resolvePendingUserMessageForEvent(sessionID, event);
+    /* The task rail, the ask card and the stop control belong to the session,
+     * not to one transcript view: these events keep them current whether the
+     * reader is in the whole conversation or in a task focus.
+     *
+     * A background Team turn has no session.turn.started of its own: it is the
+     * "running" witness while its caller looks idle. Track it explicitly so
+     * the composer offers stop and the row stays running. */
+    if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended") {
+      var teamKey = teamTurnKey(event);
+      if (teamKey) {
+        if (event.type === "session.team_turn.started") {
+          openTeamTurns[teamKey] = true;
+          setSessionRuntime(sessionID, "running");
+        } else {
+          delete openTeamTurns[teamKey];
+          if (activeTurns <= 0 && !teamTurnsOpen()) {
+            setSessionRuntime(sessionID, "done");
+            scheduleQuickPoll();
+          }
+        }
+        syncTurnChrome();
+      }
+    }
+    /* Only structure moves the task rows (an instance being created or
+     * updated, a turn starting or ending); every streamed tool call does not
+     * need the list folded again. */
+    if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended" ||
+        event.type === "session.team_session.created" || event.type === "session.team_session.updated" ||
+        event.type === "session.turn.started" || event.type === "session.turn.ended") {
+      scheduleTaskRailRefresh(sessionID);
+    }
+    /* The row's state comes from the list's answer — pushed by the workspace
+     * stream, or polled compactly when that stream is unavailable. Asking for
+     * it here is only what makes the fallback prompt. */
+    if (event.type === "session.approval.resolved" || event.type === "session.approval.requested" ||
+        event.type === "session.turn.ended" || event.type === "session.team_turn.ended") {
+      scheduleQuickPoll();
+    }
     /* In a task view the transcript is the server's filtered projection of
      * this task's thread: streamed events are not pushed into it directly, the
      * page is re-read once the burst settles. The running chrome still follows
      * the stream so the stop control does not go quiet while the task works. */
     if (activeTaskKey) {
-      if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended") {
-        var taskTurnKey = teamTurnKey(event);
-        if (taskTurnKey) {
-          if (event.type === "session.team_turn.started") {
-            openTeamTurns[taskTurnKey] = true;
-            setSessionRuntime(sessionID, "running");
-          } else {
-            delete openTeamTurns[taskTurnKey];
-            if (activeTurns <= 0 && !teamTurnsOpen()) {
-              setSessionRuntime(sessionID, "done");
-              scheduleQuickPoll();
-            }
-          }
-          syncTurnChrome();
-        }
-      } else if (event.type === "session.turn.started" && !known[event.flow_turn_id]) {
+      if (event.type === "session.turn.started" && !known[event.flow_turn_id]) {
         markTurnActive(1);
         ensureSessionRow(sessionID);
         applyRowState(sessionID, "running");
       } else if (event.type === "session.turn.ended") {
         settleTurn(event.flow_turn_id, event);
-      }
-      /* Only structure moves the task rows (a turn starting or ending, an
-       * instance being created or updated); every streamed tool call does not
-       * need the list folded again. */
-      if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended" ||
-          event.type === "session.team_session.created" || event.type === "session.team_session.updated") {
-        scheduleTaskRailRefresh(sessionID);
       }
       if (taskEventRelevant(event)) { scheduleTaskRefresh(sessionID); }
       return;
@@ -463,14 +488,6 @@ export function attachSessionStream(body) {
       renderAskInto(askSlot, currentRecord);
     }
 
-    /* The row's state comes from the list's answer — pushed by the workspace
-     * stream, or polled compactly when that stream is unavailable. Asking for
-     * it here is only what makes the fallback prompt. */
-    if (event.type === "session.approval.resolved" || event.type === "session.approval.requested" ||
-        event.type === "session.turn.ended" || event.type === "session.team_turn.ended") {
-      scheduleQuickPoll();
-    }
-
     /* A recall changes which turns exist, so the page redraws from the record
      * instead of patching what is on screen: removing one turn by hand would
      * leave the pagination cursor and the per-turn indexes describing a
@@ -487,26 +504,6 @@ export function attachSessionStream(body) {
     if (event.type === "session.turn.started") {
       setRecallEpoch(recallEpoch + 1);
       markRecallable("");
-    }
-
-    /* A background Team turn has no session.turn.started of its own: it is
-     * the "running" witness while its caller looks idle. Track it explicitly
-     * so the composer offers stop and the row stays running. */
-    if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended") {
-      var teamKey = teamTurnKey(event);
-      if (teamKey) {
-        if (event.type === "session.team_turn.started") {
-          openTeamTurns[teamKey] = true;
-          setSessionRuntime(sessionID, "running");
-        } else {
-          delete openTeamTurns[teamKey];
-          if (activeTurns <= 0 && !teamTurnsOpen()) {
-            setSessionRuntime(sessionID, "done");
-            scheduleQuickPoll();
-          }
-        }
-        syncTurnChrome();
-      }
     }
 
     /* The run board learns from team/agent session events, which do not all
