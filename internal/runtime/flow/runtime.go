@@ -178,6 +178,9 @@ type Runtime struct {
 	cronStateLoaded bool
 	cronOnce        sync.Once
 	cronSignal      chan struct{}
+	// cronDone closes when the scheduling goroutine returns; Stop waits on it
+	// so a stopped runtime leaves no writer behind for the workspace it used.
+	cronDone chan struct{}
 
 	// asyncDispatch opts the runtime into P0 mailbox dispatch: when the entry
 	// team activates a team, the work is handed to a background goroutine and
@@ -240,6 +243,9 @@ func (r *Runtime) Stop() {
 		return
 	}
 	r.stopLifecycle()
+	if r.cronDone != nil {
+		<-r.cronDone
+	}
 }
 
 // lifecycleContext is the context background work runs under. A runtime built

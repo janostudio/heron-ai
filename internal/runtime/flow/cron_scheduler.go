@@ -23,7 +23,11 @@ func (r *Runtime) StartCronSchedulerAsync() {
 		if r.cronSignal == nil {
 			r.cronSignal = make(chan struct{}, 1)
 		}
-		go r.runCronScheduler(r.lifecycleContext())
+		r.cronDone = make(chan struct{})
+		go func() {
+			defer close(r.cronDone)
+			r.runCronScheduler(r.lifecycleContext())
+		}()
 	})
 }
 
@@ -61,7 +65,15 @@ func (r *Runtime) runCronScheduler(ctx context.Context) {
 func (r *Runtime) runCronLeadership(ctx context.Context, leader *cronLeaderInfo) {
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
 	defer cancelLeader()
-	go r.heartbeatCronLeader(leaderCtx, leader, cancelLeader)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		r.heartbeatCronLeader(leaderCtx, leader, cancelLeader)
+	}()
+	defer func() {
+		cancelLeader()
+		<-heartbeatDone
+	}()
 	logging.Info("cron scheduler started", map[string]any{"pid": leader.PID})
 	metrics.Set(metricCronLeaderHeld, 1)
 	defer metrics.Set(metricCronLeaderHeld, 0)

@@ -70,6 +70,7 @@ func TestQueuedTeamRunRecoversWithItsRunner(t *testing.T) {
 
 	bundle, err := BuildRuntime(context.Background(), store, &inertModel{}, workspaceRoot, "error")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = bundle.Close() })
 
 	var final *types.ToolTask
 	require.Eventually(t, func() bool {

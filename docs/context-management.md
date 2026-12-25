@@ -320,7 +320,7 @@ agent.jsonl 记录 agent 内部行为（增量事件，非完整 prompt 快照�
 **回放恢复**（`internal/agent/replay.go`）：场景 A（TurnCompleted 续聊）时，agent
 回放 agent.jsonl，从后往前重建 active 上下文，实现"执行完再执行，context 持续"。
 
-**对话记录快照是缓存，不是事实源**：`agent-transcripts/<session>:<team>:<call>.json`
+**对话记录快照是缓存，不是事实源**：`.agents/data/sessions/<session>/transcripts/<session>:<team>:<call>.json`
 存的是模型当前看到的对话（每回合整份重写）。文件缺失时不再从空白开始，而是用
 `ReplayConversation`（`internal/agent/convlog.go`）从 agent.jsonl 重建：一次折叠产出
 两个视图——全量历史与"应用压缩边界后的上下文"；重建会跳过当前回合的事件，因为本轮

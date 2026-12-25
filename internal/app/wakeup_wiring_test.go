@@ -21,6 +21,7 @@ func TestWakeupToolsAreOnlyRegisteredInServeMode(t *testing.T) {
 
 	plain, err := BuildRuntime(context.Background(), store, &inertModel{}, workspaceRoot, "error")
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = plain.Close() })
 	_, visible := plain.ToolExecutor.ToolSchema("ScheduleWakeup")
 	require.False(t, visible, "a non-serve runtime must not expose the wake-up tool")
 	_, visible = plain.ToolExecutor.ToolSchema("CancelWakeup")
@@ -28,6 +29,7 @@ func TestWakeupToolsAreOnlyRegisteredInServeMode(t *testing.T) {
 
 	serving, err := BuildRuntime(context.Background(), store, &inertModel{}, workspaceRoot, "error", WithWakeupTools(true))
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = serving.Close() })
 	_, visible = serving.ToolExecutor.ToolSchema("ScheduleWakeup")
 	require.True(t, visible, "serve mode is where a wake-up can reach someone")
 	_, visible = serving.ToolExecutor.ToolSchema("CancelWakeup")
