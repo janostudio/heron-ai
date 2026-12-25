@@ -17,15 +17,19 @@ export var runState = { teams: [], agents: [] };
  * does not expose /api/sessions/{id}/topology. Events alone can only describe what ran; the
  * graph is what lets the board show the Teams that have not started yet. */
 
-export function resetRunState(record) {
+export function resetRunState(record, liveFromSeq) {
   runState = { teams: [], agents: [] };
   // The record is history: a Team that finished a past round has its terminal
   // event there, while the topology snapshot may rightly say that Team is
-  // running another round now. Only an event arriving after the page opened
-  // can retire a snapshot's running state, so those are marked apart.
+  // running another round now. Only an event newer than the record the
+  // topology was read with (liveFromSeq) can retire its running state, so
+  // those are marked apart.
   foldingRecord = true;
   try {
-    ((record && record.events) || []).forEach(applyRunEvent);
+    ((record && record.events) || []).forEach(function (event) {
+      foldingRecord = !(typeof liveFromSeq === "number" && (event.seq || 0) > liveFromSeq);
+      applyRunEvent(event);
+    });
   } finally {
     foldingRecord = false;
   }

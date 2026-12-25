@@ -48,6 +48,7 @@ const files = {
   taskLive: JSON.parse(await readFile(path.join(fixtures, "record-task-live.json"), "utf8")),
   streamTaskLive: await readFile(path.join(fixtures, "stream-task-live.txt"), "utf8"),
   streamTaskFocus: await readFile(path.join(fixtures, "stream-task-focus.txt"), "utf8"),
+  streamTaskRun: await readFile(path.join(fixtures, "stream-task-run.txt"), "utf8"),
 
   // Two tool rounds with thinking and no text, then the answer: the shape that
   // used to render as tools-only.
@@ -242,6 +243,7 @@ const server = createServer(async (req, res) => {
       : subscribedID === "fs_run_isolated" ? files.streamRunIsolated
       : subscribedID === "fs_task_live" ? files.streamTaskLive
       : subscribedID === "fs_task_focus" ? files.streamTaskFocus
+      : subscribedID === "fs_task_run" ? files.streamTaskRun
       : subscribedID === "fs_formats_demo" ? files.streamFormatsLong
       : files.stream;
     // Honour Last-Event-ID like the real endpoint: a subscriber that resumes
@@ -736,9 +738,15 @@ function apiRouter(options = {}) {
       if (askedTask) {
         state.topologyQueries.push(url.search);
         const perTask = files.tasks && files.tasks.topology && files.tasks.topology[graphID];
-        const scoped = perTask && perTask[askedTask];
+        let scoped = perTask && perTask[askedTask];
         if (!scoped) {
           return route.fulfill({ status: 404, contentType: "text/plain", body: `task ${askedTask} not found in session ${graphID}` });
+        }
+        if (graphID === "fs_task_run" && askedTask === "task-run") {
+          state.taskTopologyReads = (state.taskTopologyReads || 0) + 1;
+          if (state.taskTopologyReads > 1) {
+            scoped = perTask["task-run-after"] || scoped;
+          }
         }
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(scoped) });
       }
@@ -1155,6 +1163,15 @@ function apiRouter(options = {}) {
           state.taskRecordReads += 1;
           if (state.taskRecordReads > 1) {
             focused = records["task-focus-after"] || focused;
+          }
+        }
+        /* The run board's live case: the page load and the run tab's own
+         * refresh read the opened record; the re-read after the stream carries
+         * the ended turn and the new Team. */
+        if (id === "fs_task_run" && askedTask === "task-run") {
+          state.taskRunRecordReads = (state.taskRunRecordReads || 0) + 1;
+          if (state.taskRunRecordReads > 2) {
+            focused = records["task-run-after"] || focused;
           }
         }
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(focused) });
@@ -5610,6 +5627,39 @@ await run("tasks: a task view follows the stream without a reload", async () => 
   check("任务视图没有刷新页面", await page.evaluate(() => window.__stay === 1));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
+});
+
+await run("tasks: the run board follows the stream without a reload", async () => {
+  // The run tab is a status board drawn from the topology snapshot and the
+  // live event fold. In a task view the stream used to move neither: the
+  // board kept the snapshot's running Team until the page was reloaded.
+  streamStartDelayMs = 900;
+  const { context, page, state, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 }, stream: true });
+  try {
+    await page.goto(`${base}/s/fs_task_run?task=task-run`);
+    await page.waitForSelector('.task-row.active[data-task-key="task-run"]', { timeout: 5000 });
+    await page.locator('.seg button[data-mode="run"]').click();
+    await page.waitForSelector('.run-node[data-team="worker"].running', { timeout: 5000 });
+    checkEqual("打开运行板时 team 在跑", await page.locator('.run-node[data-team="worker"].running').count(), 1);
+    await page.evaluate(() => { window.__stay = 1; });
+
+    await page.waitForFunction(() => {
+      const node = document.querySelector('.run-node[data-team="worker"]');
+      return Boolean(node) && !node.classList.contains("running");
+    }, null, { timeout: 8000 });
+    check("流里结束的 team 不再标运行中",
+      await page.locator('.run-node[data-team="worker"].running').count() === 0);
+    await page.waitForSelector('.run-node[data-team="checker"].running', { timeout: 5000 });
+    check("任务新起的 team 出现在运行板并标运行中", true);
+    await page.waitForTimeout(500);
+    checkEqual("记录刷新后旧的运行状态没有回来",
+      await page.locator('.run-node[data-team="worker"].running').count(), 0);
+    check("运行板没有刷新页面", await page.evaluate(() => window.__stay === 1));
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    streamStartDelayMs = 0;
+    await context.close();
+  }
 });
 
 await browser.close();

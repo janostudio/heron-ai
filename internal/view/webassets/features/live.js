@@ -441,7 +441,12 @@ export function attachSessionStream(body) {
       } else if (event.type === "session.turn.ended") {
         settleTurn(event.flow_turn_id, event);
       }
-      if (taskEventRelevant(event)) { scheduleTaskRefresh(sessionID); }
+      /* The run board folds the same live events here as on the whole
+       * conversation: only this task's events may move a task-scoped board. */
+      if (taskEventRelevant(event)) {
+        if (applyRunEvent(event)) { refreshRunView(); }
+        scheduleTaskRefresh(sessionID);
+      }
       return;
     }
     /* The header totals are frozen at the record snapshot; fold in what the
