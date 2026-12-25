@@ -224,6 +224,58 @@ func TestResumeForToolResultWithoutTranscript(t *testing.T) {
 	require.Empty(t, recorder.recorded())
 }
 
+// 调用方的 turn 还在跑时后台任务先完成：它的 transcript 要等 turn 收尾才
+// 落盘。完成回调只触发一次，结果必须等转录出现后再写，不能当场丢掉。
+func TestResumeForToolResultWaitsForCallerTranscript(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	session := seedMailboxSession(t, rt, "fs-transcript-late", types.SessionRunning)
+	id := callerTranscriptID(session.ID, "default", "coordinator")
+
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = transcripts.Save(context.Background(), types.AgentTranscript{
+			ID:            id,
+			FlowSessionID: session.ID,
+			TeamID:        "default",
+			CallID:        "coordinator",
+			Messages: []types.Message{
+				{Role: "system", Content: "sys"},
+				{Role: "user", Content: "排查 nightly 报告失败"},
+			},
+		})
+		updated := session
+		updated.Status = types.SessionIdle
+		updated.UpdatedAt = time.Now().UTC()
+		_ = rt.appendSessionEvent(context.Background(), session.ID, storage.SessionEvent{
+			EventHeader: types.EventHeader{Type: types.EventFlowSessionUpdated, FlowSessionID: session.ID},
+			Payload:     map[string]any{"session": updated},
+		})
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := rt.ResumeForToolResult(ctx, session.ID, TeamResultSignal{
+		TaskID:     "task-1",
+		TeamID:     "owner",
+		CallerTeam: "default",
+		CallID:     "coordinator",
+		Status:     "done",
+		Reply:      "报告在第 3 行中断",
+	})
+	require.NoError(t, err)
+
+	stored, loadErr := transcripts.Load(context.Background(), id)
+	require.NoError(t, loadErr)
+	require.Len(t, stored.Messages, 4, "转录落盘后结果要追加进去")
+	require.Equal(t, "tool", stored.Messages[3].Role)
+	require.NotEmpty(t, recorder.recorded(), "结果写入后要重跑调用方回合")
+}
+
 // 同一个 Team 在同一个会话里一次只跑一轮：它是单一执行单元。第二个调用不是
 // 冲突，是排队 —— 它等第一轮腾出执行槽再跑，而不是拿着"already running"回去
 // 让调用方以为活没干。
