@@ -46,7 +46,7 @@ func eventLayer(eventType string) string {
 // eventsToLayeredSources converts session events into layer-tagged text
 // fragments for the layered summarizer.
 func eventsToLayeredSources(events []storage.SessionEvent) []LayeredSource {
-	fragments := eventFragments(events, 0)
+	fragments := eventFragments(events, 0, callAgentMap(events))
 	sources := make([]LayeredSource, 0, len(fragments))
 	for _, fragment := range fragments {
 		sources = append(sources, fragment.source)
@@ -55,14 +55,94 @@ func eventsToLayeredSources(events []storage.SessionEvent) []LayeredSource {
 }
 
 // eventOwner extracts the owner name a layer's private entries should carry.
-// Only the team id is available on the event header; an agent-layer source
-// yields no owner and its entry falls back to flow rather than being
-// attributed to a guessed agent.
-func eventOwner(event storage.SessionEvent, layer string) string {
-	if layer != "team" {
+// The team id is on the event header. Agent-layer events carry no agent id in
+// the header, so the owner comes from the payload where present and otherwise
+// from the session-scoped call_id -> agent_id index built while replaying.
+func eventOwner(event storage.SessionEvent, layer string, callAgents map[string]string) string {
+	switch layer {
+	case "team":
+		return strings.TrimSpace(event.TeamID)
+	case "agent":
+		if id := agentIDFromPayload(event.Payload); id != "" {
+			return id
+		}
+		for _, key := range []string{strings.TrimSpace(event.CallID), strings.TrimSpace(event.CallTurnID)} {
+			if key == "" {
+				continue
+			}
+			if id := strings.TrimSpace(callAgents[key]); id != "" {
+				return id
+			}
+		}
+		return ""
+	default:
 		return ""
 	}
-	return strings.TrimSpace(event.TeamID)
+}
+
+// agentIDFromPayload reads the agent id from the two payload shapes that carry
+// one: agent_session.created/updated (payload.agent_session.agent_id) and
+// spawn child events (payload.spawn.agent).
+func agentIDFromPayload(payload map[string]any) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	if raw, ok := payload["agent_session"]; ok {
+		switch session := raw.(type) {
+		case map[string]any:
+			if id := strings.TrimSpace(fmt.Sprint(session["agent_id"])); id != "" && id != "<nil>" {
+				return id
+			}
+		case types.AgentSession:
+			if id := strings.TrimSpace(session.AgentID); id != "" {
+				return id
+			}
+		}
+	}
+	if raw, ok := payload["spawn"]; ok {
+		if spawn, ok := raw.(map[string]any); ok {
+			if id := strings.TrimSpace(fmt.Sprint(spawn["agent"])); id != "" && id != "<nil>" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// callAgentMap indexes call_id -> agent_id from the agent_session events and
+// from spawn child events. Most agent-layer events carry no agent id at all,
+// so their owner is resolved by looking up the call they belong to.
+func callAgentMap(events []storage.SessionEvent) map[string]string {
+	index := map[string]string{}
+	for _, event := range events {
+		if event.Type == types.EventAgentSessionCreated || event.Type == types.EventAgentSessionUpdated {
+			var callID, agentID string
+			switch session := event.Payload["agent_session"].(type) {
+			case map[string]any:
+				callID = strings.TrimSpace(fmt.Sprint(session["call_id"]))
+				agentID = strings.TrimSpace(fmt.Sprint(session["agent_id"]))
+			case types.AgentSession:
+				callID = strings.TrimSpace(session.CallID)
+				agentID = strings.TrimSpace(session.AgentID)
+			}
+			if callID == "" || callID == "<nil>" {
+				callID = strings.TrimSpace(event.CallID)
+			}
+			if callID != "" && agentID != "" && agentID != "<nil>" {
+				index[callID] = agentID
+			}
+			continue
+		}
+		if id := agentIDFromPayload(event.Payload); id != "" {
+			if callID := strings.TrimSpace(event.CallID); callID != "" {
+				index[callID] = id
+			}
+			if turnID := strings.TrimSpace(event.CallTurnID); turnID != "" {
+				index[turnID] = id
+			}
+		}
+	}
+	return index
 }
 
 // eventSourceText renders one session event as a text fragment suitable for
@@ -170,7 +250,8 @@ func parseKnowledgeMarkdown(md, sessionID string) (knowledgeDraft, error) {
 		keys = nonEmptyStrings(meta.Keywords)
 	}
 
-	expiresAt := strings.TrimSpace(meta.ExpiresAt)
+	rawExpiresAt := strings.TrimSpace(meta.ExpiresAt)
+	expiresAt := rawExpiresAt
 	if expiresAt != "" {
 		// An unparsable timestamp is treated as "no expiry": conservative, an
 		// entry kept too long is safer than one collected by a typo.
@@ -179,7 +260,11 @@ func parseKnowledgeMarkdown(md, sessionID string) (knowledgeDraft, error) {
 		}
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
+	parsedNow := time.Now().UTC()
+	if rawExpiresAt == "" {
+		expiresAt = defaultExpiresAt(kind, parsedNow)
+	}
+	now := parsedNow.Format(time.RFC3339)
 	entry := types.KnowledgeEntry{
 		ID:            canonicalEntryID(kind, title),
 		SchemaVersion: KnowledgeSchemaVersion,
@@ -267,6 +352,24 @@ func sourceOwners(sources []LayeredSource) map[string]string {
 		}
 	}
 	return owners
+}
+
+// defaultExpiresAt is the default lifetime of an entry by kind. A kind whose
+// validity is not time-bound (rule, preference) gets none, and an unparsable
+// or unknown kind gets none either.
+func defaultExpiresAt(kind string, now time.Time) string {
+	var days int
+	switch kind {
+	case "fact":
+		days = 90
+	case "lesson", "procedure":
+		days = 180
+	case "decision":
+		days = 365
+	default:
+		return ""
+	}
+	return now.AddDate(0, 0, days).Format(time.RFC3339)
 }
 
 // shouldArchive decides whether an active entry should be archived during GC.

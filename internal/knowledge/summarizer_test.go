@@ -44,7 +44,7 @@ func TestSummarizerBuildsRequestShape(t *testing.T) {
 	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{
 		{Layer: "flow", Text: "source one"},
 		{Layer: "team", Text: "source two", Owner: "team-a"},
-	}, nil)
+	}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered returned error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSummarizerIncludesActiveEntries(t *testing.T) {
 
 	_, err := s.SummarizeLayered(context.Background(),
 		[]LayeredSource{{Layer: "flow", Text: "source"}},
-		[]ActiveEntry{{ID: "existing-1", Kind: "rule", Scope: "flow", Title: "Existing", Summary: "when it applies"}})
+		[]ActiveEntry{{ID: "existing-1", Kind: "rule", Scope: "flow", Title: "Existing", Summary: "when it applies"}}, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestSummarizerDefaultModelLeavesModelEmpty(t *testing.T) {
 	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
+	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered returned error: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestSummarizerNilResponseErrors(t *testing.T) {
 	model := &nilSummarizerModel{}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
+	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil, "", "", "")
 	if err == nil {
 		t.Fatalf("expected error on nil response")
 	}

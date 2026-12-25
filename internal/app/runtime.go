@@ -379,6 +379,81 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 			}
 			return ""
 		},
+		AgentGoal: func(agentID string) string {
+			if agentID == "" {
+				return ""
+			}
+			if current := store.Snapshot(); current != nil {
+				if a, ok := current.Agents[agentID]; ok {
+					return strings.TrimSpace(a.Persona.Goal)
+				}
+			}
+			return ""
+		},
+		TeamGoal: func(teamID string) string {
+			if teamID == "" {
+				return ""
+			}
+			if current := store.Snapshot(); current != nil {
+				if t, ok := current.Teams[teamID]; ok {
+					return strings.TrimSpace(t.Goal)
+				}
+			}
+			return ""
+		},
+		AgentProfile: func(agentID string) knowledge.AgentProfile {
+			if agentID == "" {
+				return knowledge.AgentProfile{}
+			}
+			current := store.Snapshot()
+			if current == nil {
+				return knowledge.AgentProfile{}
+			}
+			a, ok := current.Agents[agentID]
+			if !ok {
+				return knowledge.AgentProfile{}
+			}
+			var tools []string
+			tools = append(tools, a.Tools.Builtin...)
+			tools = append(tools, a.Tools.Custom...)
+			tools = append(tools, a.Tools.MCP...)
+			tools = append(tools, a.Tools.Direct...)
+			return knowledge.AgentProfile{
+				Goal:      strings.TrimSpace(a.Persona.Goal),
+				Role:      strings.TrimSpace(a.Persona.Role),
+				Backstory: strings.TrimSpace(a.Persona.Backstory),
+				Body:      a.Body,
+				Tools:     tools,
+				Skills:    a.Skills,
+				Rules:     a.Rules,
+			}
+		},
+		TeamProfile: func(teamID string) knowledge.TeamProfile {
+			if teamID == "" {
+				return knowledge.TeamProfile{}
+			}
+			current := store.Snapshot()
+			if current == nil {
+				return knowledge.TeamProfile{}
+			}
+			t, ok := current.Teams[teamID]
+			if !ok {
+				return knowledge.TeamProfile{}
+			}
+			var members []string
+			for _, call := range t.Calls {
+				if agent := strings.TrimSpace(call.AgentID); agent != "" {
+					members = append(members, agent)
+				}
+			}
+			return knowledge.TeamProfile{Goal: strings.TrimSpace(t.Goal), Members: members}
+		},
+		ExtractionRules: func() string {
+			if current := store.Snapshot(); current != nil {
+				return current.Knowledge.ExtractionRules
+			}
+			return ""
+		},
 	})
 	toolRegistry.Register(agent.NewKnowledgeTool(knowledgeDigest))
 

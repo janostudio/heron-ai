@@ -379,19 +379,6 @@ func normalizeKeySet(keys []string) map[string]struct{} {
 	return set
 }
 
-// keySetsEqual reports whether two key sets hold exactly the same values.
-func keySetsEqual(a, b map[string]struct{}) bool {
-	if len(a) == 0 || len(a) != len(b) {
-		return false
-	}
-	for key := range a {
-		if _, ok := b[key]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
 // titleTokens returns lowercase tokens of length >= 3 for a headline.
 func titleTokens(title string) []string {
 	fields := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool {

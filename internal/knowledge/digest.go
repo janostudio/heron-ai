@@ -23,6 +23,18 @@ const (
 	defaultMaxSourceChars = 4000
 	defaultMaxBatchChars  = 48000
 	maxRelatedEntries     = 8
+
+	// maxSessionEntries caps how many entries one session may add in one learn
+	// pass, so a long session cannot flood the knowledge base.
+	maxSessionEntries = 80
+	// duplicateKeyJaccard is the key-overlap threshold above which two entries
+	// of the same topic and kind count as the same subject.
+	duplicateKeyJaccard = 0.6
+	// Self-check thresholds reported as warnings after a learn pass.
+	maxTopicEntries     = 30
+	maxRootIndexBytes   = 20 * 1024
+	minEntriesForExpiry = 10
+	minExpiryCoverage   = 0.9
 )
 
 // ErrDigestBusy is returned when another digest run is in flight, either in
@@ -52,6 +64,20 @@ type DigestOptions struct {
 	// SystemPromptFile resolves a workspace-relative path whose content is used
 	// as the summarizer system prompt when SystemPrompt yields no text.
 	SystemPromptFile func() string
+	// AgentGoal resolves an agent's persona.goal. A nil resolver or an empty
+	// goal leaves layering with the goal-less rules.
+	AgentGoal func(agentID string) string
+	// TeamGoal resolves a team's goal. A nil resolver or an empty goal leaves
+	// layering with the goal-less rules.
+	TeamGoal func(teamID string) string
+	// AgentProfile resolves the agent fields an extraction rule is compiled
+	// from. It carries the goal too, so it is a superset of AgentGoal.
+	AgentProfile func(agentID string) AgentProfile
+	// TeamProfile resolves the team fields an extraction rule is compiled from.
+	TeamProfile func(teamID string) TeamProfile
+	// ExtractionRules resolves settings.knowledge.extraction_rules. Empty and
+	// "auto" compile and use rules; "off" neither reads nor compiles them.
+	ExtractionRules func() string
 	// Root is the knowledge directory (default DigestRootDir).
 	Root string
 	// SessionsDir is the session directory (default DigestSessionsDir).
@@ -73,6 +99,11 @@ type DigestService struct {
 	summaryModel     func() string
 	systemPrompt     func() string
 	systemPromptFile func() string
+	agentGoal        func(string) string
+	teamGoal         func(string) string
+	agentProfile     func(string) AgentProfile
+	teamProfile      func(string) TeamProfile
+	extractionRules  func() string
 	root             string
 	sessionsDir      string
 	maxSourceChars   int
@@ -107,6 +138,11 @@ func NewDigestService(opts DigestOptions) *DigestService {
 		summaryModel:     opts.SummaryModel,
 		systemPrompt:     opts.SystemPrompt,
 		systemPromptFile: opts.SystemPromptFile,
+		agentGoal:        opts.AgentGoal,
+		teamGoal:         opts.TeamGoal,
+		agentProfile:     opts.AgentProfile,
+		teamProfile:      opts.TeamProfile,
+		extractionRules:  opts.ExtractionRules,
 		root:             root,
 		sessionsDir:      sessionsDir,
 		maxSourceChars:   maxSourceChars,
@@ -153,10 +189,12 @@ type LearnSessionResult struct {
 	Entries   []LearnedEntry `json:"entries,omitempty"`
 	// Updated lists existing entry ids that a pass overwrote (either through
 	// the updates field or a strict duplicate match).
-	Updated  []string `json:"updated,omitempty"`
-	Warnings []string `json:"warnings"`
-	Error    string   `json:"error,omitempty"`
-	LastSeq  int64    `json:"last_seq,omitempty"`
+	Updated []string `json:"updated,omitempty"`
+	// Rules records the extraction rule state of each owner seen in this pass.
+	Rules    []RuleState `json:"rules,omitempty"`
+	Warnings []string    `json:"warnings"`
+	Error    string      `json:"error,omitempty"`
+	LastSeq  int64       `json:"last_seq,omitempty"`
 }
 
 // LearnResult is the outcome of one Learn call.
@@ -277,7 +315,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 		return result
 	}
 
-	fragments := eventFragments(newEvents, s.maxSourceChars)
+	fragments := eventFragments(newEvents, s.maxSourceChars, callAgentMap(newEvents))
 	if len(fragments) == 0 {
 		// Nothing distillable, but the checkpoint still advances so these events
 		// are not re-read on the next pass.
@@ -305,21 +343,39 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 	batches := batchFragments(fragments, s.maxBatchChars)
 	touched := map[string]bool{}
 	savedByPath := map[string]locatedEntry{}
+	ruleCache := map[string]ruleEntry{}
 
 	for _, batch := range batches {
+		if len(result.Entries) >= maxSessionEntries {
+			result.Warnings = append(result.Warnings, fmt.Sprintf(
+				"session %s reached the per-session entry cap (%d); remaining events stay unlearned for the next pass",
+				sessionID, maxSessionEntries))
+			break
+		}
 		sources := make([]LayeredSource, 0, len(batch))
 		for _, fragment := range batch {
 			sources = append(sources, fragment.source)
 		}
 		owners := sourceOwners(sources)
+		agentGoal := s.resolveAgentGoal(owners["agent"], &result)
+		teamGoal := s.resolveTeamGoal(owners["team"], &result)
+		ruleText := s.resolveBatchRule(ctx, owners, model, ruleCache, &result)
 		related := s.relatedEntries(ctx, sources, owners)
-		docs, err := summarizer.SummarizeLayered(ctx, sources, related)
+		docs, err := summarizer.SummarizeLayered(ctx, sources, related, agentGoal, teamGoal, ruleText)
 		if err != nil {
 			result.Status = LearnStatusFailed
 			result.Error = fmt.Sprintf("summarize knowledge: %v", err)
 			break
 		}
+		limitReached := false
 		for _, md := range docs {
+			if len(result.Entries) >= maxSessionEntries {
+				result.Warnings = append(result.Warnings, fmt.Sprintf(
+					"session %s reached the per-session entry cap (%d); remaining events stay unlearned for the next pass",
+					sessionID, maxSessionEntries))
+				limitReached = true
+				break
+			}
 			draft, parseErr := parseKnowledgeMarkdown(md, sessionID)
 			if parseErr != nil {
 				preview := truncateText(strings.Join(strings.Fields(md), " "), 160)
@@ -410,6 +466,9 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 			})
 		}
 
+		if limitReached {
+			break
+		}
 		batchLastSeq := batch[len(batch)-1].seq
 		if err := s.progress.Update(sessionID, batchLastSeq); err != nil {
 			result.Status = LearnStatusFailed
@@ -422,6 +481,9 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 
 	s.repairLearnedLinks(ctx, savedByPath, visibleRoots)
 	result.Warnings = append(result.Warnings, s.rebuildIndexes(ctx, touched)...)
+	gcResult := s.gcLocked(ctx)
+	result.Warnings = append(result.Warnings, gcResult.Warnings...)
+	result.Warnings = append(result.Warnings, s.selfCheckAfterLearn(ctx, touched, &result)...)
 	if result.Status != LearnStatusFailed {
 		if len(result.Entries) > 0 {
 			result.Status = LearnStatusLearned
@@ -442,19 +504,21 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 	return result
 }
 
-// strictDuplicate finds an active entry of the same kind whose key set equals
-// the candidate's. Different ids with the same kind and keys are treated as the
-// same topic: the caller reuses the existing id and overwrites that entry
-// rather than creating a second file.
+// strictDuplicate finds an active entry in the same store that describes the
+// same subject: same topic, same kind, and overlapping keys (Jaccard >= 0.6, or
+// one key set is a subset of the other). The caller reuses the existing id and
+// overwrites that entry rather than creating a second file. Only the target
+// store is searched, so one owner's entries never collide with another's.
 func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.KnowledgeEntry) (*types.KnowledgeEntry, error) {
-	if len(normalizeKeySet(candidate.Keys)) == 0 {
+	candidateKeys := normalizeKeySet(candidate.Keys)
+	if len(candidateKeys) == 0 {
 		return nil, nil
 	}
 	entries, err := store.Load(ctx)
 	if err != nil {
 		return nil, err
 	}
-	candidateKeys := normalizeKeySet(candidate.Keys)
+	candidateTopic := normalizeTopic(candidate.Topic)
 	for i := range entries {
 		entry := entries[i]
 		if entry.Status != "active" || entry.Kind != candidate.Kind || !isLearnManagedEntry(entry) {
@@ -463,11 +527,37 @@ func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.
 		if entry.ID == candidate.ID {
 			continue
 		}
-		if keySetsEqual(normalizeKeySet(entry.Keys), candidateKeys) {
+		if normalizeTopic(entry.Topic) != candidateTopic {
+			continue
+		}
+		if keySetsOverlap(normalizeKeySet(entry.Keys), candidateKeys) {
 			return &entry, nil
 		}
 	}
 	return nil, nil
+}
+
+// keySetsOverlap reports whether two key sets are the same subject: one is a
+// subset of the other, or their Jaccard similarity is at least
+// duplicateKeyJaccard.
+func keySetsOverlap(a, b map[string]struct{}) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	intersection := 0
+	for key := range a {
+		if _, ok := b[key]; ok {
+			intersection++
+		}
+	}
+	if intersection == 0 {
+		return false
+	}
+	if intersection == len(a) || intersection == len(b) {
+		return true
+	}
+	union := len(a) + len(b) - intersection
+	return float64(intersection)/float64(union) >= duplicateKeyJaccard
 }
 
 // resolveLearnSystemPrompt returns the configured summarizer system prompt or
@@ -669,6 +759,12 @@ func (s *DigestService) relatedEntries(ctx context.Context, sources []LayeredSou
 		return nil
 	}
 	roots := []string{s.root}
+	if agent := strings.TrimSpace(owners["agent"]); agent != "" {
+		root := s.agentKnowledgeRoot(agent)
+		if s.files.Exists(root) {
+			roots = append(roots, root)
+		}
+	}
 	if team := strings.TrimSpace(owners["team"]); team != "" {
 		root := s.teamKnowledgeRoot(team)
 		if s.files.Exists(root) {
@@ -737,7 +833,8 @@ func (s *DigestService) relatedEntries(ctx context.Context, sources []LayeredSou
 }
 
 // eventFragments renders the new events into budgeted source fragments.
-func eventFragments(events []storage.SessionEvent, maxSourceChars int) []eventFragment {
+// callAgents resolves the owner of agent-layer events that carry no agent id.
+func eventFragments(events []storage.SessionEvent, maxSourceChars int, callAgents map[string]string) []eventFragment {
 	var fragments []eventFragment
 	for _, event := range events {
 		layer := eventLayer(event.Type)
@@ -748,13 +845,19 @@ func eventFragments(events []storage.SessionEvent, maxSourceChars int) []eventFr
 		text = truncateText(text, maxSourceChars)
 		fragments = append(fragments, eventFragment{
 			seq:    event.Seq,
-			source: LayeredSource{Layer: layer, Text: text, Owner: eventOwner(event, layer)},
+			source: LayeredSource{Layer: layer, Text: text, Owner: eventOwner(event, layer, callAgents)},
 		})
 	}
 	return fragments
 }
 
 // batchFragments groups fragments so one request stays under maxBatchChars.
+// A batch holds exactly one ownership group (layer + owner): sourceOwners
+// keeps only the first non-empty owner per layer, so a fragment of another
+// owner — including an owner-less fragment — in the same batch would be
+// attributed to that first owner. Cutting only cuts, it never reorders, so
+// fragments stay in increasing seq order and the checkpoint still advances
+// monotonically.
 func batchFragments(fragments []eventFragment, maxBatchChars int) [][]eventFragment {
 	if maxBatchChars <= 0 {
 		maxBatchChars = defaultMaxBatchChars
@@ -762,15 +865,19 @@ func batchFragments(fragments []eventFragment, maxBatchChars int) [][]eventFragm
 	var batches [][]eventFragment
 	var current []eventFragment
 	size := 0
+	group := ""
 	for _, fragment := range fragments {
 		length := len(fragment.source.Text)
-		if len(current) > 0 && size+length > maxBatchChars {
+		key := strings.TrimSpace(fragment.source.Layer) + "\x00" + strings.TrimSpace(fragment.source.Owner)
+		groupChanged := len(current) > 0 && key != group
+		if len(current) > 0 && (groupChanged || size+length > maxBatchChars) {
 			batches = append(batches, current)
 			current = nil
 			size = 0
 		}
 		current = append(current, fragment)
 		size += length
+		group = key
 	}
 	if len(current) > 0 {
 		batches = append(batches, current)
@@ -796,6 +903,12 @@ func (s *DigestService) GC(ctx context.Context) (GCResult, error) {
 	}
 	defer release()
 
+	return s.gcLocked(ctx), nil
+}
+
+// gcLocked is GC without the in-process and cross-process locks, for callers
+// that already hold them (the end of a learn pass).
+func (s *DigestService) gcLocked(ctx context.Context) GCResult {
 	result := GCResult{Archived: []string{}, Warnings: []string{}}
 	touched := map[string]bool{}
 	now := s.now()
@@ -822,7 +935,220 @@ func (s *DigestService) GC(ctx context.Context) (GCResult, error) {
 	result.Warnings = append(result.Warnings, s.rebuildIndexes(ctx, touched)...)
 	result.Count = len(result.Archived)
 	logging.Info("knowledge gc", map[string]any{"archived": result.Count, "warnings": len(result.Warnings)})
-	return result, nil
+	return result
+}
+
+// ruleEntry caches one owner's extraction rule for the duration of a session so
+// the same owner is compiled at most once per learn pass.
+type ruleEntry struct {
+	text string
+}
+
+// extractionRulesEnabled reports whether rules are compiled and appended.
+func (s *DigestService) extractionRulesEnabled() bool {
+	if s.extractionRules == nil {
+		return true
+	}
+	return strings.ToLower(strings.TrimSpace(s.extractionRules())) != ExtractionRulesOff
+}
+
+// resolveBatchRule loads or compiles the extraction rule of the owners present
+// in one batch and returns the text to append to the built-in prompt. Any
+// failure degrades to the generic rules plus the goal text: a missing or
+// broken rule never fails a learn pass.
+func (s *DigestService) resolveBatchRule(ctx context.Context, owners map[string]string, model string, cache map[string]ruleEntry, result *LearnSessionResult) string {
+	if !s.extractionRulesEnabled() {
+		return ""
+	}
+	var parts []string
+	for _, item := range []struct {
+		scope string
+		owner string
+	}{
+		{"agent", strings.TrimSpace(owners["agent"])},
+		{"team", strings.TrimSpace(owners["team"])},
+	} {
+		if item.owner == "" {
+			continue
+		}
+		text, state := s.resolveOwnerRule(ctx, item.scope, item.owner, model, cache, result)
+		result.Rules = appendRuleState(result.Rules, state)
+		if state.Status == RuleStatusFailed {
+			continue
+		}
+		if strings.TrimSpace(text) != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func appendRuleState(list []RuleState, state RuleState) []RuleState {
+	for i := range list {
+		if list[i].Scope == state.Scope && list[i].Owner == state.Owner {
+			list[i] = state
+			return list
+		}
+	}
+	return append(list, state)
+}
+
+func (s *DigestService) resolveOwnerRule(ctx context.Context, scope, owner, model string, cache map[string]ruleEntry, result *LearnSessionResult) (string, RuleState) {
+	key := scope + "/" + owner
+	if cached, ok := cache[key]; ok {
+		if cached.text == "" {
+			return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+		}
+		return cached.text, RuleState{Scope: scope, Owner: owner, Status: RuleStatusReused}
+	}
+	var agent AgentProfile
+	var team TeamProfile
+	switch scope {
+	case "agent":
+		if s.agentProfile == nil {
+			cache[key] = ruleEntry{}
+			return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+		}
+		agent = s.agentProfile(owner)
+	default:
+		if s.teamProfile == nil {
+			cache[key] = ruleEntry{}
+			return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+		}
+		team = s.teamProfile(owner)
+	}
+	fingerprint := ruleFingerprint(scope, agent, team)
+	existing, err := LoadRule(s.files, s.root, scope, owner)
+	if err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("load extraction rule %s %q: %v", scope, owner, err))
+	}
+	if existing != nil && existing.Fingerprint == fingerprint && strings.TrimSpace(existing.Body) != "" {
+		cache[key] = ruleEntry{text: existing.Body}
+		return existing.Body, RuleState{Scope: scope, Owner: owner, Status: RuleStatusReused, Fingerprint: fingerprint}
+	}
+	compiled, compileErr := s.CompileRule(ctx, scope, owner, agent, team, model)
+	if compileErr != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"compile extraction rule %s %q: %v; falling back to the generic rules", scope, owner, compileErr))
+		cache[key] = ruleEntry{}
+		return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+	}
+	status := RuleStatusCompiled
+	if existing != nil && normalizeRuleBody(existing.Body) == normalizeRuleBody(compiled) {
+		status = RuleStatusUnchanged
+	}
+	rule := ExtractionRule{
+		SchemaVersion: KnowledgeSchemaVersion,
+		Scope:         scope,
+		Owner:         owner,
+		Fingerprint:   fingerprint,
+		GeneratedAt:   s.now().Format(time.RFC3339),
+		Body:          compiled,
+	}
+	if err := SaveRule(s.files, s.root, rule); err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("save extraction rule %s %q: %v", scope, owner, err))
+		cache[key] = ruleEntry{}
+		return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+	}
+	cache[key] = ruleEntry{text: compiled}
+	return compiled, RuleState{Scope: scope, Owner: owner, Status: status, Fingerprint: fingerprint}
+}
+
+// resolveAgentGoal reads an agent's persona.goal through the resolver. A nil
+// resolver or an empty goal yields the empty string (goal-less layering), and
+// a missing definition is reported as a warning rather than a failure.
+func (s *DigestService) resolveAgentGoal(agentID string, result *LearnSessionResult) string {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return ""
+	}
+	if s.agentGoal == nil && s.agentProfile != nil {
+		if goal := strings.TrimSpace(s.agentProfile(agentID).Goal); goal != "" {
+			return goal
+		}
+	}
+	if s.agentGoal == nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"agent %q goal is unavailable; layering falls back to flow", agentID))
+		return ""
+	}
+	goal := strings.TrimSpace(s.agentGoal(agentID))
+	if goal == "" {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"agent %q has no persona.goal; layering falls back to flow", agentID))
+	}
+	return goal
+}
+
+// resolveTeamGoal is resolveAgentGoal for a team.
+func (s *DigestService) resolveTeamGoal(teamID string, result *LearnSessionResult) string {
+	teamID = strings.TrimSpace(teamID)
+	if teamID == "" {
+		return ""
+	}
+	if s.teamGoal == nil && s.teamProfile != nil {
+		if goal := strings.TrimSpace(s.teamProfile(teamID).Goal); goal != "" {
+			return goal
+		}
+	}
+	if s.teamGoal == nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"team %q goal is unavailable; layering falls back to flow", teamID))
+		return ""
+	}
+	goal := strings.TrimSpace(s.teamGoal(teamID))
+	if goal == "" {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"team %q has no goal; layering falls back to flow", teamID))
+	}
+	return goal
+}
+
+// selfCheckAfterLearn reports the thresholds a learn pass crossed: a topic over
+// maxTopicEntries, a root index over maxRootIndexBytes, or an expires_at
+// coverage below minExpiryCoverage. It warns and never fails: extraction must
+// not turn into a hard failure because a topic grew.
+func (s *DigestService) selfCheckAfterLearn(ctx context.Context, touched map[string]bool, result *LearnSessionResult) []string {
+	var warnings []string
+	for root := range touched {
+		entries, err := NewMarkdownStore(s.files, root).Load(ctx)
+		if err != nil {
+			continue
+		}
+		byTopic := map[string]int{}
+		covered := 0
+		for _, entry := range entries {
+			topic := normalizeTopic(entry.Topic)
+			if topic == "" {
+				topic = topicFromPath(root, entry.Path)
+			}
+			byTopic[topic]++
+			if strings.TrimSpace(entry.ExpiresAt) != "" {
+				covered++
+			}
+		}
+		for topic, count := range byTopic {
+			if count > maxTopicEntries {
+				warnings = append(warnings, fmt.Sprintf(
+					"topic %s has %d entries (over %d); consider curating it", topic, count, maxTopicEntries))
+				logging.Warn("knowledge topic over threshold", map[string]any{
+					"root": root, "topic": topic, "entries": count,
+				})
+			}
+		}
+		if data, err := s.files.Read(root + "/index.md"); err == nil && len(data) > maxRootIndexBytes {
+			warnings = append(warnings, fmt.Sprintf(
+				"root index %s/index.md is %d bytes (over %d)", root, len(data), maxRootIndexBytes))
+			logging.Warn("knowledge root index over threshold", map[string]any{
+				"root": root, "bytes": len(data),
+			})
+		}
+		if total := len(entries); total >= minEntriesForExpiry && float64(covered)/float64(total) < minExpiryCoverage {
+			warnings = append(warnings, fmt.Sprintf(
+				"expires_at coverage in %s is %d/%d (below %.0f%%)", root, covered, total, minExpiryCoverage*100))
+		}
+	}
+	return warnings
 }
 
 type locatedEntry struct {
