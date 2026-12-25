@@ -425,34 +425,6 @@ func TestAppendUnique(t *testing.T) {
 	}
 }
 
-func TestLimitCalls(t *testing.T) {
-	calls := map[string]types.Call{
-		"a": {ID: "a"},
-		"b": {ID: "b"},
-		"c": {ID: "c"},
-	}
-
-	t.Run("max zero returns unchanged", func(t *testing.T) {
-		limited := limitCalls(calls, 0)
-		assert.Len(t, limited, 3)
-	})
-
-	t.Run("max negative returns unchanged", func(t *testing.T) {
-		limited := limitCalls(calls, -1)
-		assert.Len(t, limited, 3)
-	})
-
-	t.Run("max greater than len returns unchanged", func(t *testing.T) {
-		limited := limitCalls(calls, 10)
-		assert.Len(t, limited, 3)
-	})
-
-	t.Run("truncates to max", func(t *testing.T) {
-		limited := limitCalls(calls, 2)
-		assert.Len(t, limited, 2)
-	})
-}
-
 func TestShouldReceiveInput(t *testing.T) {
 	tests := []struct {
 		name     string

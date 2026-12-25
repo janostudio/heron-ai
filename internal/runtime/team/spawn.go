@@ -17,10 +17,10 @@ import (
 // runState is the Run-loop scheduling state (design 21 §4.4). It owns the
 // remaining/completed call sets plus the explicit spawn-group registry, so
 // Spawn(wait=false, deliver=downstream) can insert synthetic child calls from
-// inside a parent call's execution goroutine while the main loop is blocked
-// in runBatch. All access is serialized by mu: the main loop between batches,
-// the insertion channel during batches, and record selection inside batch
-// goroutines.
+// inside a parent call's execution goroutine while the scheduler loop is
+// waiting for running calls. All access is serialized by mu: the scheduler
+// loop between completions, the insertion path during a call's execution, and
+// record selection inside call goroutines.
 type runState struct {
 	mu        sync.Mutex
 	remaining map[string]types.Call
