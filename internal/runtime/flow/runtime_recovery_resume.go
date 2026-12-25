@@ -220,6 +220,7 @@ func (r *Runtime) resumeDispatchedTeam(
 	result, runErr := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session,
 		teamCallInputText(spec.Item), nil, []activation{work}, turnOriginMailbox, time.Time{}, nil, nil)
 	if runErr != nil {
+		r.closeTerminalRecovery(ctx, sessionID, target, request, runErr.Error())
 		logging.Warn("durable recovery retry failed", map[string]any{
 			"flow_session_id": sessionID,
 			"team_id":         spec.TeamID,
@@ -234,6 +235,7 @@ func (r *Runtime) resumeDispatchedTeam(
 		if !ok {
 			reason = "recovery turn produced no team result"
 		}
+		r.closeTerminalRecovery(ctx, sessionID, target, request, reason)
 		logging.Warn("durable recovery retry failed", map[string]any{
 			"flow_session_id": sessionID,
 			"team_id":         spec.TeamID,
@@ -342,6 +344,47 @@ func (r *Runtime) appendRecoveryCompleted(
 			RecoveryOf:    recoveryTargetID(target),
 		},
 		Payload: map[string]any{"request": request, "target": target},
+	})
+}
+
+// terminalRecoveryError reports a retry failure no later attempt can fix: the
+// checkpoint belongs to a definition that no longer exists, so retrying the
+// same target fails identically forever.
+func terminalRecoveryError(message string) bool {
+	return strings.Contains(message, "cannot be resumed") && strings.Contains(message, "checkpoint")
+}
+
+// closeTerminalRecovery closes a target whose retry failed for good. Without
+// it the target stays in the interrupted list and every /recovery call retries
+// it again, each attempt producing another failure and wake-up.
+func (r *Runtime) closeTerminalRecovery(ctx context.Context, sessionID string, target types.InterruptedExecution, request types.RecoveryRequest, reason string) {
+	if !terminalRecoveryError(reason) {
+		return
+	}
+	if err := r.appendRecoveryFailed(ctx, sessionID, target, request, reason); err != nil {
+		logging.Warn("recovery terminal failure could not be recorded", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         target.TeamID,
+			"error":           err.Error(),
+		})
+	}
+}
+
+func (r *Runtime) appendRecoveryFailed(ctx context.Context, sessionID string, target types.InterruptedExecution, request types.RecoveryRequest, reason string) error {
+	return r.appendSessionEvent(ctx, sessionID, storage.SessionEvent{
+		EventHeader: types.EventHeader{
+			Type:          types.EventRecoveryFailed,
+			FlowSessionID: sessionID,
+			FlowTurnID:    target.FlowTurnID,
+			TeamID:        target.TeamID,
+			TeamTurnID:    target.TeamTurnID,
+			CallID:        target.CallID,
+			CallTurnID:    target.CallTurnID,
+			CallType:      target.CallType,
+			Attempt:       target.Attempt + 1,
+			RecoveryOf:    recoveryTargetID(target),
+		},
+		Payload: map[string]any{"request": request, "target": target, "error": reason},
 	})
 }
 

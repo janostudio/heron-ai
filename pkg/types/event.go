@@ -87,6 +87,10 @@ const (
 	EventDefinitionPublished = "session.definition.published"
 	EventRecoveryRequested   = "session.recovery.requested"
 	EventRecoveryCompleted   = "session.recovery.completed"
+	// EventRecoveryFailed closes a target whose retry failed for good (the
+	// checkpoint was written under a definition that no longer exists): it is
+	// no longer reported as interrupted, so later /recovery calls stop retrying.
+	EventRecoveryFailed = "session.recovery.failed"
 	// EventRecoveryAbandoned records that the reader gave up on the unfinished
 	// executions of this session (a cancel): every execution that started
 	// before this event is no longer reported as interrupted.

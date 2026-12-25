@@ -149,7 +149,8 @@ build_target:
 
 > Team State 与 per-call Agent State 只落盘，**不再拼进 prompt**：把上一轮的答复当作
 > `next_steps` 注入，会让它成为下一轮任务的"结论"。Agent 的 state 是一个目录
-> （`state/index.md` + 每 block 一个文件），按 agent 实例隔离存储，走 `State` 工具按需读取（见
+> （`state/index.md` + 每 block 一个文件），按 agent 实例隔离存储，未完成的
+> `next_steps` 每轮以 `[待办清单]` 注入 prompt，其余 block 走 `State` 工具按需读取（见
 > [agent.md](./agent.md#state-tool)）；Team/per-call state 没有读取
 > 工具，仅作为审计与恢复记录保留 `record_ids` / `workspace` 引用。
 

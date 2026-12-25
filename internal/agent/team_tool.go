@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/state"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -30,6 +31,16 @@ type TeamTool struct {
 	tasks        *AsyncToolExecutor
 	catalog      types.TeamCatalog
 	continuation types.TaskContinuationResolver
+	states       *state.Store
+}
+
+// SetStateStore wires the Agent state store used to validate todo_refs
+// against the caller's open next_steps.
+func (t *TeamTool) SetStateStore(store *state.Store) {
+	if t == nil {
+		return
+	}
+	t.states = store
 }
 
 func NewTeamTool(runner types.TeamRunner) *TeamTool {
@@ -109,6 +120,14 @@ func (t *TeamTool) Parameters() map[string]any {
 			"type":        "array",
 			"description": "Flow record names to hand to the Team as structured input, in addition to what its binding inputs declare. Name only records you can read or produced yourself; the callee reads them without declaring them in its inputs.",
 		},
+		"todo_refs": map[string]any{
+			"type":        "array",
+			"description": "Open todo refs from your own State next_steps that this dispatch works on (e.g. [\"B1\",\"B3\"]). The engine rejects a ref that is not open, and shows them on your task ledger.",
+		},
+		"dedupe_key": map[string]any{
+			"type":        "string",
+			"description": "Optional identity for one logical dispatch (e.g. \"check:task-1:rev-abc\"). A second dispatch from this instance to the same Team with the same key returns the earlier outcome or handle instead of starting another turn.",
+		},
 	}
 }
 
@@ -145,6 +164,18 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 				teamID, identity.req.TeamID, strings.Join(identity.req.AllowedTeams, ", "))), nil
 		}
 	}
+	todoRefs := normalizeTodoRefs(stringListParam(params, "todo_refs"))
+	dedupeKey := strings.TrimSpace(stringParam(params, "dedupe_key"))
+	if len(todoRefs) > 0 {
+		if err := t.validateTodoRefs(ctx, todoRefs); err != nil {
+			return teamError(err.Error()), nil
+		}
+	}
+	if dedupeKey != "" {
+		if reused := t.reuseDedupeDispatch(ctx, teamID, dedupeKey); reused != nil {
+			return reused, nil
+		}
+	}
 	spec := teamCallSpecFromContext(ctx, teamID, item)
 	spec.Summary = summary
 	taskKey := strings.TrimSpace(stringParam(params, "task_key"))
@@ -163,6 +194,8 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	spec.TaskKey = taskKey
 	spec.DispatchParams = stringMapParam(params, "params")
 	spec.Records = stringListParam(params, "records")
+	spec.TodoRefs = todoRefs
+	spec.DedupeKey = dedupeKey
 	spec.DispatchedAt = time.Now().UTC()
 	if since := types.RecordScopeSinceFromContext(ctx); !since.IsZero() {
 		spec.RecordSince = since
@@ -219,6 +252,128 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	}, nil
 }
 
+func normalizeTodoRefs(refs []string) []string {
+	out := make([]string, 0, len(refs))
+	seen := map[string]bool{}
+	for _, raw := range refs {
+		ref := strings.ToUpper(strings.TrimSpace(raw))
+		if ref == "" || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		out = append(out, ref)
+	}
+	return out
+}
+
+// validateTodoRefs checks every ref names an unfinished next_steps item of the
+// caller. A closed or unknown item means the dispatch is working on something
+// already done or never planned — the shape a redundant re-dispatch takes.
+func (t *TeamTool) validateTodoRefs(ctx context.Context, refs []string) error {
+	if t == nil || t.states == nil {
+		return nil
+	}
+	agentID := currentAgentID(ctx)
+	if agentID == "" {
+		return nil
+	}
+	store, err := stateStoreForContext(t.states, ctx)
+	if err != nil {
+		return nil
+	}
+	open, err := openTodoRefs(ctx, store, agentID)
+	if err != nil {
+		return nil
+	}
+	var missing []string
+	for _, ref := range refs {
+		if _, ok := open[ref]; !ok {
+			missing = append(missing, ref)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	openList := strings.Join(sortedTodoRefs(open), ", ")
+	if openList == "" {
+		openList = "（空）"
+	}
+	return fmt.Errorf(
+		"todo_refs 里这些条目在 State next_steps 中没有处于未完成状态：%s；当前未完成：%s。先用 State(action=\"list\", field=\"next_steps\") 查看清单，只派 open 的条目",
+		strings.Join(missing, ", "), openList)
+}
+
+// reuseDedupeDispatch returns the earlier dispatch's result or handle when the
+// same caller already sent this logical task to the same Team. A completed
+// success reuses its answer and an in-flight duplicate gets the handle instead
+// of a second turn; a failed task is not reused because retrying it is the
+// legitimate second dispatch.
+func (t *TeamTool) reuseDedupeDispatch(ctx context.Context, teamID, key string) *types.ToolResult {
+	if t == nil || t.tasks == nil || key == "" {
+		return nil
+	}
+	identity := spawnIdentityFromContext(ctx)
+	if identity == nil {
+		return nil
+	}
+	callerSession := strings.TrimSpace(identity.req.TeamSessionID)
+	flowSession := strings.TrimSpace(identity.req.FlowSessionID)
+	if callerSession == "" {
+		return nil
+	}
+	tasks, err := t.tasks.List(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, task := range tasks {
+		if task.ToolName != TeamRunToolName {
+			continue
+		}
+		if keyValue, _ := task.Arguments["dedupe_key"].(string); keyValue != key {
+			continue
+		}
+		if taskTeam, _ := task.Arguments["team_id"].(string); taskTeam != teamID {
+			continue
+		}
+		if flowSession != "" && task.FlowSessionID != "" && task.FlowSessionID != flowSession {
+			continue
+		}
+		if !dispatchedByTask(task, callerSession) {
+			continue
+		}
+		switch task.Status {
+		case types.ToolTaskCompleted:
+			if task.Result != nil && task.Result.Success {
+				return &types.ToolResult{
+					Success: true,
+					Content: fmt.Sprintf(
+						"同一调用此前已完成（dedupe_key=%q，handle=%s），直接复用它的结论、未重复执行：\n\n%s",
+						key, task.ID, task.Result.Content),
+					Metadata: map[string]any{"reused": true, "dedupe_key": key, "task_id": task.ID},
+				}
+			}
+		case types.ToolTaskQueued, types.ToolTaskRunning:
+			return &types.ToolResult{
+				Success: true,
+				Content: fmt.Sprintf(
+					"同一调用（dedupe_key=%q）还在进行中（handle=%s），不要重复派发；等它的结果回流再继续。",
+					key, task.ID),
+				Metadata: map[string]any{"duplicate": true, "dedupe_key": key, "task_id": task.ID},
+			}
+		}
+	}
+	return nil
+}
+
+func dispatchedByTask(task types.ToolTask, callerSession string) bool {
+	raw, _ := task.Arguments["dispatched_by"].(map[string]any)
+	if raw == nil {
+		return false
+	}
+	id, _ := raw["team_session_id"].(string)
+	return id != "" && id == callerSession
+}
+
 // resolveContinuation asks the Flow runtime which existing task_key a
 // continue_of reference names. Only the runtime holds the session's task tree,
 // and only its answer can reopen the same instance.
@@ -268,6 +423,8 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 		Item:           args["item"],
 		DispatchParams: stringMapParam(args, "params"),
 		Records:        stringListParam(args, "records"),
+		TodoRefs:       stringListParam(args, "todo_refs"),
+		DedupeKey:      stringParam(args, "dedupe_key"),
 	}
 	if spec.TeamID == "" {
 		return teamError("Team call is missing team_id"), nil
@@ -427,6 +584,12 @@ func teamRunArguments(spec types.TeamCallSpec) map[string]any {
 	}
 	if len(spec.Records) > 0 {
 		arguments["records"] = spec.Records
+	}
+	if len(spec.TodoRefs) > 0 {
+		arguments["todo_refs"] = spec.TodoRefs
+	}
+	if spec.DedupeKey != "" {
+		arguments["dedupe_key"] = spec.DedupeKey
 	}
 	if spec.DispatchedBy != nil {
 		arguments["dispatched_by"] = map[string]any{

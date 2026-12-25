@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/state"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -57,6 +58,19 @@ type TurnLoop struct {
 	// match what the agent may actually call. Optional: without it the Script
 	// tool never appears in a schema, which keeps the feature off by default.
 	scriptDescriber func(names []string) string
+	// states backs the per-turn todo block: State is not injected into the
+	// prompt, so without this the agent only sees its next_steps when it
+	// remembers to call State(list). Optional: nil keeps the old behaviour.
+	states *state.Store
+}
+
+// SetStateStore wires the Agent state store used to surface the unfinished
+// todo list in each turn's prompt.
+func (t *TurnLoop) SetStateStore(store *state.Store) {
+	if t == nil {
+		return
+	}
+	t.states = store
 }
 
 // ModelContextSizer is an optional provider capability. The Agent package
@@ -297,6 +311,13 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	)
 	if req.ResumeCheckpointID == "" {
 		contextBlocks := t.contextPolicy.Build(req)
+		if todoText := t.stateTodoBlock(ctx, agent); todoText != "" {
+			contextBlocks = append(contextBlocks, types.ContextBlock{
+				Kind: types.ContextBlockStateTodo, Text: todoText, Source: "harness",
+				Stability: types.ContextStabilityDynamic, Placement: types.ContextPlacementUser,
+				Priority: 75, Compressible: false,
+			})
+		}
 		if validateErr := ValidateContextBlocks(contextBlocks); validateErr != nil {
 			t.emitErrorHook(ctx, agent, req, 0, validateErr)
 			return nil, fmt.Errorf("context blocks: %w", validateErr)

@@ -313,6 +313,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// atomicity; the shared lock set is reused across paths.
 	stateStore := state.NewStore(files, state.Limits{})
 	stateStore.SetLocks(agentStateLocks)
+	turnLoop.SetStateStore(stateStore)
 	// Spawn (design 20/21, batch A): the tool executes child turns through the
 	// same TurnLoop and persists agent-instance state under the workspace
 	// data dir. Agents must declare Spawn in tools.builtin to see it; everyone
@@ -524,6 +525,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// recovery for free. TeamRun is internal — only a task created by TeamTool
 	// reaches it.
 	teamTool := agent.NewTeamTool(nil)
+	teamTool.SetStateStore(stateStore)
 	// The catalog is the model's view of the Flow's edges: what it may hand work
 	// to, and why it would pick each one.
 	listTeamsTool := agent.NewListTeamsTool(nil)

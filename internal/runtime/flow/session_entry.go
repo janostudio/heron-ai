@@ -574,6 +574,7 @@ func (r *Runtime) Recover(ctx context.Context, sessionID string, req types.Recov
 		go func() {
 			result, runErr := r.runTurnWithActivationsAndContext(base, defs, session, input, nil, []activation{work})
 			if runErr != nil {
+				r.closeTerminalRecovery(base, session.ID, targetRef, req, runErr.Error())
 				logging.Warn("recovery retry failed", map[string]any{"session": session.ID, "error": runErr.Error()})
 				return
 			}

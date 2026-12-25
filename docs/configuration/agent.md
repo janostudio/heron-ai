@@ -210,7 +210,7 @@ Built-in tools:
 | `Spawn` | Spawn a child agent | |
 | `Collect` | Collect spawned results | Auto-granted when `Spawn` or `Team` is declared |
 | `ListTeams` / `Team` / `TeamSession` | Discover and hand work to other Teams | Parameters, and how the answer comes back, are in `builtin/skills/heron-ai-config/references/handoff.md` |
-| `State` | Read/write the agent's cross-session todo state (goal, next_steps, …) | Not injected: the prompt carries a pointer and the agent reads blocks on demand (see [State Tool](#state-tool)) |
+| `State` | Read/write the agent's cross-session todo state (goal, next_steps, …) | Unfinished `next_steps` are injected each turn as a `[待办清单]` block; the other blocks are read on demand through the State tool (see [State Tool](#state-tool)) |
 | `Config` | Read the configuration this runtime is serving: flow graph, team calls, agent prompts and models | The published snapshot, with `settings.json` overrides already applied — not the files on disk |
 | `Record` | Read this conversation's event timeline and published records | `layer` = `all` / `flow` / `team` / `agent` / `trace`; another session id is refused |
 | `Logs` | Read and filter the engine's log for one day | Filter by `level` / `span_id` / `contains`; defaults to the current session |
@@ -468,7 +468,7 @@ delegation goes through the Flow's `can_activate` bindings plus the `Team` /
 
 `State` 是 agent 的待办与备忘（区别于 knowledge 的固化知识）。它在磁盘上是一个**目录**：一个 block 一个文件，外加一份 `index.md` 摘要。状态按**agent 实例**隔离：共享 team 实例按会话一份（同一会话内该 agent 的多次调用共享），isolated 实例（`<flow_session_id>:<team>:<seq>`）各有一份，互不可见。
 
-**state 不注入 prompt。** 引擎只注入一段固定指针（`state_pointer`，`Placement: system`、`Stability: stable`），说明目录位置和读取规则；条目靠 agent 调 `State` 按需读取。原因：把快照拼进 prompt 后，上一轮的结论会被当成这一轮的结果，实测导致多 agent 协作时答非所问。
+**只有未完成的 `next_steps` 每轮注入 prompt**（`state_todo` 上下文块，注入为 `[待办清单]`，最多 12 条、每条截断 120 字符，已完成的条目被隐藏）；其余 block 与指针仍按需：引擎注入一段固定指针（`state_pointer`，`Placement: system`、`Stability: stable`）说明目录位置和读取规则，条目靠 agent 调 `State` 按需读取。原因：把整份快照拼进 prompt 会把上一轮的结论当成这一轮的结果，实测导致多 agent 协作时答非所问；只注入未关闭的 todo 不带入已完成结论，并让待办清单随关闭项变短。
 
 在 `tools.builtin` 声明 `State` 后，agent 可调用：
 
