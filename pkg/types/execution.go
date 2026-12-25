@@ -132,6 +132,13 @@ const ContextBlockStateTodo = "state_todo"
 // carries the same user sentence again.
 const ContextBlockTurnOrigin = "turn_origin"
 
+// ContextBlockSessionEnv is the block kind that names the session this turn
+// belongs to: the flow/team session ids and the session temporary directory,
+// the same values a Bash process receives as HERON_* environment variables.
+// Without it a model addressing `.agents/data/sessions/<flow_session_id>/tmp/`
+// has to guess the id instead of reading it.
+const ContextBlockSessionEnv = "session_env"
+
 // ContextBlockReplyTask is the block kind a message written from a task view
 // carries: the message still goes to the Flow's entry Team, and this block
 // names the task it replies to. The renderer puts it in the harness reminder

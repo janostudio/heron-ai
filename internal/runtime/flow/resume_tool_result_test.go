@@ -101,6 +101,11 @@ func TestResumeForToolResultAppendsToolResult(t *testing.T) {
 	originBlock := recorder.blockOfKind(types.ContextBlockTurnOrigin)
 	require.NotNil(t, originBlock, "结果回流回合要让模型知道这一轮是在转述派出去的结果")
 	require.Contains(t, originBlock.Text, "relay that conclusion")
+
+	envBlock := recorder.blockOfKind(types.ContextBlockSessionEnv)
+	require.NotNil(t, envBlock, "会话身份要随每轮注入，模型才能直接说出自己的临时目录")
+	require.Contains(t, envBlock.Text, session.ID)
+	require.Contains(t, envBlock.Text, ".agents/data/sessions/"+session.ID+"/tmp")
 }
 
 // 普通回合派发了后台 Team 任务后应按正常回合收尾为 idle；否则结果回调

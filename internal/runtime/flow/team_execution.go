@@ -144,6 +144,10 @@ func (r *Runtime) executeTeamTurn(
 			Stability: "dynamic", Priority: 60, Compressible: false,
 		})
 	}
+	teamBlocks = append(teamBlocks, types.ContextBlock{
+		Kind: types.ContextBlockSessionEnv, Text: sessionEnvironmentText(session.ID, teamSession.ID), Source: "harness",
+		Stability: "dynamic", Priority: 55, Compressible: false,
+	})
 	if ledger := r.TaskLedger(ctx, session.ID, teamSession.ID); ledger != "" {
 		teamBlocks = append(teamBlocks, types.ContextBlock{
 			Kind: types.ContextBlockTaskLedger, Text: ledger, Source: "harness",
