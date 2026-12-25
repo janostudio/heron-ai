@@ -678,12 +678,6 @@ body { overflow: hidden; }
 .welcome p { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .welcome .welcome-hint { margin-top: 10px; font-size: var(--fs-xs); color: var(--text-3); }
 .turn-usage { font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.load-older { display: block; width: 100%; margin-bottom: 14px; padding: 6px; cursor: pointer;
-  border: 1px dashed var(--border-strong); border-radius: var(--r-block);
-  font: inherit; font-size: var(--fs-sm); color: var(--text-2); background: transparent; }
-.load-older:hover { background: var(--bg-subtle); }
-.load-older.is-loading { cursor: progress; }
-.load-older-text { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 /* .turn-expand is a hook, not a look: the control wears .turn-process, the same
    fold the live renderer closes when a turn ends. */
 .history-note { margin: 0 0 14px; font-size: var(--fs-sm); }
@@ -1667,7 +1661,6 @@ body.turn-interrupted .live-pill { color: var(--warn); }
   .row-archive:active { opacity: 1; }
   .ask-input, .ask-submit, .ask-approve, .ask-deny { height: 42px; }
   .ask-option { min-height: 44px; }
-  .load-older { padding: 12px 6px; }
 }
 
 @media (max-width: 640px) {

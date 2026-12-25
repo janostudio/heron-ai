@@ -33,9 +33,9 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 | sidebar: a hidden tab stops polling and asks again when visible | 页面隐藏时停止状态轮询、不拉列表；回到前台补问一次 |
 | record: single agent | 发送者标签（单 Team 会话不重复 Team 名）、正文取 `reply` 而非信封、原始输出折叠默认收起、每条消息时间、回合计时只在末尾出现一次、工具行状态与输出、单个来源不单独折叠 |
 | record: one request holds the newest page | 一次请求拿到最新的一页回合（`limit_turns`），不再按 `after_seq` 串行拉全量 |
-| record: older turns load by scrolling | 首屏只渲染最新一页回合；滚到顶部按 `before` 取更早的一页，插入后视口不跳，取完不再有加载条 |
+| record: older turns load by scrolling | 首屏只渲染最新一页回合；滚到顶部按 `before` 取更早的一页，插入后视口不跳；没有单独的加载更早按钮块 |
 | record: a folded turn brings its own process | 记录里被折叠的回合不等人点：页面自己从轮次端点取回过程，入口只在取回失败时留下 |
-| record: a failed older page keeps the rest | 更早的一页取不到时保留已加载的回合，提示失败并留下可重试的加载条 |
+| record: a failed older page keeps the rest | 更早的一页取不到时保留已加载的回合，提示失败、不自动重试（滚离顶部再回来可重试），没有加载条 |
 | record: switching views re-reads the open session | 切 tab 重新读当前会话并用新答案重绘（新事件不刷新页面就能看到）、只读当前会话不重新拉列表、连续切 tab 只发一次请求 |
 | record: switching tabs returns to the transcript's place | 切到别的 tab 再切回「对话」时回到原来的滚动位置；原来贴着底部时切回仍贴着底部 |
 | record: multiple agents | 发送者同时给出 team 与 agent（`default / coordinator`、`probe / terrain`、`facts / inspect`、`repo-info / inspect`、`analyze / analyst`）、工具按消息边界分成默认收起的折叠组（单个工具也折叠，摘要写出那次调用） |
