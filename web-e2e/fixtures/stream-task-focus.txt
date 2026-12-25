@@ -1,0 +1,9 @@
+id: 5
+data: {"seq": 5, "type": "session.team_session.created", "flow_session_id": "fs_task_focus", "team_session_id": "fs_task_focus:worker:2", "team_id": "worker", "created_at": "2026-12-02T10:00:05.000Z", "payload": {"team_session": {"id": "fs_task_focus:worker:2", "team_id": "worker", "lifecycle": "isolated", "task_key": "task-focus", "status": "running"}}}
+
+id: 6
+data: {"seq": 6, "type": "session.team_session.updated", "flow_session_id": "fs_task_focus", "team_session_id": "fs_task_focus:worker:2", "team_id": "worker", "created_at": "2026-12-02T10:00:06.000Z", "payload": {"team_session": {"id": "fs_task_focus:worker:2", "team_id": "worker", "lifecycle": "isolated", "task_key": "task-focus", "status": "running"}}}
+
+id: 7
+data: {"seq": 7, "type": "session.agent_turn.idle", "flow_session_id": "fs_task_focus", "flow_turn_id": "ft_focus", "team_turn_id": "tt_focus", "team_id": "worker", "created_at": "2026-12-02T10:00:07.000Z", "payload": {"call_result": {"status": "waiting_input", "checkpoint": {"pending_input": {"header": "继续确认", "question": "继续下一步吗？", "options": ["继续", "停止"]}}}}}
+

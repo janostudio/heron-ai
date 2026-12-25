@@ -7,7 +7,7 @@ import { app, sidebar } from "../core/refs.js";
 import { activeSessionID, activeTaskKey, askSlot, chatFollow, currentMode, currentRecord, scrollToBottom, topologyState, setActiveSessionID, setActiveTurns, setChatFollow, setCurrentMode, setCurrentRecord, setScrollToBottom, setTopologyState } from "../core/state.js";
 import { chatAtBottom, recordPane, scrollRecordToBottom, setRecordView } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
-import { renderRaw, renderRunners, renderTree, renderWaterfall, resetRunState } from "./board.js";
+import { refreshRunView, renderRaw, renderRunners, renderTree, renderWaterfall, resetRunState } from "./board.js";
 import { focusComposer, renderComposer } from "./composer.js";
 import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, syncTurnChrome } from "./live.js";
 import { sessionRuntime, setSessionRuntime } from "../core/runtime.js";
@@ -334,6 +334,12 @@ export function syncRefreshNotice(text) {
  * once. */
 export var recordRefresh = null;
 
+/* The last event sequence of the record the topology snapshot was read with.
+ * Replaying a refreshed record marks everything past it as live, so the run
+ * board keeps a state the stream already retired instead of letting the
+ * snapshot's older reading take it back. */
+var topologySnapshotSeq = 0;
+
 export function refreshRecord(sessionID) {
   if (!sessionID) { return null; }
   var scope = historyScopeKey(sessionID);
@@ -400,7 +406,8 @@ export function applyRecord(record) {
 
   setCurrentRecord(record);
   indexCallAgents(record, topologyState);
-  resetRunState(record);
+  resetRunState(record, topologySnapshotSeq);
+  refreshTaskTopology(record);
   syncRefreshNotice("");
 
   var heading = sessionHeading(record);
@@ -414,6 +421,28 @@ export function applyRecord(record) {
   if (currentMode === "chat") { rememberChatPlace(); }
   showMode(body, currentMode);
   if (currentMode === "chat") { restoreChatPlace(); }
+}
+
+/* A task's team set grows as later stages run. The topology snapshot is read
+ * when the page opens; when a refreshed record names a Team the snapshot does
+ * not carry, reading it again is what lets the run board draw that Team. */
+function refreshTaskTopology(record) {
+  var task = record && record.task;
+  if (!task || !topologyState) { return; }
+  var known = {};
+  (topologyState.teams || []).forEach(function (team) { known[team.name] = true; });
+  var missing = (task.teams || []).some(function (name) { return !known[name]; });
+  if (!missing) { return; }
+  var sessionID = recordSessionID(record);
+  apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/topology?task_key=" +
+    encodeURIComponent(task.task_key))
+    .then(function (response) { return response.ok ? response.json() : null; })
+    .then(function (topology) {
+      if (!topology || currentRecord !== record) { return; }
+      setTopologyState(topology);
+      refreshRunView();
+    })
+    .catch(function () { /* the board keeps the snapshot it has */ });
 }
 
 /* The header counters are computed from the record when the page loads. A
@@ -822,6 +851,7 @@ export function paintRecord(sessionID, record, topology) {
   record.topology = topology || null;
   checkInterrupted(sessionID);
   setTopologyState(topology || null);
+  topologySnapshotSeq = Math.max(lastSeqOf(record), record.latest_seq || 0);
   indexCallAgents(record, topologyState);
   resetRunState(record);
   // A conversation with nothing in it renders the same chrome as one with
@@ -1131,7 +1161,23 @@ export function showMode(body, mode) {
     return;
   }
   body.appendChild(renderChatShell(currentRecord));
+  mountAskSlot();
   attachSessionStream(body);
+}
+
+/* renderChat builds a fresh ask slot on every paint: without mounting it here,
+ * a card that arrives on the stream or on a tab switch stays in a detached
+ * node and only shows up after the page is reloaded. */
+function mountAskSlot() {
+  var staleSlot = document.querySelector(".ask-slot");
+  if (staleSlot && staleSlot !== askSlot) { staleSlot.remove(); }
+  if (!askSlot) { return; }
+  var composerBox = document.querySelector(".composer");
+  if (composerBox && composerBox.parentElement) {
+    composerBox.parentElement.insertBefore(askSlot, composerBox);
+    return;
+  }
+  app.appendChild(askSlot);
 }
 
 /* The strip that says the current view holds the newest turns, not all of

@@ -43,6 +43,12 @@ const files = {
   // lists them, and a task view is the server-filtered projection of one.
   taskRecord: JSON.parse(await readFile(path.join(fixtures, "record-tasks.json"), "utf8")),
   tasks: JSON.parse(await readFile(path.join(fixtures, "tasks.json"), "utf8")),
+  // A session whose task is open: the stream drives the rail and the task view
+  // without a reload.
+  taskLive: JSON.parse(await readFile(path.join(fixtures, "record-task-live.json"), "utf8")),
+  streamTaskLive: await readFile(path.join(fixtures, "stream-task-live.txt"), "utf8"),
+  streamTaskFocus: await readFile(path.join(fixtures, "stream-task-focus.txt"), "utf8"),
+  streamTaskRun: await readFile(path.join(fixtures, "stream-task-run.txt"), "utf8"),
 
   // Two tool rounds with thinking and no text, then the answer: the shape that
   // used to render as tools-only.
@@ -235,6 +241,9 @@ const server = createServer(async (req, res) => {
       : subscribedID === "fs_live_refresh" ? files.streamLiveRefresh
       : subscribedID === "fs_run_live" ? files.streamRunLive
       : subscribedID === "fs_run_isolated" ? files.streamRunIsolated
+      : subscribedID === "fs_task_live" ? files.streamTaskLive
+      : subscribedID === "fs_task_focus" ? files.streamTaskFocus
+      : subscribedID === "fs_task_run" ? files.streamTaskRun
       : subscribedID === "fs_formats_demo" ? files.streamFormatsLong
       : files.stream;
     // Honour Last-Event-ID like the real endpoint: a subscriber that resumes
@@ -463,7 +472,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, nodeQueries: [], topologyQueries: [], agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {} };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, nodeQueries: [], topologyQueries: [], agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {}, taskRequests: [], taskRecordReads: 0 };
   // A session created from the UI is in the real index the moment it is
   // created; the fixture list has to grow the same way, or the sidebar
   // assertions would be checking a list the server would never return.
@@ -729,9 +738,15 @@ function apiRouter(options = {}) {
       if (askedTask) {
         state.topologyQueries.push(url.search);
         const perTask = files.tasks && files.tasks.topology && files.tasks.topology[graphID];
-        const scoped = perTask && perTask[askedTask];
+        let scoped = perTask && perTask[askedTask];
         if (!scoped) {
           return route.fulfill({ status: 404, contentType: "text/plain", body: `task ${askedTask} not found in session ${graphID}` });
+        }
+        if (graphID === "fs_task_run" && askedTask === "task-run") {
+          state.taskTopologyReads = (state.taskTopologyReads || 0) + 1;
+          if (state.taskTopologyReads > 1) {
+            scoped = perTask["task-run-after"] || scoped;
+          }
         }
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(scoped) });
       }
@@ -1072,6 +1087,7 @@ function apiRouter(options = {}) {
         : id === "fs_ask" ? files.ask
 
         : id === "fs_tasks" ? files.taskRecord
+        : id === "fs_task_live" ? files.taskLive
         : id === "fs_links" ? files.links
         : files.single;
 
@@ -1112,7 +1128,13 @@ function apiRouter(options = {}) {
     const tasksPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/tasks$/);
     if (tasksPath && request.method() === "GET") {
       const id = decodeURIComponent(tasksPath[1]);
-      const view = files.tasks && files.tasks.sidebar && files.tasks.sidebar[id];
+      state.taskRequests.push(id);
+      let view = files.tasks && files.tasks.sidebar && files.tasks.sidebar[id];
+      /* The rail's live case: the fold the page opened with has the task
+       * running; every fold after the stream reports the end is finished. */
+      if (id === "fs_task_live" && state.taskRequests.filter((item) => item === id).length > 1) {
+        view = files.tasks.sidebar.fs_task_live_done;
+      }
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -1130,9 +1152,27 @@ function apiRouter(options = {}) {
       const askedTask = url.searchParams.get("task_key");
       if (askedTask) {
         const records = (files.tasks && files.tasks.records && files.tasks.records[id]) || {};
-        const focused = records[askedTask];
+        let focused = records[askedTask];
         if (!focused) {
           return route.fulfill({ status: 404, contentType: "text/plain", body: `task ${askedTask} not found in session ${id}` });
+        }
+        /* The task view's live case: the first read is the record the page
+         * opened with; the re-read after the stream carries the new instance,
+         * the reply and the question card. */
+        if (id === "fs_task_focus" && askedTask === "task-focus") {
+          state.taskRecordReads += 1;
+          if (state.taskRecordReads > 1) {
+            focused = records["task-focus-after"] || focused;
+          }
+        }
+        /* The run board's live case: the page load and the run tab's own
+         * refresh read the opened record; the re-read after the stream carries
+         * the ended turn and the new Team. */
+        if (id === "fs_task_run" && askedTask === "task-run") {
+          state.taskRunRecordReads = (state.taskRunRecordReads || 0) + 1;
+          if (state.taskRunRecordReads > 2) {
+            focused = records["task-run-after"] || focused;
+          }
         }
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(focused) });
       }
@@ -5532,6 +5572,94 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   check("未知任务提示任务不存在", (await page.locator(".error-box").innerText()).includes("该任务不存在"));
 
   await context.close();
+});
+
+/* ---------- the task rail and a task view follow the stream ---------- */
+await run("tasks: the rail follows the stream without a reload", async () => {
+  // The rail is the page's own panel, not part of the transcript: it used to
+  // be drawn on the route change only, so a task ending in the open stream
+  // kept its old state until a reload.
+  const { context, page, state, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 }, stream: true });
+  await page.goto(`${base}/s/fs_task_live`);
+  await page.waitForSelector('.task-row[data-task-key="task-live"]', { timeout: 5000 });
+  checkEqual("打开时任务在跑", await page.locator('.task-row[data-task-key="task-live"]').getAttribute("data-state"), "running");
+  checkEqual("打开时任务计数", await page.locator(".task-head .task-count").innerText(), "1");
+
+  const before = state.taskRequests.filter((id) => id === "fs_task_live").length;
+  await page.evaluate(() => { window.__stay = 1; });
+
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.task-row[data-task-key="task-live"]');
+    return Boolean(row) && row.getAttribute("data-state") === "done";
+  }, null, { timeout: 5000 });
+  checkEqual("流里结束的任务改成已完成",
+    await page.locator('.task-row[data-task-key="task-live"] .task-row-state').innerText(), "已完成");
+  check("流推送后任务列重新取过", state.taskRequests.filter((id) => id === "fs_task_live").length > before,
+    state.taskRequests.join(" | "));
+  check("任务列没有刷新页面", await page.evaluate(() => window.__stay === 1));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+await run("tasks: a task view follows the stream without a reload", async () => {
+  // In a task view the transcript is the server's filtered projection. A new
+  // instance of the task arriving on the stream has to re-read that
+  // projection: the old gate only matched instances the record already named,
+  // so the task's later work and its question card waited for a reload.
+  const { context, page, state, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 }, stream: true });
+  await page.goto(`${base}/s/fs_task_focus?task=task-focus`);
+  await page.waitForSelector('.task-row.active[data-task-key="task-focus"]', { timeout: 5000 });
+  checkEqual("任务视图打开时只读一次记录", state.taskRecordReads, 1);
+  checkEqual("打开时没有等待确认卡片", await page.locator(".ask-card").count(), 0);
+  await page.evaluate(() => { window.__stay = 1; });
+
+  await page.waitForFunction(() => {
+    const chat = document.querySelector(".chat");
+    return Boolean(chat) && chat.innerText.includes("第二轮结果已经回来了。");
+  }, null, { timeout: 5000 });
+  check("流推送后任务视图的会话流已更新",
+    (await page.locator(".chat").innerText()).includes("第二轮结果已经回来了。"));
+  check("任务视图重新读过记录", state.taskRecordReads > 1, String(state.taskRecordReads));
+  await page.waitForSelector(".ask-card", { timeout: 5000 });
+  check("等待确认卡片不刷新就出现",
+    (await page.locator(".ask-card").innerText()).includes("继续下一步吗？"),
+    await page.locator(".ask-card").innerText());
+  check("任务视图没有刷新页面", await page.evaluate(() => window.__stay === 1));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+await run("tasks: the run board follows the stream without a reload", async () => {
+  // The run tab is a status board drawn from the topology snapshot and the
+  // live event fold. In a task view the stream used to move neither: the
+  // board kept the snapshot's running Team until the page was reloaded.
+  streamStartDelayMs = 900;
+  const { context, page, state, errors } = await newPage(browser, { viewport: { width: 1280, height: 720 }, stream: true });
+  try {
+    await page.goto(`${base}/s/fs_task_run?task=task-run`);
+    await page.waitForSelector('.task-row.active[data-task-key="task-run"]', { timeout: 5000 });
+    await page.locator('.seg button[data-mode="run"]').click();
+    await page.waitForSelector('.run-node[data-team="worker"].running', { timeout: 5000 });
+    checkEqual("打开运行板时 team 在跑", await page.locator('.run-node[data-team="worker"].running').count(), 1);
+    await page.evaluate(() => { window.__stay = 1; });
+
+    await page.waitForFunction(() => {
+      const node = document.querySelector('.run-node[data-team="worker"]');
+      return Boolean(node) && !node.classList.contains("running");
+    }, null, { timeout: 8000 });
+    check("流里结束的 team 不再标运行中",
+      await page.locator('.run-node[data-team="worker"].running').count() === 0);
+    await page.waitForSelector('.run-node[data-team="checker"].running', { timeout: 5000 });
+    check("任务新起的 team 出现在运行板并标运行中", true);
+    await page.waitForTimeout(500);
+    checkEqual("记录刷新后旧的运行状态没有回来",
+      await page.locator('.run-node[data-team="worker"].running').count(), 0);
+    check("运行板没有刷新页面", await page.evaluate(() => window.__stay === 1));
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    streamStartDelayMs = 0;
+    await context.close();
+  }
 });
 
 await browser.close();
