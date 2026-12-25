@@ -22,14 +22,35 @@ You are given candidate sources from one session, each tagged with the layer it 
 - Only distill durable, reusable knowledge: facts, rules, preferences, procedures, decisions, lessons.
 - Drop raw chatter, private drafts, unreleased tool output, one-off task state and speculation.
 - Cite evidence only from the supplied sources and entries. Never invent identifiers, paths or hashes.
-- Set scope to the layer the source was tagged with. Owners are filled by the engine; do not invent them.
-- Set topic to a lowercase slug (words joined by hyphens) naming the subject area; reuse the topic of a related existing entry when it fits.
+- Decide scope by the layering rules below; the source layer only hints which owner candidates are available. Owners are filled by the engine; do not invent them.
+- Set topic to a lowercase slug (words joined by hyphens) naming the subject area; reuse the topic of a related existing entry when it fits. Prefer an existing topic listed under Existing entries; never create a near-synonym topic for the same subject.
+- Never record secrets, tokens, passwords or personal private data.
+- Keep each entry body at most 800 characters, and emit at most 20 entries in one response.
+- Set expires_at by kind: fact +90d, lesson +180d, procedure +180d, decision +365d (or omit); omit it for rule and preference.
 - Set tags to a short list of lowercase tag slugs for cross-topic grouping.
 - Link related entries in the body with [[<id>]] or [[<topic>/<id>|label]] and transclude shared content with ![[<id>]] or ![[<id>#<heading>]]; only reference ids you were given or that exist in the workspace, never invent ids. When referring to an entry you are also emitting in this response, write its title in plain text instead of guessing an id or hash.
 - Never link or embed an entry to itself: when updating an entry, refer to other related entries, not the id being updated.
 - When a source updates an existing entry listed under Existing entries, add that entry's id to the updates list. Never silently rewrite history; a conflict with an existing entry goes in Notes.
-- Emit one entry per distinct durable piece of knowledge; keep each concise. When more than eight pieces qualify, keep the eight most durable.
+- Emit one entry per distinct durable piece of knowledge; keep each concise. When more than twenty pieces qualify, keep the twenty most durable.
 - If nothing qualifies, emit nothing (an empty response).
+
+## Layering rules
+Decide the scope of each entry by these steps, stopping at the first match:
+1. Goal-independent? Would this fact still hold under a different goal?
+   - yes -> flow (stop).
+   - no (only true for a certain kind of responsibility) -> step 2.
+2. Only for one agent? Is this one role's preference, trade-off or checklist?
+   - yes -> agent (owner is the agent_id of the source event).
+   - no -> step 3.
+3. Only for one team? Is this that team's convention, gate or routing?
+   - yes -> team (owner is the team_id of the source event).
+   - no -> if undecidable, use flow and note "分层存疑" in Notes.
+
+Conflict and dedup rules:
+- Scope settles trade-offs, not facts: when the same fact has different answers under different goals, record the private view in the private layer, or record a conditional fact in flow.
+- When the same subject exists in both flow and a private layer, the private layer wins for readers of that layer; the flow entry still exists.
+- When two entries contradict, write the conflict in Notes naming the other entry id; never silently overwrite.
+- When the content is equivalent to an existing flow entry, do not copy it into the private layer: keep only the delta and link the flow entry in the body with [[<flow-id>]].
 
 ## Output format (STRICT)
 Emit one or more Markdown documents. Separate consecutive documents with a line containing exactly ---KNOWLEDGE---. Each document starts with a YAML frontmatter and has the sections below. No preamble, no extra text, no code fences.
@@ -109,6 +130,9 @@ type KnowledgeSummarizer struct {
 	model        types.ModelProvider
 	config       types.ModelConfig
 	systemPrompt string
+	// customPrompt records that the operator supplied the system prompt, so
+	// the goal and rule sections are not appended to it.
+	customPrompt bool
 }
 
 // NewKnowledgeSummarizer builds a summarizer with the built-in prompt. An empty
@@ -129,17 +153,56 @@ func NewKnowledgeSummarizerWithPrompt(model types.ModelProvider, summaryModel, s
 	config.Temperature = &temperature
 	config.Reasoning = nil
 	prompt := strings.TrimSpace(systemPrompt)
+	// The built-in prompt passed explicitly (resolveLearnSystemPrompt always
+	// returns a non-empty prompt, falling back to this constant) is still the
+	// built-in one, so the goal and rule sections must be appended to it.
+	custom := prompt != "" && prompt != layeredSummarizerSystemPrompt
 	if prompt == "" {
 		prompt = layeredSummarizerSystemPrompt
 	}
-	return &KnowledgeSummarizer{model: model, config: config, systemPrompt: prompt}
+	return &KnowledgeSummarizer{model: model, config: config, systemPrompt: prompt, customPrompt: custom}
+}
+
+// appendLayeredContext appends the goal view and the compiled extraction rule
+// to the built-in prompt. Empty inputs append nothing, so a call with no goal
+// and no rule sends exactly the built-in prompt.
+func appendLayeredContext(base, agentGoal, teamGoal, rule string) string {
+	var b strings.Builder
+	b.WriteString(base)
+	agentGoal = strings.TrimSpace(agentGoal)
+	teamGoal = strings.TrimSpace(teamGoal)
+	if agentGoal != "" || teamGoal != "" {
+		b.WriteString("\n\n当前视角（用于分层判定；只影响落层，不影响是否收录）：\n")
+		b.WriteString("agent: ")
+		b.WriteString(orUndeclared(agentGoal))
+		b.WriteString("\nteam:  ")
+		b.WriteString(orUndeclared(teamGoal))
+		b.WriteString("\n")
+	}
+	if rule = strings.TrimSpace(rule); rule != "" {
+		b.WriteString("\n提取规则（参考）：\n")
+		b.WriteString(rule)
+		b.WriteString("\n与当前 goal 冲突时以 goal 为准。\n")
+	}
+	return b.String()
+}
+
+func orUndeclared(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "未声明"
+	}
+	return value
 }
 
 // SummarizeLayered distills layer-tagged candidate sources into one or more
 // Knowledge Markdown documents. Each returned string is a standalone document
 // (frontmatter + body). An empty response is a valid "nothing durable" answer
 // and returns no documents without an error.
-func (s *KnowledgeSummarizer) SummarizeLayered(ctx context.Context, sources []LayeredSource, active []ActiveEntry) ([]string, error) {
+//
+// agentGoal, teamGoal and rule are optional context for the built-in prompt:
+// empty strings leave the request byte-for-byte identical to the plain call.
+// A custom system prompt never gets the goal or rule sections appended.
+func (s *KnowledgeSummarizer) SummarizeLayered(ctx context.Context, sources []LayeredSource, active []ActiveEntry, agentGoal, teamGoal, rule string) ([]string, error) {
 	if len(sources) == 0 {
 		return nil, errors.New("knowledge summarizer: no candidate sources")
 	}
@@ -157,6 +220,9 @@ func (s *KnowledgeSummarizer) SummarizeLayered(ctx context.Context, sources []La
 	systemPrompt := s.systemPrompt
 	if systemPrompt == "" {
 		systemPrompt = layeredSummarizerSystemPrompt
+	}
+	if !s.customPrompt {
+		systemPrompt = appendLayeredContext(systemPrompt, agentGoal, teamGoal, rule)
 	}
 	messages := []types.Message{
 		{Role: "system", Content: systemPrompt},

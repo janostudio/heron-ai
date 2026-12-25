@@ -36,6 +36,8 @@ type KnowledgeConfig struct {
 	Prompt string `json:"prompt,omitempty"`
 	// PromptFile 为 workspace 相对路径，文件内容作为 learn 总结的系统提示词；Prompt 非空时忽略。
 	PromptFile string `json:"prompt_file,omitempty"`
+	// ExtractionRules 控制 per-scope 提取规则：auto（默认，空值同 auto）自动编译并生效；off 不读不编译。
+	ExtractionRules string `json:"extraction_rules,omitempty"`
 }
 
 // ScriptConfig 配置 REPL 代码模式工具，对应 settings.json 的 tools.repl 段。

@@ -169,7 +169,7 @@ Return ONLY one JSON object:
 
 Rules:
 - Use only ids present in the input; never invent ids.
-- archive an entry only when its metadata clearly shows it is obsolete or wrong.
+- archive an entry only when its metadata clearly shows it is obsolete or wrong, or when it is expired, long unupdated (an old updated_at), confidence=low, overlaps another entry of the same topic, or contains secrets or personal data.
 - merge entries only when they are clearly duplicates of one topic; keep_id is the entry to keep, drop_ids are archived.
 - Propose at most 20 operations.
 - Return {"operations":[]} when nothing should change.`

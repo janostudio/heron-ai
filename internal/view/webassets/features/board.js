@@ -1284,8 +1284,16 @@ export function paintNodeDetail(container, node, record) {
 }
 
 /* ---------- raw ---------- */
+/* The raw view is rebuilt from scratch on every repaint (a session refresh
+ * replaces the whole pane), so the filter text cannot live in the input alone:
+ * it is kept here and put back into the fresh input of the same session. */
+var rawFilter = { sessionID: "", query: "" };
+
 export function renderRaw(record) {
   var events = record.events || [];
+  if (rawFilter.sessionID !== activeSessionID) {
+    rawFilter = { sessionID: activeSessionID, query: "" };
+  }
 
   // 136 events is normal for one question: scanning them for the failed tool
   // call or the record publish is the actual work here, so the type filter and
@@ -1293,7 +1301,8 @@ export function renderRaw(record) {
   var filter = el("input", {
     class: "raw-filter",
     type: "search",
-    placeholder: "按 type 过滤，例如 tool_call / record / model_response"
+    placeholder: "按 type 过滤，例如 tool_call / record / model_response",
+    value: rawFilter.query
   });
   var count = el("span", { class: "raw-count" });
   var bar = el("div", { class: "raw-bar" }, filter, count);
@@ -1337,7 +1346,10 @@ export function renderRaw(record) {
     count.textContent = shown + " / " + rows.length + " 条";
     return shown;
   }
-  filter.addEventListener("input", applyFilter);
+  filter.addEventListener("input", function () {
+    rawFilter.query = filter.value;
+    applyFilter();
+  });
   applyFilter();
 
   var wrap = el("div", { class: "raw-view" }, bar, table);

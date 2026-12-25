@@ -388,6 +388,12 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 		current, statusErr := rt.RecoveryStatus(ctx, sessionID)
 		return statusErr == nil && len(current.Interrupted) == 0
 	}, 5*time.Second, 20*time.Millisecond)
+
+	// The resumed Team's dispatcher owns its goroutine and keeps writing the
+	// delivered event and the result message after the interrupted list clears;
+	// let it finish before t.TempDir()'s RemoveAll runs, or the cleanup races
+	// those writes and fails with "directory not empty" on Linux.
+	waitForDispatchersDone(t, rt, sessionID)
 }
 
 // A durable resume runs the Team's calls around the checkpoint, so a command

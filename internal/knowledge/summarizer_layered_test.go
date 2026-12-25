@@ -13,7 +13,7 @@ func TestSummarizeLayeredSplitsDocuments(t *testing.T) {
 	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{
 		{Layer: "flow", Text: "source flow"},
 		{Layer: "agent", Text: "source agent"},
-	}, nil)
+	}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestSummarizeLayeredTagsSourcesWithLayer(t *testing.T) {
 
 	_, err := s.SummarizeLayered(context.Background(), []LayeredSource{
 		{Layer: "team", Text: "team note"},
-	}, nil)
+	}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestSummarizeLayeredUsesCustomSystemPrompt(t *testing.T) {
 	model := &capturingSummarizerModel{text: "---\nkind: fact\nconfidence: high\n---\n\nbody"}
 	s := NewKnowledgeSummarizerWithPrompt(model, "", "  CUSTOM SYSTEM PROMPT  ")
 
-	if _, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil); err != nil {
+	if _, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil, "", "", ""); err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
 	if got := model.lastMessages[0].Content; got != "CUSTOM SYSTEM PROMPT" {
@@ -64,7 +64,7 @@ func TestSummarizeLayeredUsesCustomSystemPrompt(t *testing.T) {
 	}
 
 	empty := NewKnowledgeSummarizerWithPrompt(model, "", "   ")
-	if _, err := empty.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil); err != nil {
+	if _, err := empty.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil, "", "", ""); err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
 	if got := model.lastMessages[0].Content; got != layeredSummarizerSystemPrompt {
@@ -76,7 +76,7 @@ func TestSummarizeLayeredEmptySourcesErrors(t *testing.T) {
 	model := &capturingSummarizerModel{text: "entry"}
 	s := NewKnowledgeSummarizer(model, "")
 
-	_, err := s.SummarizeLayered(context.Background(), nil, nil)
+	_, err := s.SummarizeLayered(context.Background(), nil, nil, "", "", "")
 	if err == nil {
 		t.Fatal("expected error on empty sources")
 	}
@@ -89,7 +89,7 @@ func TestSummarizeLayeredEmptyOutputReturnsNoDocuments(t *testing.T) {
 	model := &capturingSummarizerModel{text: "   "}
 	s := NewKnowledgeSummarizer(model, "")
 
-	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil)
+	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "x"}}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("empty output must not be an error, got %v", err)
 	}
@@ -102,7 +102,7 @@ func TestSummarizeLayeredSplitsFrontmatterDocsWithoutSeparator(t *testing.T) {
 	model := &capturingSummarizerModel{text: "---\nschema_version: v1\nkind: rule\ntopic: guide\ntitle: First\nconfidence: high\n---\n\n# First\n\nbody one\n\n---\nschema_version: v1\nkind: lesson\ntopic: ops\ntitle: Second\nconfidence: medium\n---\n\n# Second\n\nbody two"}
 	s := NewKnowledgeSummarizer(model, "")
 
-	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
+	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestSummarizeLayeredKeepsHorizontalRuleInBody(t *testing.T) {
 	model := &capturingSummarizerModel{text: "---\nkind: fact\ntopic: guide\ntitle: One\nconfidence: high\n---\n\n# One\n\ntext before\n\n---\n\nnot a frontmatter block\n"}
 	s := NewKnowledgeSummarizer(model, "")
 
-	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil)
+	docs, err := s.SummarizeLayered(context.Background(), []LayeredSource{{Layer: "flow", Text: "source"}}, nil, "", "", "")
 	if err != nil {
 		t.Fatalf("SummarizeLayered: %v", err)
 	}

@@ -7,7 +7,15 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+// Index size thresholds. A topic index lists at most topicIndexEntryLimit
+// entries; a larger index logs a warning after it is written.
+const (
+	topicIndexEntryLimit = 30
+	topicIndexWarnBytes  = 8 * 1024
 )
 
 func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
@@ -88,7 +96,16 @@ func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
 	if err := s.cleanupStaleGeneratedIndexes(byTopic, tagGroups); err != nil {
 		return err
 	}
-	return s.files.Write(filepath.Join(s.root, "index.md"), []byte(rootIndex.String()))
+	indexData := []byte(rootIndex.String())
+	if err := s.files.Write(filepath.Join(s.root, "index.md"), indexData); err != nil {
+		return err
+	}
+	if len(indexData) > maxRootIndexBytes {
+		logging.Warn("knowledge root index over threshold", map[string]any{
+			"root": s.root, "bytes": len(indexData),
+		})
+	}
+	return nil
 }
 
 // cleanupStaleGeneratedIndexes removes generated tag pages and topic indexes
@@ -154,7 +171,17 @@ func (s *MarkdownStore) cleanupStaleGeneratedIndexes(activeTopics, activeTags ma
 func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.KnowledgeEntry) error {
 	var builder strings.Builder
 	_, _ = fmt.Fprintf(&builder, "# Knowledge Index · %s\n\n", topic)
-	for _, entry := range entries {
+	listed := entries
+	if len(listed) > topicIndexEntryLimit {
+		// Newest first, then keep only the head: a topic index is a way in,
+		// not a full listing, so its size does not grow with the topic.
+		sorted := append([]types.KnowledgeEntry(nil), entries...)
+		sort.SliceStable(sorted, func(i, j int) bool {
+			return entryUpdatedAt(sorted[i]) > entryUpdatedAt(sorted[j])
+		})
+		listed = sorted[:topicIndexEntryLimit]
+	}
+	for _, entry := range listed {
 		title := entry.Title
 		if title == "" {
 			title = entry.ID
@@ -165,7 +192,26 @@ func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.Knowledg
 		}
 		_, _ = fmt.Fprintf(&builder, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
 	}
-	return s.files.Write(filepath.Join(s.root, topic, "index.md"), []byte(builder.String()))
+	if rest := len(entries) - len(listed); rest > 0 {
+		_, _ = fmt.Fprintf(&builder, "\n- ... 其余 %d 条用 Knowledge(list --topic %s --limit 200) 查看\n", rest, topic)
+	}
+	data := []byte(builder.String())
+	if err := s.files.Write(filepath.Join(s.root, topic, "index.md"), data); err != nil {
+		return err
+	}
+	if len(data) > topicIndexWarnBytes {
+		logging.Warn("knowledge topic index over threshold", map[string]any{
+			"root": s.root, "topic": topic, "bytes": len(data),
+		})
+	}
+	return nil
+}
+
+func entryUpdatedAt(entry types.KnowledgeEntry) string {
+	if entry.UpdatedAt != "" {
+		return entry.UpdatedAt
+	}
+	return entry.CreatedAt
 }
 
 // rebuildTagPage writes <root>/.tags/<tag>.md, a generated page listing the
