@@ -442,12 +442,9 @@ export function renderChat(record) {
   }
 
   /* Older turns are not in memory: a walk back asks the server for the page
-   * that ends before the oldest turn already on screen. The bar stays at the
-   * top as a status line: scrolling back to the top fetches the next page, and
-   * the button stays as the way to retry or for readers who do not scroll. */
+   * that ends before the oldest turn already on screen. Scrolling back to the
+   * top triggers it; there is no button or status block of its own. */
   var loadingOlder = false;
-  var older = null;
-  var olderLabel = null;
   /* A scroll to the top only loads once the reader has been away from it: the
    * page itself sets scrollTop on redraw and when it restores a place, and a
    * bare "near the top" test would read those as a request. */
@@ -462,42 +459,16 @@ export function renderChat(record) {
     return !!historyState().hasMoreBefore;
   }
 
-  function paintOlderState() {
-    if (!older) { return; }
-    older.disabled = loadingOlder;
-    older.classList.toggle("is-loading", loadingOlder);
-    older.setAttribute("aria-busy", loadingOlder ? "true" : "false");
-    clear(olderLabel);
-    if (loadingOlder) {
-      olderLabel.appendChild(el("span", { class: "spinner" }));
-      olderLabel.appendChild(text("\u52a0\u8f7d\u4e2d\u2026"));
-    } else {
-      olderLabel.appendChild(text("\u52a0\u8f7d\u66f4\u65e9\u7684 " + HISTORY_PAGE_TURNS + " \u4e2a\u56de\u5408"));
-    }
-  }
-
-  function paintOlderBar() {
-    if (!older) {
-      olderLabel = el("span", { class: "load-older-text", role: "status", "aria-live": "polite" });
-      older = el("button", { type: "button", class: "load-older" }, olderLabel);
-      older.addEventListener("click", function () { olderArmed = false; loadOlder(); });
-    }
-    if (!hasOlder()) {
-      older.remove();
-      if (olderScrollTeardown) { olderScrollTeardown(); olderScrollTeardown = null; }
-      return;
-    }
-    if (older.parentNode !== wrap) { wrap.insertBefore(older, wrap.firstChild); }
-    paintOlderState();
+  function teardownOlderScroll() {
+    if (olderScrollTeardown) { olderScrollTeardown(); olderScrollTeardown = null; }
   }
 
   function loadOlder() {
-    if (loadingOlder || !hasOlder() || !older) { return; }
+    if (loadingOlder || !hasOlder()) { return; }
     var sessionID = recordSessionID(currentRecord) || recordSessionID(record);
     var before = historyState().oldestSeq || oldestSeqOf((currentRecord && currentRecord.events) || record.events);
     if (!sessionID || !before) { return; }
     loadingOlder = true;
-    paintOlderState();
 
     fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS + "&before=" + before)
       .then(function (page) {
@@ -526,7 +497,7 @@ export function renderChat(record) {
       })
       .then(function () {
         loadingOlder = false;
-        paintOlderBar();
+        if (!hasOlder()) { teardownOlderScroll(); }
       });
   }
 
@@ -540,8 +511,7 @@ export function renderChat(record) {
     loadOlder();
   }
 
-  if (olderScrollTeardown) { olderScrollTeardown(); olderScrollTeardown = null; }
-  paintOlderBar();
+  teardownOlderScroll();
   var olderPane = recordPane();
   if (olderPane && hasOlder()) {
     olderPane.addEventListener("scroll", onOlderScroll);
