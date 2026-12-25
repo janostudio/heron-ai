@@ -315,7 +315,10 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 		return result
 	}
 
-	fragments := eventFragments(newEvents, s.maxSourceChars, callAgentMap(newEvents))
+	// The owner index needs the whole session, not just the events this pass
+	// has left: an agent_session.created already behind the checkpoint still
+	// names the agent of the later events of the same call.
+	fragments := eventFragments(newEvents, s.maxSourceChars, callAgentMap(replay.Events))
 	if len(fragments) == 0 {
 		// Nothing distillable, but the checkpoint still advances so these events
 		// are not re-read on the next pass.
@@ -344,12 +347,20 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 	touched := map[string]bool{}
 	savedByPath := map[string]locatedEntry{}
 	ruleCache := map[string]ruleEntry{}
+	// Only entries this pass creates count against the cap: re-saving an entry
+	// that already exists is not new knowledge, so a pass that stops mid-batch
+	// still advances on the next one instead of re-spending its whole budget on
+	// the same documents.
+	newEntries := 0
+	capWarning := func() string {
+		return fmt.Sprintf(
+			"session %s reached the per-session entry cap (%d new entries); remaining events stay unlearned for the next pass",
+			sessionID, maxSessionEntries)
+	}
 
 	for _, batch := range batches {
-		if len(result.Entries) >= maxSessionEntries {
-			result.Warnings = append(result.Warnings, fmt.Sprintf(
-				"session %s reached the per-session entry cap (%d); remaining events stay unlearned for the next pass",
-				sessionID, maxSessionEntries))
+		if newEntries >= maxSessionEntries {
+			result.Warnings = append(result.Warnings, capWarning())
 			break
 		}
 		sources := make([]LayeredSource, 0, len(batch))
@@ -369,10 +380,8 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 		}
 		limitReached := false
 		for _, md := range docs {
-			if len(result.Entries) >= maxSessionEntries {
-				result.Warnings = append(result.Warnings, fmt.Sprintf(
-					"session %s reached the per-session entry cap (%d); remaining events stay unlearned for the next pass",
-					sessionID, maxSessionEntries))
+			if newEntries >= maxSessionEntries {
+				result.Warnings = append(result.Warnings, capWarning())
 				limitReached = true
 				break
 			}
@@ -457,6 +466,8 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 			savedByPath[saved.Path] = locatedEntry{root: targetRoot, entry: saved}
 			if updatedID != "" {
 				result.Updated = appendUnique(result.Updated, saved.ID)
+			} else {
+				newEntries++
 			}
 			result.Entries = appendLearnedEntry(result.Entries, LearnedEntry{
 				ID:    saved.ID,
@@ -851,33 +862,36 @@ func eventFragments(events []storage.SessionEvent, maxSourceChars int, callAgent
 	return fragments
 }
 
-// batchFragments groups fragments so one request stays under maxBatchChars.
-// A batch holds exactly one ownership group (layer + owner): sourceOwners
-// keeps only the first non-empty owner per layer, so a fragment of another
-// owner — including an owner-less fragment — in the same batch would be
-// attributed to that first owner. Cutting only cuts, it never reorders, so
-// fragments stay in increasing seq order and the checkpoint still advances
-// monotonically.
+// batchFragments groups fragments so one request stays under maxBatchChars and
+// no batch mixes two owners within one layer: sourceOwners keeps only the first
+// non-empty owner per layer, so an owner-less or differently-owned fragment of
+// the same layer would be attributed to that first owner. Different layers may
+// share a batch because their owners are kept apart. Cutting only cuts, it
+// never reorders, so fragments stay in increasing seq order and the checkpoint
+// still advances monotonically.
 func batchFragments(fragments []eventFragment, maxBatchChars int) [][]eventFragment {
 	if maxBatchChars <= 0 {
 		maxBatchChars = defaultMaxBatchChars
 	}
 	var batches [][]eventFragment
 	var current []eventFragment
+	layerOwners := map[string]string{}
 	size := 0
-	group := ""
 	for _, fragment := range fragments {
 		length := len(fragment.source.Text)
-		key := strings.TrimSpace(fragment.source.Layer) + "\x00" + strings.TrimSpace(fragment.source.Owner)
-		groupChanged := len(current) > 0 && key != group
-		if len(current) > 0 && (groupChanged || size+length > maxBatchChars) {
+		layer := strings.TrimSpace(fragment.source.Layer)
+		owner := strings.TrimSpace(fragment.source.Owner)
+		seen, seenLayer := layerOwners[layer]
+		full := len(current) > 0 && size+length > maxBatchChars
+		if len(current) > 0 && ((seenLayer && seen != owner) || full) {
 			batches = append(batches, current)
 			current = nil
+			layerOwners = map[string]string{}
 			size = 0
 		}
 		current = append(current, fragment)
 		size += length
-		group = key
+		layerOwners[layer] = owner
 	}
 	if len(current) > 0 {
 		batches = append(batches, current)
@@ -939,9 +953,12 @@ func (s *DigestService) gcLocked(ctx context.Context) GCResult {
 }
 
 // ruleEntry caches one owner's extraction rule for the duration of a session so
-// the same owner is compiled at most once per learn pass.
+// the same owner is compiled at most once per learn pass. The state recorded on
+// the first resolution travels with it: a later batch of the same owner reuses
+// the rule but must not rewrite what this pass did with it.
 type ruleEntry struct {
-	text string
+	text  string
+	state RuleState
 }
 
 // extractionRulesEnabled reports whether rules are compiled and appended.
@@ -996,26 +1013,36 @@ func appendRuleState(list []RuleState, state RuleState) []RuleState {
 func (s *DigestService) resolveOwnerRule(ctx context.Context, scope, owner, model string, cache map[string]ruleEntry, result *LearnSessionResult) (string, RuleState) {
 	key := scope + "/" + owner
 	if cached, ok := cache[key]; ok {
-		if cached.text == "" {
-			return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
-		}
-		return cached.text, RuleState{Scope: scope, Owner: owner, Status: RuleStatusReused}
+		return cached.text, cached.state
+	}
+	failed := RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+	remember := func(text string, state RuleState) (string, RuleState) {
+		cache[key] = ruleEntry{text: text, state: state}
+		return text, state
 	}
 	var agent AgentProfile
 	var team TeamProfile
+	zeroProfile := false
 	switch scope {
 	case "agent":
 		if s.agentProfile == nil {
-			cache[key] = ruleEntry{}
-			return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+			return remember("", failed)
 		}
 		agent = s.agentProfile(owner)
+		zeroProfile = agent.IsZero()
 	default:
 		if s.teamProfile == nil {
-			cache[key] = ruleEntry{}
-			return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+			return remember("", failed)
 		}
 		team = s.teamProfile(owner)
+		zeroProfile = team.IsZero()
+	}
+	if zeroProfile {
+		// An unknown owner has nothing to compile from; spending a model call
+		// would only produce a generic rule stored under an empty definition.
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"extraction rule %s %q skipped: the definition is empty; falling back to the generic rules", scope, owner))
+		return remember("", failed)
 	}
 	fingerprint := ruleFingerprint(scope, agent, team)
 	existing, err := LoadRule(s.files, s.root, scope, owner)
@@ -1023,15 +1050,13 @@ func (s *DigestService) resolveOwnerRule(ctx context.Context, scope, owner, mode
 		result.Warnings = append(result.Warnings, fmt.Sprintf("load extraction rule %s %q: %v", scope, owner, err))
 	}
 	if existing != nil && existing.Fingerprint == fingerprint && strings.TrimSpace(existing.Body) != "" {
-		cache[key] = ruleEntry{text: existing.Body}
-		return existing.Body, RuleState{Scope: scope, Owner: owner, Status: RuleStatusReused, Fingerprint: fingerprint}
+		return remember(existing.Body, RuleState{Scope: scope, Owner: owner, Status: RuleStatusReused, Fingerprint: fingerprint})
 	}
 	compiled, compileErr := s.CompileRule(ctx, scope, owner, agent, team, model)
 	if compileErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
 			"compile extraction rule %s %q: %v; falling back to the generic rules", scope, owner, compileErr))
-		cache[key] = ruleEntry{}
-		return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+		return remember("", failed)
 	}
 	status := RuleStatusCompiled
 	if existing != nil && normalizeRuleBody(existing.Body) == normalizeRuleBody(compiled) {
@@ -1047,11 +1072,9 @@ func (s *DigestService) resolveOwnerRule(ctx context.Context, scope, owner, mode
 	}
 	if err := SaveRule(s.files, s.root, rule); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("save extraction rule %s %q: %v", scope, owner, err))
-		cache[key] = ruleEntry{}
-		return "", RuleState{Scope: scope, Owner: owner, Status: RuleStatusFailed}
+		return remember("", failed)
 	}
-	cache[key] = ruleEntry{text: compiled}
-	return compiled, RuleState{Scope: scope, Owner: owner, Status: status, Fingerprint: fingerprint}
+	return remember(compiled, RuleState{Scope: scope, Owner: owner, Status: status, Fingerprint: fingerprint})
 }
 
 // resolveAgentGoal reads an agent's persona.goal through the resolver. A nil

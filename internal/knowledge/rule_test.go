@@ -68,14 +68,26 @@ func TestRulePathAndLoadSaveRoundTrip(t *testing.T) {
 	rule.Fingerprint = "fp-2"
 	rule.Body = "## 该记什么\n- 新判据"
 	require.NoError(t, SaveRule(files, root, rule))
-	history, err := files.Read(".agents/knowledge/.rules/.history/code-fixer.md")
+	history, err := files.Read(".agents/knowledge/.rules/.history/agents/code-fixer.md")
 	require.NoError(t, err)
 	require.Contains(t, string(history), "fp-1", "history keeps the previous version")
 
 	require.NoError(t, SaveRule(files, root, rule))
-	names, err := files.List(".agents/knowledge/.rules/.history")
+	names, err := files.List(".agents/knowledge/.rules/.history/agents")
 	require.NoError(t, err)
 	require.Len(t, names, 1, "history is a single file per owner")
+
+	// An agent and a team may share an owner id; each keeps its own history.
+	teamRule := ExtractionRule{Scope: "team", Owner: "code-fixer", Fingerprint: "fp-t1", GeneratedAt: "2026-12-25T00:00:00Z", Body: "## 该记什么\n- team 判据", SchemaVersion: KnowledgeSchemaVersion}
+	require.NoError(t, SaveRule(files, root, teamRule))
+	teamRule.Fingerprint = "fp-t2"
+	require.NoError(t, SaveRule(files, root, teamRule))
+	agentHistory, err := files.Read(".agents/knowledge/.rules/.history/agents/code-fixer.md")
+	require.NoError(t, err)
+	require.Contains(t, string(agentHistory), "fp-2", "the team rule must not overwrite the agent history")
+	teamHistory, err := files.Read(".agents/knowledge/.rules/.history/teams/code-fixer.md")
+	require.NoError(t, err)
+	require.Contains(t, string(teamHistory), "fp-t1")
 }
 
 func TestLoadRuleMissingOrBrokenIsAbsent(t *testing.T) {
@@ -255,4 +267,65 @@ func TestRuleCompileInputCarriesNoOldRule(t *testing.T) {
 	require.Contains(t, ruleCompileSystemPrompt, "never create a near-synonym topic")
 	require.Contains(t, ruleCompileSystemPrompt, "at most 30 entries per topic")
 	require.Contains(t, ruleCompileSystemPrompt, "Secret, token, password")
+}
+
+// One owner spanning several batches must still report what this pass did with
+// its rule: the later batches reuse the rule without rewriting the state.
+func TestRuleStateStaysCompiledAcrossBatches(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	model := &ruleStubModel{
+		summarizeText: digestDoc("fact", "A Fact", "summary", []string{"slot"}),
+		ruleText:      "## 该记什么\n- 只记根因相关",
+	}
+	profile := AgentProfile{Goal: "写代码", Role: "执行者"}
+	service := NewDigestService(DigestOptions{
+		Files:         files,
+		Provider:      model,
+		SummaryModel:  func() string { return "m" },
+		MaxBatchChars: 50,
+		AgentProfile:  func(string) AgentProfile { return profile },
+	})
+	writer := storage.NewJSONLSessionWriter(files)
+	appendAgentCallEvents(t, writer, "fs_alpha", "call-1", "agent-x")
+	_, err := writer.Append(context.Background(), "fs_alpha", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventAgentModelResponse, FlowSessionID: "fs_alpha", CallID: "call-1"},
+		Payload:     map[string]any{"reply": strings.Repeat("x", 200)},
+	})
+	require.NoError(t, err)
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := result.Sessions[0]
+	require.Greater(t, session.Batches, 1, "the fixture must span several batches")
+	require.Equal(t, 1, model.ruleCalls, "the rule is compiled once per pass")
+	require.Len(t, session.Rules, 1)
+	require.Equal(t, RuleStatusCompiled, session.Rules[0].Status,
+		"a later batch must not downgrade the state to reused")
+	require.Equal(t, ruleFingerprint("agent", profile, TeamProfile{}), session.Rules[0].Fingerprint)
+}
+
+// An owner the workspace knows nothing about has nothing to compile a rule
+// from; the pass must not spend a model call on an empty definition.
+func TestLearnSkipsRuleForUnknownOwner(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	model := &ruleStubModel{
+		summarizeText: digestDoc("fact", "A Fact", "summary", []string{"slot"}),
+		ruleText:      "## 该记什么\n- x",
+	}
+	service := NewDigestService(DigestOptions{
+		Files:        files,
+		Provider:     model,
+		SummaryModel: func() string { return "m" },
+		AgentProfile: func(string) AgentProfile { return AgentProfile{} },
+	})
+	writer := storage.NewJSONLSessionWriter(files)
+	appendAgentCallEvents(t, writer, "fs_alpha", "call-1", "agent-x")
+
+	result, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := result.Sessions[0]
+	require.Equal(t, 0, model.ruleCalls, "an empty profile must not trigger a compile call")
+	require.Equal(t, RuleStatusFailed, session.Rules[0].Status)
+	require.Contains(t, strings.Join(session.Warnings, "\n"), "the definition is empty")
+	require.False(t, files.Exists(".agents/knowledge/.rules/agents/agent-x.md"))
 }

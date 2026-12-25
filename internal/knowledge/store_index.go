@@ -193,7 +193,7 @@ func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.Knowledg
 		_, _ = fmt.Fprintf(&builder, "- [%s](%s) — %s\n", title, filepath.ToSlash(relative), entry.Summary)
 	}
 	if rest := len(entries) - len(listed); rest > 0 {
-		_, _ = fmt.Fprintf(&builder, "\n- ... 其余 %d 条用 Knowledge(list --topic %s) 查看\n", rest, topic)
+		_, _ = fmt.Fprintf(&builder, "\n- ... 其余 %d 条用 Knowledge(list --topic %s --limit 200) 查看\n", rest, topic)
 	}
 	data := []byte(builder.String())
 	if err := s.files.Write(filepath.Join(s.root, topic, "index.md"), data); err != nil {

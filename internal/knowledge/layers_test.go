@@ -172,6 +172,8 @@ func TestLayeredSummarizerPromptHasLayeringRules(t *testing.T) {
 		require.Contains(t, layeredSummarizerSystemPrompt, want)
 	}
 	require.NotContains(t, layeredSummarizerSystemPrompt, "Set scope to the layer the source was tagged with")
+	require.NotContains(t, layeredSummarizerSystemPrompt, "eight pieces qualify",
+		"the per-response cap must be stated once, as 20")
 }
 
 func TestSummarizeLayeredRuleSection(t *testing.T) {
@@ -411,6 +413,69 @@ func TestLearnCapsEntriesPerSession(t *testing.T) {
 	require.Equal(t, int64(0), lastSeq, "unlearned events stay for the next pass")
 }
 
+// Re-running a capped session must make progress: the entries the previous pass
+// already wrote are re-saved as updates and no longer spend the cap, so the
+// rest of the events get learned and the checkpoint advances.
+func TestLearnCapAdvancesOnNextPass(t *testing.T) {
+	files, model, _ := newDigestFixture(t)
+	docs := make([]string, 0, maxSessionEntries+1)
+	for i := 0; i < maxSessionEntries+1; i++ {
+		docs = append(docs, digestDoc("fact", fmt.Sprintf("Fact %02d", i), "summary", []string{fmt.Sprintf("key-%02d", i)}))
+	}
+	model.responses = []string{strings.Join(docs, "\n"+layeredSeparator+"\n")}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendDigestEvent(t, writer, "fs_alpha", map[string]any{"text": "many facts"})
+
+	service := NewDigestService(DigestOptions{Files: files, Provider: model, SummaryModel: func() string { return "m" }})
+	first, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	require.Len(t, first.Sessions[0].Entries, maxSessionEntries)
+
+	second, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	require.Equal(t, LearnStatusLearned, second.Sessions[0].Status)
+	require.Contains(t, second.Sessions[0].Entries, LearnedEntry{
+		ID: canonicalEntryID("fact", fmt.Sprintf("Fact %02d", maxSessionEntries)), Kind: "fact", Topic: "general", Scope: "flow",
+	}, "the last document of the same response is saved on the next pass")
+	replay, err := storage.NewJSONLSessionWriter(files).Replay(context.Background(), "fs_alpha")
+	require.NoError(t, err)
+	lastSeq, err := NewLearnProgress(files, DigestRootDir).LastSeq("fs_alpha")
+	require.NoError(t, err)
+	require.Equal(t, replay.LastSeq, lastSeq, "the checkpoint must reach the end of the batch once the cap no longer blocks it")
+}
+
+// The call_id -> agent_id index has to cover the whole session: when an earlier
+// pass already consumed agent_session.created, the later events of the same
+// call still belong to that agent.
+func TestLearnKeepsAgentOwnerAcrossPasses(t *testing.T) {
+	files, model, _ := newDigestFixture(t)
+	model.responses = []string{digestDoc("fact", "First Fact", "summary", []string{"first"})}
+	writer := storage.NewJSONLSessionWriter(files)
+	appendAgentCallEvents(t, writer, "fs_alpha", "call-1", "agent-x")
+
+	service := NewDigestService(DigestOptions{Files: files, Provider: model, SummaryModel: func() string { return "m" }})
+	first, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	require.Equal(t, LearnStatusLearned, first.Sessions[0].Status)
+
+	_, err = writer.Append(context.Background(), "fs_alpha", storage.LayerAgent, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventAgentTurnCompleted, FlowSessionID: "fs_alpha", CallID: "call-1"},
+		Payload:     map[string]any{"reply": "later work"},
+	})
+	require.NoError(t, err)
+	agentDoc := strings.Replace(digestDoc("fact", "Later Fact", "summary", []string{"later"}),
+		"scope:\n  type: flow", "scope:\n  type: agent", 1)
+	model.responses = []string{agentDoc}
+
+	second, err := service.Learn(context.Background(), LearnRequest{SessionID: "fs_alpha"})
+	require.NoError(t, err)
+	session := second.Sessions[0]
+	require.Equal(t, LearnStatusLearned, session.Status, "the later event still carries the agent owner: %v", session.Warnings)
+	require.Len(t, session.Entries, 1)
+	require.Equal(t, "agent", session.Entries[0].Scope)
+	require.True(t, files.Exists(".agents/agents/agent-x/knowledge/general/"+session.Entries[0].ID+".md"))
+}
+
 func TestLearnSelfCheckWarnsOnTopicAndExpiry(t *testing.T) {
 	files, model, _ := newDigestFixture(t)
 	// rule entries carry no default expires_at, so the coverage check fires too.
@@ -430,10 +495,11 @@ func TestLearnSelfCheckWarnsOnTopicAndExpiry(t *testing.T) {
 	require.Contains(t, warnings, "expires_at coverage")
 }
 
-// TestBatchFragmentsSplitsOwnerlessFragments is the B-1 guard: a fragment with
-// no owner must not ride along in a batch that carries another owner, because
-// sourceOwners keeps only the first non-empty owner per layer and would
-// attribute the owner-less fragment to it.
+// TestBatchFragmentsSplitsOwnerlessFragments is the B-1 guard: within one layer
+// a fragment with no owner must not ride along in a batch that carries another
+// owner, because sourceOwners keeps only the first non-empty owner per layer
+// and would attribute the owner-less fragment to it. Owners of different layers
+// are kept apart, so those layers may share a batch.
 func TestBatchFragmentsSplitsOwnerlessFragments(t *testing.T) {
 	fragments := []eventFragment{
 		{seq: 1, source: LayeredSource{Layer: "flow", Text: "flow no owner", Owner: ""}},
@@ -444,35 +510,38 @@ func TestBatchFragmentsSplitsOwnerlessFragments(t *testing.T) {
 		{seq: 6, source: LayeredSource{Layer: "agent", Text: "x3", Owner: "agent-x"}},
 	}
 	batches := batchFragments(fragments, 48000)
-	require.Len(t, batches, 5, "every (layer, owner) change must cut the batch: %#v", batches)
+	require.Len(t, batches, 4, "an owner conflict within a layer cuts the batch: %#v", batches)
 
 	for _, batch := range batches {
-		first := batch[0]
-		groupLayer := strings.TrimSpace(first.source.Layer)
-		groupOwner := strings.TrimSpace(first.source.Owner)
+		layerOwner := map[string]string{}
+		sources := make([]LayeredSource, 0, len(batch))
 		for _, fragment := range batch {
-			require.Equal(t, groupLayer, strings.TrimSpace(fragment.source.Layer), "a batch holds one layer")
-			require.Equal(t, groupOwner, strings.TrimSpace(fragment.source.Owner),
-				"a batch holds one owner; an owner-less fragment must not share a batch with an owned one")
-		}
-		// sourceOwners must agree with the group: an owner-less batch yields no
-		// owner for its layer, an owned batch yields exactly that owner.
-		owners := sourceOwners(func() []LayeredSource {
-			out := make([]LayeredSource, 0, len(batch))
-			for _, fragment := range batch {
-				out = append(out, fragment.source)
+			layer := strings.TrimSpace(fragment.source.Layer)
+			owner := strings.TrimSpace(fragment.source.Owner)
+			if seen, ok := layerOwner[layer]; ok {
+				require.Equal(t, seen, owner,
+					"a batch holds one owner per layer; an owner-less fragment must not share a layer with an owned one")
 			}
-			return out
-		}())
-		require.Equal(t, groupOwner, owners[groupLayer])
+			layerOwner[layer] = owner
+			sources = append(sources, fragment.source)
+		}
+		// sourceOwners must agree with each layer's owner: an owner-less layer
+		// yields no owner for that layer, an owned layer yields exactly that owner.
+		owners := sourceOwners(sources)
+		for layer, owner := range layerOwner {
+			if owner == "" {
+				_, ok := owners[layer]
+				require.False(t, ok, "an owner-less layer must not yield an owner")
+				continue
+			}
+			require.Equal(t, owner, owners[layer])
+		}
 	}
 
-	owners := func(batch []eventFragment) string { return strings.TrimSpace(batch[0].source.Owner) }
-	require.Equal(t, "", owners(batches[0]), "the owner-less flow fragment stays alone")
-	require.Equal(t, "agent-x", owners(batches[1]))
-	require.Equal(t, "agent-y", owners(batches[2]))
-	require.Equal(t, "", owners(batches[3]), "the owner-less agent fragment stays alone")
-	require.Equal(t, "agent-x", owners(batches[4]))
+	require.Equal(t, []int64{1, 2, 3}, batchSeqs(batches[0]), "flow and agent fragments may share a batch")
+	require.Equal(t, []int64{4}, batchSeqs(batches[1]), "another agent is cut out")
+	require.Equal(t, []int64{5}, batchSeqs(batches[2]), "the owner-less agent fragment stays alone")
+	require.Equal(t, []int64{6}, batchSeqs(batches[3]))
 
 	prev := int64(0)
 	for _, batch := range batches {
@@ -481,4 +550,34 @@ func TestBatchFragmentsSplitsOwnerlessFragments(t *testing.T) {
 			prev = fragment.seq
 		}
 	}
+}
+
+// TestBatchFragmentsKeepsDistinctLayerOwnersTogether guards the cost side: a
+// flow / team / agent stream alternates layers on every turn, so cutting a
+// batch on a layer change turns one summarizer call into one per layer run.
+func TestBatchFragmentsKeepsDistinctLayerOwnersTogether(t *testing.T) {
+	fragments := []eventFragment{
+		{seq: 1, source: LayeredSource{Layer: "flow", Text: "f1", Owner: ""}},
+		{seq: 2, source: LayeredSource{Layer: "team", Text: "t1", Owner: "team-a"}},
+		{seq: 3, source: LayeredSource{Layer: "agent", Text: "a1", Owner: "agent-x"}},
+		{seq: 4, source: LayeredSource{Layer: "flow", Text: "f2", Owner: ""}},
+		{seq: 5, source: LayeredSource{Layer: "team", Text: "t2", Owner: "team-a"}},
+	}
+	batches := batchFragments(fragments, 48000)
+	require.Len(t, batches, 1, "a layer change alone must not cut the batch")
+	require.Equal(t, []int64{1, 2, 3, 4, 5}, batchSeqs(batches[0]))
+
+	sources := make([]LayeredSource, 0, len(fragments))
+	for _, fragment := range fragments {
+		sources = append(sources, fragment.source)
+	}
+	require.Equal(t, map[string]string{"team": "team-a", "agent": "agent-x"}, sourceOwners(sources))
+}
+
+func batchSeqs(batch []eventFragment) []int64 {
+	seqs := make([]int64, 0, len(batch))
+	for _, fragment := range batch {
+		seqs = append(seqs, fragment.seq)
+	}
+	return seqs
 }

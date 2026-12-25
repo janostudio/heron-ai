@@ -92,15 +92,20 @@ const (
 
 // RulePath returns the workspace-relative path of one extraction rule file.
 func RulePath(root, scope, owner string) string {
-	dir := "agents"
-	if scope == "team" {
-		dir = "teams"
-	}
-	return filepath.Join(root, ".rules", dir, owner+".md")
+	return filepath.Join(root, ".rules", ruleScopeDir(scope), owner+".md")
 }
 
-func ruleHistoryPath(root, owner string) string {
-	return filepath.Join(root, ".rules", ".history", owner+".md")
+func ruleScopeDir(scope string) string {
+	if scope == "team" {
+		return "teams"
+	}
+	return "agents"
+}
+
+// ruleHistoryPath keeps the previous version of one rule beside the live tree.
+// The scope is part of the path because an agent and a team may share an id.
+func ruleHistoryPath(root, scope, owner string) string {
+	return filepath.Join(root, ".rules", ".history", ruleScopeDir(scope), owner+".md")
 }
 
 // ruleFingerprint hashes the inputs a compiled rule depends on together with
@@ -194,8 +199,8 @@ func LoadRule(files storage.FileStore, root, scope, owner string) (*ExtractionRu
 }
 
 // SaveRule writes one extraction rule atomically through the file store. An
-// existing rule is copied to .rules/.history/<owner>.md first so the previous
-// compiled version stays recoverable after an overwrite.
+// existing rule is copied to .rules/.history/<scope>/<owner>.md first so the
+// previous compiled version stays recoverable after an overwrite.
 func SaveRule(files storage.FileStore, root string, rule ExtractionRule) error {
 	if files == nil {
 		return errors.New("knowledge rule: file store is required")
@@ -209,7 +214,7 @@ func SaveRule(files storage.FileStore, root string, rule ExtractionRule) error {
 	path := RulePath(root, rule.Scope, rule.Owner)
 	if files.Exists(path) {
 		if previous, err := files.Read(path); err == nil {
-			if err := files.Write(ruleHistoryPath(root, rule.Owner), previous); err != nil {
+			if err := files.Write(ruleHistoryPath(root, rule.Scope, rule.Owner), previous); err != nil {
 				return fmt.Errorf("backup knowledge rule %s: %w", path, err)
 			}
 		}

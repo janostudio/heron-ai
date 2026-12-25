@@ -31,7 +31,7 @@ You are given candidate sources from one session, each tagged with the layer it 
 - Link related entries in the body with [[<id>]] or [[<topic>/<id>|label]] and transclude shared content with ![[<id>]] or ![[<id>#<heading>]]; only reference ids you were given or that exist in the workspace, never invent ids. When referring to an entry you are also emitting in this response, write its title in plain text instead of guessing an id or hash.
 - Never link or embed an entry to itself: when updating an entry, refer to other related entries, not the id being updated.
 - When a source updates an existing entry listed under Existing entries, add that entry's id to the updates list. Never silently rewrite history; a conflict with an existing entry goes in Notes.
-- Emit one entry per distinct durable piece of knowledge; keep each concise. When more than eight pieces qualify, keep the eight most durable.
+- Emit one entry per distinct durable piece of knowledge; keep each concise. When more than twenty pieces qualify, keep the twenty most durable.
 - If nothing qualifies, emit nothing (an empty response).
 
 ## Layering rules
