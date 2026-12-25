@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	callpkg "github.com/heron-ai/heron-engine/internal/runtime/call"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -199,10 +200,11 @@ func receivesOf(inputs types.InputSpec) []string {
 }
 
 // requiredDispatchParamsOf lists the dispatch params a Team's command calls
-// reference as ${dispatch.<key>}. Those keys are expanded at execution time
-// (command env values, args, idempotency keys and webhook idempotency keys),
-// so leaving one out fails the call; surfacing the list in the catalog lets the
-// caller reject a dispatch before any callee work starts.
+// reference as ${dispatch.<key>}. Only calls without allow_failure count as
+// required: a missing key there fails the call and the Team turn, which is what
+// rejecting the dispatch early prevents. A allow_failure call tolerates its own
+// failure at runtime, so its placeholders must not turn into a dispatch-time
+// veto that would block work that used to succeed.
 func requiredDispatchParamsOf(team types.Team) []string {
 	required := make(map[string]struct{})
 	ids := make([]string, 0, len(team.Calls))
@@ -212,17 +214,25 @@ func requiredDispatchParamsOf(team types.Team) []string {
 	sort.Strings(ids)
 	for _, id := range ids {
 		call := team.Calls[id]
+		if call.AllowFailure {
+			continue
+		}
+		add := func(value string) {
+			for _, key := range callpkg.DispatchParamKeys(value) {
+				required[key] = struct{}{}
+			}
+		}
 		if call.Command != nil {
 			for _, value := range call.Command.Env {
-				collectDispatchKeys(value, required)
+				add(value)
 			}
 			for _, arg := range call.Command.Args {
-				collectDispatchKeys(arg, required)
+				add(arg)
 			}
-			collectDispatchKeys(call.Command.IdempotencyKey, required)
+			add(call.Command.IdempotencyKey)
 		}
 		if call.Webhook != nil {
-			collectDispatchKeys(call.Webhook.IdempotencyKey, required)
+			add(call.Webhook.IdempotencyKey)
 		}
 	}
 	if len(required) == 0 {
@@ -234,25 +244,6 @@ func requiredDispatchParamsOf(team types.Team) []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-func collectDispatchKeys(value string, out map[string]struct{}) {
-	rest := value
-	for {
-		start := strings.Index(rest, "${dispatch.")
-		if start < 0 {
-			return
-		}
-		rest = rest[start+len("${dispatch."):]
-		end := strings.IndexByte(rest, '}')
-		if end < 0 {
-			return
-		}
-		if key := strings.TrimSpace(rest[:end]); key != "" {
-			out[key] = struct{}{}
-		}
-		rest = rest[end+1:]
-	}
 }
 
 // teamResponsibility returns the Team's own statement of what it does. Calls are

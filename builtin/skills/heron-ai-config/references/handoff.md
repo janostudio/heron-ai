@@ -53,7 +53,7 @@
 | `dedupe_key` | 否 | 一次逻辑派发的幂等键（如 `check:<task_key>:<revision>`）。同一调用方对同一 Team 再次用相同 key 派发时：已有成功结果则直接复用该结论、不再起新 turn；仍在排队/运行则返回原 handle 并提示不要重复派发；上次失败不拦，允许重试 |
 | `run_in_background` | 否 | 见下面「形状与实现不一致的一处」 |
 
-`Team` 的必填 dispatch 参数（目标 team 的 command call 在 env 值 / args / idempotency_key 里引用的 `${dispatch.<key>}`）会出现在 `ListTeams` 返回的 `required_params` 中。调用 `Team` 时 `params` 必须给齐这些键，缺失会**当场被拒绝**并列出缺的键（确实要传空值就显式写 `""`），不会先起对方团队再在 command 里失败。
+`Team` 的必填 dispatch 参数（目标 team 中**未设置 `allow_failure`** 的 command call 在 env 值 / args / idempotency_key 里引用的 `${dispatch.<key>}`）会出现在 `ListTeams` 返回的 `required_params` 中。调用 `Team` 时 `params` 必须给齐这些键，缺失会**当场被拒绝**并列出缺的键（确实要传空值就显式写 `""`），不会先起对方团队再在 command 里失败。`allow_failure: true` 的 call 自己容忍失败，它的占位符不算派发必填。
 
 
 返回固定是这句话加 metadata：

@@ -30,6 +30,14 @@ func TestRequiredDispatchParamsOfScansCommandTemplates(t *testing.T) {
 				Env:     map[string]string{"B": "${dispatch.branch}-${dispatch.}"},
 			},
 		},
+		"soft": {
+			Type:         types.CallCommand,
+			AllowFailure: true,
+			Command: &types.CommandSpec{
+				Command: "echo",
+				Env:     map[string]string{"OPTIONAL": "${dispatch.optional}"},
+			},
+		},
 	}}
 
 	got := requiredDispatchParamsOf(team)
