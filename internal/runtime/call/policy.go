@@ -101,29 +101,63 @@ func resolveTemplate(value string, req types.CallRequest) (string, error) {
 // params map missing the key altogether is a dispatch that forgot it — and a
 // command silently running without the value it asked for is how a whole step
 // degrades into a no-op nobody notices.
+// nextDispatchPlaceholder finds the first ${dispatch.<key>} reference in value.
+// It returns the trimmed key and the byte range the placeholder occupies.
+// Shared by runtime expansion and the Team catalog's required-param scan so
+// the two never disagree about what a template asks for.
+func nextDispatchPlaceholder(value string) (key string, start, end int, ok bool) {
+	start = strings.Index(value, "${dispatch.")
+	if start < 0 {
+		return "", 0, 0, false
+	}
+	rest := value[start+len("${dispatch."):]
+	offset := strings.IndexByte(rest, '}')
+	if offset < 0 {
+		return "", 0, 0, false
+	}
+	end = start + len("${dispatch.") + offset + 1
+	key = strings.TrimSpace(value[start+len("${dispatch.") : end-1])
+	return key, start, end, true
+}
+
+// DispatchParamKeys lists the dispatch keys a template value references, in
+// order of first appearance, deduplicated. Empty keys and unterminated
+// placeholders are ignored.
+func DispatchParamKeys(value string) []string {
+	var keys []string
+	seen := make(map[string]struct{})
+	rest := value
+	for {
+		key, _, end, ok := nextDispatchPlaceholder(rest)
+		if !ok {
+			return keys
+		}
+		if key != "" {
+			if _, duplicate := seen[key]; !duplicate {
+				seen[key] = struct{}{}
+				keys = append(keys, key)
+			}
+		}
+		rest = rest[end:]
+	}
+}
+
 func expandDispatchPlaceholders(value string, params map[string]string) (string, error) {
 	var out strings.Builder
 	rest := value
 	for {
-		start := strings.Index(rest, "${dispatch.")
-		if start < 0 {
+		key, start, end, ok := nextDispatchPlaceholder(rest)
+		if !ok {
 			out.WriteString(rest)
 			return out.String(), nil
 		}
-		end := strings.IndexByte(rest[start:], '}')
-		if end < 0 {
-			out.WriteString(rest)
-			return out.String(), nil
-		}
-		end += start
-		key := strings.TrimSpace(rest[start+len("${dispatch.") : end])
 		raw, ok := params[key]
 		if !ok {
 			return "", fmt.Errorf("dispatch param %q was not provided by the caller", key)
 		}
 		out.WriteString(rest[:start])
 		out.WriteString(raw)
-		rest = rest[end+1:]
+		rest = rest[end:]
 	}
 }
 

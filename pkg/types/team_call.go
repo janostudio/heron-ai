@@ -194,6 +194,11 @@ type TeamCatalogEntry struct {
 	// Lifecycle tells the caller whether handing work over creates a task
 	// instance ("isolated", needs task_key) or reuses the shared session.
 	Lifecycle string `json:"lifecycle,omitempty"`
+	// RequiredParams lists the dispatch params the target's command calls
+	// reference as ${dispatch.<key>}. A dispatch must provide every one of them
+	// (an intentional empty value is ""), so a missing key is rejected before
+	// the callee starts instead of failing its command calls one by one.
+	RequiredParams []string `json:"required_params,omitempty"`
 }
 
 // TeamCatalogSpec identifies whose view is being read.

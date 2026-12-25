@@ -217,3 +217,25 @@ func TestTeamToolReusesCompletedDedupeDispatch(t *testing.T) {
 	require.Nil(t, tool.reuseDedupeDispatch(ctx, "check", "check:t1:rev1"))
 	require.Empty(t, runner.specs)
 }
+
+func TestTeamToolTodoRefsAcceptItemID(t *testing.T) {
+	ctx, _, states := newTodoTestContext(t)
+	store, err := states.ForInstance("fs-todo", "fs-todo:dev-lead")
+	require.NoError(t, err)
+	added, err := store.AddEntry(ctx, "dev-lead", state.FieldNextSteps, "plain todo without a B prefix", "", "dev-lead")
+	require.NoError(t, err)
+
+	runner := &stubTeamRunner{answer: types.TeamCallOutcome{Status: "done", Reply: "ok"}}
+	tool := NewTeamTool(runner)
+	tool.SetStateStore(states)
+
+	result, err := tool.Execute(ctx, map[string]any{
+		"subagent_type": "coding",
+		"prompt":        "做这条 todo",
+		"description":   "todo by id",
+		"todo_refs":     []any{added.ID},
+	})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, []string{added.ID}, runner.specs[0].TodoRefs)
+}

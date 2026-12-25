@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	callpkg "github.com/heron-ai/heron-engine/internal/runtime/call"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -38,6 +39,7 @@ func (r *Runtime) ListTeams(ctx context.Context, spec types.TeamCatalogSpec) ([]
 			entry.Responsibility = teamResponsibility(team)
 			entry.Produces = team.Output.Record
 			entry.OutputDescription = strings.TrimSpace(team.Output.Description)
+			entry.RequiredParams = requiredDispatchParamsOf(team)
 		}
 		entries = append(entries, entry)
 	}
@@ -195,6 +197,53 @@ func receivesOf(inputs types.InputSpec) []string {
 	}
 	receives = append(receives, inputs.FlowRecords...)
 	return receives
+}
+
+// requiredDispatchParamsOf lists the dispatch params a Team's command calls
+// reference as ${dispatch.<key>}. Only calls without allow_failure count as
+// required: a missing key there fails the call and the Team turn, which is what
+// rejecting the dispatch early prevents. A allow_failure call tolerates its own
+// failure at runtime, so its placeholders must not turn into a dispatch-time
+// veto that would block work that used to succeed.
+func requiredDispatchParamsOf(team types.Team) []string {
+	required := make(map[string]struct{})
+	ids := make([]string, 0, len(team.Calls))
+	for id := range team.Calls {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		call := team.Calls[id]
+		if call.AllowFailure {
+			continue
+		}
+		add := func(value string) {
+			for _, key := range callpkg.DispatchParamKeys(value) {
+				required[key] = struct{}{}
+			}
+		}
+		if call.Command != nil {
+			for _, value := range call.Command.Env {
+				add(value)
+			}
+			for _, arg := range call.Command.Args {
+				add(arg)
+			}
+			add(call.Command.IdempotencyKey)
+		}
+		if call.Webhook != nil {
+			add(call.Webhook.IdempotencyKey)
+		}
+	}
+	if len(required) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(required))
+	for key := range required {
+		names = append(names, key)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // teamResponsibility returns the Team's own statement of what it does. Calls are
