@@ -33,7 +33,7 @@ Grep / Glob 的两处文本由 `TestBuiltinSchemasMirrorToolDescriptions` 校验
 
 模型只能看见自己收到的消息。
 
-- `<system-reminder>` 里是引擎注入的本轮背景（turn origin、知识指针、任务台账），不是用户
+- `<system-reminder>` 里是引擎注入的本轮背景（turn origin、知识指针、任务台账、待办清单），不是用户
   发言，也不是同事回报。
 - 路径触发的规则是另一条 `[rule-notes]` 开头的 system 消息，只在本轮生效，不是对话内容。
 - 长对话会被自动压缩：摘要替换掉分析过程；系统提示、提醒与任务台账每轮重建、不被压缩，

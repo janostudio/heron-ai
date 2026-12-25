@@ -55,6 +55,7 @@ func (r *Runtime) TaskLedger(ctx context.Context, sessionID, callerSessionID str
 		state      string
 		age        string
 		goal       string
+		todoRefs   string
 		conclusion string
 		handle     string
 		pending    bool
@@ -90,6 +91,7 @@ func (r *Runtime) TaskLedger(ctx context.Context, sessionID, callerSessionID str
 			state:      ledgerStateOf(task.Status),
 			age:        ledgerAgeOf(task.CreatedAt),
 			goal:       truncateLedgerText(firstLine(goal), taskLedgerGoalRunes),
+			todoRefs:   todoRefsOf(task.Arguments),
 			conclusion: conclusion,
 			handle:     task.ID,
 			pending:    task.Status != types.ToolTaskQueued && task.Status != types.ToolTaskRunning,
@@ -115,6 +117,9 @@ func (r *Runtime) TaskLedger(ctx context.Context, sessionID, callerSessionID str
 		}
 		fmt.Fprintf(&b, "\n- %s  %s  %s  「%s」",
 			item.team, item.state, item.age, item.goal)
+		if item.todoRefs != "" {
+			fmt.Fprintf(&b, "  todo=%s", item.todoRefs)
+		}
 		if item.conclusion != "" {
 			fmt.Fprintf(&b, "  结果：%s", item.conclusion)
 		}
@@ -122,6 +127,29 @@ func (r *Runtime) TaskLedger(ctx context.Context, sessionID, callerSessionID str
 	}
 	b.WriteString("\n已完成的任务可用 Collect(handles=[handle]) 重新读取完整结果；运行中的只回状态，不要等它。总结过的任务会自动移出本表。")
 	return b.String()
+}
+
+// todoRefsOf formats the todo refs a dispatch declared (B1,B2), tolerating
+// both the in-process []string and the JSON-decoded []any form.
+func todoRefsOf(args map[string]any) string {
+	raw, ok := args["todo_refs"]
+	if !ok || raw == nil {
+		return ""
+	}
+	var refs []string
+	switch list := raw.(type) {
+	case []string:
+		refs = list
+	case []any:
+		for _, item := range list {
+			if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+				refs = append(refs, strings.TrimSpace(text))
+			}
+		}
+	default:
+		return ""
+	}
+	return strings.Join(refs, ",")
 }
 
 // dispatchedBy reports whether one caller instance owns this task. The dispatch

@@ -67,6 +67,15 @@ type TeamCallSpec struct {
 	// The callee reads them in addition to its binding inputs; the caller may
 	// name only records it can itself read or produce.
 	Records []string
+	// TodoRefs names the caller-state todo items (B1, B2, ...) this dispatch
+	// works on. The engine checks they are open when the dispatch starts and
+	// shows them on the caller's task ledger, so a closed item cannot be
+	// dispatched again and an open item is visibly in flight.
+	TodoRefs []string
+	// DedupeKey identifies one logical dispatch: a second dispatch from the
+	// same caller to the same Team with the same key returns the earlier
+	// outcome (or handle) instead of starting another turn.
+	DedupeKey string
 	// ResumeCallID and ResumeCheckpointID continue an interrupted call from
 	// its progress checkpoint instead of replaying the event log. Recovery
 	// sets them; a normal dispatch leaves both empty.

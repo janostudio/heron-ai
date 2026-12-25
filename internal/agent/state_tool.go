@@ -27,7 +27,8 @@ func (t *StateTool) Name() string { return "State" }
 
 func (t *StateTool) Description() string {
 	return "Read and update your own state. The state is a directory of blocks " +
-		"(goal / confirmed / open_questions / decisions / next_steps / workspace / record_ids) and is NOT injected into your prompt. " +
+		"(goal / confirmed / open_questions / decisions / next_steps / workspace / record_ids). " +
+		"Unfinished next_steps are injected into your prompt each turn as a [待办清单] block; the other blocks are NOT injected, so read them on demand. " +
 		"Each agent instance has its own state directory (shared team session or isolated instance). " +
 		"Call action=list with no field to read the index (blocks, entry counts, in_progress, updated_at, revision), " +
 		"then action=list with field=<name> when you need the entries. " +
@@ -193,19 +194,7 @@ func (t *StateTool) Execute(ctx context.Context, params map[string]any) (*types.
 // or isolated instance); a request without one falls back to the flow session
 // plus team so it still lands in one deterministic directory.
 func (t *StateTool) instanceStore(ctx context.Context) (*state.Store, error) {
-	toolScope, _ := types.ToolScopeFromContext(ctx)
-	instanceID := state.InstanceKey(toolScope.FlowSessionID, toolScope.TeamSessionID, toolScope.TeamID)
-	store, err := t.states.ForInstance(toolScope.FlowSessionID, instanceID)
-	if err != nil {
-		return nil, err
-	}
-	if toolScope.StateMaxChars > 0 || toolScope.StateMaxItems > 0 {
-		store = store.ForConfig(types.StateConfig{
-			MaxChars: toolScope.StateMaxChars,
-			MaxItems: toolScope.StateMaxItems,
-		})
-	}
-	return store, nil
+	return stateStoreForContext(t.states, ctx)
 }
 
 func jsonResult(value any) (*types.ToolResult, error) {

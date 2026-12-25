@@ -119,6 +119,12 @@ const ContextBlockTaskLedger = "task_ledger"
 // instead of opening a new task instance once the task ledger has dropped it.
 const ContextBlockContinuableTasks = "continuable_tasks"
 
+// ContextBlockStateTodo is the block kind that carries an Agent's unfinished
+// next_steps from its own State. State is not loaded into the prompt, so a
+// todo list the agent never remembers to list is not a todo list; this block
+// puts the open items in front of it each turn.
+const ContextBlockStateTodo = "state_todo"
+
 // ContextBlockTurnOrigin is the block kind that tells the model why this turn
 // exists: the caller spoke, a dispatched team reported back, a paused tool
 // resumed, or the session woke itself. A session runs several turns per user

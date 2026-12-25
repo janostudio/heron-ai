@@ -304,7 +304,7 @@ func systemBlocksByStability(blocks []types.ContextBlock, stabilities ...string)
 // is still outstanding. The result travels as one message so a turn costs one
 // reminder rather than three consecutive user messages.
 func harnessReminder(blocks []types.ContextBlock) string {
-	kinds := []string{types.ContextBlockTurnOrigin, types.ContextBlockReplyTask, "knowledge", types.ContextBlockTaskLedger, types.ContextBlockContinuableTasks}
+	kinds := []string{types.ContextBlockTurnOrigin, types.ContextBlockReplyTask, "knowledge", types.ContextBlockTaskLedger, types.ContextBlockStateTodo, types.ContextBlockContinuableTasks}
 	parts := make([]string, 0, len(kinds))
 	for _, kind := range kinds {
 		for _, block := range blocks {
@@ -334,7 +334,8 @@ func (p *PromptRenderer) BuildUserPrompt(_ types.AgentConfig, req types.AgentReq
 			if isCollaboratorKind(block.Kind) || isMemoryKind(block.Kind) || block.Kind == "knowledge" {
 				continue
 			}
-			if block.Kind == types.ContextBlockTaskLedger || block.Kind == types.ContextBlockTurnOrigin ||
+			if block.Kind == types.ContextBlockTaskLedger || block.Kind == types.ContextBlockStateTodo ||
+				block.Kind == types.ContextBlockTurnOrigin ||
 				block.Kind == types.ContextBlockContinuableTasks || block.Kind == types.ContextBlockReplyTask {
 				continue
 			}
@@ -412,7 +413,7 @@ func renderContextBlock(block types.ContextBlock) string {
 		return "## Responsibility\n" + block.Text
 	case "knowledge":
 		return block.Text
-	case types.ContextBlockTaskLedger, types.ContextBlockContinuableTasks:
+	case types.ContextBlockTaskLedger, types.ContextBlockStateTodo, types.ContextBlockContinuableTasks:
 		// The block carries its own heading; wrapping it would nest two titles.
 		return strings.TrimSpace(block.Text)
 	case types.ContextBlockTurnOrigin:
@@ -465,8 +466,10 @@ Tools are your only way to observe and change the outside world. Treat them as a
 - Keep temporary scripts and intermediate files in this session's temporary directory instead of the workspace root: ` + "`$HERON_TMP_DIR`" + ` in Bash (an absolute path), or ` + "`.agents/data/sessions/<flow_session_id>/tmp/`" + ` with the file tools. It is the one writable part of ` + "`.agents/data/`" + ` and is removed when the session is archived.`
 
 const stateManagementTemplate = `## State Management
-Your state is a directory of small blocks, and it is NOT loaded into this
-prompt. Start with State(action="list"): the index tells you which blocks
+Your state is a directory of small blocks. Unfinished next_steps are rendered
+each turn as a [待办清单] block (completed items are hidden, so the list shrinks
+as work closes); the other blocks are NOT loaded into this prompt. When you need
+them, call State(action="list"): the index tells you which blocks
 exist, how many entries they hold, whether anything is in_progress, and how old
 each block is. Load one block (field=<name>) only when you need its entries;
 when several blocks are needed, read them together in the same response.

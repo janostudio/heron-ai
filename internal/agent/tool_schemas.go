@@ -206,6 +206,8 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"run_in_background": {Type: "boolean", Description: "Run the Team without blocking this turn (default true)"},
 				"params":            {Type: "object", Description: "Structured values this dispatch hands to the Team's command calls and prompt; a command call reads them as ${dispatch.<key>}"},
 				"records":           {Type: "array", Description: "Flow record names to hand to the Team as structured input, in addition to what its binding inputs declare; name only records you can read or produced yourself"},
+				"todo_refs":         {Type: "array", Description: "Open todo refs from your own State next_steps that this dispatch works on (e.g. [\"B1\",\"B3\"]); the engine rejects a ref that is not open and shows them on your task ledger"},
+				"dedupe_key":        {Type: "string", Description: "Identity for one logical dispatch (e.g. \"check:task-1:rev-abc\"); a repeat with the same key returns the earlier outcome or handle instead of starting another turn"},
 			},
 			Required: []string{"description", "prompt", "subagent_type"},
 		},
