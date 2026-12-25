@@ -67,7 +67,8 @@ func ClassifyToolError(message string) ToolErrorClass {
 		return ToolErrorTimeout
 	case strings.Contains(text, "unexpected parameter") || strings.Contains(text, "is required") ||
 		strings.Contains(text, "must be a") || strings.Contains(text, "must be one of") ||
-		strings.Contains(text, "invalid parameter") || strings.Contains(text, "is not defined"):
+		strings.Contains(text, "invalid parameter") || strings.Contains(text, "is not defined") ||
+		strings.Contains(text, "script error"):
 		return ToolErrorInvalidInput
 	case strings.Contains(text, "not found") || strings.Contains(text, "no such file") ||
 		strings.Contains(text, "does not exist") || strings.Contains(text, "is a directory"):
