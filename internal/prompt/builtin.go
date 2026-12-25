@@ -546,6 +546,10 @@ func structuredOutputContract(schema *types.StructuredOutput) string {
 		// readability; say so explicitly, because the other rules here are all
 		// prohibitions and the model generalizes them into "no formatting".
 		"Inside string fields, use `\\n` to separate points, steps, or paragraphs — newlines in string values are valid JSON and make long replies readable; do not collapse everything onto one line.\n" +
+		// A raw quote inside a string is the most common way the envelope
+		// becomes invalid JSON: the model quotes a value it reports (a status,
+		// a key) without escaping it, and the whole reply has to be redone.
+		"Escape every double quote inside a string value as `\\\"`, or quote the text with 「」; an unescaped double quote ends the string and makes the object invalid JSON.\n" +
 		"The runtime will reject prose, Markdown, YAML, and empty responses."
 }
 

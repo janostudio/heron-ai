@@ -260,6 +260,12 @@ func TestStructuredOutputContractAllowsNewlines(t *testing.T) {
 	require.Contains(t, got, "readable", "and explain why")
 }
 
+func TestStructuredOutputContractRequiresEscapingInnerQuotes(t *testing.T) {
+	got := structuredOutputContract(&types.StructuredOutput{Type: "json"})
+	require.Contains(t, got, `\"`, "the contract must show the escaped form")
+	require.Contains(t, got, "「」", "and name a quote-free alternative")
+}
+
 func TestStructuredOutputContractNilIsEmpty(t *testing.T) {
 	require.Empty(t, structuredOutputContract(nil))
 }
