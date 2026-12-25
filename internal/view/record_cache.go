@@ -29,12 +29,11 @@ import (
 // left empty in the cache and refilled with a shallow copy on read, so evicting
 // an entry releases its timeline instead of pinning it.
 type recordCache struct {
-	mu       sync.Mutex
-	maxKeep  int
-	entries  map[string]recordCacheEntry
-	order    []string // least recently used first
-	budget   *storage.MemoryBudget
-	unlisten func()
+	mu      sync.Mutex
+	maxKeep int
+	entries map[string]recordCacheEntry
+	order   []string // least recently used first
+	budget  *storage.MemoryBudget
 }
 
 type recordCacheEntry struct {
@@ -58,7 +57,7 @@ func newRecordCacheWithBudget(budget *storage.MemoryBudget) *recordCache {
 	}
 	if budget != nil {
 		weakCache := weak.Make(cache)
-		cache.unlisten = budget.AddEvictListener(func(key string) {
+		budget.AddEvictListener(func(key string) {
 			sessionID, ok := strings.CutPrefix(key, recordBudgetKeyPrefix)
 			if !ok {
 				return
@@ -74,34 +73,6 @@ func newRecordCacheWithBudget(budget *storage.MemoryBudget) *recordCache {
 		})
 	}
 	return cache
-}
-
-// close unregisters the budget listener and releases the charges this cache
-// holds. A handler that knows its lifetime is over calls it; without it the
-// weak listener still stops pinning the cache once the handler is collected.
-func (c *recordCache) close() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	unlisten := c.unlisten
-	budget := c.budget
-	ids := make([]string, 0, len(c.entries))
-	for id := range c.entries {
-		ids = append(ids, id)
-	}
-	c.entries = make(map[string]recordCacheEntry, c.maxKeep)
-	c.order = nil
-	c.unlisten = nil
-	c.mu.Unlock()
-	if unlisten != nil {
-		unlisten()
-	}
-	if budget != nil {
-		for _, id := range ids {
-			budget.Evict(recordBudgetKeyPrefix + id)
-		}
-	}
 }
 
 // sessionStatus asks the runtime for the session's live status through the

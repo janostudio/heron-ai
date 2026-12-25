@@ -34,6 +34,6 @@ func startPprofServer(out io.Writer) (net.Listener, func(), error) {
 	go func() {
 		_ = server.Serve(listener)
 	}()
-	fmt.Fprintf(out, "pprof listening on http://%s/debug/pprof/\n", listener.Addr().String())
+	_, _ = fmt.Fprintf(out, "pprof listening on http://%s/debug/pprof/\n", listener.Addr().String())
 	return listener, func() { _ = server.Close() }, nil
 }
