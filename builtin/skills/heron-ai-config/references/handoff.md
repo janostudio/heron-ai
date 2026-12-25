@@ -49,9 +49,12 @@
 | `task_key` | 否 | 目标 Team 是 `lifecycle: isolated` 时**必填**：同一个 key 续用同一个实例 |
 | `continue_of` | 否 | 续接既有 isolated 任务：传它的 `task_key`，或 `"last"` 表示本实例派给该目标 Team 的最近一个任务。引擎解析成 `task_key`，已关闭的实例会重开；不能与不同的 `task_key` 同时传 |
 | `records` | 否 | 随派发显式携带的 Flow record 名称列表。对方读得到这些 record，即使它自身的 `inputs` 没声明；调用方只能传自己读得到或自己产出的 record |
-| `todo_refs` | 否 | 调用方 `State.next_steps` 里**未完成**的待办编号列表（`B1`、`B3`，匹配条目文本的 `B<数字>` 前缀）。引擎在派发时校验：引用已关闭或不存在的编号会被直接拒绝并回显当前未完成清单；合法的 refs 会随任务出现在调用方的 `[任务清单]` 行（`todo=B1,B3`） |
+| `todo_refs` | 否 | 调用方 `State.next_steps` 里**未完成**的待办编号列表（条目文本的 `B<数字>` 前缀，或条目 id 如 `i-3f9a1c2d`）。引擎在派发时校验：引用已关闭或不存在的编号会被直接拒绝并回显当前未完成清单；合法的 refs 会随任务出现在调用方的 `[任务清单]` 行（`todo=B1,B3`） |
 | `dedupe_key` | 否 | 一次逻辑派发的幂等键（如 `check:<task_key>:<revision>`）。同一调用方对同一 Team 再次用相同 key 派发时：已有成功结果则直接复用该结论、不再起新 turn；仍在排队/运行则返回原 handle 并提示不要重复派发；上次失败不拦，允许重试 |
 | `run_in_background` | 否 | 见下面「形状与实现不一致的一处」 |
+
+`Team` 的必填 dispatch 参数（目标 team 的 command call 在 env 值 / args / idempotency_key 里引用的 `${dispatch.<key>}`）会出现在 `ListTeams` 返回的 `required_params` 中。调用 `Team` 时 `params` 必须给齐这些键，缺失会**当场被拒绝**并列出缺的键（确实要传空值就显式写 `""`），不会先起对方团队再在 command 里失败。
+
 
 返回固定是这句话加 metadata：
 

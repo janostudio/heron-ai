@@ -164,6 +164,9 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 				teamID, identity.req.TeamID, strings.Join(identity.req.AllowedTeams, ", "))), nil
 		}
 	}
+	if err := t.validateDispatchParams(ctx, teamID, params); err != nil {
+		return teamError(err.Error()), nil
+	}
 	todoRefs := normalizeTodoRefs(stringListParam(params, "todo_refs"))
 	dedupeKey := strings.TrimSpace(stringParam(params, "dedupe_key"))
 	if len(todoRefs) > 0 {
@@ -256,14 +259,60 @@ func normalizeTodoRefs(refs []string) []string {
 	out := make([]string, 0, len(refs))
 	seen := map[string]bool{}
 	for _, raw := range refs {
-		ref := strings.ToUpper(strings.TrimSpace(raw))
-		if ref == "" || seen[ref] {
+		ref := strings.TrimSpace(raw)
+		key := strings.ToUpper(ref)
+		if ref == "" || seen[key] {
 			continue
 		}
-		seen[ref] = true
+		seen[key] = true
 		out = append(out, ref)
 	}
 	return out
+}
+
+// validateDispatchParams rejects a dispatch whose target Team command calls
+// reference ${dispatch.<key>} values the caller left out. Catching it here
+// returns the error in the caller's own tool result; without this check the
+// callee starts, its command calls fail one by one, the whole callee turn is
+// marked failed, and the caller only learns about it on a later wake-up.
+func (t *TeamTool) validateDispatchParams(ctx context.Context, teamID string, params map[string]any) error {
+	if t == nil || t.catalog == nil {
+		return nil
+	}
+	identity := spawnIdentityFromContext(ctx)
+	if identity == nil || strings.TrimSpace(identity.req.FlowSessionID) == "" {
+		return nil
+	}
+	entries, err := t.catalog.ListTeams(ctx, types.TeamCatalogSpec{
+		FlowSessionID: identity.req.FlowSessionID,
+		CallerTeam:    identity.req.TeamID,
+	})
+	if err != nil {
+		return nil
+	}
+	var required []string
+	for _, entry := range entries {
+		if entry.TeamID == teamID {
+			required = entry.RequiredParams
+			break
+		}
+	}
+	if len(required) == 0 {
+		return nil
+	}
+	provided := stringMapParam(params, "params")
+	var missing []string
+	for _, key := range required {
+		if _, ok := provided[key]; !ok {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"team %q requires dispatch params: %s — pass them in params={...} (an intentional empty value must be given as \"\")",
+		teamID, strings.Join(missing, ", "))
 }
 
 // validateTodoRefs checks every ref names an unfinished next_steps item of the
@@ -285,9 +334,13 @@ func (t *TeamTool) validateTodoRefs(ctx context.Context, refs []string) error {
 	if err != nil {
 		return nil
 	}
+	lookup := make(map[string]types.StateItem, len(open))
+	for ref, item := range open {
+		lookup[strings.ToUpper(strings.TrimSpace(ref))] = item
+	}
 	var missing []string
 	for _, ref := range refs {
-		if _, ok := open[ref]; !ok {
+		if _, ok := lookup[strings.ToUpper(strings.TrimSpace(ref))]; !ok {
 			missing = append(missing, ref)
 		}
 	}

@@ -38,6 +38,7 @@ func (r *Runtime) ListTeams(ctx context.Context, spec types.TeamCatalogSpec) ([]
 			entry.Responsibility = teamResponsibility(team)
 			entry.Produces = team.Output.Record
 			entry.OutputDescription = strings.TrimSpace(team.Output.Description)
+			entry.RequiredParams = requiredDispatchParamsOf(team)
 		}
 		entries = append(entries, entry)
 	}
@@ -195,6 +196,63 @@ func receivesOf(inputs types.InputSpec) []string {
 	}
 	receives = append(receives, inputs.FlowRecords...)
 	return receives
+}
+
+// requiredDispatchParamsOf lists the dispatch params a Team's command calls
+// reference as ${dispatch.<key>}. Those keys are expanded at execution time
+// (command env values, args, idempotency keys and webhook idempotency keys),
+// so leaving one out fails the call; surfacing the list in the catalog lets the
+// caller reject a dispatch before any callee work starts.
+func requiredDispatchParamsOf(team types.Team) []string {
+	required := make(map[string]struct{})
+	ids := make([]string, 0, len(team.Calls))
+	for id := range team.Calls {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		call := team.Calls[id]
+		if call.Command != nil {
+			for _, value := range call.Command.Env {
+				collectDispatchKeys(value, required)
+			}
+			for _, arg := range call.Command.Args {
+				collectDispatchKeys(arg, required)
+			}
+			collectDispatchKeys(call.Command.IdempotencyKey, required)
+		}
+		if call.Webhook != nil {
+			collectDispatchKeys(call.Webhook.IdempotencyKey, required)
+		}
+	}
+	if len(required) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(required))
+	for key := range required {
+		names = append(names, key)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func collectDispatchKeys(value string, out map[string]struct{}) {
+	rest := value
+	for {
+		start := strings.Index(rest, "${dispatch.")
+		if start < 0 {
+			return
+		}
+		rest = rest[start+len("${dispatch."):]
+		end := strings.IndexByte(rest, '}')
+		if end < 0 {
+			return
+		}
+		if key := strings.TrimSpace(rest[:end]); key != "" {
+			out[key] = struct{}{}
+		}
+		rest = rest[end+1:]
+	}
 }
 
 // teamResponsibility returns the Team's own statement of what it does. Calls are

@@ -318,6 +318,13 @@ func collectEntry(handle string, task *types.ToolTask) map[string]any {
 	if task.Status != types.ToolTaskCompleted && task.Error != "" {
 		entry["error"] = task.Error
 	}
+	if task.ToolName == TeamRunToolName && task.Acknowledged {
+		// A Team result the caller already consumed belongs to an earlier turn.
+		// Models re-read old handles as if they were current progress; marking
+		// the entry stale keeps a history lookup from being mistaken for news.
+		entry["stale"] = true
+		entry["note"] = "该 Team 结果已在更早的回合回报并收尾；这里只用于回溯，不代表当前进展——当前进展以本轮提醒与最新记录为准"
+	}
 	return entry
 }
 

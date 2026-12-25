@@ -230,7 +230,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
 | 改配置 | `Define` | 改 flow / team / agent 定义，或用 `action=create_cron` 建 / 改定时任务，受 `hitl` 约束 |
 | 知识 | `Knowledge` | 知识 wiki：`learn` 增量蒸馏、`gc` 归档过期、`list`/`find` 元数据与全文检索、`read` 展开 transclusion 的页面、`links` 反向链接、`graph` 链接图、`tags` 标签、`reindex` 重建派生索引、`curate` 提出/应用整理计划（默认只出计划） |
-| 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**按 agent 实例落在会话目录的 `agent-state/<instance>/<agent>/`，重启不丢**；未完成的 `next_steps` 每轮以 `[待办清单]` 注入 prompt（最多 12 条，已完成的不显示），其余 block 按需 `State(list)` 读 |
+| 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**按 agent 实例落在会话目录的 `agent-state/<instance>/<agent>/`，重启不丢**；未完成的 `next_steps` 每轮以 `[待办清单]` 注入 prompt（最多 12 条，已完成的不显示），其余 block 按需 `State(list)` 读；派发下游可用 `Team(todo_refs=[...])` 引用未完成条目（`B<n>` 前缀或条目 id） |
 | 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
 | 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上）；长期周期任务用 `Define(action="create_cron")` |
 | 问人 | `AskUserQuestion` | 挂起会话等输入：`options` 单项选择，或 `fields` 批量取值，二者互斥。无人值守时就是"停在这里" |
