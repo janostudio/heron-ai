@@ -81,4 +81,4 @@ heron --prompt "@<另一个入口> 同样的问题"                 # 多入口�
 
 - 不要一上来就写完整套 flow + 三个 team + 五个 agent：结构越复杂，第一次跑不通时越难定位。
 - 不要把"我希望它稳一点"翻译成一堆预算键，先把职责与完成判据写清。
-- 不要用 `Write` / `Bash` 手写 `.agents/` 配置：`Define` 会给校验与发布，手写只给一个可能是错的文件；文件工具对 `.agents/{agents,teams,flows,skills,rules,crons}/` 与 `.agents/settings.json` 的写入会被拒绝（知识树 `.agents/knowledge/` 仍可直接写）。`Define` 的 `action`：`create_agent` / `create_team` / `create_cron` / `create_skill` / `create_rule` / `update_settings`（settings 仅热段 runtime/knowledge/permissions/agents/tools.restricted_bash_phrases；其余需重启）。
+- 不要用 `Write` / `Bash` 手写 `.agents/` 配置：`Define` 会给校验与发布，手写只给一个可能是错的文件；文件工具对 `.agents/{agents,teams,flows,skills,rules,crons}/`、`.agents/settings.json` 与 `.agents/models.json` 的写入会被拒绝（知识树 `.agents/knowledge/` 仍可直接写）。`Define` 的 `action`：`create_agent` / `create_team` / `create_cron` / `create_skill` / `create_rule` / `update_settings`（settings 仅热段 runtime/knowledge/permissions/agents/tools.restricted_bash_phrases；其余需重启）。

@@ -65,6 +65,18 @@ func (w *Writer) CreateRule(ctx context.Context, req CreateRuleRequest) (*ApplyR
 		if !exists {
 			return nil, fmt.Errorf("rule %q does not exist: use mode create to add it", id)
 		}
+		located, locatedAgent, ok := existingRuleLocation(root, cur, id)
+		if !ok {
+			return nil, fmt.Errorf("rule %q is loaded but its file was not found under the config root", id)
+		}
+		if agentID != "" && agentID != locatedAgent {
+			if locatedAgent == "" {
+				return nil, fmt.Errorf("rule %q is a global rule at .agents/%s: omit spec.agent to edit it", id, filepath.ToSlash(located))
+			}
+			return nil, fmt.Errorf("rule %q is defined at .agents/%s under agent %q: pass agent=%s to edit it", id, filepath.ToSlash(located), locatedAgent, locatedAgent)
+		}
+		relPath = located
+		fileExists = true
 	} else {
 		if exists || fileExists {
 			return nil, fmt.Errorf("rule %q already exists: use mode upsert to modify it", id)
@@ -121,6 +133,63 @@ func ruleFilePath(id, agentID string) string {
 func fileExistsUnder(root, rel string) bool {
 	info, err := os.Stat(filepath.Join(root, rel))
 	return err == nil && !info.IsDir()
+}
+
+// existingRuleLocation resolves where a loaded rule actually lives under the
+// config root, relative to the config root, plus the owning agent when the rule
+// is stored in an agent-private directory.
+//
+// RuleItem.Path is whatever the loader saw (absolute or relative to its base),
+// and a rule file's name does not have to equal its id (the loader takes the
+// frontmatter id first), so an upsert must resolve the loaded location instead
+// of guessing rules/<id>.md.
+func existingRuleLocation(root string, cur *types.Definitions, id string) (rel, agent string, ok bool) {
+	rule, exists := cur.Rules[id]
+	if !exists {
+		return "", "", false
+	}
+	if candidate, found := configRelativeRulePath(root, rule.Path); found && fileExistsUnder(root, candidate) {
+		return candidate, agentOfRulePath(candidate), true
+	}
+	global := filepath.Join("rules", id+".md")
+	if fileExistsUnder(root, global) {
+		return global, "", true
+	}
+	for _, name := range sortedKeys(cur.Agents) {
+		private := filepath.Join("agents", name, "rules", id+".md")
+		if fileExistsUnder(root, private) {
+			return private, name, true
+		}
+	}
+	return "", "", false
+}
+
+func configRelativeRulePath(root, path string) (string, bool) {
+	clean := strings.TrimSpace(path)
+	if clean == "" {
+		return "", false
+	}
+	if filepath.IsAbs(clean) {
+		rel, err := filepath.Rel(root, clean)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+		return filepath.Clean(rel), true
+	}
+	clean = filepath.Clean(clean)
+	prefix := ".agents" + string(filepath.Separator)
+	if strings.HasPrefix(clean, prefix) {
+		return strings.TrimPrefix(clean, prefix), true
+	}
+	return clean, true
+}
+
+func agentOfRulePath(rel string) string {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) == 4 && parts[0] == "agents" && parts[2] == "rules" && parts[3] != "" {
+		return parts[1]
+	}
+	return ""
 }
 
 func stringField(spec map[string]any, key string) string {

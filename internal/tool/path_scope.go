@@ -191,6 +191,9 @@ func configWriteGuardForPath(root, file string, resolveLinks bool) error {
 	if len(parts) == 2 && parts[1] == "settings.json" {
 		return errors.New("refusing to write .agents/settings.json with Write: use Define(action='update_settings') so the change is validated and takes effect on the next turn")
 	}
+	if len(parts) == 2 && parts[1] == "models.json" {
+		return errors.New("refusing to write .agents/models.json with Write: model registry changes need a process restart; edit it by hand and restart")
+	}
 	segment := parts[1]
 	switch segment {
 	case "knowledge", "data":

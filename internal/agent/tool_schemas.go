@@ -386,7 +386,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"action=create_rule writes .agents/rules/<id>.md, or .agents/agents/<agent>/rules/<id>.md when spec.agent is set (id required; content, body_edits, scope, paths). " +
 				"action=update_settings patches .agents/settings.json hot sections only: runtime, knowledge, permissions, agents, tools.restricted_bash_phrases — " +
 				"other sections (server, logging, web, mcp, env, im, tools.bash/image/judge/speech/repl) need a restart and are rejected; " +
-				"objects merge by key and lists/scalars replace wholesale; unmentioned keys are kept. " +
+				"mode is not used by update_settings; objects merge by key and lists/scalars replace wholesale; unmentioned keys are kept. " +
 				"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 				"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 				"body is replaced wholesale; omitted fields are preserved). " +

@@ -22,7 +22,7 @@ type CreateSkillRequest struct {
 // rejected rather than dropped: a misspelled key would otherwise produce a file
 // that looks configured and behaves as if nothing was set.
 var skillSpecKeys = map[string]struct{}{
-	"name": {}, "description": {}, "tools": {}, "allowed_tools": {},
+	"id": {}, "name": {}, "description": {}, "tools": {}, "allowed_tools": {},
 	"scripts": {}, "body": {}, "body_edits": {}, "files": {},
 }
 
@@ -140,7 +140,13 @@ func prepareSkillDocument(
 	overlay := make(map[string]any, len(spec))
 	for key, value := range spec {
 		switch key {
-		case "body", bodyEditsKey, "files":
+		case "body", bodyEditsKey, "files", "name", "id":
+			continue
+		case "allowed_tools":
+			// The spec key is snake_case (tool input); the Skill frontmatter
+			// tag is `allowed-tools` (pkg/types/skill.go). Writing the spec
+			// spelling straight through silently drops the tool grant on load.
+			overlay["allowed-tools"] = deepCopyValue(value)
 			continue
 		}
 		overlay[key] = deepCopyValue(value)

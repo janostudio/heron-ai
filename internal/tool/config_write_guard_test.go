@@ -21,6 +21,7 @@ func TestWriteToolRefusesConfigPathsAndNamesDefineAction(t *testing.T) {
 		want string
 	}{
 		{".agents/settings.json", "update_settings"},
+		{".agents/models.json", "restart"},
 		{".agents/agents/a/AGENT.md", "create_agent"},
 		{".agents/teams/t1.yml", "create_team"},
 		{".agents/flows/default.yml", "create_team"},

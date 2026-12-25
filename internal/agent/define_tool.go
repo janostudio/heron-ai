@@ -90,7 +90,7 @@ func (t *DefineTool) Description() string {
 		"action=create_rule writes .agents/rules/<id>.md, or .agents/agents/<agent>/rules/<id>.md when spec.agent is set (id required; content, body_edits, scope, paths). " +
 		"action=update_settings patches .agents/settings.json hot sections only: runtime, knowledge, permissions, agents, tools.restricted_bash_phrases — " +
 		"other sections (server, logging, web, mcp, env, im, tools.bash/image/judge/speech/repl) need a restart and are rejected; " +
-		"objects merge by key and lists/scalars replace wholesale; unmentioned keys are kept. " +
+		"mode is not used by update_settings; objects merge by key and lists/scalars replace wholesale; unmentioned keys are kept. " +
 		"mode=create fails if the target already exists; mode=upsert merges the spec into the existing definition " +
 		"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 		"body is replaced wholesale; omitted fields are preserved). " +
@@ -203,6 +203,12 @@ func (t *DefineTool) Execute(ctx context.Context, params map[string]any) (*types
 			Spec: spec,
 		})
 	case "update_settings":
+		if rawMode := strings.TrimSpace(stringParam(params, "mode")); rawMode != "" {
+			return &types.ToolResult{
+				Success: false,
+				Error:   "mode is not used by update_settings: settings are always merged as a patch; omit mode",
+			}, nil
+		}
 		result, err = t.writer.UpdateSettings(ctx, definitions.UpdateSettingsRequest{
 			Patch: spec,
 		})

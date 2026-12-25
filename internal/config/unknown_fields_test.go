@@ -11,7 +11,12 @@ func TestCheckSettingsFieldsAcceptsKnownKeys(t *testing.T) {
 		"runtime": {"max_team_turns": 5},
 		"logging": {"level": "debug"},
 		"web": {"provider": "duckduckgo"},
-		"tools": {"restricted_bash_phrases": ["rm -rf"]},
+		"tools": {
+			"restricted_bash_phrases": ["rm -rf"],
+			"image": {"enabled": true, "size": "1024x1024"},
+			"judge": {"enabled": true},
+			"speech": {"enabled": true}
+		},
 		"env": {"ANY_VARIABLE_NAME": "/tmp"},
 		"mcp": [{"name": "srv", "transport": "stdio", "command": "srv", "args": ["--x"]}]
 	}`)

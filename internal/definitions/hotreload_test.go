@@ -41,10 +41,11 @@ func TestCreateSkillCreatesAndReloadsTree(t *testing.T) {
 	result, err := f.writer(t).CreateSkill(ctx(), CreateSkillRequest{
 		Mode: ModeCreate,
 		Spec: map[string]any{
-			"name":        "reviewer",
-			"description": "reviews code",
-			"tools":       []any{"Read", "Grep"},
-			"body":        "Review carefully.",
+			"name":          "reviewer",
+			"description":   "reviews code",
+			"tools":         []any{"Read", "Grep"},
+			"allowed_tools": "WebSearch, WebFetch",
+			"body":          "Review carefully.",
 			"files": map[string]any{
 				"scripts/check.sh": "#!/bin/sh\necho ok\n",
 			},
@@ -61,8 +62,10 @@ func TestCreateSkillCreatesAndReloadsTree(t *testing.T) {
 	require.True(t, ok, "the reloaded tree must contain the new skill")
 	require.Equal(t, "reviews code", skill.Description)
 	require.Equal(t, []string{"Read", "Grep"}, skill.Tools)
+	require.Equal(t, "WebSearch, WebFetch", skill.AllowedTools, "allowed_tools must survive into the frontmatter's allowed-tools")
 	require.Equal(t, []string{"scripts/check.sh"}, skill.Scripts)
 	require.Equal(t, "Review carefully.", skill.Body)
+	require.Contains(t, f.read(t, "skills/reviewer/SKILL.md"), "allowed-tools: WebSearch, WebFetch")
 	require.FileExists(t, filepath.Join(f.root, "skills", "reviewer", "scripts", "check.sh"))
 
 	// create refuses an existing skill.
@@ -87,6 +90,27 @@ func TestCreateSkillCreatesAndReloadsTree(t *testing.T) {
 	require.Equal(t, "Review very carefully.", updated.Body)
 	require.Equal(t, "reviews code", updated.Description, "omitted fields are preserved on upsert")
 	require.Equal(t, []string{"Read", "Grep"}, updated.Tools)
+	require.Equal(t, "WebSearch, WebFetch", updated.AllowedTools, "omitted fields are preserved on upsert")
+}
+
+func TestCreateSkillAcceptsIDAndKeepsFrontmatterClean(t *testing.T) {
+	f := newFixture(t)
+
+	_, err := f.writer(t).CreateSkill(ctx(), CreateSkillRequest{
+		Mode: ModeCreate,
+		Spec: map[string]any{
+			"id":          "by-id",
+			"description": "uses id instead of name",
+			"body":        "body",
+		},
+	})
+	require.NoError(t, err)
+	skill, ok := f.store.Snapshot().Skills["by-id"]
+	require.True(t, ok)
+	require.Equal(t, "by-id", skill.Name)
+	raw := f.read(t, "skills/by-id/SKILL.md")
+	require.NotContains(t, raw, "\nid:", "spec.id is a name alias, not a frontmatter field")
+	require.Contains(t, raw, "name: by-id")
 }
 
 // A skill whose scripts escape or miss the skill directory is refused by the
@@ -194,6 +218,26 @@ func TestCreateRuleWritesAgentPrivateRule(t *testing.T) {
 	require.FileExists(t, filepath.Join(f.root, "agents", "assistant", "rules", "assistant-rule.md"))
 	_, ok := f.store.Snapshot().Rules["assistant-rule"]
 	require.True(t, ok)
+
+	// upsert resolves the loaded rule's own location: omitting agent edits the
+	// private rule in place instead of trying to create a global file.
+	_, err = f.writer(t).CreateRule(ctx(), CreateRuleRequest{
+		Mode: ModeUpsert,
+		Spec: map[string]any{"id": "assistant-rule", "body_edits": []any{
+			map[string]any{"old_text": "Only for assistant.", "new_text": "Updated for assistant."},
+		}},
+	})
+	require.NoError(t, err)
+	require.Contains(t, f.read(t, "agents/assistant/rules/assistant-rule.md"), "Updated for assistant.")
+	require.NoFileExists(t, filepath.Join(f.root, "rules", "assistant-rule.md"))
+
+	// Passing the owning agent works too.
+	_, err = f.writer(t).CreateRule(ctx(), CreateRuleRequest{
+		Mode: ModeUpsert,
+		Spec: map[string]any{"id": "assistant-rule", "agent": "assistant", "content": "Again."},
+	})
+	require.NoError(t, err)
+	require.Contains(t, f.read(t, "agents/assistant/rules/assistant-rule.md"), "Again.")
 }
 
 func TestCreateRuleRejectsInvalidPathsAndScopeAndKeepsTree(t *testing.T) {
@@ -262,6 +306,31 @@ func TestUpdateSettingsMergesAndPreservesUnmentionedKeys(t *testing.T) {
 	require.Contains(t, raw, "\"logging\"", "untouched non-hot sections stay in the file")
 	require.Contains(t, raw, "\"level\": \"warn\"")
 	require.Equal(t, "warn", config.NewConfigLoader(filepath.Dir(f.root)).LoadLoggingSettings().Level)
+}
+
+// Valid tools.* sections that the loader accepts (image/judge/speech) must not
+// be mistaken for unknown fields when another tools key is patched.
+func TestUpdateSettingsPatchesToolsWithExistingImageSection(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, "settings.json", `{
+  "tools": {
+    "image": {"enabled": true, "timeout_ms": 1000},
+    "restricted_bash_phrases": ["old"]
+  }
+}`)
+	config.InvalidateSettingsCache()
+
+	result, err := f.writer(t).UpdateSettings(ctx(), UpdateSettingsRequest{
+		Patch: map[string]any{
+			"tools": map[string]any{"restricted_bash_phrases": []any{"dropdb"}},
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, result.Reloaded)
+	require.Equal(t, []string{"dropdb"}, f.store.Snapshot().ToolPolicyPhrases)
+	raw := f.read(t, "settings.json")
+	require.Contains(t, raw, "\"image\"", "the untouched tools.image section must be preserved")
+	require.NotContains(t, raw, "\"old\"", "the patched list replaces the old value wholesale")
 }
 
 func TestUpdateSettingsRejectsNonHotSections(t *testing.T) {

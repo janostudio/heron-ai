@@ -68,6 +68,15 @@ func InvalidateSettingsCache() {
 	settingsCache = map[string]settingsEntry{}
 }
 
+// ForgetSettingsCache drops the cached entry for one base directory. A
+// throwaway loader over a temporary tree uses it to clean up the entry its
+// validation read populated.
+func ForgetSettingsCache(baseDir string) {
+	settingsCacheMu.Lock()
+	defer settingsCacheMu.Unlock()
+	delete(settingsCache, baseDir)
+}
+
 func (l *ConfigLoader) LoadRuntimeLimits() types.RuntimeLimits {
 	limits := types.RuntimeLimits{}.WithDefaults()
 	data, present := l.settingsBytes()

@@ -275,7 +275,7 @@ func validateCandidateAgents(ctx context.Context, root, flowPath string, candida
 		return fmt.Errorf("flow path %s is outside config root %s", flowPath, root)
 	}
 	loader := config.NewConfigLoader(tmp)
-	config.InvalidateSettingsCache()
+	defer config.ForgetSettingsCache(tmp)
 	if _, err := loader.LoadDefinitions(ctx, config.DefinitionsLoadRequest{
 		FlowPath: filepath.Join(tmp, ".agents", relFlow),
 	}); err != nil {

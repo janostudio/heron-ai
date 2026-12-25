@@ -76,6 +76,23 @@ func TestDefineToolForwardsUpdateSettingsPatch(t *testing.T) {
 	assert.Contains(t, report.Hint, "restart")
 }
 
+func TestDefineToolRejectsModeOnUpdateSettings(t *testing.T) {
+	fake := &fakeDefinitionWriter{result: &definitions.ApplyResult{
+		Action: "update_settings", Mode: "updated", Reloaded: true,
+	}}
+	tool := newDefineFixture(t, fake)
+
+	result, err := tool.Execute(stateToolContext("agent-a"), map[string]any{
+		"action": "update_settings",
+		"mode":   "create",
+		"spec":   map[string]any{"runtime": map[string]any{"max_agent_rounds": 5}},
+	})
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	assert.Contains(t, result.Error, "mode is not used by update_settings")
+	assert.Nil(t, fake.settingsReq)
+}
+
 // The description must tell the model which settings sections are hot and that
 // the rest need a restart — otherwise it will keep trying update_settings on
 // mcp/logging and get rejected.

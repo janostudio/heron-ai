@@ -111,7 +111,7 @@ workspace cannot overwrite each other. `update_settings` accepts only the hot
 `settings.json` sections (`runtime`, `knowledge`, `permissions`, `agents`,
 `tools.restricted_bash_phrases`); the remaining sections, `models.json` and
 manual edits to `.agents/` need a restart. File tools refuse writes to the
-Define-owned config paths.
+Define-owned config paths and `models.json`.
 
 ## Signal Routing
 
