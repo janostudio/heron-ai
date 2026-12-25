@@ -304,7 +304,7 @@ func systemBlocksByStability(blocks []types.ContextBlock, stabilities ...string)
 // is still outstanding. The result travels as one message so a turn costs one
 // reminder rather than three consecutive user messages.
 func harnessReminder(blocks []types.ContextBlock) string {
-	kinds := []string{types.ContextBlockTurnOrigin, types.ContextBlockSessionEnv, types.ContextBlockReplyTask, "knowledge", types.ContextBlockTaskLedger, types.ContextBlockStateTodo, types.ContextBlockContinuableTasks}
+	kinds := []string{types.ContextBlockTurnOrigin, types.ContextBlockSessionEnv, types.ContextBlockReadFiles, types.ContextBlockReplyTask, "knowledge", types.ContextBlockTaskLedger, types.ContextBlockStateTodo, types.ContextBlockContinuableTasks}
 	parts := make([]string, 0, len(kinds))
 	for _, kind := range kinds {
 		for _, block := range blocks {
@@ -336,6 +336,7 @@ func (p *PromptRenderer) BuildUserPrompt(_ types.AgentConfig, req types.AgentReq
 			}
 			if block.Kind == types.ContextBlockTaskLedger || block.Kind == types.ContextBlockStateTodo ||
 				block.Kind == types.ContextBlockTurnOrigin || block.Kind == types.ContextBlockSessionEnv ||
+				block.Kind == types.ContextBlockReadFiles ||
 				block.Kind == types.ContextBlockContinuableTasks || block.Kind == types.ContextBlockReplyTask {
 				continue
 			}
@@ -420,6 +421,8 @@ func renderContextBlock(block types.ContextBlock) string {
 		return "## Turn Origin\n" + strings.TrimSpace(block.Text)
 	case types.ContextBlockSessionEnv:
 		return "## Session Environment\n" + strings.TrimSpace(block.Text)
+	case types.ContextBlockReadFiles:
+		return "## Files Already Opened\n" + strings.TrimSpace(block.Text)
 	case types.ContextBlockReplyTask:
 		return strings.TrimSpace(block.Text)
 	case "input":
@@ -559,7 +562,8 @@ Your reply is rendered as Markdown in a web page beside a file panel.
 const harnessRemindersTemplate = `## Harness Reminders
 
 The engine wraps the per-turn context it supplies in <system-reminder> tags:
-why this turn exists, where knowledge lives, and the task ledger. That is the
+why this turn exists, where knowledge lives, what this session has already
+opened, and the task ledger. That is the
 engine speaking, not a user message and not another agent's report: treat it
 as the current state of the work, and answer the task rather than the reminder.
 

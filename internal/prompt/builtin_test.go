@@ -471,6 +471,21 @@ func TestSessionEnvBlockTravelsInHarnessReminder(t *testing.T) {
 	require.NotContains(t, body, "fs_demo", "the same block must not be rendered a second time in the trailing user turn")
 }
 
+func TestReadFilesBlockTravelsInHarnessReminder(t *testing.T) {
+	blocks := []types.ContextBlock{{
+		Kind:      types.ContextBlockReadFiles,
+		Text:      "- docs/spec.md (read, revision sha256:aaa)",
+		Source:    "harness",
+		Stability: "dynamic",
+	}}
+	reminder := harnessReminder(blocks)
+	require.Contains(t, reminder, "## Files Already Opened")
+	require.Contains(t, reminder, "docs/spec.md")
+
+	body := NewPromptRenderer(nil).BuildUserPrompt(types.AgentConfig{}, types.AgentRequest{}, RenderContext{ContextBlocks: blocks})
+	require.NotContains(t, body, "docs/spec.md")
+}
+
 // Delegation policy only binds an Agent that can hand work to a spawned
 // instance or another Team; handing it to a lone Agent is an instruction it
 // cannot follow.

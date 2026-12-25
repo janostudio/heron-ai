@@ -148,6 +148,12 @@ func (r *Runtime) executeTeamTurn(
 		Kind: types.ContextBlockSessionEnv, Text: sessionEnvironmentText(session.ID, teamSession.ID), Source: "harness",
 		Stability: "dynamic", Priority: 55, Compressible: false,
 	})
+	if files := r.ReadFilesLedger(ctx, session.ID, teamSession.ID); files != "" {
+		teamBlocks = append(teamBlocks, types.ContextBlock{
+			Kind: types.ContextBlockReadFiles, Text: files, Source: "harness",
+			Stability: "dynamic", Priority: 58, Compressible: false,
+		})
+	}
 	if ledger := r.TaskLedger(ctx, session.ID, teamSession.ID); ledger != "" {
 		teamBlocks = append(teamBlocks, types.ContextBlock{
 			Kind: types.ContextBlockTaskLedger, Text: ledger, Source: "harness",
