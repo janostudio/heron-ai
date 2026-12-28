@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/recovery"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -27,13 +28,6 @@ type liveIndex struct {
 	teams    map[string]bool
 }
 
-func (l liveIndex) running(event storage.SessionEvent) bool {
-	if event.TeamSessionID != "" {
-		return l.sessions[event.TeamSessionID]
-	}
-	return l.teams[event.TeamID]
-}
-
 func (r *Runtime) liveIndexFor(sessionID string) liveIndex {
 	return liveIndex{
 		sessions: r.liveTeamSessionsFor(sessionID),
@@ -42,180 +36,7 @@ func (r *Runtime) liveIndexFor(sessionID string) liveIndex {
 }
 
 func interruptedExecutions(events []storage.SessionEvent, live liveIndex) []types.InterruptedExecution {
-	type started struct {
-		event storage.SessionEvent
-		input string
-	}
-	startedCalls := make(map[string]started)
-	startedTeams := make(map[string]started)
-	startedFlows := make(map[string]started)
-	completedCalls := make(map[string]bool)
-	completedTeams := make(map[string]bool)
-	completedFlows := make(map[string]bool)
-	waitingCalls := make(map[string]bool)
-	waitingTeams := make(map[string]bool)
-	waitingFlows := make(map[string]bool)
-	resolvedCalls := make(map[string]bool)
-	resolvedTeams := make(map[string]bool)
-	resolvedFlows := make(map[string]bool)
-	failedCalls := make(map[string]bool)
-	failedTeams := make(map[string]bool)
-	type startedSeq struct {
-		seq    int64
-		turnID string
-	}
-	// Starts per Team session instance, for the latest-attempt rule below. A
-	// later non-failed attempt in the same instance supersedes an earlier
-	// dangling one; a failed attempt does not, so the earlier target stays
-	// retryable instead of disappearing after one bad retry.
-	callStartsBySession := make(map[string][]startedSeq)
-	teamStartsBySession := make(map[string][]startedSeq)
-	// abandonSeq is the last point the reader abandoned unfinished work. A
-	// started execution from before it is closed even though no terminal event
-	// was appended for it: without this a cancelled recovery keeps every later
-	// turn reporting "interrupted" and refusing input.
-	abandonSeq := int64(0)
-
-	for _, event := range events {
-		switch event.Type {
-		case types.EventFlowTurnStarted:
-			startedFlows[event.FlowTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
-		case types.EventFlowTurnEnded:
-			// One terminal event: what happens next depends on whether it is
-			// still waiting for someone, not on the event name.
-			if payloadString(event.Payload, "awaiting") != "" {
-				// A FlowTurn that ended waiting is not interrupted; it stays
-				// resumable by design.
-				waitingFlows[event.FlowTurnID] = true
-			} else {
-				completedFlows[event.FlowTurnID] = true
-			}
-		case types.EventTeamTurnStarted:
-			startedTeams[event.TeamTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
-			if event.TeamSessionID != "" {
-				teamStartsBySession[event.TeamSessionID] = append(teamStartsBySession[event.TeamSessionID], startedSeq{seq: event.Seq, turnID: event.TeamTurnID})
-			}
-		case types.EventTeamTurnEnded:
-			if payloadString(event.Payload, "awaiting") != "" {
-				waitingTeams[event.TeamTurnID] = true
-				waitingFlows[event.FlowTurnID] = true
-			} else {
-				completedTeams[event.TeamTurnID] = true
-				if reason := payloadString(event.Payload, "stop_reason"); reason == string(types.StopFailed) || reason == string(types.StopCancelled) {
-					failedTeams[event.TeamTurnID] = true
-				}
-			}
-		case types.EventAgentTurnStarted, types.EventCommandTurnStarted, types.EventWebhookTurnStarted:
-			startedCalls[event.CallTurnID] = started{event: event, input: payloadString(event.Payload, "input")}
-			if event.TeamSessionID != "" {
-				callStartsBySession[event.TeamSessionID] = append(callStartsBySession[event.TeamSessionID], startedSeq{seq: event.Seq, turnID: event.CallTurnID})
-			}
-		case types.EventAgentTurnCompleted, types.EventCommandTurnCompleted, types.EventWebhookTurnCompleted:
-			completedCalls[event.CallTurnID] = true
-			if _, ok := event.Payload["call_result"]; ok {
-				var result types.CallResult
-				if err := decodePayloadValue(event, "call_result", &result); err == nil &&
-					(result.Status == types.TurnFailed || result.Status == types.TurnCancelled) {
-					failedCalls[event.CallTurnID] = true
-				}
-			}
-		case types.EventAgentTurnWaitingInput, types.EventAgentTurnWaitingTool, types.EventAgentTurnWaitingApproval:
-			waitingCalls[event.CallTurnID] = true
-			waitingTeams[event.TeamTurnID] = true
-			waitingFlows[event.FlowTurnID] = true
-		case types.EventRecoveryCompleted, types.EventRecoveryFailed:
-			if event.CallTurnID != "" {
-				resolvedCalls[event.CallTurnID] = true
-			}
-			if event.TeamTurnID != "" {
-				resolvedTeams[event.TeamTurnID] = true
-			}
-			if event.FlowTurnID != "" {
-				resolvedFlows[event.FlowTurnID] = true
-			}
-		case types.EventRecoveryAbandoned:
-			if event.Seq > abandonSeq {
-				abandonSeq = event.Seq
-			}
-		}
-	}
-
-	var interrupted []types.InterruptedExecution
-	interruptedTeamIDs := make(map[string]bool)
-	interruptedFlowIDs := make(map[string]bool)
-	superseded := func(event storage.SessionEvent, starts map[string][]startedSeq, failed map[string]bool) bool {
-		if event.TeamSessionID == "" {
-			return false
-		}
-		for _, other := range starts[event.TeamSessionID] {
-			if other.seq > event.Seq && !failed[other.turnID] {
-				return true
-			}
-		}
-		return false
-	}
-	for turnID, item := range startedCalls {
-		if completedCalls[turnID] ||
-			waitingCalls[turnID] ||
-			resolvedCalls[turnID] ||
-			resolvedTeams[item.event.TeamTurnID] ||
-			resolvedFlows[item.event.FlowTurnID] ||
-			(abandonSeq > 0 && item.event.Seq < abandonSeq) ||
-			live.running(item.event) ||
-			superseded(item.event, callStartsBySession, failedCalls) {
-			continue
-		}
-		execution := interruptedFromEvent("call_turn", item.event, item.input)
-		interrupted = append(interrupted, execution)
-		interruptedTeamIDs[item.event.TeamTurnID] = true
-		interruptedFlowIDs[item.event.FlowTurnID] = true
-	}
-	for turnID, item := range startedTeams {
-		if completedTeams[turnID] || waitingTeams[turnID] || resolvedTeams[turnID] ||
-			interruptedTeamIDs[turnID] || (abandonSeq > 0 && item.event.Seq < abandonSeq) ||
-			live.running(item.event) || superseded(item.event, teamStartsBySession, failedTeams) {
-			continue
-		}
-		execution := interruptedFromEvent("team_turn", item.event, item.input)
-		interrupted = append(interrupted, execution)
-		interruptedFlowIDs[item.event.FlowTurnID] = true
-	}
-	for turnID, item := range startedFlows {
-		if completedFlows[turnID] || waitingFlows[turnID] || resolvedFlows[turnID] ||
-			interruptedFlowIDs[turnID] || (abandonSeq > 0 && item.event.Seq < abandonSeq) {
-			continue
-		}
-		interrupted = append(interrupted, interruptedFromEvent("flow_turn", item.event, item.input))
-	}
-	sortInterrupted(interrupted)
-	return interrupted
-}
-
-func interruptedFromEvent(kind string, event storage.SessionEvent, input string) types.InterruptedExecution {
-	safe := kind == "flow_turn" || kind == "team_turn"
-	reason := "call execution may have side effects; inspect before retry"
-	if safe {
-		reason = "retrying the containing Team/Flow may repeat downstream work"
-	}
-	return types.InterruptedExecution{
-		Kind:          kind,
-		FlowTurnID:    event.FlowTurnID,
-		TeamID:        event.TeamID,
-		TeamSessionID: event.TeamSessionID,
-		TeamTurnID:    event.TeamTurnID,
-		CallID:        event.CallID,
-		CallTurnID:    event.CallTurnID,
-		CallType:      event.CallType,
-		Attempt:       event.Attempt,
-		RecoveryOf:    event.RecoveryOf,
-		StartedSeq:    event.Seq,
-		StartedAt:     event.CreatedAt,
-		Input:         input,
-		CallerTeam:    payloadString(event.Payload, "caller_team"),
-		StartedEvent:  event.Type,
-		SafeToRetry:   safe,
-		RetryReason:   reason,
-	}
+	return recovery.Executions(events, recovery.LiveIndex{Sessions: live.sessions, Teams: live.teams})
 }
 
 // replayBlocker names the first call a retry would re-execute although its
@@ -444,7 +265,7 @@ func (r *Runtime) pendingTeamResumeSummaries(
 	return items
 }
 
-// orphanedWaitingExecutions reports Teams paused on a Tool task that is no
+// orphanedWaitingExecutionsSnapshot reports Teams paused on a Tool task that is no
 // longer in the store.
 //
 // This is the one waiting state that cannot be resumed. pendingTasksReady loads
@@ -458,7 +279,9 @@ func (r *Runtime) pendingTeamResumeSummaries(
 // Only a definite "not found" counts. Any other read error means the store
 // could not answer, which is not evidence the task is gone: turning a transient
 // IO failure into "your session is unrecoverable" is the worse mistake.
-func (r *Runtime) orphanedWaitingExecutions(ctx context.Context, sessionID string, lastSeq int64, events []storage.SessionEvent) []types.InterruptedExecution {
+// It takes a task snapshot so a batch recovery fold shares one read of the
+// durable task store; a nil snapshot reads the store directly.
+func (r *Runtime) orphanedWaitingExecutionsSnapshot(ctx context.Context, sessionID string, lastSeq int64, events []storage.SessionEvent, snapshot *toolTaskSnapshot) []types.InterruptedExecution {
 	if r.tasks == nil {
 		return nil
 	}
@@ -486,7 +309,7 @@ func (r *Runtime) orphanedWaitingExecutions(ctx context.Context, sessionID strin
 			if item.TaskID == "" {
 				continue
 			}
-			if _, err := r.tasks.Load(ctx, item.TaskID); errors.Is(err, types.ErrToolTaskNotFound) {
+			if _, err := r.loadTask(ctx, snapshot, item.TaskID); errors.Is(err, types.ErrToolTaskNotFound) {
 				missing = item.TaskID
 				break
 			}
@@ -703,10 +526,7 @@ func (r *Runtime) abandonInterruptedExecutions(ctx context.Context, sessionID st
 }
 
 func sortInterrupted(items []types.InterruptedExecution) {
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].CallTurnID+items[i].TeamTurnID+items[i].FlowTurnID <
-			items[j].CallTurnID+items[j].TeamTurnID+items[j].FlowTurnID
-	})
+	recovery.SortInterrupted(items)
 }
 
 func recoveryHistory(events []storage.SessionEvent) []types.RecoveryEvent {

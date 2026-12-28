@@ -21,16 +21,27 @@ import { syncAskComposer } from "./turns.js";
  * prefix itself. */
 export var META_SESSION_PREFIX = "heron.meta.session:";
 export var sessionIndex = {};
+/* Ids created in this page whose row is already drawn optimistically. A list
+ * request already in flight was sent before the create, so its snapshot does
+ * not know them; the reconcile must keep those rows until a list that does
+ * contain the id arrives. */
+var pendingCreated = {};
 
 /* The list is the authority on which session is the meta one: the runtime
  * records source="meta" on it, so any browser can find it. The localStorage
  * mark stays as a fallback for a session created before the source existed. */
 export function rememberSessions(list) {
+  var previous = sessionIndex;
   sessionIndex = {};
   (list || []).forEach(function (session) {
     if (!session || !session.id) { return; }
     sessionIndex[session.id] = session;
-    setSessionRuntime(session.id, session.state || "done");
+    setSessionRuntime(session.id, effectiveRowState(session));
+  });
+  // A session created in this page may postdate the list that just landed; its
+  // optimistic entry stays until a list that carries the server record does.
+  Object.keys(pendingCreated).forEach(function (id) {
+    if (!sessionIndex[id] && previous[id]) { sessionIndex[id] = previous[id]; }
   });
 }
 
@@ -97,6 +108,13 @@ export function ensureMetaSession() {
     })
     .catch(function () { metaBootstrapStarted = false; });
 }
+/* A freshly created session is idle unless the server says otherwise. */
+function createdState(created) {
+  var status = String((created && created.status) || "");
+  if (status === "running" || status === "waiting" || status === "interrupted") { return status; }
+  return "done";
+}
+
 /* POST /api/sessions with no body opens an empty conversation; the first turn
  * is typed into that page's composer. Creating a session and starting a turn
  * are two steps for a person: waiting on this form for the first answer — a
@@ -175,9 +193,26 @@ export function renderNewSession() {
         var id = result && result.session && result.session.id;
         if (!id) { throw new Error("\u54cd\u5e94\u91cc\u6ca1\u6709\u4f1a\u8bdd ID"); }
         if (meta) { markMetaSession(id); }
-        // The new session is not in the list already fetched; rebuild it so
-        // the sidebar shows what was just created.
-        sidebarReady = false;
+        // Put the row on the rail in this same frame instead of rebuilding the
+        // whole sidebar and waiting for the list to come back: the rebuild
+        // swapped an empty rows container in first, so the sidebar blanked
+        // until /api/sessions answered.
+        var created = result.session || {};
+        var session = {
+          id: id,
+          title: created.title || "",
+          turns: 0,
+          tokens: 0,
+          state: createdState(created),
+          source: meta ? "meta" : (created.source || ""),
+          updated_at: created.created_at || new Date().toISOString()
+        };
+        sessionIndex[id] = session;
+        pendingCreated[id] = true;
+        placeRow(session);
+        // The rail is no longer rebuilt on create, so the button has to come
+        // back to its ready state here instead of by a fresh renderNewSession.
+        reset();
         navigate("/s/" + encodeURIComponent(id));
       })
       .catch(function (error) {
@@ -275,13 +310,22 @@ export function sourceLabel(source) {
   return source;
 }
 
+/* A row's state folds the server's interrupted flag in: a session at rest
+ * whose previous run left an execution unfinished reads as interrupted. The
+ * flag is what the list carries instead of a per-row /recovery probe. */
+export function effectiveRowState(session) {
+  var state = (session && session.state) || "done";
+  if (state === "done" && session && session.interrupted) { return "interrupted"; }
+  return state;
+}
+
 function rowMetaText(session) {
   return session.turns + " \u8f6e \u00b7 " + tokenCount(session.tokens) + " \u00b7 " + relativeTime(session.updated_at);
 }
 
 export function sessionRow(session, activeID) {
   var title = renamedTitles[session.id] || session.title || "(\u672a\u547d\u540d)";
-  var state = sessionRuntime(session.id) || session.state || "done";
+  var state = sessionRuntime(session.id) || effectiveRowState(session);
   var meta = el("div", { class: "meta" }, rowMetaText(session));
   if (session.source) {
     var sourceTitle = session.source + (session.source_ref ? "\n" + session.source_ref : "");
@@ -424,6 +468,40 @@ export function placeRow(session) {
   if (old) { old.parentNode.removeChild(old); }
 }
 
+/* reconcileSessionRows matches a list answer to the rows already drawn by
+ * data-id: one row per id, server values replace the optimistic ones in
+ * place, missing ids are inserted, and rows the server dropped are removed. */
+function reconcileSessionRows(container, sessions, activeID) {
+  if (!container) { return; }
+  Array.prototype.forEach.call(container.querySelectorAll(".empty"), function (node) {
+    if (node.parentNode) { node.parentNode.removeChild(node); }
+  });
+  var stale = {};
+  Array.prototype.forEach.call(container.querySelectorAll(".row"), function (row) {
+    var id = row.getAttribute("data-id") || "";
+    if (!id || stale[id]) { row.parentNode.removeChild(row); return; }
+    stale[id] = row;
+  });
+  var ordered = [];
+  sessions.forEach(function (session) {
+    var node = sessionRow(session, activeID);
+    var old = stale[session.id];
+    if (old) { old.parentNode.replaceChild(node, old); delete stale[session.id]; }
+    // The server knows this id now: server values replace the optimistic row.
+    delete pendingCreated[session.id];
+    ordered.push(node);
+  });
+  var kept = [];
+  Object.keys(stale).forEach(function (id) {
+    // A list answer sent before the create cannot list the new session; the
+    // optimistic row survives until a list that does carry it arrives.
+    if (pendingCreated[id]) { kept.push(stale[id]); return; }
+    stale[id].parentNode.removeChild(stale[id]);
+  });
+  ordered.forEach(function (node) { container.appendChild(node); });
+  kept.forEach(function (node) { container.insertBefore(node, container.firstChild); });
+}
+
 /* A session's state in the list comes from the server when the list loads and
  * from the event stream afterwards. Refetching the list on every turn would
  * drop the search term and reorder rows under the reader's cursor, so the row
@@ -465,64 +543,6 @@ function paintRowState(sessionID, state) {
 }
 
 onSessionRuntimeChange(function (sessionID, state) { paintRowState(sessionID, state); });
-
-/* The listed fold cannot see an unfinished Team/call execution from an older
- * turn; /recovery can. The rail asks it per row and keeps the answer until the
- * row's cursor advances, at which point the fold is authoritative again. */
-export var recoveryAsked = {};
-export var recoveryDecided = {};
-export var recoveryQueue = [];
-export var recoveryRunning = 0;
-export var RECOVERY_PROBE_CONCURRENCY = 3;
-
-function recoveryMatters(session) {
-  if (!session || !session.id || session.archived) { return false; }
-  if (session.state === "running" || session.state === "waiting") { return false; }
-  if (session.id === activeSessionID || session.id === currentSessionID()) { return false; }
-  return true;
-}
-
-export function probeListedRecovery(sessions) {
-  (sessions || []).forEach(function (session) {
-    if (!recoveryMatters(session)) { return; }
-    if (recoveryAsked[session.id]) { return; }
-    recoveryAsked[session.id] = true;
-    recoveryQueue.push(session.id);
-  });
-  drainRecoveryProbes();
-}
-
-function drainRecoveryProbes() {
-  while (recoveryRunning < RECOVERY_PROBE_CONCURRENCY && recoveryQueue.length) {
-    var id = recoveryQueue.shift();
-    recoveryRunning += 1;
-    askRecoveryProbe(id).then(function () {
-      recoveryRunning -= 1;
-      drainRecoveryProbes();
-    });
-  }
-}
-
-function askRecoveryProbe(sessionID) {
-  return apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery")
-    .then(function (response) {
-      if (!response.ok) { throw new Error("HTTP " + response.status); }
-      return response.json();
-    })
-    .then(function (status) {
-      if (!status) { return; }
-      if (status.running === true) {
-        applyRowState(sessionID, "running");
-        return;
-      }
-      if ((status.interrupted || []).length > 0) {
-        var known = sessionIndex[sessionID] || {};
-        recoveryDecided[sessionID] = { seq: known.latest_seq || 0 };
-        applyRowState(sessionID, "interrupted");
-      }
-    })
-    .catch(function () { delete recoveryAsked[sessionID]; });
-}
 
 /* ---------- keeping the rows current ----------
  * The sidebar is the only place work the reader is not looking at shows its
@@ -962,17 +982,17 @@ function applyServerRow(row, full) {
     merged.turns = row.turns;
     merged.tokens = row.tokens;
     merged.updated_at = row.updated_at;
+    merged.interrupted = row.interrupted === true;
+    merged.recovery_count = row.recovery_count || 0;
   }
-  var nextState = merged.state || "done";
-  var decided = recoveryDecided[row.id];
-  if (decided) {
-    if ((merged.latest_seq || 0) > decided.seq) { delete recoveryDecided[row.id]; }
-    else if (nextState === "done") { nextState = "interrupted"; }
-  }
-  merged.state = nextState;
+  // The row carries both halves of the state: the index state and whether a
+  // previous run left an execution unfinished (interrupted). A row at rest
+  // with an unfinished execution shows as interrupted; a running or waiting
+  // row keeps its live state.
+  merged.state = effectiveRowState(merged);
+  var nextState = merged.state;
   sessionIndex[row.id] = merged;
   setSessionRuntime(row.id, nextState);
-  if (nextState === "done") { probeListedRecovery([merged]); }
   if (!sidebarRows) { return true; }
   if (!sidebarRows.querySelector('.row[data-id="' + row.id + '"]')) { return false; }
   patchSessionRow(merged);
@@ -1051,7 +1071,6 @@ export function refreshSidebar() {
       applySidebarFilter(sidebarRows, sidebarSearch);
       updateArchiveCount();
       syncRowPollFromSidebar();
-      probeListedRecovery(active);
       settleSidebarRefresh();
     })
     .catch(function (error) {
@@ -1101,6 +1120,14 @@ export function renderSidebar(activeID) {
   var searchField = el("div", { class: "side-search-wrap" }, icon("search", true), search);
   staging.appendChild(el("div", { class: "side-actions" }, renderNewSession(), searchField));
   var rows = el("div", { class: "rows side-rows" });
+  // A rebuild happens while a list request is in flight; the rows the reader
+  // already sees stay on screen until the answer replaces them, so swapping
+  // the container never shows an empty rail.
+  if (sidebarRows) {
+    Array.prototype.forEach.call(sidebarRows.querySelectorAll(".row"), function (row) {
+      rows.appendChild(row);
+    });
+  }
   staging.appendChild(rows);
   /* Archived sessions sit below the list, collapsed. The count stays visible
    * while it is closed: a section that looks identical empty and full would
@@ -1166,29 +1193,27 @@ export function renderSidebar(activeID) {
           "\u8fd8\u6ca1\u6709\u4f1a\u8bdd\u3002\u70b9\u4e0a\u9762\u7684\u300c\u65b0\u5efa\u4f1a\u8bdd\u300d\u5f00\u59cb\u7b2c\u4e00\u4e2a\u3002"));
         return;
       }
-      /* A row can reach these containers before the list does: a rebuilt rail is
-       * empty while its request is in flight, so the stream adds the session it
-       * is watching. That row is a guess at what the list is about to say, and
-       * appending would leave the same conversation on two rows, each showing
-       * the numbers it was drawn from. The list is the answer; it replaces. */
-      clear(rows);
-      clear(archiveRows);
-      var inlineRows = 0;
+      /* Rows can reach these containers before the list does: the rail keeps
+       * its rows while the request is in flight, and a create or the stream
+       * adds one optimistically. The list is the answer, so every id is
+       * matched to its existing row and replaced in place (server values
+       * win), missing ids are inserted and rows the server dropped are
+       * removed: one row per id, never two. */
+      var activeSessions = [];
+      var archivedSessions = [];
       sessions.forEach(function (session) {
-        if (session.archived) {
-          archiveRows.appendChild(sessionRow(session, activeID));
-          inlineRows += 1;
-          return;
-        }
-        rows.appendChild(sessionRow(session, activeID));
+        if (!session || !session.id) { return; }
+        if (session.archived) { archivedSessions.push(session); return; }
+        activeSessions.push(session);
       });
+      reconcileSessionRows(rows, activeSessions, activeID);
+      reconcileSessionRows(archiveRows, archivedSessions, activeID);
       // A server that sends the archived rows inline needs no second fetch.
-      if (inlineRows > 0) { archivedLoaded = true; }
+      if (archivedSessions.length > 0) { archivedLoaded = true; }
       applySidebarFilter(rows, sidebarSearch);
       applySidebarFilter(archiveRows, sidebarSearch);
       updateArchiveCount();
       syncRowPollFromSidebar();
-      probeListedRecovery(sessions);
     })
     .catch(function (error) {
       if (error && error.unauthorized) { return; }

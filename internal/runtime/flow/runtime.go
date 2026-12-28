@@ -108,6 +108,9 @@ type Runtime struct {
 	// pendingWakes de-duplicates wake retries for sessions that were still
 	// running when their wake-up arrived.
 	pendingWakes map[string]bool
+	// derivedRecovery optionally answers a session's recovery flag from the
+	// persisted session index, so a list request does not replay every log.
+	derivedRecovery DerivedRecoverySource
 
 	// wakeupMu guards wakeupIndex: the self-scheduled wake-ups this process
 	// knows about, per session. The index is a cache over the event stream
@@ -457,10 +460,18 @@ func (r *Runtime) loadSession(ctx context.Context, sessionID string) (types.Flow
 	if err != nil {
 		return types.FlowSession{}, err
 	}
-	// The last event carrying a session payload is the current state, so the
-	// scan runs from the tail and decodes only that one. Earlier entries are
-	// not read: a damaged older payload no longer fails the load, only the
-	// latest one must decode.
+	return flowSessionFromReplay(sessionID, replay)
+}
+
+// flowSessionFromReplay reads the session's current state out of its events:
+// the last event carrying a session payload is the current one. The scan runs
+// from the tail and decodes only that event, so a damaged older payload does
+// not fail the load; it is split out so a caller that already holds the replay
+// (the batch recovery fold) does not replay the session twice.
+func flowSessionFromReplay(sessionID string, replay *storage.SessionReplay) (types.FlowSession, error) {
+	if replay == nil {
+		return types.FlowSession{}, fmt.Errorf("session %q has no session state", sessionID)
+	}
 	for index := len(replay.Events) - 1; index >= 0; index-- {
 		event := replay.Events[index]
 		if event.Payload == nil {

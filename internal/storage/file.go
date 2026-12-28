@@ -27,6 +27,20 @@ type FileReaderAt interface {
 	ReadFrom(path string, offset int64) ([]byte, error)
 }
 
+// RangeReader is the part of a store a byte-offset index reads through: one
+// range of one file, without loading the rest of it. A store that does not
+// implement it falls back to reading the whole file.
+type RangeReader interface {
+	ReadRange(path string, offset int64, length int64) ([]byte, error)
+}
+
+// StreamReader is the part of a store a streaming decoder reads through: an
+// open handle on one file, so a gzip reader can pull chunks instead of the
+// whole compressed file landing in memory first.
+type StreamReader interface {
+	OpenRead(path string) (io.ReadCloser, error)
+}
+
 // Errors
 var (
 	ErrNotFound = errors.New("file not found")
@@ -192,6 +206,50 @@ func (fs *FileStoreImpl) Size(path string) (int64, error) {
 		return 0, err
 	}
 	return info.Size(), nil
+}
+
+// OpenRead opens one file for streaming reads. The caller closes it.
+func (fs *FileStoreImpl) OpenRead(path string) (io.ReadCloser, error) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+
+	file, err := os.Open(fs.fullPath(path))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return file, nil
+}
+
+// ReadRange returns length bytes starting at offset. Offsets come from the
+// per-layer event index, so a reader of one turn never loads a multi-megabyte
+// log to reach it. A range past the end returns what is there (short read).
+func (fs *FileStoreImpl) ReadRange(path string, offset int64, length int64) ([]byte, error) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+
+	if offset < 0 || length <= 0 {
+		return nil, nil
+	}
+	file, err := os.Open(fs.fullPath(path))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, length)
+	n, readErr := io.ReadFull(file, buf)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return nil, readErr
+	}
+	return buf[:n], nil
 }
 
 // ReadFrom returns the bytes from offset to the end of the file.

@@ -17,6 +17,19 @@ func (r *Runtime) resumableTeamSpec(
 	events []storage.SessionEvent,
 	target types.InterruptedExecution,
 ) (types.TeamCallSpec, bool) {
+	return r.resumableTeamSpecSnapshot(ctx, sessionID, events, target, nil)
+}
+
+// resumableTeamSpecSnapshot is resumableTeamSpec over a task snapshot: a nil
+// snapshot reads the store directly, a shared one answers the batch without
+// one task scan per session.
+func (r *Runtime) resumableTeamSpecSnapshot(
+	ctx context.Context,
+	sessionID string,
+	events []storage.SessionEvent,
+	target types.InterruptedExecution,
+	snapshot *toolTaskSnapshot,
+) (types.TeamCallSpec, bool) {
 	if r == nil || r.tasks == nil || target.TeamID == "" || target.TeamSessionID == "" {
 		return types.TeamCallSpec{}, false
 	}
@@ -37,7 +50,7 @@ func (r *Runtime) resumableTeamSpec(
 			return types.TeamCallSpec{}, false
 		}
 	}
-	tasks, err := r.tasks.List(ctx)
+	tasks, err := r.listTasks(ctx, snapshot)
 	if err != nil {
 		return types.TeamCallSpec{}, false
 	}
@@ -134,11 +147,12 @@ func teamOfTeamSessionID(teamSessionID string) string {
 // retryable when the durable task record can rebuild it: clicking continue
 // resumes that Team in the same instance from its recorded progress instead of
 // asking the entry team to guess what happened.
-func (r *Runtime) markResumableIsolatedTasks(
+func (r *Runtime) markResumableIsolatedTasksSnapshot(
 	ctx context.Context,
 	sessionID string,
 	events []storage.SessionEvent,
 	items []types.InterruptedExecution,
+	snapshot *toolTaskSnapshot,
 ) {
 	defs := r.definitions.Snapshot()
 	for index := range items {
@@ -152,7 +166,7 @@ func (r *Runtime) markResumableIsolatedTasks(
 		if callID, _ := replayBlocker(defs, items[index].TeamID); callID != "" {
 			continue
 		}
-		if _, ok := r.resumableTeamSpec(ctx, sessionID, events, items[index]); ok {
+		if _, ok := r.resumableTeamSpecSnapshot(ctx, sessionID, events, items[index], snapshot); ok {
 			items[index].SafeToRetry = true
 			items[index].RetryReason = ""
 		}

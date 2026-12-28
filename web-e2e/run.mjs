@@ -480,7 +480,7 @@ const CONFIG_FIXTURE = {
  * deliberately not mocked here: it is served by the local HTTP server above so
  * that frames arrive over time. */
 function apiRouter(options = {}) {
-  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, nodeQueries: [], topologyQueries: [], agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {}, taskRequests: [], taskRecordReads: 0 };
+  const state = { sent: null, created: null, createdUrl: "", createdCount: 0, recordRequests: [], turnEventRequests: [], listRequests: 0, stateRequests: 0, stateStreamRequests: 0, archivedRequests: 0, nodesRequests: 0, nodeQueries: [], topologyQueries: [], agentModelUpdates: [], defaultModelUpdates: [], previewPaths: [], previewModes: [], titleUpdates: [], archiveCalls: [], configFailures: 0, recallableAfter: "", archivedIds: new Set(), recoveryInterrupted: {}, recoveryRequests: [], headRequests: [], topologyPaths: [], blobRequests: [], sessionInterrupted: {}, taskRequests: [], taskRecordReads: 0 };
   // A session created from the UI is in the real index the moment it is
   // created; the fixture list has to grow the same way, or the sidebar
   // assertions would be checking a list the server would never return.
@@ -502,6 +502,7 @@ function apiRouter(options = {}) {
         tokens: 0,
         active: true,
         updated_at: "2026-11-10T00:00:00Z",
+        ...(options.createdServerRow || {}),
       });
     }
     if (options.metaSession) {
@@ -515,14 +516,77 @@ function apiRouter(options = {}) {
         updated_at: "2026-11-10T00:00:00Z",
       });
     }
+    // The list row carries the recovery answer: a session a previous run left
+    // unfinished reads interrupted with its count, without any per-row probe.
+    sessions.forEach((session) => {
+      const interrupted = state.sessionInterrupted && state.sessionInterrupted[session.id];
+      if (interrupted) {
+        session.interrupted = true;
+        session.recovery_count = interrupted;
+      }
+    });
     const isArchived = (session) => Boolean(session.archived) || state.archivedIds.has(session.id);
     const archived = sessions.filter(isArchived).map((session) => ({ ...session, archived: true }));
     const active = sessions.filter((session) => !isArchived(session));
     return { archived, active };
   };
+  // A server list that never sees a session created through the UI: while
+  // frozenListSnapshot is set the answer is a snapshot taken here, which is
+  // the only way to exercise the reconcile of a list that predates the
+  // optimistic row. The test flips it off once it wants server values to win.
+  const frozenList = options.frozenListSnapshot ? sessionFixtures() : null;
+  /* headRoute decorates a record answer into a first-screen answer: the same
+   * record page plus the task rail summary, the topology snapshot and the
+   * recovery state that /head carries in one response. */
+  const headRoute = (rawRoute, id, url) => ({
+    request: () => rawRoute.request(),
+    continue: () => rawRoute.continue(),
+    fallback: () => rawRoute.fallback(),
+    fulfill: async (arg) => {
+      if (arg && arg.status === 200 && typeof arg.body === "string") {
+        let decoded = null;
+        try { decoded = JSON.parse(arg.body); } catch (error) { decoded = null; }
+        if (decoded && typeof decoded === "object") {
+          const askedTask = url.searchParams.get("task_key");
+          const sidebar = files.tasks && files.tasks.sidebar && files.tasks.sidebar[id];
+          decoded.tasks = sidebar || { session_id: id, summary: { total: 0 }, tasks: [] };
+          if (sidebar) { state.taskRequests.push(id); }
+          let topology = null;
+          if (askedTask) {
+            const perTask = files.tasks && files.tasks.topology && files.tasks.topology[id];
+            topology = (perTask && perTask[askedTask]) || null;
+            if (id === "fs_task_run" && askedTask === "task-run") {
+              state.taskTopologyReads = (state.taskTopologyReads || 0) + 1;
+              if (state.taskTopologyReads > 1) { topology = perTask["task-run-after"] || topology; }
+            }
+          } else {
+            topology = id === "fs_multi_agent" ? files.topologyMulti
+              : id === "fs_at_instances" ? files.topologyAtInstances
+              : id === "fs_at_continuable" ? files.topologyAtContinuable
+              : id === "fs_run_isolated" ? files.topologyRunIsolated
+              : files.topology;
+          }
+          decoded.topology = topology;
+          decoded.running = false;
+          decoded.interrupted = (state.recoveryInterrupted && state.recoveryInterrupted[id]) || [];
+          return rawRoute.fulfill({ ...arg, body: JSON.stringify(decoded) });
+        }
+      }
+      return rawRoute.fulfill(arg);
+    },
+  });
   const handler = async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    // The first screen's head request answers the same record page plus the
+    // task summary, the topology snapshot and the recovery state; the router
+    // serves it through the record path so every fixture stays one source.
+    const headMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/head$/);
+    if (headMatch) {
+      state.headRequests.push(url.search || "(no query)");
+      route = headRoute(route, decodeURIComponent(headMatch[1]), url);
+    }
+    const viewPath = headMatch ? url.pathname.replace(/\/head$/, "/record") : url.pathname;
     const authorized = (request.headers()["authorization"] || "") === `Bearer ${TOKEN}`;
     const locked = options.locked && !authorized;
 
@@ -551,7 +615,7 @@ function apiRouter(options = {}) {
       if (options.listDelayMs && state.listRequests === 1) {
         await new Promise((resolve) => setTimeout(resolve, options.listDelayMs));
       }
-      const { archived, active } = sessionFixtures();
+      const { archived, active } = (options.frozenListSnapshot && frozenList) || sessionFixtures();
       if (wantsArchived) {
         return route.fulfill({
           status: 200,
@@ -578,6 +642,8 @@ function apiRouter(options = {}) {
         turns: session.turns || 0,
         tokens: session.tokens || 0,
         updated_at: session.updated_at || "",
+        interrupted: session.interrupted === true,
+        recovery_count: session.recovery_count || 0,
       }));
       return route.fulfill({
         status: 200,
@@ -692,6 +758,7 @@ function apiRouter(options = {}) {
     const recoveryPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/recovery$/);
     if (recoveryPath && request.method() === "GET") {
       const sessionID = decodeURIComponent(recoveryPath[1]);
+      state.recoveryRequests.push(sessionID);
       const interrupted = (state.recoveryInterrupted && state.recoveryInterrupted[sessionID]) || [];
       return route.fulfill({
         status: 200, contentType: "application/json",
@@ -739,6 +806,7 @@ function apiRouter(options = {}) {
     }
     const topologyPath = url.pathname.match(/^\/api\/sessions\/([^/]+)\/topology$/);
     if (topologyPath) {
+      state.topologyPaths.push(url.pathname + url.search);
       // The graph has to describe the same Flow as the record being viewed, so
       // the multi-agent session gets its own fixture.
       const graphID = decodeURIComponent(topologyPath[1]);
@@ -822,7 +890,7 @@ function apiRouter(options = {}) {
     /* A session that keeps growing while it is open. Each read answers one event
      * more, so a view that was redrawn from a fresh answer is distinguishable
      * from one drawn out of what the page opened with. */
-    if (url.pathname === "/api/sessions/fs_refresh/record") {
+    if (viewPath === "/api/sessions/fs_refresh/record") {
       state.recordRequests.push(url.search || "(no query)");
       // A little latency so "three tab switches ask once" is a statement about
       // request sharing rather than about three clicks landing in one tick.
@@ -853,7 +921,7 @@ function apiRouter(options = {}) {
     /* The newest page answers; the older page it points at fails. What the
      * first page holds has to stay readable: a page that cannot be fetched is a
      * banner, not a blank conversation. */
-    if (url.pathname === "/api/sessions/fs_paged_broken/record") {
+    if (viewPath === "/api/sessions/fs_paged_broken/record") {
       const before = parseInt(url.searchParams.get("before") || "0", 10) || 0;
       state.recordRequests.push(url.search || "(no query)");
       if (before > 0) { return route.fulfill({ status: 500, body: "boom" }); }
@@ -880,7 +948,7 @@ function apiRouter(options = {}) {
      * does it: the newest turns first, and a cursor to walk back with. Built
      * from the single-turn fixture so the event shapes stay synthetic and in
      * one place. */
-    if (url.pathname === "/api/sessions/fs_long/record") {
+    if (viewPath === "/api/sessions/fs_long/record") {
       state.recordRequests.push(url.search || "(no query)");
       await new Promise((resolve) => setTimeout(resolve, 900));
       const turns = longConversation(60);
@@ -945,7 +1013,7 @@ function apiRouter(options = {}) {
     }
     /* One turn too large to send whole: its question and its answer, plus the
      * count of what the server folded away. */
-    if (url.pathname === "/api/sessions/fs_folded/record") {
+    if (viewPath === "/api/sessions/fs_folded/record") {
       const all = files.single.events;
       const kept = all.filter((event) =>
         event.type === "session.turn.started" || event.type === "session.turn.ended");
@@ -1016,7 +1084,7 @@ function apiRouter(options = {}) {
       });
     }
     /* The newest page, with a cursor the page walks back by. */
-    if (url.pathname === "/api/sessions/fs_paged/record") {
+    if (viewPath === "/api/sessions/fs_paged/record") {
       const limitTurns = parseInt(url.searchParams.get("limit_turns") || "0", 10) || 0;
       state.recordRequests.push(url.search || "(no query)");
       const all = files.single.events;
@@ -1154,7 +1222,30 @@ function apiRouter(options = {}) {
         }),
       });
     }
-    if (url.pathname.startsWith("/api/sessions/") && url.pathname.endsWith("/record")) {
+    /* One event's payload body on demand: fields=blob skips the projection and
+     * the size cap, so the answer carries the checkpoint messages the summary
+     * page left out. */
+    if (viewPath.startsWith("/api/sessions/") && viewPath.endsWith("/record") &&
+        url.searchParams.get("fields") === "blob") {
+      const id = viewPath.split("/")[3];
+      state.blobRequests.push(url.pathname + url.search);
+      const afterSeq = Number(url.searchParams.get("after_seq") || 0);
+      const full = JSON.parse(JSON.stringify(recordFor(id)));
+      (full.events || []).forEach((event) => {
+        const payload = event.payload || {};
+        if (payload.call_result && typeof payload.call_result === "object") {
+          payload.call_result.checkpoint = Object.assign({}, payload.call_result.checkpoint || {}, {
+            id: "ck_blob",
+            messages: [{ role: "user", text: "完整正文：" + "x".repeat(2048) }],
+          });
+        }
+        delete payload.omitted;
+        delete event.omitted;
+      });
+      full.events = (full.events || []).filter((event) => (event.seq || 0) > afterSeq && (event.seq || 0) <= afterSeq + 50);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(full) });
+    }
+    if (viewPath.startsWith("/api/sessions/") && viewPath.endsWith("/record")) {
       const id = url.pathname.split("/")[3];
       // A task view asks the record endpoint for one task's thread; the answer
       // carries the task header and only that task's events.
@@ -1203,6 +1294,20 @@ function apiRouter(options = {}) {
       /* The real record does not carry the tree; a fixture that has one is
        * answering like an older server, unless a test asks for the split shape. */
       const responseRecord = options.stripNodes ? Object.assign({}, record, { nodes: undefined }) : record;
+      /* The real server's summary projection marks the fields it left out of a
+       * payload with omitted; the fixtures mirror that for the event whose
+       * call_result would carry a checkpoint. */
+      if (options.blobProjection) {
+        (responseRecord.events || []).forEach((event) => {
+          if (event.seq !== 7) { return; }
+          const payload = event.payload || {};
+          const call = payload.call_result;
+          if (!call || typeof call !== "object") { return; }
+          call.checkpoint = Object.assign({}, call.checkpoint || {}, { id: "ck_blob", status: "waiting_input" });
+          payload.omitted = ["call_result.checkpoint.messages"];
+          event.omitted = ["call_result.checkpoint.messages"];
+        });
+      }
       if (afterSeq > 0) {
         const appended = (responseRecord.events || []).filter((event) => (event.seq || 0) > afterSeq);
         /* The turn the stream just delivered is the latest user turn, so what
@@ -1423,6 +1528,92 @@ await run("new session", async () => {
   checkEqual("重复点新建不再创建", state.createdCount, 1);
   check("提示已在空会话里", await page.locator(".new-notice").isVisible());
 
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- new session: the row lands in the same frame, the list settles it ---------- */
+await run("new session: the row arrives before the list and the list keeps one row", async () => {
+  // The list is still in flight when the create answers: the row has to be on
+  // the rail at once, and the list that lands afterwards matches it by data-id
+  // (server values win) instead of leaving a second row behind.
+  const { context, page, state, errors } = await newPage(browser, { listDelayMs: 600 });
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".new-toggle", { timeout: 5000 });
+  await page.click(".new-toggle");
+  await page.waitForURL(/\/s\/fs_created_from_ui$/, { timeout: 5000 });
+  await page.waitForSelector('.side-rows .row[data-id="fs_created_from_ui"]', { timeout: 3000 });
+  checkEqual("新建响应后侧栏立即出现新行", await page.locator('.row[data-id="fs_created_from_ui"]').count(), 1);
+
+  // Wait for the list that was in flight: the row must never blank out while
+  // the answer lands (an empty rows container would mean a rebuild swap).
+  const dropped = await page.evaluate(() => new Promise((resolve) => {
+    let dropped = 0;
+    const start = performance.now();
+    function tick() {
+      if (!document.querySelector('.side-rows .row[data-id="fs_created_from_ui"]')) { dropped += 1; }
+      if (performance.now() - start > 900) { resolve(dropped); return; }
+      requestAnimationFrame(tick);
+    }
+    tick();
+  }));
+  checkEqual("列表到达过程没有空容器帧", dropped, 0);
+  checkEqual("列表到达后同一会话只有一行", await page.locator('.row[data-id="fs_created_from_ui"]').count(), 1);
+  checkEqual("列表未重拉成第二次新建", state.createdCount, 1);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- new session: a list that predates the create must not delete the row ---------- */
+await run("new session: a stale list answer keeps the optimistic row and server values still win", async () => {
+  // The server list is stale: it does not know the session created through the
+  // UI. Reconciling such a list must keep the optimistic row (not treat the id
+  // as a row the server dropped), and the row stays at one. Once the list does
+  // carry the id, its server values replace the optimistic title/turns.
+  const opts = {
+    frozenListSnapshot: true,
+    createdServerRow: {
+      title: "服务端标题",
+      turns: 3,
+      tokens: 1200,
+      updated_at: "2026-11-10T01:02:03Z",
+    },
+  };
+  const { context, page, state, errors } = await newPage(browser, opts);
+  await page.goto(`${base}/`);
+  await page.waitForSelector('.side-rows .row[data-id="fs_single_agent"]', { timeout: 8000 });
+
+  await page.click(".new-toggle");
+  await page.waitForURL(/\/s\/fs_created_from_ui$/, { timeout: 5000 });
+  await page.waitForSelector('.side-rows .row[data-id="fs_created_from_ui"]', { timeout: 3000 });
+  checkEqual("新建响应后侧栏立即出现新行", await page.locator('.row[data-id="fs_created_from_ui"]').count(), 1);
+
+  // A list answer that predates the create lands: the optimistic row stays.
+  await page.evaluate(async () => {
+    const sidebar = await import("/static/features/sidebar.js");
+    sidebar.refreshSidebar();
+  });
+  await page.waitForTimeout(600);
+  checkEqual("早于新建的列表响应不删掉乐观行", await page.locator('.row[data-id="fs_created_from_ui"]').count(), 1);
+  checkEqual("服务端列表里原有的会话仍在", await page.locator('.side-rows .row[data-id="fs_single_agent"]').count(), 1);
+
+  // The list now knows the session: server values replace the row.
+  opts.frozenListSnapshot = false;
+  await page.evaluate(async () => {
+    const sidebar = await import("/static/features/sidebar.js");
+    sidebar.refreshSidebar();
+  });
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.side-rows .row[data-id="fs_created_from_ui"]');
+    return Boolean(row) && row.querySelector(".title").textContent === "服务端标题";
+  }, { timeout: 8000 });
+  const server = await page.evaluate(() => {
+    const row = document.querySelector('.side-rows .row[data-id="fs_created_from_ui"]');
+    return { title: row.querySelector(".title").textContent, meta: row.querySelector(".meta").firstChild.nodeValue };
+  });
+  checkEqual("列表到达后 title 用服务端值", server.title, "服务端标题");
+  check("列表到达后 turns 用服务端值", server.meta.includes("3 轮"), server.meta);
+  checkEqual("同一会话仍只有一行", await page.locator('.row[data-id="fs_created_from_ui"]').count(), 1);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -4035,12 +4226,82 @@ await run("sidebar: workspace stream pushes row changes without polling", async 
   await context.close();
 });
 
+/* ---------- first screen: one head request carries record, tasks, topology, recovery ---------- */
+await run("first screen: opening a session asks /head once and nothing else", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+  await page.waitForTimeout(400);
+
+  checkEqual("首屏只发一次 /head", state.headRequests.length, 1);
+  check("首屏不再单独发 /record", state.recordRequests.length === 0,
+    state.recordRequests.join(" | "));
+  check("首屏不再单独发 /topology", state.topologyPaths.length === 0,
+    state.topologyPaths.join(" | "));
+  check("首屏不再单独发 /tasks", state.taskRequests.length === 0,
+    state.taskRequests.join(" | "));
+  check("首屏不再单独发 /recovery", state.recoveryRequests.length === 0,
+    state.recoveryRequests.join(" | "));
+  checkEqual("首屏请求仍是 limit_turns 分页", state.headRequests[0].includes("limit_turns="), true);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- first screen: a failed head shows an error, not a blank page ---------- */
+await run("first screen: a failed head shows a visible error and does not fan out", async () => {
+  const { context, page, state, errors } = await newPage(browser, {});
+  let failed = 0;
+  await context.route("**/api/sessions/fs_head_fail/head**", async (route) => {
+    failed += 1;
+    await route.fulfill({ status: 500, contentType: "text/plain", body: "boom" });
+  });
+  await page.goto(`${base}/s/fs_head_fail`);
+  await page.waitForSelector(".error-box", { timeout: 5000 });
+  const text = await page.locator(".error-box").innerText();
+  check("首屏失败给出可见错误", text.includes("读取会话记录失败"), text);
+  checkEqual("失败时只请求一次 /head（不并发旧接口）", failed, 1);
+  check("失败时不回退到 /topology", state.topologyPaths.length === 0, state.topologyPaths.join(" | "));
+  check("失败时不回退到 /tasks", state.taskRequests.length === 0, state.taskRequests.join(" | "));
+  const realErrors = errors.filter((item) => !item.includes("500"));
+  check("无 console error（500 除外）", realErrors.length === 0, realErrors.join(" | "));
+  await context.close();
+});
+
+/* ---------- AC-4: the raw view fetches a payload body only when asked ---------- */
+await run("raw: full payload is fetched on demand, never on open", async () => {
+  const { context, page, state, errors } = await newPage(browser, { blobProjection: true });
+  await page.goto(`${base}/s/fs_single_agent`);
+  await page.waitForSelector(".chat .cs-node", { state: "attached", timeout: 5000 });
+  await page.waitForTimeout(300);
+  checkEqual("未点击前不取 blob 正文", state.blobRequests.length, 0);
+
+  await page.click('.seg button[data-mode="raw"]');
+  await page.waitForSelector(".raw-view tbody tr", { timeout: 5000 });
+  // The fixture marks event 7 (agent_turn.completed) as a summary projection
+  // with omitted fields; its row carries the "查看完整 payload" control.
+  await page.locator('#ev-7 details summary').click();
+  const button = page.locator('#ev-7 .payload-full');
+  await button.waitFor({ state: "visible", timeout: 3000 });
+  checkEqual("omitted 字段不写成输出已截断", await page.locator(".raw-view").innerText().then((t) => t.includes("输出已截断")), false);
+  await button.click();
+  await page.waitForFunction(() => {
+    const pre = document.querySelector("#ev-7 details pre");
+    return Boolean(pre) && pre.textContent.includes("完整正文");
+  }, { timeout: 5000 });
+  check("点击后才请求 blob", state.blobRequests.length === 1, state.blobRequests.join(" | "));
+  check("blob 请求带 fields=blob", state.blobRequests[0].includes("fields=blob"), state.blobRequests[0]);
+  checkEqual("同一事件只取一次完整正文", state.blobRequests.filter((q) => q.includes("after_seq=6")).length, 1);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- sidebar: an interrupted row is marked without opening it ---------- */
 await run("sidebar: rows show interrupted without opening the session", async () => {
-  // A row the list folds as done but /recovery reports interrupted is marked
-  // from the rail's own recovery check.
+  // The row the list folds as done but a previous run left unfinished now
+  // carries interrupted on the row itself: the rail marks it without asking
+  // /recovery for the row.
   const { context, page, state, errors } = await newPage(browser, {});
-  state.recoveryInterrupted = { fs_single_agent: [{ kind: "team_turn", team_turn_id: "tt_x" }] };
+  state.sessionInterrupted = { fs_single_agent: 1 };
   await page.goto(`${base}/`);
   await page.waitForSelector('.side-rows .row[data-id="fs_single_agent"]', { timeout: 8000 });
 
@@ -4065,6 +4326,31 @@ await run("sidebar: rows show interrupted without opening the session", async ()
   check("行上写出已中断", rows.fs_single_agent.badge.includes("\u5df2\u4e2d\u65ad"), rows.fs_single_agent.badge);
   check("其它行保持原状态",
     rows.fs_ask.state === "waiting" && rows.fs_multi_agent.state !== "interrupted", JSON.stringify(rows));
+  // The open session's page still asks /recovery for its own continue bar;
+  // the rail must not ask for any row (the old per-row probe).
+  const rowProbes = state.recoveryRequests.filter((id) => id !== "fs_single_agent");
+  checkEqual("非当前行不发 /recovery 探针", rowProbes.length, 0);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- sidebar: no per-row /recovery probe while browsing ---------- */
+await run("sidebar: opening a session asks /recovery for that session only", async () => {
+  // A page open across several settled rows: the rail reads interrupted from
+  // the list row, so the only /recovery request is the open session's own.
+  const { context, page, state, errors } = await newPage(browser, {});
+  state.sessionInterrupted = { fs_single_agent: 2 };
+  await page.goto(`${base}/s/fs_ask`);
+  await page.waitForSelector('.side-rows .row[data-id="fs_single_agent"]', { timeout: 8000 });
+  await page.waitForTimeout(800);
+
+  const probes = state.recoveryRequests.filter((id) => id !== "fs_ask");
+  checkEqual("其它行不发 /recovery 探针", probes.length, 0);
+  const stateOf = async (id) => page.evaluate((sessionID) => {
+    const row = document.querySelector(".side-rows .row[data-id=\"" + sessionID + "\"]");
+    return row ? row.getAttribute("data-state") : "";
+  }, id);
+  checkEqual("非当前行状态来自行字段", await stateOf("fs_single_agent"), "interrupted");
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -5553,11 +5839,9 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
     whole.includes("入口先分头安排") && whole.includes("任务 A 的排查") && whole.includes("任务 B 的排查"));
 
   const taskRecordLoaded = page.waitForResponse((response) =>
-    response.url().includes("/record") && response.url().includes("task_key=task-a"));
-  const taskTopologyLoaded = page.waitForResponse((response) =>
-    response.url().includes("/topology") && response.url().includes("task_key=task-a"));
+    response.url().includes("/head") && response.url().includes("task_key=task-a"));
   await page.locator('.task-row[data-task-key="task-a"]').click();
-  await Promise.all([taskRecordLoaded, taskTopologyLoaded]);
+  await Promise.all([taskRecordLoaded]);
   await page.waitForSelector('.task-row.active[data-task-key="task-a"]', { timeout: 5000 });
   await page.waitForTimeout(100);
   check("地址带 task 参数", page.url().includes("task=task-a"), page.url());
@@ -5575,9 +5859,9 @@ await run("tasks: rail lists tasks, focus filters the transcript and aims the co
   checkEqual("任务视图保留运行与结构页签",
     (await page.locator('.seg button[data-mode="run"]').count()) +
     (await page.locator('.seg button[data-mode="tree"]').count()), 2);
-  check("任务页的拓扑请求带 task_key",
-    state.topologyQueries.some((query) => query.includes("task_key=task-a")),
-    state.topologyQueries.join(" | "));
+  check("任务页的首屏请求带 task_key",
+    state.headRequests.some((query) => query.includes("task_key=task-a")),
+    state.headRequests.join(" | "));
 
   // The tree view reads the task's nodes through the same filter.
   const treeRequest = page.waitForRequest((request) => request.url().includes("/nodes?task_key=task-a"), { timeout: 5000 });

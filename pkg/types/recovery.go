@@ -90,6 +90,21 @@ type RecoveryEvent struct {
 	CreatedAt    time.Time      `json:"created_at"`
 }
 
+// RecoveryFlag is the per-session recovery summary a session list row carries:
+// whether this process is running the session, and whether a previous run left
+// an unfinished execution behind. It is the row-sized form of RecoveryStatus.
+type RecoveryFlag struct {
+	Running     bool `json:"running,omitempty"`
+	Interrupted bool `json:"interrupted,omitempty"`
+	Count       int  `json:"count,omitempty"`
+}
+
+// RecoveryFlagRuntime is optional on top of FlowRuntime: the batch form of the
+// recovery question, so a list of rows does not cost one recovery read per row.
+type RecoveryFlagRuntime interface {
+	RecoveryFlags(ctx context.Context, sessionIDs []string) map[string]RecoveryFlag
+}
+
 // RecoveryRuntime is optional on top of FlowRuntime. It keeps normal chat
 // APIs small while exposing explicit crash recovery to operators and UIs.
 type RecoveryRuntime interface {

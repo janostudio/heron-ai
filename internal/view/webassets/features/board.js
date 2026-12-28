@@ -3,6 +3,7 @@
 import { clear, el } from "../core/dom.js";
 import { clock, elapsed, eventSummary, nodeSpanDuration, shortId, statusDot, tokenCount } from "../core/format.js";
 import { copyText } from "../core/render.js";
+import { apiFetch } from "../core/api.js";
 import { activeSessionID, currentMode, currentRecord, topologyState } from "../core/state.js";
 import { sessionRuntime } from "../core/runtime.js";
 import { speakerLabel } from "./turns.js";
@@ -1283,6 +1284,33 @@ export function paintNodeDetail(container, node, record) {
   container.appendChild(table);
 }
 
+/* loadFullPayload asks for one event's payload body: the record endpoint's
+ * single-event page with fields=blob, which skips both the summary projection
+ * and the 256KB cap. */
+function loadFullPayload(event) {
+  var sessionID = activeSessionID ||
+    (currentRecord && currentRecord.session && (currentRecord.session.id || currentRecord.session)) || "";
+  if (!sessionID) { return Promise.reject(new Error("session id is missing")); }
+  /* One page after the event's own sequence: the record returns what was
+   * appended after after_seq, so asking from seq-1 makes the event the first
+   * candidate. The page holds one event because blob mode expands the body
+   * inside this response's decode budget. */
+  var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/record?after_seq=" +
+    Math.max(0, (event.seq || 1) - 1) + "&limit=1&fields=blob";
+  return apiFetch(path).then(function (response) {
+    if (!response.ok) { throw new Error("HTTP " + response.status); }
+    return response.json();
+  }).then(function (payload) {
+    var events = (payload && payload.events) || [];
+    var found = null;
+    for (var i = 0; i < events.length; i += 1) {
+      if (events[i] && events[i].seq === event.seq) { found = events[i]; break; }
+    }
+    if (!found) { throw new Error("没有拿到该事件"); }
+    return found.payload || {};
+  });
+}
+
 /* ---------- raw ---------- */
 /* The raw view is rebuilt from scratch on every repaint (a session refresh
  * replaces the whole pane), so the filter text cannot live in the input alone:
@@ -1320,6 +1348,27 @@ export function renderRaw(record) {
     var payload = event.payload || {};
     var copy = el("button", { type: "button", class: "copy-payload", title: "复制 payload JSON" }, "复制");
     copy.addEventListener("click", function () { copyText(JSON.stringify(payload, null, 2), copy); });
+    var body = el("pre", null, JSON.stringify(payload, null, 2));
+    var omitted = (event.omitted && event.omitted.length) ? event.omitted : (payload.omitted || []);
+    var detailChildren = [el("summary", null, "payload"), body];
+    if (omitted && omitted.length) {
+      /* The summary projection left these fields out; they travel only when a
+       * reader asks for the payload body (fields=blob). */
+      var full = el("button", { type: "button", class: "payload-full" }, "查看完整 payload");
+      full.addEventListener("click", function () {
+        full.disabled = true;
+        full.textContent = "加载中…";
+        loadFullPayload(event).then(function (fullPayload) {
+          body.textContent = JSON.stringify(fullPayload, null, 2);
+          full.textContent = "已加载完整 payload";
+        }).catch(function (error) {
+          full.disabled = false;
+          full.textContent = "加载失败：" + ((error && error.message) || String(error));
+        });
+      });
+      detailChildren.push(el("div", { class: "payload-omitted" },
+        "未下发字段：" + omitted.join(", "), full));
+    }
     var row = el("tr", { id: "ev-" + event.seq },
       el("td", { class: "seq" }, String(event.seq)),
       el("td", { class: "sum" }, clock(event.created_at)),
@@ -1327,9 +1376,7 @@ export function renderRaw(record) {
       el("td", { class: "sum" },
         eventSummary(event),
         copy,
-        el("details", null,
-          el("summary", null, "payload"),
-          el("pre", null, JSON.stringify(payload, null, 2)))));
+        el("details", null, detailChildren)));
     rows.push({ row: row, type: event.type });
     tbody.appendChild(row);
   });

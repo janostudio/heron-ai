@@ -5,7 +5,7 @@ import { cacheRate, clock, elapsed, stamp, tokenCount } from "../core/format.js"
 import { copyText, messageCopyButton, paintCode, renderCode, renderMarkdown } from "../core/render.js";
 import { languageForPath, parseJsonText } from "../core/code.js";
 import { shell } from "../core/refs.js";
-import { activeSessionID, activeTaskKey, askSlot, currentRecord, recallEpoch, setAskSlot } from "../core/state.js";
+import { activeSessionID, activeTaskKey, askSlot, currentMode, currentRecord, recallEpoch, setAskSlot } from "../core/state.js";
 import { followChat, recordPane } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize, writeDraft } from "./composer.js";
@@ -508,7 +508,9 @@ export function renderChat(record) {
     if (auto) { autoFillState = "loading"; autoFilledPages += 1; }
     syncOlderButton();
 
-    fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS + "&before=" + before)
+    var olderQuery = "limit_turns=" + HISTORY_PAGE_TURNS + "&before=" + before;
+    if (currentMode === "raw") { olderQuery += "&fields=full"; }
+    fetchRecordPage(sessionID, olderQuery)
       .then(function (page) {
         /* The transcript on screen, or the task scope it reads from, may have
          * moved while the page was in flight: a late page must not be merged
@@ -2727,7 +2729,11 @@ function toolOutputNotes(payload, failed) {
   }
   if (payload.timed_out) { parts.push("\u8d85\u65f6"); }
   if (payload.canceled) { parts.push("\u5df2\u53d6\u6d88"); }
-  if (payload.truncated) { parts.push("\u8f93\u51fa\u5df2\u622a\u65ad"); }
+  if (payload.truncated && !payload.omitted) { parts.push("\u8f93\u51fa\u5df2\u622a\u65ad"); }
+  // A projected payload lists the fields it left out in omitted: they were not
+  // sent, not truncated, and a caller can fetch them on demand (fields=full or
+  // fields=blob). Reporting "\u8f93\u51fa\u5df2\u622a\u65ad" for those would be wrong.
+  if (payload.omitted) { parts.push("\u5927\u5b57\u6bb5\u672a\u4e0b\u53d1\uff08\u53ef\u6309\u9700\u53d6\uff09"); }
   if (typeof payload.steps === "number" && payload.steps > 1) { parts.push("\u6b65\u9aa4 " + payload.steps); }
   return parts.join(" \u00b7 ");
 }
