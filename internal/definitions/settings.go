@@ -181,19 +181,6 @@ func validateCandidateSettings(ctx context.Context, root, flowPath string, candi
 		}
 	}
 	if tools, patched := patch["tools"].(map[string]any); patched {
-		if _, ok := tools["approval_floor"]; ok {
-			var raw struct {
-				Tools struct {
-					ApprovalFloor struct {
-						Bash         *bool `json:"bash"`
-						EnvFileWrite *bool `json:"env_file_write"`
-					} `json:"approval_floor"`
-				} `json:"tools"`
-			}
-			if err := json.Unmarshal(candidate, &raw); err != nil {
-				return fmt.Errorf("settings.tools.approval_floor: %w", err)
-			}
-		}
 		if _, ok := tools["restricted_bash_phrases"]; ok {
 			var raw struct {
 				Tools struct {

@@ -110,8 +110,8 @@ func (l *ConfigLoader) LoadLoggingSettings() types.LoggingConfig {
 }
 
 // LoadToolPolicyPhrases 读取 .agents/settings.json 的 tools.restricted_bash_phrases。
-// 这些短语会与内置安全底线合并，只增不减（关内置底线用 tools.approval_floor，
-// 且不影响这里配置的短语）；文件缺失时返回 nil。
+// 这些短语会与内置安全底线合并，只增不减；permission_mode=bypass 时它们与内置
+// 底线一起被跳过。文件缺失时返回 nil。
 func (l *ConfigLoader) LoadToolPolicyPhrases() []string {
 	data, present := l.settingsBytes()
 	if !present {
@@ -128,24 +128,25 @@ func (l *ConfigLoader) LoadToolPolicyPhrases() []string {
 	return raw.Tools.RestrictedBashPhrases
 }
 
-// LoadApprovalFloor 读取 .agents/settings.json 的 tools.approval_floor 段。
+// LoadPermissionMode 读取 .agents/settings.json 顶层的 permission_mode。
 //
-// 两个键都是 *bool：键缺失返回 nil，语义是该内置底线生效（与没有这个配置项
-// 之前的行为一致）；显式 false 关闭对应底线。文件缺失或键缺失时返回零值。
-func (l *ConfigLoader) LoadApprovalFloor() types.ToolApprovalFloor {
+// 缺省或未知值归一化为 default：内置底线生效，与没有这个配置项之前的行为一致。
+// 非法值在这里告警，Validate 供 --check-config 在部署前变成硬失败。
+func (l *ConfigLoader) LoadPermissionMode() types.PermissionMode {
 	data, present := l.settingsBytes()
 	if !present {
-		return types.ToolApprovalFloor{}
+		return types.PermissionModeDefault
 	}
 	var raw struct {
-		Tools struct {
-			ApprovalFloor types.ToolApprovalFloor `json:"approval_floor"`
-		} `json:"tools"`
+		PermissionMode types.PermissionMode `json:"permission_mode"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return types.ToolApprovalFloor{}
+		return types.PermissionModeDefault
 	}
-	return raw.Tools.ApprovalFloor
+	for _, problem := range raw.PermissionMode.Validate() {
+		logging.Warn("permission_mode: invalid entry", map[string]any{"problem": problem})
+	}
+	return raw.PermissionMode.Normalize()
 }
 
 // LoadPermissions 读取 .agents/settings.json 的 permissions 段。

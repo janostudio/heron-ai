@@ -156,7 +156,7 @@ func (l *ConfigLoader) LoadDefinitions(ctx context.Context, req DefinitionsLoadR
 		Knowledge:         l.LoadKnowledgeSettings(),
 		Permissions:       l.LoadPermissions(),
 		ToolPolicyPhrases: l.LoadToolPolicyPhrases(),
-		ApprovalFloor:     l.LoadApprovalFloor(),
+		PermissionMode:    l.LoadPermissionMode(),
 		Web:               l.LoadWebSettings(),
 		Image:             l.LoadImageToolSettings(),
 		Judge:             l.LoadJudgeToolSettings(),

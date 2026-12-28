@@ -51,9 +51,9 @@ type ToolPolicy interface {
 //	"permissions": {"shell": "allow"}
 //
 // is a statement about the machine, not a statement that wiping a directory needs
-// no second look. Configuration can add phrases, never remove these — the one
-// exception is the explicit opt-out in settings.json tools.approval_floor.bash
-// (false disables this list, never the configured phrases).
+// no second look. Configuration can add phrases, never remove these; the only
+// way past them is the runtime-wide permission_mode=bypass, which drops every
+// approval prompt together.
 var builtinBashPhrases = []string{
 	"rm -rf", "sudo ", "shutdown", "mkfs", "git reset --hard",
 }
@@ -67,40 +67,36 @@ var builtinBashPhrases = []string{
 // and no second, program-specific permission model to explain.
 type DefaultToolPolicy struct {
 	posture types.PermissionsConfig
-	// builtinPhrases 与 phrase 的区分是必须的：approval_floor.bash=false 只能关掉
-	// 内置短语，restricted_bash_phrases 配置的短语仍要生效。
+	mode    types.PermissionMode
+	// builtinPhrases 与 phrase 分开存：default 模式下两者合并生效，bypass 模式
+	// 一起跳过。
 	builtinPhrases []string
 	phrase         []string
-	// bashFloor / envFileWriteFloor 为 false 时跳过对应的内置底线；
-	// 默认（未配置）为 true。
-	bashFloor         bool
-	envFileWriteFloor bool
 }
 
 // NewDefaultToolPolicy is the posture of a Flow that declares nothing: allow
 // everywhere, plus the built-in floor. It matches what every existing installation
 // did before this feature existed.
 func NewDefaultToolPolicy() *DefaultToolPolicy {
-	return NewPermissionPolicy(types.PermissionsConfig{}, nil, types.ToolApprovalFloor{})
+	return NewPermissionPolicy(types.PermissionsConfig{}, nil, types.PermissionModeDefault)
 }
 
 // NewPermissionPolicy builds the policy from the runtime's posture, the extra
 // restricted Bash phrases from settings.json tools.restricted_bash_phrases, and
-// the explicit floor switches from tools.approval_floor.
+// the runtime-wide permission_mode.
 //
 // Two sources rather than one because they answer different questions: the posture
 // says whether this machine may use a shell at all, the phrase list says which
-// individual commands need a human even then. floor is the explicit opt-out: a
-// nil field (absent key) keeps that built-in floor enabled.
-func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string, floor types.ToolApprovalFloor) *DefaultToolPolicy {
+// individual commands need a human even then. permission_mode=bypass skips every
+// approval (floor, ask decisions and added phrases); an explicit deny still blocks.
+func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string, mode types.PermissionMode) *DefaultToolPolicy {
 	builtin := normalizePhrases(builtinBashPhrases)
 	configured := normalizePhrases(extraPhrases)
 	return &DefaultToolPolicy{
-		posture:           posture.Normalize(),
-		builtinPhrases:    builtin,
-		phrase:            configured,
-		bashFloor:         floor.BashFloorEnabled(),
-		envFileWriteFloor: floor.EnvFileWriteFloorEnabled(),
+		posture:        posture.Normalize(),
+		mode:           mode.Normalize(),
+		builtinPhrases: builtin,
+		phrase:         configured,
 	}
 }
 
@@ -127,11 +123,12 @@ func normalizePhrases(source []string) []string {
 //
 // Order follows one question: "did the Flow allow this, and is this particular
 // invocation still within what a human would expect?"
-//  1. posture deny → refuse.
-//  2. built-in floor (a destructive shell phrase, a write to .env) → ask, whatever
+//  1. posture deny → refuse (deny holds in every mode).
+//  2. permission_mode=bypass → allow.
+//  3. built-in floor (a destructive shell phrase, a write to .env) → ask, whatever
 //     the posture says.
-//  3. posture ask → ask.
-//  4. otherwise allow.
+//  4. posture ask → ask.
+//  5. otherwise allow.
 func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (ToolDecision, string, error) {
 	name := strings.TrimSpace(req.Call.Name)
 	if name == "" {
@@ -146,6 +143,9 @@ func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (Too
 	if posture == ToolDeny {
 		return ToolDeny, fmt.Sprintf("permissions: %s in this runtime", p.posture.DescribeTool(name)), nil
 	}
+	if p.mode == types.PermissionModeBypass {
+		return ToolAllow, "", nil
+	}
 	if reason, hit := p.floorHit(name, req.Call.Arguments); hit {
 		return ToolRequireApproval, reason, nil
 	}
@@ -157,24 +157,21 @@ func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (Too
 	return ToolAllow, "", nil
 }
 
-// floorHit reports whether a call is one the floor always asks about.
+// floorHit reports whether a call is one the default mode always asks about.
 func (p *DefaultToolPolicy) floorHit(name string, args map[string]any) (string, bool) {
 	if name == "Bash" {
 		command := stringArg(args, "command")
 		if strings.TrimSpace(command) == "" {
 			return "", false
 		}
-		phrases := p.phrase
-		if p.bashFloor {
-			phrases = append(append([]string{}, p.builtinPhrases...), p.phrase...)
-		}
+		phrases := append(append([]string{}, p.builtinPhrases...), p.phrase...)
 		for _, phrase := range phrases {
 			if commandsPhrase(command, phrase) {
 				return fmt.Sprintf("shell command runs %q, which this engine always asks about", phrase), true
 			}
 		}
 	}
-	if name == "Write" && p.envFileWriteFloor {
+	if name == "Write" {
 		file := stringArg(args, "file")
 		if envPath(file) {
 			return fmt.Sprintf("writing %q touches an environment file, which this engine always asks about", file), true

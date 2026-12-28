@@ -37,11 +37,14 @@ type TurnLoop struct {
 	// toolPolicy is the policy governing this loop's tool calls. It is replaced
 	// atomically (SetPermissions/SetToolPolicy) when settings.json's permissions
 	// section is reloaded, so every read goes through currentToolPolicy (or the
-	// per-turn copy pinned in the context by Run).
-	toolPolicyMu  sync.RWMutex
-	toolPolicy    ToolPolicy
-	contextPolicy ContextPolicy
-	sessionWriter storage.SessionWriter
+	// per-turn copy pinned in the context by Run). permissionMode is set once at
+	// startup (WithPermissions) and preserved across SetPermissions reloads:
+	// permission_mode is cold configuration and needs a restart.
+	toolPolicyMu   sync.RWMutex
+	toolPolicy     ToolPolicy
+	permissionMode types.PermissionMode
+	contextPolicy  ContextPolicy
+	sessionWriter  storage.SessionWriter
 	// mcpTools supplies schemas for the tools the MCP adapter discovered at
 	// startup. Optional: without it an Agent's tools.mcp list yields no schema,
 	// which is the behaviour the engine has always had, so every test that

@@ -36,8 +36,7 @@ export var CONFIG_LABELS = {
   catalog_budget: "\u5de5\u5177\u76ee\u5f55\u9884\u7b97",
   summary_model: "\u603b\u7ed3\u6a21\u578b",
   provider: "\u63d0\u4f9b\u65b9",
-  restricted_bash_phrases: "\u7981\u6b62\u547d\u4ee4\u7247\u6bb5",
-  env_file_write: "\u7981\u6b62\u5199 .env \u6587\u4ef6"
+  restricted_bash_phrases: "\u7981\u6b62\u547d\u4ee4\u7247\u6bb5"
 };
 
 // The order a reader expects, which is not the alphabetical order a JSON
@@ -48,8 +47,7 @@ export var CONFIG_FIELD_ORDER = {
     "max_active_team_sessions", "max_task_context_depth"],
   logging: ["level", "dir", "max_file_size", "max_backups", "retention_days"],
   permissions: ["bash", "write", "websearch", "webfetch"],
-  repl: ["enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"],
-  approval_floor: ["bash", "env_file_write"]
+  repl: ["enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"]
 };
 
 /* Definition fields as a reader names them.
@@ -145,6 +143,11 @@ export var PERMISSION_CHOICES = [
   ["allow", "\u5141\u8bb8"],
   ["ask", "\u8be2\u95ee"],
   ["deny", "\u62d2\u7edd"]
+];
+
+export var PERMISSION_MODE_CHOICES = [
+  ["default", "\u6807\u51c6\uff08\u4fdd\u7559\u5185\u7f6e\u5b89\u5168\u5e95\u7ebf\uff09"],
+  ["bypass", "\u7ed5\u8fc7\u5ba1\u6279\uff08\u4e0d\u8be2\u95ee\uff09"]
 ];
 
 // Which fields are numbers. The edit form cannot infer this from a value the
@@ -360,6 +363,22 @@ export function configEditRows(group, values, explicit, prefix) {
   return list;
 }
 
+export function configPermissionModeRow(mode) {
+  var value = mode === "bypass" ? "bypass" : "default";
+  var label = value === "bypass" ? "\u7ed5\u8fc7\u5ba1\u6279" : "\u6807\u51c6";
+  if (!configState.editing) { return configRows([["\u6743\u9650\u6a21\u5f0f", label]]); }
+  var list = el("dl", { class: "config-rows" });
+  var select = el("select", { class: "config-input config-select", "data-path": "permission_mode", "data-before": value });
+  PERMISSION_MODE_CHOICES.forEach(function (choice) {
+    var option = el("option", { value: choice[0] }, choice[1]);
+    if (value === choice[0]) { option.selected = true; }
+    select.appendChild(option);
+  });
+  list.appendChild(el("dt", null, "\u6743\u9650\u6a21\u5f0f"));
+  list.appendChild(el("dd", null, select));
+  return list;
+}
+
 export function configPermissionRows(values, explicit) {
   if (!configState.editing) { return configValueRows("permissions", values, explicit); }
   var list = el("dl", { class: "config-rows" });
@@ -446,26 +465,6 @@ export function configToolsCard(tools) {
     body.appendChild(configEditRows("repl", replValues, null, "tools.repl"));
   } else {
     body.appendChild(configValueRows("repl", repl, null));
-  }
-
-  var floor = tools.approval_floor || {};
-  var floorValues = {
-    bash: floor.bash === undefined ? true : floor.bash,
-    env_file_write: floor.env_file_write === undefined ? true : floor.env_file_write
-  };
-  body.appendChild(el("div", { class: "config-sub" }, "\u5185\u7f6e\u5b89\u5168\u5e95\u7ebf"));
-  if (configState.editing) {
-    var floorList = el("dl", { class: "config-rows" });
-    CONFIG_FIELD_ORDER.approval_floor.forEach(function (key) {
-      floorList.appendChild(el("dt", null, CONFIG_LABELS[key] || key));
-      floorList.appendChild(el("dd", null, configEditInput("tools.approval_floor." + key, floorValues[key], false)));
-    });
-    body.appendChild(floorList);
-  } else {
-    body.appendChild(configRows([
-      [CONFIG_LABELS.bash, formatConfigValue(floorValues.bash)],
-      [CONFIG_LABELS.env_file_write, formatConfigValue(floorValues.env_file_write)]
-    ]));
   }
 
   body.appendChild(el("div", { class: "config-sub" }, "\u7981\u6b62\u547d\u4ee4\u7247\u6bb5"));
@@ -1515,8 +1514,9 @@ export function paintGlobalTab(container, config) {
       : configValueRows("runtime", runtimeValues, runtimeExplicit)));
 
   var permissions = config.permissions || {};
-  container.appendChild(configCard("\u6743\u9650", configPermissionRows(
-    sectionValues(permissions), sectionExplicit(permissions))));
+  container.appendChild(configCard("\u6743\u9650", el("div", null,
+    configPermissionModeRow(config.permission_mode),
+    configPermissionRows(sectionValues(permissions), sectionExplicit(permissions)))));
 
   container.appendChild(configCard("\u5de5\u5177", configToolsCard(config.tools || {})));
 

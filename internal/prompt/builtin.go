@@ -601,8 +601,9 @@ const permissionsAndApprovalTemplate = `## Permissions and Approval
 
 The runtime applies a permission posture — allow, ask or deny — to Bash, Write,
 WebSearch and WebFetch. On top of it a built-in floor asks about a few actions
-regardless of the posture unless the operator turned that floor off in settings:
-shell commands such as ` + "`rm -rf`" + `, ` + "`sudo`" + `, ` + "`shutdown`" + `, ` + "`mkfs`" + ` or
+regardless of the posture unless the operator set the runtime-wide
+` + "`permission_mode`" + ` to ` + "`bypass`" + ` in settings: shell commands such as
+` + "`rm -rf`" + `, ` + "`sudo`" + `, ` + "`shutdown`" + `, ` + "`mkfs`" + ` or
 ` + "`git reset --hard`" + `, and writing a ` + "`.env*`" + ` file.
 
 - Whether a call needs approval is the runtime's decision: call the tool and let

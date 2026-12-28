@@ -373,13 +373,13 @@ const CONFIG_FIXTURE = {
     values: { level: "info", dir: ".agents/data/logs", max_file_size: "50MB", retention_days: 7 },
     explicit: ["level", "dir", "max_file_size", "retention_days"],
   },
+  permission_mode: "default",
   permissions: {
     values: { bash: "allow", write: "allow", websearch: "allow", webfetch: "allow" },
     explicit: [],
   },
   tools: {
     repl: { enabled: true }, restricted_bash_phrases: [],
-    approval_floor: { bash: true, env_file_write: true },
     // Both opt-in tools on, image pinned to a model and judge left on 自动, so the
     // card has to render one of each state.
     image: { enabled: true, model: "gpt-image" },
@@ -1852,7 +1852,9 @@ await run("sidebar: layout, collapse, config", async () => {
 
   await page.click('[data-config-action="edit"]');
   await page.waitForSelector('[data-path="runtime.max_agent_rounds"]', { timeout: 3000 });
-  checkEqual("权限在编辑态用枚举选择", await page.locator(".config-select").count(), 4);
+  checkEqual("权限在编辑态用枚举选择", await page.locator(".config-select").count(), 5);
+  checkEqual("权限模式默认标准", await page.locator('[data-path="permission_mode"]').inputValue(), "default");
+  await page.selectOption('[data-path="permission_mode"]', "bypass");
   checkEqual("工具预算在编辑态可改", await page.locator('[data-path="tools.repl.max_steps"]').count(), 1);
   await pickModel(page, '[data-default-model]', "model-b");
   await page.fill('[data-path="runtime.max_agent_rounds"]', "30");
@@ -1868,6 +1870,7 @@ await run("sidebar: layout, collapse, config", async () => {
   checkEqual("PATCH 只带改动的字段",
     JSON.stringify(state.configPatch && state.configPatch.runtime),
     JSON.stringify({ max_agent_rounds: 30 }));
+  checkEqual("权限模式改动进 PATCH", state.configPatch && state.configPatch.permission_mode, "bypass");
   check("PATCH 不带没动的段", !(state.configPatch && state.configPatch.logging),
     JSON.stringify(state.configPatch));
   checkEqual("保存后退出编辑态", await page.locator("[data-path]").count(), 0);

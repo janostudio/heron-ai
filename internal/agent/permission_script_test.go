@@ -47,7 +47,7 @@ func scriptTestLoopWithModel(posture types.PermissionsConfig, model types.ModelP
 	executor := newScriptTestExecutor()
 	loop := NewTurnLoop(model, executor, nil, NewRouteParser(), NewHITLGate(0), NewHookExecutor(),
 		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "run"}}})
-	loop.WithPermissions(posture, nil, types.ToolApprovalFloor{})
+	loop.WithPermissions(posture, nil, types.PermissionModeDefault)
 	return loop, executor
 }
 

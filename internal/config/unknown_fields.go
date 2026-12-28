@@ -45,17 +45,17 @@ type settingsSchema struct {
 	Knowledge types.KnowledgeConfig `json:"knowledge"`
 	Web       types.WebConfig       `json:"web"`
 	Tools     struct {
-		RestrictedBashPhrases []string                `json:"restricted_bash_phrases"`
-		Repl                  types.ScriptConfig      `json:"repl"`
-		Bash                  types.BashConfig        `json:"bash"`
-		Image                 types.ImageToolConfig   `json:"image"`
-		Judge                 types.JudgeToolConfig   `json:"judge"`
-		Speech                types.SpeechToolConfig  `json:"speech"`
-		ApprovalFloor         types.ToolApprovalFloor `json:"approval_floor"`
+		RestrictedBashPhrases []string               `json:"restricted_bash_phrases"`
+		Repl                  types.ScriptConfig     `json:"repl"`
+		Bash                  types.BashConfig       `json:"bash"`
+		Image                 types.ImageToolConfig  `json:"image"`
+		Judge                 types.JudgeToolConfig  `json:"judge"`
+		Speech                types.SpeechToolConfig `json:"speech"`
 	} `json:"tools"`
-	Permissions types.PermissionsConfig `json:"permissions"`
-	Env         map[string]string       `json:"env"`
-	MCP         []types.MCPServerConfig `json:"mcp"`
+	PermissionMode types.PermissionMode    `json:"permission_mode"`
+	Permissions    types.PermissionsConfig `json:"permissions"`
+	Env            map[string]string       `json:"env"`
+	MCP            []types.MCPServerConfig `json:"mcp"`
 	// IM 是一项一个 bot 实例的数组，键本身固定，值由各平台构造函数校验。
 	IM     []types.IMConfig   `json:"im"`
 	Server types.ServerConfig `json:"server"`

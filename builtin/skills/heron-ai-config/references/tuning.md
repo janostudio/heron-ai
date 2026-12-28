@@ -97,10 +97,10 @@
 | `runtime.max_parallel` | 20 | 同时并行的 Team / Call / 工具不够用 | 调高会同时产生多条大输出，上下文与耗时一起涨 |
 | `runtime.max_active_team_sessions` | 100 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
 | `logging.level` | `info` | 要 `model request usage` 之类细节 | 日志体积上涨 |
-| `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起。匹配是**整条命令文本的子串**判定，扫 heredoc、引号内、grep 模式串——只读分析里把受控短语当搜索词写进命令会反复命中（实测 `rm -rf` 出现在 python 列表常量里也命中），改成从文件读清单或换只读检索工具 |
+| `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起。按 shell 命令分词匹配：`grep "rm -rf"`、引号内或 heredoc 里的数据不算命中；`bash -c "rm -rf …"`、命令替换、续行会命中，`rm -r -f` 不匹配 `rm -rf`。整机无人值守放行用 `permission_mode: "bypass"` |
 | `tools.repl.enabled` | 关（**默认建议开**） | 批量任务（同类调用 ≥3 次或中间结果 >10KB） | 单次调用写成程序反而更贵；程序内无法暂停等审批。关掉后声明了 `REPL` 的 agent 连 `Bash`/`Read` 一起失去，回落写法见 `fields.md` 的 `direct` |
 | `permissions`（settings） | 四个工具全 `allow` + 内置底线 | 要让这台机器上的 Bash / Write / 联网走审批或被禁 | `ask` 对 REPL 是"程序跑到该步暂停、批准后续跑"；逐条命令仍受内置底线约束 |
-| `tools.approval_floor` | `bash` / `env_file_write` 都生效 | 无人值守任务里 `rm -rf tmp/` 或写 `.env` 反复弹审批 | 显式写 `false` 关掉对应内置底线（冷配置需重启）；关底线不放松 `permissions`，`restricted_bash_phrases` 仍生效 |
+| `permission_mode` | `default`（保留内置底线） | 无人值守任务里 `rm -rf tmp/` 或写 `.env` 反复弹审批，需要整机放行审批 | 顶层 `permission_mode: "bypass"` 跳过所有审批（冷配置需重启）；显式 `deny` 仍拒绝；不提供文件/网络隔离 |
 
 ## 7. 改完怎么验证
 

@@ -24,11 +24,6 @@
 派活类工具（`Team` / `Spawn` / `Collect` / `ListTeams` / `TeamSession`）不在这里，
 见 `handoff.md`。
 
-> **这三个键会被误报成未知设置**：`--check-config` 会打印
-> `warning: unknown setting "tools.image"`（`judge` / `speech` 同理），因为它的未知键
-> 清单只登记了 `tools.repl` 与 `tools.restricted_bash_phrases`。配置是生效的——以紧跟着
-> 的那行 `image tool: …` / `judge tool: …` / `speech tool: …` 为准，忽略这条警告。
-
 ## Image：生成或编辑一张图
 
 ### 什么时候用

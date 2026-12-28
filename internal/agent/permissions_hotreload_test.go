@@ -28,8 +28,8 @@ func TestTurnLoopSetPermissionsConcurrentWithDecisionIsRaceFree(t *testing.T) {
 				return
 			default:
 			}
-			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAsk}, []string{"curl | sh"}, types.ToolApprovalFloor{})
-			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.ToolApprovalFloor{})
+			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAsk}, []string{"curl | sh"})
+			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil)
 		}
 	}()
 	for i := 0; i < 8; i++ {
@@ -58,7 +58,7 @@ func TestTurnLoopPinsToolPolicyPerTurn(t *testing.T) {
 	pinned := withToolPolicy(context.Background(), loop.currentToolPolicy())
 	require.Equal(t, ToolAllow, mustDecision(t, loop, pinned, "Bash"))
 
-	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionDeny}, nil, types.ToolApprovalFloor{})
+	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionDeny}, nil)
 
 	// The turn that pinned the old policy keeps its decision.
 	require.Equal(t, ToolAllow, mustDecision(t, loop, pinned, "Bash"))
@@ -77,7 +77,7 @@ func mustDecision(t *testing.T, loop *TurnLoop, ctx context.Context, tool string
 // SetPermissions; a reload's phrase list is honored on the next build.
 func TestSetPermissionsHonorsRestrictedPhrases(t *testing.T) {
 	loop := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
-	loop.SetPermissions(types.PermissionsConfig{}, []string{"terraform destroy"}, types.ToolApprovalFloor{})
+	loop.SetPermissions(types.PermissionsConfig{}, []string{"terraform destroy"})
 	decision, reason, err := loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
 		Agent: types.AgentConfig{Name: "a"},
 		Call:  types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
@@ -87,31 +87,37 @@ func TestSetPermissionsHonorsRestrictedPhrases(t *testing.T) {
 	require.Contains(t, reason, "terraform destroy")
 }
 
-// approval_floor 随 SetPermissions 一起进入新 policy：热重载后关闭的底线不能
-// 被悄悄恢复成默认，配置短语仍然生效。
-func TestSetPermissionsCarriesApprovalFloor(t *testing.T) {
+// permission_mode 是冷配置：启动时由 WithPermissions 设定，之后的热重载
+// SetPermissions 只更新 posture 与受限短语，不能改变 mode，也不能把 bypass 丢掉。
+func TestSetPermissionsPreservesPermissionMode(t *testing.T) {
 	loop := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
-	off := false
-	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow},
-		[]string{"terraform destroy"}, types.ToolApprovalFloor{Bash: &off})
+	loop.WithPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.PermissionModeBypass)
 
+	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, []string{"terraform destroy"})
 	decision, _, err := loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "rm -rf tmp/"}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, ToolAllow, decision, "approval_floor.bash=false must survive SetPermissions")
+	require.Equal(t, ToolAllow, decision, "startup bypass mode must survive SetPermissions")
 
 	decision, _, err = loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, ToolRequireApproval, decision, "configured phrases still apply")
+	require.Equal(t, ToolAllow, decision, "bypass mode skips configured phrases too")
 
-	// 再切回默认（nil）时底线恢复。
-	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.ToolApprovalFloor{})
-	decision, _, err = loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+	floored := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
+	floored.WithPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.PermissionModeDefault)
+	floored.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, []string{"terraform destroy"})
+	decision, _, err = floored.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "rm -rf tmp/"}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, ToolRequireApproval, decision)
+	require.Equal(t, ToolRequireApproval, decision, "default mode keeps the built-in floor after SetPermissions")
+
+	decision, _, err = floored.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolRequireApproval, decision, "configured phrases still apply in default mode")
 }

@@ -8,25 +8,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/heron-ai/heron-engine/internal/config"
+	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// approval_floor 是运维冷配置：模型通过 update_settings 触碰它必须被拒绝，
+// permission_mode 是运维冷配置：模型通过 update_settings 触碰它必须被拒绝，
 // 拒绝后文件保持原样。
-func TestUpdateSettingsRejectsApprovalFloor(t *testing.T) {
+func TestUpdateSettingsRejectsPermissionMode(t *testing.T) {
 	f, before := settingsFixture(t)
 
 	_, err := f.writer(t).UpdateSettings(ctx(), UpdateSettingsRequest{Patch: map[string]any{
-		"tools": map[string]any{"approval_floor": map[string]any{"bash": false}},
+		"permission_mode": "bypass",
 	}})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "该段需重启")
 	require.Equal(t, before, snapshotTree(t, f.root), "a rejected patch must not write")
 }
 
-// 手改 settings.json 后经 LoadDefinitions 进入快照：两个键的 *bool 语义要贯通。
-func TestLoadDefinitionsCarriesApprovalFloor(t *testing.T) {
+// 手改 settings.json 后经 LoadDefinitions 进入快照：顶层 permission_mode 要贯通。
+func TestLoadDefinitionsCarriesPermissionMode(t *testing.T) {
 	f := newFixture(t)
-	f.write(t, "settings.json", `{"tools": {"approval_floor": {"bash": false}}}`)
+	f.write(t, "settings.json", `{"permission_mode": "bypass"}`)
 	config.InvalidateSettingsCache()
 	t.Cleanup(config.InvalidateSettingsCache)
 
@@ -35,9 +36,5 @@ func TestLoadDefinitionsCarriesApprovalFloor(t *testing.T) {
 		config.DefinitionsLoadRequest{FlowPath: f.flowPath},
 	)
 	require.NoError(t, err)
-	require.NotNil(t, defs.ApprovalFloor.Bash)
-	require.False(t, *defs.ApprovalFloor.Bash)
-	require.Nil(t, defs.ApprovalFloor.EnvFileWrite)
-	require.False(t, defs.ApprovalFloor.BashFloorEnabled())
-	require.True(t, defs.ApprovalFloor.EnvFileWriteFloorEnabled())
+	require.Equal(t, types.PermissionModeBypass, defs.PermissionMode)
 }

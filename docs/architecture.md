@@ -109,8 +109,8 @@ The only hot-reload entry point is the `Define` tool: its actions
 write lock, so a failed change never touches the tree and two processes on one
 workspace cannot overwrite each other. `update_settings` accepts only the hot
 `settings.json` sections (`runtime`, `knowledge`, `permissions`, `agents`,
-`tools.restricted_bash_phrases`); the remaining sections, `models.json` and
-manual edits to `.agents/` need a restart. File tools refuse writes to the
+`tools.restricted_bash_phrases`); the remaining sections (including
+`permission_mode`), `models.json` and manual edits to `.agents/` need a restart. File tools refuse writes to the
 Define-owned config paths and `models.json`.
 
 ## Signal Routing
@@ -178,7 +178,8 @@ Each agent can be configured with:
   `Spawn` tools and the Flow's `can_activate` bindings. There is no separate
   `handoffs` field — configuring one is silently ignored.
 - **HITL**: Human-in-the-loop approval gates. What an `ask` decision covers is the
-  `permissions` section's business (`settings.json`, merged with a builtin floor):
+  `permissions` section's business (`settings.json`, merged with a builtin floor;
+  top-level `permission_mode: "bypass"` skips approval except explicit `deny`):
   the loop only routes on `allow` / `ask` / `deny`.
   `PosturePolicy` answers which tools the posture refuses; a step that needs a human
   becomes a durable approval rather than a blocked dialog.
