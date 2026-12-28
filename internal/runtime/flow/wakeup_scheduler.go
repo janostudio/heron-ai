@@ -196,7 +196,7 @@ func (r *Runtime) wakeupHeld(wakeupID string, now time.Time) bool {
 // resumes a session, so the bound is about how many conversations this process
 // moves forward simultaneously, not about CPU. A record over the bound stays
 // scheduled and is picked up by a later iteration.
-const maxConcurrentWakeupFires = 8
+const maxConcurrentWakeupFires = 100
 
 // fireDueWakeups starts every wake-up whose time has come. Each runs in its own
 // goroutine: a wake-up turn can take minutes, and one slow conversation must not
