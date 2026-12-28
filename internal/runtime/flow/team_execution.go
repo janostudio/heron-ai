@@ -145,7 +145,7 @@ func (r *Runtime) executeTeamTurn(
 		})
 	}
 	teamBlocks = append(teamBlocks, types.ContextBlock{
-		Kind: types.ContextBlockSessionEnv, Text: sessionEnvironmentText(session.ID, teamSession.ID), Source: "harness",
+		Kind: types.ContextBlockSessionEnv, Text: sessionEnvironmentText(session.ID, teamSession.ID, teamSession.TaskKey), Source: "harness",
 		Stability: "dynamic", Priority: 55, Compressible: false,
 	})
 	if files := r.ReadFilesLedger(ctx, session.ID, teamSession.ID); files != "" {

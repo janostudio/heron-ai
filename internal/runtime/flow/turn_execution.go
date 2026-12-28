@@ -138,11 +138,14 @@ func turnOriginWithTrigger(text string, trigger *types.TriggerInfo) string {
 // sessionEnvironmentText names the session a turn belongs to and its temporary
 // directory. The same values reach a Bash process as HERON_* environment
 // variables, and the file tools take the workspace-relative path.
-func sessionEnvironmentText(flowSessionID, teamSessionID string) string {
+func sessionEnvironmentText(flowSessionID, teamSessionID, taskKey string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "- flow_session_id: %s (Bash: $HERON_FLOW_SESSION_ID)\n", flowSessionID)
 	if strings.TrimSpace(teamSessionID) != "" {
 		fmt.Fprintf(&b, "- team_session_id: %s (Bash: $HERON_TEAM_SESSION_ID)\n", teamSessionID)
+	}
+	if key := strings.TrimSpace(taskKey); key != "" {
+		fmt.Fprintf(&b, "- task_key: %s (isolated task identity: reuse it for every child Team dispatch, TeamSession call and task reply; do not invent a new key)\n", key)
 	}
 	if tmp := storage.SessionTmpDir(flowSessionID); tmp != "" {
 		fmt.Fprintf(&b, "- session temp dir, workspace-relative: %s/ (Bash: $HERON_TMP_DIR is its absolute path)\n", tmp)
