@@ -23,6 +23,9 @@ func (r *Runtime) runCall(
 	name string,
 	configured types.Call,
 	previous map[string]types.CallResult,
+	// wait explains why this call started when it did: the dependency that was
+	// still open, or the calls that were holding the parallel slots.
+	wait callWait,
 	// agents is the Run's already-snapshotted agent definitions. Passed in
 	// rather than read from r.definitions so every call resolves against the
 	// same tree the Run started with.
@@ -218,7 +221,7 @@ func (r *Runtime) runCall(
 	if isSpawned {
 		execCtx = agentstore.WithSpawnDepth(ctx, spec.Depth)
 	}
-	if err := r.appendCallStarted(ctx, callReq, spec); err != nil {
+	if err := r.appendCallStarted(ctx, callReq, spec, wait); err != nil {
 		return types.CallResult{Status: types.TurnFailed, Error: err.Error()}, err
 	}
 	callResult, err := r.executors.Execute(execCtx, callReq)

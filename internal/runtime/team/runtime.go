@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/heron-ai/heron-engine/internal/agentstore"
 	"github.com/heron-ai/heron-engine/internal/knowledge"
@@ -188,6 +189,8 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 	outcomes := make(chan callOutcome, limits.MaxParallel)
 	inFlight := make(map[string]bool)
 	resumePending := req.ResumeCallID != ""
+	turnStartedAt := time.Now()
+	waits := make(map[string]callWait)
 
 	stopScheduling := false
 	var (
@@ -324,6 +327,23 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 				for _, name := range names {
 					configured := ready[name]
 					inFlight[name] = true
+					wait := waits[name]
+					delete(waits, name)
+					wait.WaitedMs = time.Since(turnStartedAt).Milliseconds()
+					if wait.Reason == "" && wait.WaitedMs < 50 {
+						wait = callWait{}
+					}
+					if wait.Reason != "" {
+						logging.Info("team call scheduled", map[string]any{
+							"flow_session_id": req.FlowSession.ID,
+							"team_id":         req.Team.ID,
+							"team_turn_id":    req.TeamTurn.ID,
+							"call_id":         name,
+							"wait_reason":     wait.Reason,
+							"blocked_by":      wait.BlockedBy,
+							"waited_ms":       wait.WaitedMs,
+						})
+					}
 					// A call reads the results settled before it starts. The
 					// copy keeps that view stable while sibling calls finish
 					// and the loop writes new results into result.CallResults.
@@ -331,12 +351,13 @@ func (r *Runtime) Run(ctx context.Context, req types.TeamTurnRequest) (types.Tea
 					for callName, callResult := range result.CallResults {
 						previous[callName] = callResult
 					}
-					go func(name string, configured types.Call, previous map[string]types.CallResult) {
-						callResult, err := r.runCall(ctx, states, req, state, name, configured, previous, agents, rules, skills)
+					go func(name string, configured types.Call, previous map[string]types.CallResult, wait callWait) {
+						callResult, err := r.runCall(ctx, states, req, state, name, configured, previous, wait, agents, rules, skills)
 						outcomes <- callOutcome{name: name, result: callResult, err: err}
-					}(name, configured, previous)
+					}(name, configured, previous, wait)
 				}
 			}
+			waits = pendingWaits(state, inFlight)
 		}
 		if len(inFlight) == 0 {
 			if stopScheduling || !state.hasRemaining() {

@@ -571,7 +571,13 @@ func (r *Runtime) runTurnWithOrigin(
 					routeFailure = fmt.Errorf("unsupported next action %q", next.Action)
 				}
 			case kind == routeForward:
-				targets := fixedTargets(execution.binding, execution.result.Records)
+				targets, explicit := fixedTargets(execution.binding, execution.result.Records)
+				if explicit && len(targets) == 0 {
+					// A routes entry with no teams is a deliberate stop: the
+					// round ends and nobody is woken, and the result stays in
+					// the record stream for whoever asks later.
+					continue
+				}
 				if len(targets) == 0 {
 					// With no fixed route the result goes back to whoever activated this Team.
 					// The entry has no activator, so the FlowTurn ends and waits for the user.

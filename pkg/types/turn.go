@@ -100,8 +100,15 @@ type Route struct {
 	// writes that field can drive it, which is why this lives on Route and not
 	// on the classifier.
 	FromRecord string `yaml:"from_record,omitempty" json:"from_record,omitempty"`
+	// FromField names the record Data field that carries the value used to pick
+	// a routes entry. Empty means RecordVerdictKey ("verdict"). A route that
+	// branches on a field the producing Call already writes (an answer's phase,
+	// say) does not need a classifier to copy it into a verdict first.
+	FromField string `yaml:"from_field,omitempty" json:"from_field,omitempty"`
 	// Routes maps a verdict to the Teams it activates. Keys are matched
-	// literally against the recorded verdict.
+	// literally against the recorded verdict. An entry with an empty Teams list
+	// is a deliberate stop: the round ends without waking anybody, instead of
+	// falling back to the activator.
 	Routes map[string][]string `yaml:"routes,omitempty" json:"routes,omitempty"`
 	// Default is where an unmatched verdict goes. Required once Routes is set:
 	// a classifier can answer with something the Flow did not anticipate, and
@@ -114,10 +121,15 @@ const RecordVerdictKey = "verdict"
 
 // VerdictOf returns the verdict a record carries, and whether it carries one.
 func VerdictOf(record SharedRecord) (string, bool) {
-	if record.Data == nil {
+	return recordFieldOf(record, RecordVerdictKey)
+}
+
+// recordFieldOf reads one string field out of a record's Data.
+func recordFieldOf(record SharedRecord, field string) (string, bool) {
+	if record.Data == nil || field == "" {
 		return "", false
 	}
-	value, ok := record.Data[RecordVerdictKey]
+	value, ok := record.Data[field]
 	if !ok {
 		return "", false
 	}
@@ -129,15 +141,22 @@ func VerdictOf(record SharedRecord) (string, bool) {
 	return text, text != ""
 }
 
-// ResolveFromRecords returns the Teams a record-driven Route selects.
+// ResolveTargets returns the Teams a record-driven Route selects, and whether
+// they came from an explicit routes entry. An explicit entry with no teams
+// means "stop here": the caller must not fall back to the activator, because
+// the routing table named this verdict to say nobody should be woken.
 //
 // Fallback order: the verdict's own entry, then Default. It never invents a
-// destination: an empty result means "nobody to activate", which the caller
-// treats the same as a fixed route with no teams.
-func (r Route) ResolveFromRecords(records []SharedRecord) []string {
+// destination: an empty result with explicit=false means "nobody to activate",
+// which the caller treats the same as a fixed route with no teams.
+func (r Route) ResolveTargets(records []SharedRecord) ([]string, bool) {
 	want := strings.TrimSpace(r.FromRecord)
 	if want == "" {
-		return append([]string(nil), r.Teams...)
+		return append([]string(nil), r.Teams...), false
+	}
+	field := strings.TrimSpace(r.FromField)
+	if field == "" {
+		field = RecordVerdictKey
 	}
 	// The last record with that name wins: a loop can produce the same record
 	// more than once, and the newest judgement is the one that applies now.
@@ -146,23 +165,32 @@ func (r Route) ResolveFromRecords(records []SharedRecord) []string {
 		if records[index].Name != want {
 			continue
 		}
-		if value, ok := VerdictOf(records[index]); ok {
+		if value, ok := recordFieldOf(records[index], field); ok {
 			verdict = value
 			break
 		}
 	}
 	if verdict != "" {
 		if teams, ok := r.Routes[verdict]; ok {
-			return append([]string(nil), teams...)
+			return append([]string(nil), teams...), true
 		}
 	}
-	return append([]string(nil), r.Default...)
+	return append([]string(nil), r.Default...), false
+}
+
+// ResolveFromRecords returns the Teams a record-driven Route selects.
+func (r Route) ResolveFromRecords(records []SharedRecord) []string {
+	teams, _ := r.ResolveTargets(records)
+	return teams
 }
 
 // ValidateRouting rejects a route that can never work.
 func (r Route) ValidateRouting(context string) error {
 	from := strings.TrimSpace(r.FromRecord)
 	if from == "" {
+		if strings.TrimSpace(r.FromField) != "" {
+			return fmt.Errorf("%s: from_field requires from_record (nothing selects a verdict)", context)
+		}
 		if len(r.Routes) > 0 || len(r.Default) > 0 {
 			return fmt.Errorf("%s: routes/default require from_record (nothing selects a verdict)", context)
 		}
@@ -179,12 +207,9 @@ func (r Route) ValidateRouting(context string) error {
 			"%s: from_record %q needs default (a verdict the routes do not list would otherwise strand the turn)",
 			context, from)
 	}
-	for verdict, teams := range r.Routes {
+	for verdict := range r.Routes {
 		if strings.TrimSpace(verdict) == "" {
 			return fmt.Errorf("%s: routes has an empty verdict key", context)
-		}
-		if len(teams) == 0 {
-			return fmt.Errorf("%s: routes[%q] lists no teams; use default or drop the entry", context, verdict)
 		}
 	}
 	return nil
