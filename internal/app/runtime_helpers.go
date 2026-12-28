@@ -173,6 +173,9 @@ func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {
 		Error:      task.Error,
 		Failed:     task.Status == types.ToolTaskFailed,
 	}
+	if dispatchedBy, ok := task.Arguments["dispatched_by"].(map[string]any); ok {
+		signal.CallerSessionID = stringFromAny(dispatchedBy["team_session_id"])
+	}
 	if task.Result != nil && !task.Result.Success {
 		signal.Failed = true
 	}

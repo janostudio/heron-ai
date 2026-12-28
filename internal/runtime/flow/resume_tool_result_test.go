@@ -669,3 +669,87 @@ func TestResumeForToolResultNeedsExplicitDeliveryMarker(t *testing.T) {
 	}))
 	require.NotEmpty(t, recorder.recorded(), "no explicit delivery marker: the tool result still runs its turn")
 }
+
+// isolatedCallerDefinitions is a Flow whose coordinator is an isolated Team,
+// which is how a coordinator that runs one instance per task is configured.
+func isolatedCallerDefinitions() *types.Definitions {
+	return &types.Definitions{
+		Flow: types.Flow{
+			ID:          "code-fix",
+			EntryTeamID: "frontdesk",
+			Teams: map[string]types.FlowTeamBinding{
+				"frontdesk": {
+					ID:     "frontdesk",
+					TeamID: "frontdesk-team",
+					Inputs: types.InputSpec{UserMessage: true},
+				},
+				"dev-lead": {
+					ID:        "dev-lead",
+					TeamID:    "dev-lead-team",
+					Lifecycle: types.TeamLifecycleIsolated,
+					Inputs:    types.InputSpec{UserMessage: true},
+				},
+			},
+		},
+		Teams: map[string]types.Team{
+			"frontdesk-team": {ID: "frontdesk-team"},
+			"dev-lead-team":  {ID: "dev-lead-team"},
+		},
+	}
+}
+
+// An isolated caller runs on its own instance ("<fs>:<team>:<seq>"). The
+// Team-tool result wake-up has to address that instance and its transcript;
+// keying on the team alone matched no transcript and the result was dropped.
+func TestResumeForToolResultWakesIsolatedCallerInstance(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(isolatedCallerDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	session := seedMailboxSession(t, rt, "fs-tool-iso", types.SessionIdle)
+	callerSessionID := session.ID + ":dev-lead:1"
+	require.NoError(t, rt.appendSessionEvent(context.Background(), session.ID, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventTeamSessionCreated, FlowSessionID: session.ID},
+		Payload: map[string]any{"team_session": types.TeamSession{
+			ID:            callerSessionID,
+			FlowSessionID: session.ID,
+			TeamID:        "dev-lead",
+			Lifecycle:     types.TeamLifecycleIsolated,
+			SessionSeq:    1,
+			TaskKey:       "repo-a-1",
+			TaskContextID: callerSessionID,
+		}},
+	}))
+	id := callerTranscriptIDFor(session.ID, callerSessionID, "dev-lead", "dev-lead")
+	require.Equal(t, callerSessionID+":dev-lead", id)
+	require.NoError(t, transcripts.Save(context.Background(), types.AgentTranscript{
+		ID:            id,
+		FlowSessionID: session.ID,
+		TeamID:        "dev-lead",
+		CallID:        "dev-lead",
+		Messages: []types.Message{
+			{Role: "system", Content: "sys"},
+			{Role: "user", Content: "改代码"},
+			{Role: "assistant", ToolCalls: []types.ToolCall{{ID: "c1", Name: "Team"}}},
+			{Role: "tool", ToolCallID: "c1", Content: `{"status":"accepted"}`},
+		},
+		UpdatedAt: time.Now().UTC(),
+	}))
+
+	err := rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+		TaskID:          "task-iso",
+		TeamID:          "coding",
+		CallerTeam:      "dev-lead",
+		CallerSessionID: callerSessionID,
+		CallID:          "dev-lead",
+		Status:          "done",
+		Reply:           "coding 完成",
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, recorder.recorded(), "the isolated caller must be woken for the result")
+	stored, loadErr := transcripts.Load(context.Background(), id)
+	require.NoError(t, loadErr)
+	require.Len(t, stored.Messages, 6, "结果追加两条：一次 Collect 调用 + 它的 tool 结果")
+}
