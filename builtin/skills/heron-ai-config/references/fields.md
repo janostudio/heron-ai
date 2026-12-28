@@ -223,7 +223,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 读 | `CodeNav` | 类型化代码导航：`definition` / `references` / `symbols` / `hover` / `diagnostics`。它调外部 `codels` 命令，没装时返回 `codenav failed: exec: "codels": …`，模型要退回 Read/Grep/Bash |
 | 读 | `Config` / `Record` / `Logs` | 生效配置 / 本会话事件 / 执行日志，见 `observe.md` |
 | 写 | `Write` | 整文件覆盖（没有 `Edit`） |
-| 写 | `Bash` | 宿主 shell，受 `permissions.bash` 与 `restricted_bash_phrases` 约束 |
+| 写 | `Bash` | 宿主 shell，受 `permissions.bash` 与 `restricted_bash_phrases` 约束；`permission_mode: "bypass"` 时跳过审批（显式 `deny` 仍拒绝） |
 | 写 | `REPL` | 代码模式：把只读工具搬进一次程序，见 `tools.md` |
 | 派活 | `Team` / `ListTeams` | 把活交给别的 Team / 列出当前 Flow 能交给谁，见 `handoff.md` |
 | 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
@@ -465,7 +465,7 @@ scripts:        # 随包脚本，路径相对 skill 目录；引擎不会自动�
 - `name` / `description` 必写：system prompt 里每个 skill **只占一行**（名字 + description + `SKILL.md` 路径），正文由模型按需 `Read`。
 - `tools` / `allowed-tools` 都是**声明即授予**，不是"建议"：只声明真正需要的，否则等于给该调用加权限。前者是数组、后者是逗号分隔的字符串，效果相同。
 - **skill 没有 `knowledge` 字段**：能读到哪些知识由条目的目录位置和调用方身份决定，与 skill 无关。skill 需要知识时在正文里指路（"知识在 `.agents/knowledge/`，用 `Knowledge(action="list"|"find")` 查元数据，用 `Read` 读正文"）。
-- `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束）。
+- `scripts` 只是清单，执行仍要走 `Bash`（受 `permissions` 与受限短语约束；`permission_mode: "bypass"` 时跳过审批）。
 - 正文超过约 500 行就拆到同目录的 `references/`，正文只留纲要与指向。
 
 ## knowledge（`.agents/knowledge/**/*.md`）

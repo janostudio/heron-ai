@@ -145,6 +145,11 @@ export var PERMISSION_CHOICES = [
   ["deny", "\u62d2\u7edd"]
 ];
 
+export var PERMISSION_MODE_CHOICES = [
+  ["default", "\u6807\u51c6\uff08\u4fdd\u7559\u5185\u7f6e\u5b89\u5168\u5e95\u7ebf\uff09"],
+  ["bypass", "\u7ed5\u8fc7\u5ba1\u6279\uff08\u4e0d\u8be2\u95ee\uff09"]
+];
+
 // Which fields are numbers. The edit form cannot infer this from a value the
 // file does not set yet: an unset budget would render as a text box and be
 // sent back as a string.
@@ -355,6 +360,22 @@ export function configEditRows(group, values, explicit, prefix) {
     list.appendChild(el("dt", null, CONFIG_LABELS[key] || key));
     list.appendChild(dd);
   });
+  return list;
+}
+
+export function configPermissionModeRow(mode) {
+  var value = mode === "bypass" ? "bypass" : "default";
+  var label = value === "bypass" ? "\u7ed5\u8fc7\u5ba1\u6279" : "\u6807\u51c6";
+  if (!configState.editing) { return configRows([["\u6743\u9650\u6a21\u5f0f", label]]); }
+  var list = el("dl", { class: "config-rows" });
+  var select = el("select", { class: "config-input config-select", "data-path": "permission_mode", "data-before": value });
+  PERMISSION_MODE_CHOICES.forEach(function (choice) {
+    var option = el("option", { value: choice[0] }, choice[1]);
+    if (value === choice[0]) { option.selected = true; }
+    select.appendChild(option);
+  });
+  list.appendChild(el("dt", null, "\u6743\u9650\u6a21\u5f0f"));
+  list.appendChild(el("dd", null, select));
   return list;
 }
 
@@ -1493,8 +1514,9 @@ export function paintGlobalTab(container, config) {
       : configValueRows("runtime", runtimeValues, runtimeExplicit)));
 
   var permissions = config.permissions || {};
-  container.appendChild(configCard("\u6743\u9650", configPermissionRows(
-    sectionValues(permissions), sectionExplicit(permissions))));
+  container.appendChild(configCard("\u6743\u9650", el("div", null,
+    configPermissionModeRow(config.permission_mode),
+    configPermissionRows(sectionValues(permissions), sectionExplicit(permissions)))));
 
   container.appendChild(configCard("\u5de5\u5177", configToolsCard(config.tools || {})));
 

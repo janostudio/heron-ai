@@ -253,7 +253,7 @@ func TestIsContextLimitErrorDoesNotClassifyUnrelatedError(t *testing.T) {
 
 // 内置安全底线不能被配置清空；外部配置只能追加。
 func TestToolPolicyMergesDefaultsWithConfig(t *testing.T) {
-	policy := NewPermissionPolicy(types.PermissionsConfig{}, []string{"kubectl delete ns", " RM -RF ", ""})
+	policy := NewPermissionPolicy(types.PermissionsConfig{}, []string{"kubectl delete ns", " RM -RF ", ""}, types.PermissionModeDefault)
 
 	if decision, _, _ := policy.Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "git reset --hard HEAD"}},
@@ -273,7 +273,7 @@ func TestToolPolicyMergesDefaultsWithConfig(t *testing.T) {
 }
 
 func TestDefaultToolPolicyIgnoresEmptyConfig(t *testing.T) {
-	policy := NewPermissionPolicy(types.PermissionsConfig{}, nil)
+	policy := NewPermissionPolicy(types.PermissionsConfig{}, nil, types.PermissionModeDefault)
 	if decision, _, _ := policy.Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "sudo reboot"}},
 	}); decision != ToolRequireApproval {
@@ -320,4 +320,109 @@ func TestValidateContextBlocksRejectsCompressibleSystemBlock(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "system-placed and compressible")
+}
+
+// permission_mode 控制整个运行时的审批档位：default 保留内置底线与 posture，
+// bypass 跳过所有审批（内置底线、ask、restricted_bash_phrases），显式 deny 仍拒绝。
+func TestPermissionPolicyMode(t *testing.T) {
+	cases := []struct {
+		name    string
+		posture types.PermissionsConfig
+		phrases []string
+		mode    types.PermissionMode
+		tool    string
+		args    map[string]any
+		want    ToolDecision
+	}{
+		{
+			name:    "default keeps the bash floor",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			mode:    types.PermissionModeDefault,
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "empty mode is default and keeps the bash floor",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "default keeps the env file floor",
+			posture: types.PermissionsConfig{Write: types.PermissionAllow},
+			mode:    types.PermissionModeDefault,
+			tool:    "Write",
+			args:    map[string]any{"file": ".env.local"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "bypass lets rm -rf through",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			mode:    types.PermissionModeBypass,
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolAllow,
+		},
+		{
+			name:    "bypass lets a .env write through",
+			posture: types.PermissionsConfig{Write: types.PermissionAllow},
+			mode:    types.PermissionModeBypass,
+			tool:    "Write",
+			args:    map[string]any{"file": ".env"},
+			want:    ToolAllow,
+		},
+		{
+			name:    "bypass skips restricted_bash_phrases",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			phrases: []string{"terraform destroy"},
+			mode:    types.PermissionModeBypass,
+			tool:    "Bash",
+			args:    map[string]any{"command": "terraform destroy"},
+			want:    ToolAllow,
+		},
+		{
+			name:    "bypass skips a posture ask",
+			posture: types.PermissionsConfig{Bash: types.PermissionAsk},
+			mode:    types.PermissionModeBypass,
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolAllow,
+		},
+		{
+			name:    "bypass still honors a posture deny",
+			posture: types.PermissionsConfig{Bash: types.PermissionDeny},
+			mode:    types.PermissionModeBypass,
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolDeny,
+		},
+		{
+			name:    "bypass still honors a deny on Write",
+			posture: types.PermissionsConfig{Write: types.PermissionDeny},
+			mode:    types.PermissionModeBypass,
+			tool:    "Write",
+			args:    map[string]any{"file": ".env"},
+			want:    ToolDeny,
+		},
+		{
+			name:    "unknown mode falls back to default instead of bypassing",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			mode:    types.PermissionMode("yolo"),
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolRequireApproval,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := NewPermissionPolicy(tc.posture, tc.phrases, tc.mode)
+			decision, _, err := policy.Check(context.Background(), ToolPolicyRequest{
+				Call: types.ToolCall{Name: tc.tool, Arguments: tc.args},
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, decision)
+		})
+	}
 }

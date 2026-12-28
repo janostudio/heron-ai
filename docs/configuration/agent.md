@@ -202,7 +202,7 @@ Built-in tools:
 | `Write` | Write a file | Classed as a write; passes policy and approval |
 | `Grep` | Content search | |
 | `Glob` | Path search | |
-| `Bash` | Run a shell command | Extra blocked phrases via `settings.json` `tools.restricted_bash_phrases` |
+| `Bash` | Run a shell command | Extra blocked phrases via `settings.json` `tools.restricted_bash_phrases`; `permission_mode: "bypass"` skips the built-in floor and all approvals |
 | `WebSearch` / `WebFetch` | Web data source | Configured on the engine, not the agent — see the `web` section below |
 | `CodeNav` | Symbol navigation over the workspace | |
 | `AskUserQuestion` | Ask the user and wait for an answer | |
@@ -216,7 +216,7 @@ Built-in tools:
 | `Logs` | Read and filter the engine's log for one day | Filter by `level` / `span_id` / `contains`; defaults to the current session |
 | `Knowledge` | Knowledge wiki: distill session events, search/list pages, read with transclusions expanded, inspect links/backlinks/graph/tags, archive expired pages, reindex, or propose/apply curation | `action` = `learn` / `gc` / `list` / `find` / `read` / `links` / `graph` / `tags` / `reindex` / `curate`; `session_id`, `model`, `scope`, `kind`, `topic`, `tag`, `id`, `query`, `status`, `limit`, `apply` are optional |
 | `Define` | Create Agent/Team definitions from inside a conversation | See `builtin/skills/heron-ai-config/references/define.md` |
-| `REPL` | Run a script that orchestrates several tool calls | **Only when** `settings.json` sets `tools.repl.enabled`. The program has no permission settings of its own: every step runs under the runtime's `permissions` section ([settings.md](./settings.md#permissions)), so a step marked `allow` runs unattended and a step marked `ask` **pauses the program there** — the turn parks as `waiting_approval`, and approving it resumes the same program with the finished steps replayed (that needs `hitl.enabled`) |
+| `REPL` | Run a script that orchestrates several tool calls | **Only when** `settings.json` sets `tools.repl.enabled`. The program has no permission settings of its own: every step runs under the runtime's `permissions` section ([settings.md](./settings.md#permissions)) unless `permission_mode` is `bypass`, so a step marked `allow` runs unattended and a step marked `ask` **pauses the program there** — the turn parks as `waiting_approval`, and approving it resumes the same program with the finished steps replayed (that needs `hitl.enabled`) |
 | `ScheduleWakeup` / `CancelWakeup` | Wake a session later | **Only under `--serve`**, the one mode whose process outlives its turns |
 
 A tool must be both listed here and declared in the agent's `tools.builtin` to
@@ -438,8 +438,11 @@ file with `Bash` calls `Bash`, not `Write`, so `require: [Write]` leaves it
 unattended. Requiring `Bash` closes that path but gates every read too, because
 the entry is a tool name and the shell has no per-command granularity.
 `restricted_bash_phrases` in `settings.json` is the only mechanism that inspects
-what a command would do; `--check-config` warns when an Agent declares a program
-tool and still requires only a write tool.
+what a command would do (the built-in floor is on by default; top-level
+`permission_mode: "bypass"` skips it together with every other approval, a
+restart-required operator setting);
+`--check-config` warns when an Agent declares a program tool and still requires
+only a write tool.
 
 Approval is a durable checkpoint, not a blocking read from a terminal: the turn
 ends as `waiting_approval`, the pending approval carries the tool, the reason and

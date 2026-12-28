@@ -15,6 +15,34 @@ const (
 	PermissionDeny  PermissionDecision = "deny"
 )
 
+// PermissionMode is the runtime-wide approval mode (settings.json's
+// permission_mode). default keeps the built-in safety floor and honors ask
+// decisions; bypass skips approval entirely (floor, ask decisions and
+// restricted_bash_phrases), while explicit deny decisions still block.
+type PermissionMode string
+
+const (
+	PermissionModeDefault PermissionMode = "default"
+	PermissionModeBypass  PermissionMode = "bypass"
+)
+
+// Normalize maps an empty or unknown value to default so a typo can never
+// silently turn approvals off.
+func (m PermissionMode) Normalize() PermissionMode {
+	if m == PermissionModeBypass {
+		return PermissionModeBypass
+	}
+	return PermissionModeDefault
+}
+
+// Validate reports a value that will not be applied as written.
+func (m PermissionMode) Validate() []string {
+	if m == "" || m == PermissionModeDefault || m == PermissionModeBypass {
+		return nil
+	}
+	return []string{fmt.Sprintf("permission_mode: unknown mode %q (want default or bypass)", m)}
+}
+
 // Rank orders the decisions so "strongest wins" can be a comparison. Unknown
 // values rank below allow, so a typo can neither tighten nor loosen anything: it
 // is reported by Validate and then ignored.

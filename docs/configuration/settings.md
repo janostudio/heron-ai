@@ -19,6 +19,7 @@ model registry (endpoints and keys), `settings.json` is engine behavior.
 | `web` | `ConfigLoader.LoadWebSettings` | Data source for the `WebSearch` / `WebFetch` tools | restart |
 | `mcp` | `ConfigLoader.LoadMCPServers` | MCP servers connected at startup | restart |
 | `tools.restricted_bash_phrases` | `LoadToolPolicyPhrases` | Extra Bash policy phrases | hot (`update_settings`) |
+| `permission_mode` | `ConfigLoader.LoadPermissionMode` | Global approval mode: `default` keeps built-ins, `bypass` skips approvals | restart |
 | `tools.bash` / `tools.repl` / `tools.image` / `tools.judge` / `tools.speech` | `LoadScriptSettings`, `LoadImageToolSettings`, `LoadJudgeToolSettings`, `LoadSpeechToolSettings` | Optional tool sub-sections | restart |
 | `permissions` | `ConfigLoader.LoadPermissions` | Global posture: what a run on this machine may do without a human | hot (`update_settings`) |
 | `agents` | `ConfigLoader.LoadAgentOverrides` | Per-agent overrides of the model, tools and every other agent field | hot (`update_settings`) |
@@ -289,9 +290,10 @@ servers. A malformed section is an error, not a silent skip.
 ```
 
 Extra phrases merged into the builtin Bash safety floor. The list only grows —
-config cannot unblock a phrase the engine already refuses. It is a *per-command*
-backstop; the broader question ("may runs on this machine use a shell at all") is
-the `permissions` section [below](#permissions).
+config cannot unblock a phrase the engine already refuses; the runtime-wide
+`permission_mode: "bypass"` skips this list together with the built-in floor and
+`ask` decisions. It is a *per-command* backstop; the broader question ("may runs on
+this machine use a shell at all") is the `permissions` section [below](#permissions).
 
 ### tools.bash
 
@@ -487,7 +489,8 @@ The rule that falls out of that, and that the tool description also states:
 
 `REPL` has no permission settings of its own. A program runs under the same
 posture as a direct call, taken from the `permissions` section of this file
-([below](#permissions)):
+([below](#permissions)); under `permission_mode: "bypass"` every step skips
+approval (explicit `deny` still blocks):
 
 - `allow`: that call runs unattended;
 - `ask`: the program **pauses at that step** and the turn parks as
@@ -496,9 +499,34 @@ posture as a direct call, taken from the `permissions` section of this file
   continues from there. A second `ask` later in the program pauses it again;
 - `deny`: the tool is not bound inside the program at all.
 
-Per-command rules still apply to each statement: the shell floor, the `.env` rule,
-the path restriction and `PreToolUse` hooks all run at the inner call — an inner
-`ask` from any of them pauses the program the same way.
+In the default mode per-command rules still apply to each statement: the shell
+floor, the `.env` rule, the path restriction and `PreToolUse` hooks all run at the
+inner call — an inner `ask` from any of them pauses the program the same way.
+
+## permission_mode
+
+```json
+{
+  "permission_mode": "bypass"
+}
+```
+
+Runtime-wide approval mode, a sibling of `permissions`. Omitted or `default`
+behaves like every installation did before this setting existed: `permissions`
+postures apply, and the two built-in safety floors ask about `rm -rf`, `sudo `,
+`shutdown`, `mkfs`, `git reset --hard`, and writes to `.env*`. `bypass` skips
+approval entirely — the built-in floors, `ask` postures and
+`tools.restricted_bash_phrases` no longer prompt; an explicit `deny` in
+`permissions` still blocks.
+
+`permission_mode` is **cold configuration**: it is read once at startup, is not in
+the `update_settings` whitelist, and is preserved across later definition reloads.
+Edit `.agents/settings.json` and restart the process. `--check-config` rejects
+values other than `default` and `bypass`.
+
+Inside a `REPL` program a floor hit is refused when the Agent has HITL off
+(`step refused: ...`); under `bypass` the statement runs directly, and under
+`default` it follows the posture as before.
 
 ## permissions
 
@@ -551,15 +579,18 @@ Each field is named after the tool it governs — there is no shared "network" o
   `repl` line would only create a second place to say the same thing.
 - **Omitting the section means `allow` everywhere**, which is what every
   installation did before the section existed.
-- **Two things are not configurable**, because a run that needs them needs a human:
-  a shell command containing `rm -rf`, `sudo `, `shutdown`, `mkfs` or
+- **Two built-in floors are on by default**, because a run that needs them needs a
+  human: a shell command containing `rm -rf`, `sudo `, `shutdown`, `mkfs` or
   `git reset --hard`, and a write to `.env`. Inside a program they behave like any
   other `ask`: the program pauses at that step.
   `tools.restricted_bash_phrases` adds phrases to the first, never removes these.
+  The runtime-wide `permission_mode: "bypass"` ([above](#permission_mode))
+  skips every approval — floors, `ask` decisions and added phrases; explicit
+  `deny` still blocks.
 
-One approval covers the whole program, and that includes the two floor rules above:
-a program approved under `bash: ask` may run a command the engine would otherwise
-ask about. The alternative — stopping at the first such statement — is the
+In the default mode one approval covers the whole program, and that includes the
+two floor rules above: a program approved under `bash: ask` may run a command the
+engine would otherwise ask about. The alternative — stopping at the first such statement — is the
 half-finished program the design removes. The approval reason says so, so the human
 agrees to the program, not to a list of statements they cannot see.
 
@@ -754,12 +785,6 @@ already collects.
 - Reporting is not failure: a settings file written for a newer build still
   starts. It is only a statement that the key has no reader.
 
-One known false positive: `tools.image`, `tools.judge` and `tools.speech` are
-read by their own loaders but are not declared in the schema the reporter walks,
-so `--check-config` prints `unknown setting "tools.image"` for a section that
-works. Trust the `image tool:` / `judge tool:` / `speech tool:` line that
-follows it — that one comes from the loader.
-
 ## Inert sections
 
 These sections appear in older configurations. No code path reads them, and
@@ -812,6 +837,7 @@ There is currently no configuration for run-data retention.
     "restricted_bash_phrases": ["prod-deploy"],
     "repl": { "enabled": false }
   },
+  "permission_mode": "default",
   "permissions": {
     "bash": "ask",
     "write": "allow",

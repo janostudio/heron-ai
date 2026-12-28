@@ -110,7 +110,7 @@ tools:
 | 模型反复派同一个任务，或在回复里"等结果" | 有没有看到自动回传的 `Collect` 结果与 `[任务清单]` | 先读 `references/handoff.md`：结果由引擎回传，不需要等也不需要再派一次 |
 | 派活之后没有任何下文 | 这次是 `--prompt` 一次性运行还是 `--serve` | 换 `--serve`：回传靠常驻进程的唤醒 |
 | 派给不存在的 Team 也返回"已派出" | `can_activate` 写没写 | 不写就没有边界，错误要等任务跑起来才回传；见 `handoff.md` |
-| 配置改了但行为没变 | 改的是不是需要重启的项（模型路由、默认模型、`server` 段、flow/team 定义） | 重启；运行期热生效的只有规则与已装 skill 的正文 |
+| 配置改了但行为没变 | 改的是不是需要重启的项（`permission_mode`、模型路由、默认模型、`server` 段、flow/team 定义） | 重启；`settings.json` 的热段见 `references/settings.md`，运行期其余热生效的是规则与已装 skill 的正文 |
 | 不确定该改哪个键，或想让引擎自己判断 | — | 用内置 `meta` 入口 Team：把它显式声明成绑定并把 flow 的 `entry` 指过去，它能读生效配置／事件／日志并给出证据。**不声明绑定会把 `entry: meta` 报成 `declared user_only`** |
 
 ## 4. 必须配的例外（安全边界，不是调优）
@@ -118,8 +118,9 @@ tools:
 - **`models.json` 是唯一必需文件**：缺它启动直接失败；`models` 为空时只有配了 `providers[].discovery` 并从目录拿到模型才不失败（合并后仍为空同样失败）。
 - **`workspace.read_roots`**：只读扩展根，相对**进程 cwd** 解析；条目失效被跳过（不报错），代价是那一刻读不到。
 - **`lifecycle: isolated`** 必须同时 `inputs.user_message: true`，否则加载报错。这条只保证 Flow/Team 层通过加载：**每个 agent call 的 `inputs` 也要自己写一次 `user_message: true`**，否则派发文本进不了 agent——team 层收到了，call 拿到的是空输入（见 `references/fields.md` 的 inputs 节）。
-- **`settings.json` 的 `permissions`**：全局权限，`bash` / `write` / `websearch` / `webfetch` 各取 `allow`/`ask`/`deny`，缺省 `allow`，本运行时所有 Flow / Agent 继承。字段名即工具名，不覆盖只读工具；内置底线（受限 shell 短语、写 `.env`）删不掉；`REPL` 无单独权限配置：程序内某一步命中 `ask` 就地暂停（回合进入 waiting_approval），批准后重放已完成步骤、从该步继续。完整字段见 `references/settings.md`。
+- **`settings.json` 的 `permissions`**：全局权限，`bash` / `write` / `websearch` / `webfetch` 各取 `allow`/`ask`/`deny`，缺省 `allow`，本运行时所有 Flow / Agent 继承。字段名即工具名，不覆盖只读工具；内置底线（受限 shell 短语、写 `.env`）默认生效；`REPL` 无单独权限配置：程序内某一步命中 `ask` 就地暂停（回合进入 waiting_approval），批准后重放已完成步骤、从该步继续。完整字段见 `references/settings.md`。
 - **`settings.json` 的 `tools.restricted_bash_phrases`**：只增不减，命中变"需审批"，是逐条命令的兜底。
+- **`settings.json` 顶层 `permission_mode`**：`default`（缺省）= 保留内置安全底线；`bypass` = 跳过所有审批（内置底线、`ask`、`restricted_bash_phrases` 都不再询问，显式 `deny` 仍拒绝）。冷配置需重启，模型不能通过 `update_settings` 修改。
 
 ## 5. 自检：`--check-config` 能拦什么
 

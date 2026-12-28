@@ -110,7 +110,8 @@ func (l *ConfigLoader) LoadLoggingSettings() types.LoggingConfig {
 }
 
 // LoadToolPolicyPhrases 读取 .agents/settings.json 的 tools.restricted_bash_phrases。
-// 这些短语会与内置安全底线合并，只增不减；文件缺失时返回 nil。
+// 这些短语会与内置安全底线合并，只增不减；permission_mode=bypass 时它们与内置
+// 底线一起被跳过。文件缺失时返回 nil。
 func (l *ConfigLoader) LoadToolPolicyPhrases() []string {
 	data, present := l.settingsBytes()
 	if !present {
@@ -125,6 +126,27 @@ func (l *ConfigLoader) LoadToolPolicyPhrases() []string {
 		return nil
 	}
 	return raw.Tools.RestrictedBashPhrases
+}
+
+// LoadPermissionMode 读取 .agents/settings.json 顶层的 permission_mode。
+//
+// 缺省或未知值归一化为 default：内置底线生效，与没有这个配置项之前的行为一致。
+// 非法值在这里告警，Validate 供 --check-config 在部署前变成硬失败。
+func (l *ConfigLoader) LoadPermissionMode() types.PermissionMode {
+	data, present := l.settingsBytes()
+	if !present {
+		return types.PermissionModeDefault
+	}
+	var raw struct {
+		PermissionMode types.PermissionMode `json:"permission_mode"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return types.PermissionModeDefault
+	}
+	for _, problem := range raw.PermissionMode.Validate() {
+		logging.Warn("permission_mode: invalid entry", map[string]any{"problem": problem})
+	}
+	return raw.PermissionMode.Normalize()
 }
 
 // LoadPermissions 读取 .agents/settings.json 的 permissions 段。

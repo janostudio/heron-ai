@@ -302,8 +302,9 @@ teams:
 | "测测这个 agent 行不行" | `.agents/evals/cases/` 下按层级出的题 + `heron eval` 跑一次的结果 |
 
 两个边界先知道：**写配置定义与写普通文件都直接落盘**，只有引擎的命令底线（`rm -rf` / `sudo` /
-`shutdown` / `mkfs` / `git reset --hard`，以及写 `.env*`）命中时才停下来等人工确认。它不改自己
-的定义，不碰 `models.json` 的凭据与 `settings.json` 的 `permissions`。
+`shutdown` / `mkfs` / `git reset --hard`，以及写 `.env*`）命中时才停下来等人工确认；在
+`settings.json` 顶层设置 `permission_mode: "bypass"` 可以跳过这些审批（需重启，显式 `deny` 仍拒绝）。
+它不改自己的定义，不碰 `models.json` 的凭据与 `settings.json` 的 `permissions`。
 
 只想知道"某个字段是什么"就不用找它，直接读
 [`builtin/skills/heron-ai-config`](../builtin/skills/heron-ai-config/SKILL.md)。

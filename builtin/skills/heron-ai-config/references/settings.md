@@ -9,13 +9,14 @@
 
 ## 段的清单
 
-（排列按"先看安全边界、再看调优项"：`permissions` 被提到前面。）
+（排列按"先看安全边界、再看调优项"：`permission_mode` 与 `permissions` 被提到前面。）
 
 | 段 | 管什么 | 缺省 |
 |---|---|---|
 | `server` | HTTP 监听地址、token、默认 flow、随父进程退出 | 全默认 |
 | `logging` | 日志级别、目录、切分与保留 | 全默认 |
 | `runtime` | 编排与并发的硬上限 | 全默认 |
+| `permission_mode` | 运行时审批模式：`default` 保留内置底线 / `bypass` 跳过所有审批 | `default` |
 | `permissions` | `Bash` / `Write` / `WebSearch` / `WebFetch` 的审批姿态 | 全 `allow` |
 | `tools.restricted_bash_phrases` | 额外需要审批的命令片段 | 内置若干条 |
 | `tools.bash` | Bash 工具的默认预算 | 宽松兜底（30 分钟 / 2 分钟让出 / 1 分钟轮询） |
@@ -87,6 +88,21 @@
 `max_parallel` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
 已删除的旧字段不再兼容，写进配置会报错。什么时候才动这些值见 `tuning.md` §6。
 
+## permission_mode
+
+```json
+{ "permission_mode": "bypass" }
+```
+
+| 取值 | 行为 |
+|---|---|
+| `default`（缺省） | `permissions` 姿态生效；内置安全底线（`rm -rf` / `sudo` / `shutdown` / `mkfs` / `git reset --hard`、写 `.env*`）仍然要求审批 |
+| `bypass` | 跳过所有审批：内置底线、`permissions` 的 `ask`、`tools.restricted_bash_phrases` 都不再询问；显式 `deny` 仍拒绝 |
+
+- 顶层键，与 `permissions` 平级。**冷配置**：启动时读一次，需重启；`update_settings` 不接受，热重载也不会改变启动时的 mode。
+- `--check-config` 会拒绝 `default` / `bypass` 之外的值；未知值在运行时归一化为 `default`，不会静默放开。
+- `bypass` 只表示不再弹审批，不提供文件或网络隔离。
+
 ## permissions
 
 ```json
@@ -99,18 +115,18 @@
 
 - 字段名就是工具名，不覆盖只读工具（`Read` / `Grep` / `Glob` / `CodeNav`）。
 - **全局**：这个运行时里的所有 Flow / Agent 都继承，不能按 agent 单独放宽。
-- 内置底线删不掉（受限 shell 短语、写 `.env` 之类），`restricted_bash_phrases` 只能加。
+- 内置底线默认生效（受限 shell 短语、写 `.env` 之类），`restricted_bash_phrases` 只能加；要全局跳过审批，用顶层 `permission_mode: "bypass"`（运维冷配置，需重启，`update_settings` 不接受）。`bypass` 会跳过内置底线、`ask` 和 `restricted_bash_phrases`，但不覆盖显式 `deny`。
 - `REPL` 没有单独的权限配置：程序内某一步命中 `ask` 就地暂停（回合进 `waiting_approval`），
   批准后重放已完成步骤、从该步继续。
 - `ask` 需要有人能答：无人值守的常驻服务、Spawn 出来的子 agent 没有应答方，会一直挂起。
 
 ## tools
 
-四个子段，各自独立开关：
+工具段下的子段，各自独立开关：
 
 | 子段 | 字段 | 说明 |
 |---|---|---|
-| `restricted_bash_phrases` | 数组 | 额外需要审批的命令片段。**整条命令文本的子串匹配**，会扫到 heredoc、引号内、grep 模式串 |
+| `restricted_bash_phrases` | 数组 | 额外需要审批的命令片段。按 shell 命令分词匹配：`grep "rm -rf"`、引号内或 heredoc 里的数据不算命中；`bash -c "rm -rf …"`、命令替换、续行会命中。`permission_mode: "bypass"` 时整条跳过 |
 | `bash` | `timeout_ms`(1800000) / `yield_time_ms`(120000) / `poll_timeout_ms`(60000) | Bash 的三项默认预算。默认给得宽松：引擎不知道业务的合理时长；已知业务耗时更短就自己写小值 |
 | `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | 代码模式；`enabled` 为 `false` 时声明了 `REPL` 的 agent 连代码工具一起失去 |
 | `image` / `judge` | `enabled` / `model` / `size` / `noul_threshold` 等 | 需要模型目录里有对应 `type` 的条目，见 `tools.md` |
@@ -119,12 +135,6 @@
 `speech` 的两个默认值值得单记：`provider` 默认 `openai`（`base_url` 随之默认
 `https://api.openai.com/v1`，`elevenlabs` 则是 `https://api.elevenlabs.io/v1`）；
 `model` **没有默认值**，各网关命名不同，猜一个会在首次调用 404。
-
-> `tools.image` / `tools.judge` / `tools.speech` 目前会被 `--check-config`
-> 误报成 `unknown setting "tools.image"`：它的未知键清单登记了
-> `tools.restricted_bash_phrases`、`tools.repl` 与 `tools.bash`，还没登记这三个。
-> 配置是生效的，以紧跟其后的 `image tool: …` / `judge tool: …` /
-> `speech tool: …` 一行为准。
 
 ## web
 
@@ -263,6 +273,7 @@ HTTP 与 IM 看到的是同一批会话。
 - `server`：只在需要固定端口或对外暴露时写。
 - `logging`：只在排查时临时调 `debug`。
 - `permissions`：**这是安全边界，按机器来定**，不要因为"跑着麻烦"就全 `allow`。
+- `permission_mode`：只有确认整台机器上允许无人值守执行任何命令时才写 `bypass`（需重启）。
 - `runtime` / `tools.repl` / `web` / `mcp` / `im` / `agents`：按需，不写就不存在。
 
 ## 写了也不生效的键
@@ -274,4 +285,3 @@ HTTP 与 IM 看到的是同一批会话。
 | `agent`（单数） | 没有这个段；覆盖 agent 定义用 `agents`，默认轮次上限在 `runtime.max_agent_rounds` |
 | `observability` | 相关包已删 |
 | `im[].show_thinking` | 解析了但没有消费点 |
-| `tools.image` / `judge` / `speech` 的 `unknown setting` 警告 | 误报，配置生效 |

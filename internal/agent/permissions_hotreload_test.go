@@ -86,3 +86,38 @@ func TestSetPermissionsHonorsRestrictedPhrases(t *testing.T) {
 	require.Equal(t, ToolRequireApproval, decision)
 	require.Contains(t, reason, "terraform destroy")
 }
+
+// permission_mode 是冷配置：启动时由 WithPermissions 设定，之后的热重载
+// SetPermissions 只更新 posture 与受限短语，不能改变 mode，也不能把 bypass 丢掉。
+func TestSetPermissionsPreservesPermissionMode(t *testing.T) {
+	loop := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
+	loop.WithPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.PermissionModeBypass)
+
+	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, []string{"terraform destroy"})
+	decision, _, err := loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "rm -rf tmp/"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolAllow, decision, "startup bypass mode must survive SetPermissions")
+
+	decision, _, err = loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolAllow, decision, "bypass mode skips configured phrases too")
+
+	floored := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
+	floored.WithPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.PermissionModeDefault)
+	floored.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, []string{"terraform destroy"})
+	decision, _, err = floored.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "rm -rf tmp/"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolRequireApproval, decision, "default mode keeps the built-in floor after SetPermissions")
+
+	decision, _, err = floored.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolRequireApproval, decision, "configured phrases still apply in default mode")
+}

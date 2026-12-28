@@ -17,6 +17,9 @@ type Definitions struct {
 	// ToolPolicyPhrases 来自 settings.json 的 tools.restricted_bash_phrases：
 	// 附加的 Bash 受限短语，与内置底线合并、只增不减。
 	ToolPolicyPhrases []string
+	// PermissionMode 来自 settings.json 顶层的 permission_mode：default 保留内置
+	// 安全底线，bypass 跳过所有审批（显式 deny 仍拒绝）。缺省 = default。
+	PermissionMode PermissionMode
 	// Web 来自 settings.json 的 web 段，已过 WithDefaults（provider / endpoint /
 	// 超时 / format 的空值都已补齐），运行时直接用来构造 web 工具。
 	Web       WebConfig

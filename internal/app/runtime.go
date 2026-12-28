@@ -256,6 +256,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	).WithPermissions(
 		definitions.Permissions,
 		definitions.ToolPolicyPhrases,
+		definitions.PermissionMode,
 	)
 
 	executors := call.NewRegistry()
@@ -699,9 +700,11 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	flowRuntime.SetLimits(buildOpts.limitOverrides)
 	// One refresh point for everything that is not resolved from the snapshot
 	// on its own: permissions (TurnLoop's policy) and cron reconciliation.
-	// Registered here so every Reload/Swap — Writer's reload, Web edits, cron
-	// edits — refreshes these too, and the callback runs after the store's
-	// publish lock is released.
+	// permission_mode is deliberately absent from this callback: it is cold
+	// configuration, captured once by WithPermissions at startup, so a reload
+	// cannot change it. Registered here so every Reload/Swap — Writer's reload,
+	// Web edits, cron edits — refreshes these too, and the callback runs after
+	// the store's publish lock is released.
 	store.OnChange(func(defs *types.Definitions) {
 		if defs == nil {
 			return

@@ -7,18 +7,26 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// WithPermissions rebuilds the tool policy from the runtime's global posture.
-// The built-in floor is merged in, so this can only add restrictions.
-func (t *TurnLoop) WithPermissions(posture types.PermissionsConfig, extraPhrases []string) *TurnLoop {
-	t.SetPermissions(posture, extraPhrases)
+// WithPermissions sets the runtime-wide permission mode and builds the tool
+// policy from the global posture. Called once at startup: permission_mode is
+// cold configuration, so later SetPermissions reloads keep this mode.
+func (t *TurnLoop) WithPermissions(posture types.PermissionsConfig, extraPhrases []string, mode types.PermissionMode) *TurnLoop {
+	t.toolPolicyMu.Lock()
+	t.permissionMode = mode.Normalize()
+	t.toolPolicy = NewPermissionPolicy(posture, extraPhrases, t.permissionMode)
+	t.toolPolicyMu.Unlock()
 	return t
 }
 
-// SetPermissions replaces the tool policy in place. Safe to call while turns
-// are running: readers take the policy through currentToolPolicy (or the copy
-// pinned in the turn's context), never the field directly.
+// SetPermissions replaces the tool policy in place while keeping the permission
+// mode captured at startup. Safe to call while turns are running: readers take
+// the policy through currentToolPolicy (or the copy pinned in the turn's
+// context), never the field directly.
 func (t *TurnLoop) SetPermissions(posture types.PermissionsConfig, extraPhrases []string) {
-	t.SetToolPolicy(NewPermissionPolicy(posture, extraPhrases))
+	t.toolPolicyMu.Lock()
+	policy := NewPermissionPolicy(posture, extraPhrases, t.permissionMode.Normalize())
+	t.toolPolicy = policy
+	t.toolPolicyMu.Unlock()
 }
 
 func (t *TurnLoop) currentToolPolicy() ToolPolicy {

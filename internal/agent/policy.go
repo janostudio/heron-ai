@@ -51,7 +51,9 @@ type ToolPolicy interface {
 //	"permissions": {"shell": "allow"}
 //
 // is a statement about the machine, not a statement that wiping a directory needs
-// no second look. Configuration can add phrases, never remove these.
+// no second look. Configuration can add phrases, never remove these; the only
+// way past them is the runtime-wide permission_mode=bypass, which drops every
+// approval prompt together.
 var builtinBashPhrases = []string{
 	"rm -rf", "sudo ", "shutdown", "mkfs", "git reset --hard",
 }
@@ -65,26 +67,45 @@ var builtinBashPhrases = []string{
 // and no second, program-specific permission model to explain.
 type DefaultToolPolicy struct {
 	posture types.PermissionsConfig
-	phrases []string
+	mode    types.PermissionMode
+	// builtinPhrases 与 phrase 分开存：default 模式下两者合并生效，bypass 模式
+	// 一起跳过。
+	builtinPhrases []string
+	phrase         []string
 }
 
 // NewDefaultToolPolicy is the posture of a Flow that declares nothing: allow
 // everywhere, plus the built-in floor. It matches what every existing installation
 // did before this feature existed.
 func NewDefaultToolPolicy() *DefaultToolPolicy {
-	return NewPermissionPolicy(types.PermissionsConfig{}, nil)
+	return NewPermissionPolicy(types.PermissionsConfig{}, nil, types.PermissionModeDefault)
 }
 
-// NewPermissionPolicy builds the policy from the runtime's posture plus the extra
-// restricted Bash phrases from settings.json tools.restricted_bash_phrases.
+// NewPermissionPolicy builds the policy from the runtime's posture, the extra
+// restricted Bash phrases from settings.json tools.restricted_bash_phrases, and
+// the runtime-wide permission_mode.
 //
 // Two sources rather than one because they answer different questions: the posture
 // says whether this machine may use a shell at all, the phrase list says which
-// individual commands need a human even then.
-func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string) *DefaultToolPolicy {
-	phrases := make([]string, 0, len(builtinBashPhrases)+len(extraPhrases))
-	seen := make(map[string]struct{}, len(builtinBashPhrases)+len(extraPhrases))
-	for _, phrase := range append(append([]string{}, builtinBashPhrases...), extraPhrases...) {
+// individual commands need a human even then. permission_mode=bypass skips every
+// approval (floor, ask decisions and added phrases); an explicit deny still blocks.
+func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string, mode types.PermissionMode) *DefaultToolPolicy {
+	builtin := normalizePhrases(builtinBashPhrases)
+	configured := normalizePhrases(extraPhrases)
+	return &DefaultToolPolicy{
+		posture:        posture.Normalize(),
+		mode:           mode.Normalize(),
+		builtinPhrases: builtin,
+		phrase:         configured,
+	}
+}
+
+// normalizePhrases lowercases, trims and de-duplicates a phrase list, dropping
+// empty entries: matching runs on the lowercased command text.
+func normalizePhrases(source []string) []string {
+	out := make([]string, 0, len(source))
+	seen := make(map[string]struct{}, len(source))
+	for _, phrase := range source {
 		normalized := strings.ToLower(strings.TrimSpace(phrase))
 		if normalized == "" {
 			continue
@@ -93,20 +114,21 @@ func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string)
 			continue
 		}
 		seen[normalized] = struct{}{}
-		phrases = append(phrases, normalized)
+		out = append(out, normalized)
 	}
-	return &DefaultToolPolicy{posture: posture.Normalize(), phrases: phrases}
+	return out
 }
 
 // Check evaluates one call.
 //
 // Order follows one question: "did the Flow allow this, and is this particular
 // invocation still within what a human would expect?"
-//  1. posture deny → refuse.
-//  2. built-in floor (a destructive shell phrase, a write to .env) → ask, whatever
+//  1. posture deny → refuse (deny holds in every mode).
+//  2. permission_mode=bypass → allow.
+//  3. built-in floor (a destructive shell phrase, a write to .env) → ask, whatever
 //     the posture says.
-//  3. posture ask → ask.
-//  4. otherwise allow.
+//  4. posture ask → ask.
+//  5. otherwise allow.
 func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (ToolDecision, string, error) {
 	name := strings.TrimSpace(req.Call.Name)
 	if name == "" {
@@ -121,6 +143,9 @@ func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (Too
 	if posture == ToolDeny {
 		return ToolDeny, fmt.Sprintf("permissions: %s in this runtime", p.posture.DescribeTool(name)), nil
 	}
+	if p.mode == types.PermissionModeBypass {
+		return ToolAllow, "", nil
+	}
 	if reason, hit := p.floorHit(name, req.Call.Arguments); hit {
 		return ToolRequireApproval, reason, nil
 	}
@@ -132,14 +157,15 @@ func (p *DefaultToolPolicy) Check(_ context.Context, req ToolPolicyRequest) (Too
 	return ToolAllow, "", nil
 }
 
-// floorHit reports whether a call is one the floor always asks about.
+// floorHit reports whether a call is one the default mode always asks about.
 func (p *DefaultToolPolicy) floorHit(name string, args map[string]any) (string, bool) {
 	if name == "Bash" {
 		command := stringArg(args, "command")
 		if strings.TrimSpace(command) == "" {
 			return "", false
 		}
-		for _, phrase := range p.phrases {
+		phrases := append(append([]string{}, p.builtinPhrases...), p.phrase...)
+		for _, phrase := range phrases {
 			if commandsPhrase(command, phrase) {
 				return fmt.Sprintf("shell command runs %q, which this engine always asks about", phrase), true
 			}

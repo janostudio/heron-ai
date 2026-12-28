@@ -77,6 +77,7 @@ func (h *Handler) configSnapshot(r *http.Request) map[string]any {
 	settings := h.readConfigJSON(settingsConfigPath)
 	response["runtime"] = runtimeSnapshot(settings)
 	response["logging"] = sectionSnapshot(settings, "logging", loggingConfigFields)
+	response["permission_mode"] = permissionModeSnapshot(settings)
 	response["permissions"] = permissionsSnapshot(settings)
 	response["tools"] = toolsSnapshot(settings)
 	response["web"] = webSnapshot(settings)
@@ -152,6 +153,15 @@ func sectionSnapshot(settings map[string]any, name string, fields []string) map[
 		}
 	}
 	return map[string]any{"values": values, "explicit": explicit}
+}
+
+// permissionModeSnapshot reports the effective approval mode. Absent or invalid
+// values fall back to default, the same normalization the engine applies.
+func permissionModeSnapshot(settings map[string]any) string {
+	if value, ok := settings["permission_mode"].(string); ok {
+		return string(types.PermissionMode(value).Normalize())
+	}
+	return string(types.PermissionModeDefault)
 }
 
 // permissionsSnapshot fills the unset entries with the default the engine
@@ -340,10 +350,11 @@ func (h *Handler) listAssetNames(dir string) []string {
 // are rejected rather than ignored — a typo that silently writes nothing is
 // worse than a 400.
 type configUpdate struct {
-	Runtime     map[string]json.RawMessage `json:"runtime"`
-	Logging     map[string]json.RawMessage `json:"logging"`
-	Knowledge   map[string]json.RawMessage `json:"knowledge"`
-	Permissions map[string]json.RawMessage `json:"permissions"`
+	PermissionMode string                     `json:"permission_mode"`
+	Runtime        map[string]json.RawMessage `json:"runtime"`
+	Logging        map[string]json.RawMessage `json:"logging"`
+	Knowledge      map[string]json.RawMessage `json:"knowledge"`
+	Permissions    map[string]json.RawMessage `json:"permissions"`
 	// Tools holds the REPL block and the bash phrase list, so each value is
 	// decoded on its own: one is an object, the other an array.
 	Tools map[string]json.RawMessage `json:"tools"`
@@ -351,8 +362,8 @@ type configUpdate struct {
 }
 
 func (u configUpdate) empty() bool {
-	return len(u.Runtime) == 0 && len(u.Logging) == 0 && len(u.Knowledge) == 0 &&
-		len(u.Permissions) == 0 && len(u.Tools) == 0 && len(u.Env) == 0
+	return u.PermissionMode == "" && len(u.Runtime) == 0 && len(u.Logging) == 0 &&
+		len(u.Knowledge) == 0 && len(u.Permissions) == 0 && len(u.Tools) == 0 && len(u.Env) == 0
 }
 
 // HandleConfigUpdate applies the editable parts of settings.json.
@@ -386,7 +397,14 @@ func (h *Handler) HandleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	applyErr := error(nil)
-	if len(update.Runtime) > 0 {
+	if update.PermissionMode != "" {
+		if problems := types.PermissionMode(update.PermissionMode).Validate(); len(problems) > 0 {
+			applyErr = errors.New(problems[0])
+		} else {
+			current["permission_mode"] = update.PermissionMode
+		}
+	}
+	if applyErr == nil && len(update.Runtime) > 0 {
 		applyErr = mergeFields(ensureObject(current, "runtime"), "runtime", update.Runtime,
 			stringSet(runtimeConfigFields), nil)
 	}

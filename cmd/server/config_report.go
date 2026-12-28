@@ -71,6 +71,12 @@ func checkConfigOnly(flowPath string) int {
 	// The permission posture is validated here: this mode exists to refuse a
 	// deployment that would behave differently than its author thinks, and a
 	// misspelled decision silently falling back to allow is exactly that.
+	if problems := loader.LoadPermissionMode().Validate(); len(problems) > 0 {
+		for _, problem := range problems {
+			fmt.Fprintf(os.Stderr, "config invalid: %s\n", problem)
+		}
+		return 1
+	}
 	if problems := loader.LoadPermissions().Validate(); len(problems) > 0 {
 		for _, problem := range problems {
 			fmt.Fprintf(os.Stderr, "config invalid: %s\n", problem)
