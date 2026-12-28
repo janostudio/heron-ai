@@ -9,6 +9,97 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
+// StructuredSubmitTool is the tool through which a structured Agent hands in
+// its final document. Its parameters are the schema itself, so the model
+// produces the structured fields as tool arguments — where the protocol already
+// guarantees they parse — and writes the user-facing text in the reply argument,
+// instead of emitting a JSON envelope that competes with prose in one reply.
+const StructuredSubmitTool = "SubmitResult"
+
+// structuredSubmitSchema builds the SubmitResult tool description from the
+// Agent's structured_output schema: every declared field becomes a parameter,
+// and a field marked required becomes a required parameter.
+func structuredSubmitSchema(schema *types.StructuredOutput) (types.JSONSchema, bool) {
+	if schema == nil || len(schema.Schema) == 0 {
+		return types.JSONSchema{}, false
+	}
+	out := types.JSONSchema{
+		Name: StructuredSubmitTool,
+		Type: "object",
+		Description: "Submit the final structured result for this turn. The arguments are the structured output fields; " +
+			"put the user-facing text in the reply field. Call it once when the work is done instead of writing the JSON object as your answer.",
+		Properties: map[string]types.JSONProperty{},
+	}
+	for key, raw := range schema.Schema {
+		field, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		property := types.JSONProperty{Type: "string"}
+		if value, ok := field["type"].(string); ok && value != "" {
+			property.Type = value
+		}
+		if value, ok := field["description"].(string); ok && value != "" {
+			property.Description = value
+		}
+		if values := stringValues(field["enum"]); len(values) > 0 {
+			property.Enum = values
+		}
+		if nested, ok := field["properties"].(map[string]any); ok && len(nested) > 0 && property.Description == "" {
+			keys := make([]string, 0, len(nested))
+			for nestedKey := range nested {
+				keys = append(keys, nestedKey)
+			}
+			sort.Strings(keys)
+			property.Description = "object with keys: " + strings.Join(keys, ", ")
+		}
+		out.Properties[key] = property
+		if required, ok := field["required"].(bool); ok && required {
+			out.Required = append(out.Required, key)
+		}
+	}
+	sort.Strings(out.Required)
+	return out, len(out.Properties) > 0
+}
+
+// stringValues reads an enum list that arrives from YAML either as []any or
+// []string.
+func stringValues(raw any) []string {
+	switch values := raw.(type) {
+	case []string:
+		return append([]string(nil), values...)
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if text, ok := value.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// structuredSubmitText turns a submit-tool call into the JSON text the rest of
+// the structured path already validates, routes and records. It applies only
+// when the response carries exactly one call and that call is the submit tool:
+// a response that still has other calls is not a submission, because those
+// calls have work left to do.
+func structuredSubmitText(schema *types.StructuredOutput, calls []types.ToolCall) (string, bool) {
+	if schema == nil || len(calls) != 1 || calls[0].Name != StructuredSubmitTool {
+		return "", false
+	}
+	if len(calls[0].Arguments) == 0 {
+		return "", false
+	}
+	data, err := json.Marshal(calls[0].Arguments)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
 type StructuredOutputManager struct{}
 
 const defaultStructuredOutputTokens = 4096
@@ -113,8 +204,8 @@ func structuredRetryInstruction(schema *types.StructuredOutput) string {
 		return "The previous response was not valid JSON for the required schema. Return one complete JSON object only; do not explain, use Markdown, or omit required fields. Carry everything your previous response told the user into the reply field. Escape every double quote inside a string value as \\\" or quote the text with 「」."
 	}
 	return fmt.Sprintf(
-		"The previous response was not valid JSON for the required schema. Return one complete JSON object with these required keys: %s. No prose, no Markdown, no code fences. Carry everything your previous response told the user into the reply field — do not drop or shorten it. Escape every double quote inside a string value as \\\" or quote the text with 「」.",
-		strings.Join(keys, ", "))
+		"The previous response was not valid JSON for the required schema. Call the %s tool with these required keys: %s, or return one complete JSON object with them. No prose, no Markdown, no code fences. Carry everything your previous response told the user into the reply field — do not drop or shorten it. Escape every double quote inside a string value as \\\" or quote the text with 「」.",
+		StructuredSubmitTool, strings.Join(keys, ", "))
 }
 
 // emptyStructuredRetryInstruction is the corrective turn for an empty response.

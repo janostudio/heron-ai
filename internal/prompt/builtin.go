@@ -531,7 +531,8 @@ func structuredOutputContract(schema *types.StructuredOutput) string {
 		return ""
 	}
 	return "## Strict Structured Output Contract\n" +
-		"Return exactly one JSON object and nothing else.\n" +
+		"Finish the turn by calling the SubmitResult tool once, with the structured fields as its arguments (reply carries the text written for the reader); after that call, write nothing else.\n" +
+		"If you answer without that tool, the alternative accepted form is exactly one JSON object and nothing else.\n" +
 		"Do not write an explanation before or after it.\n" +
 		"Do not use Markdown fences such as ```json.\n" +
 		"Do not return a second JSON object.\n" +

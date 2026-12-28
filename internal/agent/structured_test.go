@@ -569,3 +569,75 @@ func TestTurnLoopKeepsFailureForFencedJSONEnvelopeAfterToolCall(t *testing.T) {
 	require.Equal(t, types.TurnFailed, result.Status)
 	require.Contains(t, result.Error, "parse structured output")
 }
+
+func TestStructuredSubmitSchemaMapsFieldsAndRequired(t *testing.T) {
+	schema, ok := structuredSubmitSchema(&types.StructuredOutput{Type: "json", Schema: map[string]any{
+		"reply": map[string]any{"type": "string", "required": true},
+		"phase": map[string]any{"type": "string", "enum": []any{"running", "done"}},
+		"next": map[string]any{
+			"type":     "object",
+			"required": true,
+			"properties": map[string]any{
+				"action": map[string]any{"type": "string"},
+				"reason": map[string]any{"type": "string"},
+			},
+		},
+	}})
+	require.True(t, ok)
+	require.Equal(t, StructuredSubmitTool, schema.Name)
+	require.Equal(t, []string{"next", "reply"}, schema.Required)
+	require.Equal(t, "string", schema.Properties["reply"].Type)
+	require.Equal(t, []string{"running", "done"}, schema.Properties["phase"].Enum)
+	require.Contains(t, schema.Properties["next"].Description, "action")
+
+	_, ok = structuredSubmitSchema(nil)
+	require.False(t, ok)
+}
+
+func TestTurnLoopAcceptsStructuredResultFromSubmitTool(t *testing.T) {
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{{
+			ToolCalls: []types.ToolCall{{
+				ID:   "call-submit",
+				Name: StructuredSubmitTool,
+				Arguments: map[string]any{
+					"reply":  "已核实，一切正常。",
+					"intent": "fact",
+				},
+			}},
+		}},
+	}
+	loop := NewTurnLoop(
+		model,
+		&mockToolExecutor{},
+		nil,
+		NewRouteParser(),
+		nil,
+		NewHookExecutor(),
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "hello"}}},
+	)
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Name:  "structured-agent",
+		Model: types.ModelConfig{Model: "gpt-4o-mini"},
+		Loop:  types.LoopConfig{MaxRounds: 3},
+		Structured: &types.StructuredOutput{
+			Type: "json",
+			Schema: map[string]any{
+				"reply":  map[string]any{"type": "string", "required": true},
+				"intent": map[string]any{"type": "string", "required": true},
+			},
+		},
+	}, types.AgentRequest{})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnCompleted, result.Status)
+	require.Equal(t, "已核实，一切正常。", result.Reply)
+	require.Equal(t, 1, model.callCount, "the submit call is the answer, not a tool round-trip")
+
+	var advertised bool
+	for _, schema := range model.lastTools {
+		if schema.Name == StructuredSubmitTool {
+			advertised = true
+		}
+	}
+	require.True(t, advertised)
+}
