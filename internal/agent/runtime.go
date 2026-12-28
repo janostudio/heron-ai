@@ -1144,6 +1144,15 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			lastModelText = resp.Text
 		}
 
+		// A structured answer filled in through the submit tool carries the
+		// same fields a JSON reply would: materialise it as the text the
+		// structured path validates, so routing, retry budget and recording
+		// stay in one place.
+		if text, ok := structuredSubmitText(agent.Structured, resp.ToolCalls); ok {
+			resp.Text = text
+			resp.ToolCalls = nil
+		}
+
 		if len(resp.ToolCalls) == 0 {
 			if t.guardrail != nil {
 				if guardErr := t.guardrail.CheckOutput(resp.Text); guardErr != nil {

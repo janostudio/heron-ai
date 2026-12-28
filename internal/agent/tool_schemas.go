@@ -604,6 +604,17 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			}
 		}
 	}
+	// A structured Agent submits its result through a tool whose parameters are
+	// the schema itself, so the fields arrive as tool arguments instead of as a
+	// JSON envelope written inside a prose answer.
+	if schema, ok := structuredSubmitSchema(agent.Structured); ok {
+		if _, hidden := withheld[StructuredSubmitTool]; !hidden {
+			if _, dup := seen[StructuredSubmitTool]; !dup {
+				seen[StructuredSubmitTool] = struct{}{}
+				schemas = append(schemas, schema)
+			}
+		}
+	}
 	return schemas
 }
 
