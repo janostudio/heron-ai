@@ -116,9 +116,7 @@ func NewLocalWithRoots(root string, readRoots, writeRoots []string, injectEnv ..
 	normalizedWriteRoots := normalizeExternalRoots(writeRoots, "write root")
 	// A root listed in both is writable: the wider permission wins, which is
 	// what an operator listing it twice would mean.
-	for _, root := range normalizedWriteRoots {
-		normalizedReadRoots = append(normalizedReadRoots, root)
-	}
+	normalizedReadRoots = append(normalizedReadRoots, normalizedWriteRoots...)
 	return &localWorkspace{
 		root:       filepath.Clean(absolute),
 		injectEnv:  env,
