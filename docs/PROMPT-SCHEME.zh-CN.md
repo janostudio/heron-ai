@@ -38,10 +38,11 @@ agentic search（见 §3），既没有可注入的文本，这条指令也没�
 目录摘要）。Read / Bash / Grep / Glob 的这两处文本由 `TestBuiltinSchemasMirrorToolDescriptions`
 校验一致；改其它工具的描述时以 schema 为准。
 
-**按轮附加的 `<context-status>` 也不在上表里**：估算用量达到输入窗口的 0.50 / 0.80 时，
-`internal/agent/context_status.go` 的 `contextStatusMessage` 以一条 system 消息附在本轮请求
-尾部（不写入 `MessageContextManager`，不进历史），给出 `usage_ratio` 与 `recommended_action`
-（`consider_compaction` / `prioritize_compaction`）。它只影响模型行为，压缩仍由
+**按轮附加的 `<context-status>` 也不在上表里**：估算用量达到 `context.compaction_threshold`
+（默认 0.90）时，`internal/agent/context_status.go` 的 `contextStatusMessage` 以一条 system 消息
+附在本轮请求尾部（不写入 `MessageContextManager`，不进历史），给出 `usage_ratio` 并说明压缩由
+引擎自动执行、不要因此收尾或缩短任务。低于阈值不出现；同一压缩周期只出现一次（压缩成功、
+`Reset` 或用量回落阈值以下后重新计周期）。它只影响模型行为，压缩仍由
 `internal/agent/context.go` 的阈值自动触发。
 
 ## 3. 知识如何进入上下文
