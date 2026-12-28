@@ -6,7 +6,7 @@ import { activeSessionID, activeTaskKey, activeTurns, askSlot, currentRecord, re
 import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
-import { bumpHeaderStat, currentInterrupted, interruptedHint, refreshRecord, reloadRecord } from "./record.js";
+import { bumpHeaderStat, currentInterrupted, interruptedHint, refreshRecord, reloadRecord, retryFailedRecord } from "./record.js";
 import { scheduleTaskRailRefresh } from "./tasks.js";
 import { applyRowState, ensureSessionRow, noteSessionSeq, scheduleQuickPoll } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, resolvePendingUserMessageForEvent, syncRecallable } from "./turns.js";
@@ -48,9 +48,41 @@ export function oldestSeqOf(events) {
   return oldest || anySeq;
 }
 
-export function subscribeSSE(path, lastSeq, onEvent, onError, onEnd) {
+/* The server writes a \`: ping\` comment frame every 15s on a followed stream.
+ * A connection that dies half-open (the network dropped, a proxy cut the
+ * socket) never errors and never ends, so the page sat on a dead stream with
+ * no reconnect behind it. The threshold is well above the heartbeat and
+ * compared against the clock, not counted in ticks: a hidden tab throttles its
+ * timers, and a tick count would declare a live stream dead on return. */
+export var STREAM_STALE_MS = 40000;
+export var STREAM_WATCHDOG_MS = 5000;
+
+export function subscribeSSE(path, lastSeq, onEvent, onError, onEnd, onActivity) {
   var controller = new AbortController();
   var stopped = false;
+  var timedOut = false;
+  var lastFrameAt = Date.now();
+  var watchdog = 0;
+  function stopWatchdog() {
+    if (!watchdog) { return; }
+    clearInterval(watchdog);
+    watchdog = 0;
+  }
+  function touch() {
+    lastFrameAt = Date.now();
+    if (!stopped && onActivity) { onActivity(); }
+  }
+  watchdog = setInterval(function () {
+    if (stopped || timedOut) { return; }
+    if (Date.now() - lastFrameAt <= STREAM_STALE_MS) { return; }
+    /* Abort the fetch, then report the timeout straight to onError: the catch
+     * below treats stopped and AbortError as a deliberate close and would
+     * swallow it, leaving the stream dead with no reconnect. */
+    timedOut = true;
+    stopWatchdog();
+    controller.abort();
+    if (onError) { onError(new Error("stream timeout")); }
+  }, STREAM_WATCHDOG_MS);
   var init = { signal: controller.signal };
   if (lastSeq !== null && lastSeq !== undefined) {
     init.headers = { "Last-Event-ID": String(lastSeq) };
@@ -76,6 +108,9 @@ export function subscribeSSE(path, lastSeq, onEvent, onError, onEnd) {
       function pump() {
         return reader.read().then(function (chunk) {
           if (chunk.done) { return; }
+          /* Any byte counts as life, not only a complete event frame: the
+           * heartbeat is a \`: ping\` comment and has no data line. */
+          touch();
           buffer += decoder.decode(chunk.value, { stream: true });
           var index;
           while ((index = buffer.indexOf("\n\n")) >= 0) {
@@ -87,21 +122,23 @@ export function subscribeSSE(path, lastSeq, onEvent, onError, onEnd) {
         });
       }
       return pump().then(function () {
-        if (!stopped && onEnd) { onEnd(); }
+        stopWatchdog();
+        if (!stopped && !timedOut && onEnd) { onEnd(); }
       });
     })
     .catch(function (error) {
-      if (stopped) { return; }
+      stopWatchdog();
+      if (stopped || timedOut) { return; }
       if (error && error.unauthorized) { return; }
       if (error && error.name === "AbortError") { return; }
       if (onError) { onError(error); }
     });
-  return function () { stopped = true; controller.abort(); };
+  return function () { stopped = true; stopWatchdog(); controller.abort(); };
 }
 
-export function subscribeLive(sessionID, lastSeq, onEvent, onError, onEnd) {
+export function subscribeLive(sessionID, lastSeq, onEvent, onError, onEnd, onActivity) {
   return subscribeSSE("/api/sessions/" + encodeURIComponent(sessionID) + "/stream?follow=1",
-    lastSeq || 0, onEvent, onError, onEnd);
+    lastSeq || 0, onEvent, onError, onEnd, onActivity);
 }
 
 /* The "this is a new conversation" line is drawn only while there are no turns.
@@ -386,6 +423,11 @@ export function attachSessionStream(body) {
   function onEvent(event) {
     if (!event || !event.type) { return; }
     retry = 1000;
+    retryFailedRecord(sessionID);
+    /* A reconnect replays from the cursor (the server reads the JSONL log
+     * after Last-Event-ID); an event at or below the cursor is already folded
+     * and must not be applied twice. */
+    if (typeof event.seq === "number" && event.seq <= lastSeq) { return; }
     if (typeof event.seq === "number" && event.seq > lastSeq) {
       lastSeq = event.seq;
       noteSessionSeq(sessionID, lastSeq);
@@ -545,9 +587,24 @@ export function attachSessionStream(body) {
     followChat();
   }
 
+  var lastActivityAt = Date.now();
+  var retryTimer = 0;
+  var streamEnded = false;
+
+  /* Any frame, heartbeat included, is proof the stream is alive: it resets the
+   * backoff so a reconnect after a long silence does not stall for the 15s
+   * ceiling raised by an earlier outage. */
+  function onActivity() {
+    lastActivityAt = Date.now();
+    retry = 1000;
+  }
+
   function reconnect() {
     if (stopped || parked) { return; }
-    setTimeout(function () {
+    streamEnded = true;
+    if (retryTimer) { return; }
+    retryTimer = setTimeout(function () {
+      retryTimer = 0;
       if (stopped || parked) { return; }
       retry = Math.min(retry * 2, 15000);
       connect();
@@ -556,13 +613,26 @@ export function attachSessionStream(body) {
 
   function connect() {
     if (stopped || parked) { return; }
+    streamEnded = false;
+    lastActivityAt = Date.now();
     // One stream at a time: a retry timer that fired before the tab was
     // parked would otherwise land a second connection next to the resumed one.
     if (stopFn) { stopFn(); }
     // Reconnect on a clean EOF too: a followed stream that the server closes
     // (a dropped slow subscriber, a proxy cutting an idle one) is not an error,
     // but without this the page stays disconnected until a reload.
-    stopFn = subscribeLive(sessionID, lastSeq, onEvent, reconnect, reconnect);
+    stopFn = subscribeLive(sessionID, lastSeq, onEvent, reconnect, reconnect, onActivity);
+  }
+
+  /* Back online: a stream that went quiet with the network is half-open and
+   * will not error on its own, so reconnect when it is past the stale window or
+   * already ended. A live stream is left alone. */
+  function onOnline() {
+    if (stopped || parked) { return; }
+    if (!streamEnded && Date.now() - lastActivityAt <= STREAM_STALE_MS) { return; }
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+    retry = 1000;
+    connect();
   }
 
   function parkStream() {
@@ -587,14 +657,17 @@ export function attachSessionStream(body) {
     if (hiddenTimer) { clearTimeout(hiddenTimer); hiddenTimer = 0; }
     resumeStream();
   }
+  window.addEventListener("online", onOnline);
   document.addEventListener("visibilitychange", onVisibilityChange);
   connect();
 
   sessionStream = {
     stop: function () {
       stopped = true;
+      window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (hiddenTimer) { clearTimeout(hiddenTimer); hiddenTimer = 0; }
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
       if (stopFn) { stopFn(); }
     }
   };

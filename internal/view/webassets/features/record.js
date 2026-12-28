@@ -126,6 +126,17 @@ function historyScopeKey(sessionID) {
   return activeTaskKey ? sessionID + "|" + activeTaskKey : sessionID;
 }
 
+/* A session's cursors live under the bare key and under one key per task
+ * scope, so dropping only the bare key leaves a task view's stale cursor
+ * behind: it keeps saying there is nothing older to load, and the reader
+ * cannot walk back. */
+function dropHistoryWindows(sessionID) {
+  if (!sessionID) { return; }
+  Object.keys(historyWindows).forEach(function (key) {
+    if (key === sessionID || key.indexOf(sessionID + "|") === 0) { delete historyWindows[key]; }
+  });
+}
+
 export function rememberHistory(sessionID, page, direction) {
   var key = historyScopeKey(sessionID);
   var known = historyWindows[key] || {};
@@ -230,13 +241,22 @@ export function applyRecordDelta(sessionID, delta, after) {
 
 /* drainRecordDelta keeps asking until the server stops truncating. A long
  * catch-up is bounded by pages, not by one response. */
+export var RECORD_DELTA_MAX_PAGES = 20;
+
 export function drainRecordDelta(sessionID, afterSeq) {
+  var pages = 0;
   function step(after, changed) {
     return fetchRecordDelta(sessionID, after).then(function (delta) {
       var applied = applyRecordDelta(sessionID, delta, after);
       changed = changed || applied;
       var next = currentRecord && currentRecord.latest_seq ? currentRecord.latest_seq : after;
       if (delta && delta.truncated > 0 && applied && next > after) {
+        pages += 1;
+        /* Too far behind to walk page by page: read the conversation again
+         * rather than letting one catch-up run unbounded. */
+        if (pages >= RECORD_DELTA_MAX_PAGES) {
+          return reloadRecord(sessionID).then(function () { return true; });
+        }
         return step(next, changed);
       }
       return changed;
@@ -477,6 +497,9 @@ export function bumpHeaderStat(key, delta) {
  * is ten turns and the reader may have walked back two hundred. */
 export var recordCache = {};
 export var RECORD_CACHE_LIMIT = 8;
+/* A cached conversation is a convenience, not an archive: past this age it is
+ * read again from the server instead of being painted as current. */
+export var RECORD_CACHE_TTL_MS = 5 * 60 * 1000;
 // A conversation deep enough to rebuild slowly is not worth restoring: the
 // point of the cache is to avoid a wait, and replaying thousands of nodes
 // would trade a network wait for a paint one.
@@ -502,6 +525,9 @@ export function stashRecordView() {
   if (!id) { return; }
   if ((currentRecord.events || []).length > RECORD_CACHE_EVENTS) {
     delete recordCache[id];
+    /* The history cursor goes with the cached conversation: kept behind, it
+     * says there is nothing older to load and the reader cannot walk back. */
+    dropHistoryWindows(id);
     return;
   }
   var pane = recordPane();
@@ -516,12 +542,16 @@ export function stashRecordView() {
     topology: topologyState,
     seq: lastSeqOf(currentRecord),
     scrollTop: scrollTop,
-    atBottom: atBottom
+    atBottom: atBottom,
+    stashedAt: Date.now()
   };
   var ids = Object.keys(recordCache);
   while (ids.length > RECORD_CACHE_LIMIT) {
     var oldest = ids.shift();
-    if (oldest !== id) { delete recordCache[oldest]; }
+    if (oldest !== id) {
+      delete recordCache[oldest];
+      dropHistoryWindows(oldest);
+    }
   }
 }
 
@@ -548,15 +578,58 @@ export function restoreRecordView(entry) {
  * recalled turn stayed on screen until a refresh forced a full load. */
 export function reloadRecord(sessionID) {
   delete recordCache[sessionID];
+  dropHistoryWindows(sessionID);
   return fetchRecord(sessionID).then(function (record) {
     paintRecord(sessionID, record, null);
     return record;
   });
 }
 
+/* A record read that failed used to leave the page on a stale or empty copy
+ * and say nothing: nothing ever asked again. The failure is remembered and a
+ * later signal (a stream event, the tab coming back, the network returning)
+ * retries it once, no more often than this interval. */
+export var RETRY_FAILED_RECORD_MS = 5000;
+var failedRecordAt = {};
+
+function noteRecordLoadFailure(sessionID) {
+  if (!sessionID) { return; }
+  failedRecordAt[sessionID] = Date.now();
+}
+
+function retryRecordAfterFailure(sessionID) {
+  var at = failedRecordAt[sessionID];
+  if (!at || Date.now() - at < RETRY_FAILED_RECORD_MS) { return; }
+  delete failedRecordAt[sessionID];
+  reloadRecord(sessionID).catch(function () { noteRecordLoadFailure(sessionID); });
+}
+
+/* Called by the stream on every event: a read that failed is retried once the
+ * interval has passed, so a conversation whose load failed comes back without
+ * the reader having to reload the page. */
+export function retryFailedRecord(sessionID) {
+  if (!sessionID) { return; }
+  retryRecordAfterFailure(sessionID);
+}
+
+function openRecordSessionID() {
+  var id = currentRecord ? recordSessionID(currentRecord) : "";
+  return id || currentSessionID();
+}
+
+window.addEventListener("online", function () { retryFailedRecord(openRecordSessionID()); });
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "visible") { retryFailedRecord(openRecordSessionID()); }
+});
+
 export function renderRecord(sessionID) {
   var requestedTask = activeTaskKey || "";
   var cached = activeTaskKey ? null : recordCache[sessionID];
+  if (cached && Date.now() - (cached.stashedAt || 0) > RECORD_CACHE_TTL_MS) {
+    delete recordCache[sessionID];
+    dropHistoryWindows(sessionID);
+    cached = null;
+  }
   if (cached) {
     // paintRecord merges against currentRecord, so handing it the stored copy
     // is what keeps the walked-back pages on screen after a switch.
@@ -583,7 +656,11 @@ export function renderRecord(sessionID) {
             pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
           }
         })
-        .catch(function () { /* the stored copy is the conversation */ });
+        .catch(function () {
+          /* The stored copy stays on screen, but the catch-up failure is
+           * remembered so a later signal retries the read. */
+          noteRecordLoadFailure(sessionID);
+        });
       return;
     }
   } else {
@@ -640,6 +717,7 @@ export function renderRecord(sessionID) {
       if (error && error.unauthorized) { return; }
       // A stale copy is still the conversation the reader opened; replacing it
       // with an error message would be the worse outcome.
+      noteRecordLoadFailure(sessionID);
       if (cached) { return; }
       fail("\u8bfb\u53d6\u4f1a\u8bdd\u8bb0\u5f55\u5931\u8d25\uff1a" + error.message);
     });

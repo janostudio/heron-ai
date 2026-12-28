@@ -171,6 +171,72 @@ func TestStreamWithoutFollowHasNoHeartbeat(t *testing.T) {
 	require.NotContains(t, recorder.Body.String(), ": ping")
 }
 
+// Reconnecting after a dropped connection is what the followed stream exists
+// for: the client sends Last-Event-ID, and everything appended while it was
+// away has to come back from the log before the live events continue.
+func TestStreamReconnectDeliversEventsMissedWhileOffline(t *testing.T) {
+	handler, sessionID := newStreamFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	request := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream?follow=1", nil).WithContext(ctx)
+	request.SetPathValue("id", sessionID)
+	first := newSyncRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.HandleStream(first, request)
+		close(done)
+	}()
+
+	deadline := time.After(3 * time.Second)
+	for !strings.Contains(first.String(), "id: 2") {
+		select {
+		case <-deadline:
+			t.Fatal("first connection never delivered the recorded turn")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the stream did not stop after the client went away")
+	}
+
+	// The client was offline while this event was written.
+	_, err := handler.sessions.Append(context.Background(), sessionID, storage.LayerFlow, storage.SessionEvent{
+		EventHeader: types.EventHeader{Type: types.EventFlowTurnStarted, FlowSessionID: sessionID},
+		Payload:     map[string]any{},
+	})
+	require.NoError(t, err)
+
+	reconnectCtx, reconnectCancel := context.WithCancel(context.Background())
+	reconnectRequest := httptest.NewRequest("GET", "/api/sessions/"+sessionID+"/stream?follow=1", nil).WithContext(reconnectCtx)
+	reconnectRequest.SetPathValue("id", sessionID)
+	reconnectRequest.Header.Set("Last-Event-ID", "2")
+	second := newSyncRecorder()
+	reconnectDone := make(chan struct{})
+	go func() {
+		handler.HandleStream(second, reconnectRequest)
+		close(reconnectDone)
+	}()
+
+	deadline = time.After(3 * time.Second)
+	for !strings.Contains(second.String(), "id: 3") {
+		select {
+		case <-deadline:
+			t.Fatalf("reconnect did not replay the missed event: %s", second.String())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	reconnectCancel()
+	select {
+	case <-reconnectDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the reconnected stream did not stop after the client went away")
+	}
+	require.NotContains(t, second.String(), "id: 1", "already seen events must not be replayed again")
+	require.NotContains(t, second.String(), "id: 2", "already seen events must not be replayed again")
+}
+
 // finishTurn writes session.updated right after session.turn.ended. A replay of
 // a finished session must still close on the terminal turn event instead of
 // waiting forever for a terminal event that already passed.
