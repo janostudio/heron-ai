@@ -103,6 +103,11 @@ type TeamCallOutcome struct {
 	// Reopened reports that an already-closed instance of this task was reused
 	// instead of a new one being created.
 	Reopened bool
+	// Quiet reports that the callee's own route ended this round without
+	// addressing anybody (its on_proceed table named no target for the
+	// recorded value). The result still belongs to the caller and is written to
+	// its conversation, but it is not worth a wake-up turn of its own.
+	Quiet bool
 }
 
 // TaskInfo is one dispatched task as its dispatcher sees it: enough to decide

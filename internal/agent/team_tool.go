@@ -539,6 +539,9 @@ func teamOutcomeResult(teamID string, outcome types.TeamCallOutcome) *types.Tool
 	if outcome.Reopened {
 		metadata["reopened"] = true
 	}
+	if outcome.Quiet {
+		metadata["quiet"] = true
+	}
 	return &types.ToolResult{
 		Success:  outcome.Error == "",
 		Content:  content,

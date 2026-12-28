@@ -753,3 +753,65 @@ func TestResumeForToolResultWakesIsolatedCallerInstance(t *testing.T) {
 	require.NoError(t, loadErr)
 	require.Len(t, stored.Messages, 6, "结果追加两条：一次 Collect 调用 + 它的 tool 结果")
 }
+
+// quietOutcome is true only when the callee's on_proceed table matched the
+// recorded value with no targets: the round is an intermediate step, not a
+// conclusion to relay.
+func TestQuietOutcomeFollowsEmptyRouteEntry(t *testing.T) {
+	binding := types.FlowTeamBinding{
+		ID:     "dev-lead",
+		TeamID: "dev-lead-team",
+		OnProceed: &types.Route{
+			FromRecord: "OwnerReply",
+			FromField:  "phase",
+			Routes:     map[string][]string{"done": {"frontdesk"}, "running": {}},
+			Default:    []string{"frontdesk"},
+		},
+	}
+	records := func(phase string) []types.SharedRecord {
+		return []types.SharedRecord{{Name: "OwnerReply", Data: map[string]any{"phase": phase}}}
+	}
+
+	require.True(t, quietOutcome(teamExecution{binding: binding, result: types.TeamTurnResult{Records: records("running")}}))
+	require.False(t, quietOutcome(teamExecution{binding: binding, result: types.TeamTurnResult{Records: records("done")}}))
+	require.False(t, quietOutcome(teamExecution{
+		binding: binding,
+		result:  types.TeamTurnResult{Records: records("running"), Error: "boom"},
+	}), "a failed round is never quiet")
+}
+
+// A quiet result is still written into the caller's conversation so the next
+// turn sees it, but it does not start a turn of its own.
+func TestResumeForToolResultQuietResultDoesNotWakeCaller(t *testing.T) {
+	recorder := &inputRecordingTeamRuntime{}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(t.TempDir()))
+	rt := newTestRuntime(testDefinitions(), recorder, writer, nil)
+	transcripts := newMemoryTranscripts()
+	rt.SetTranscriptStore(transcripts)
+
+	session := seedMailboxSession(t, rt, "fs-tool-quiet", types.SessionIdle)
+	id := callerTranscriptID(session.ID, "default", "coordinator")
+	require.NoError(t, transcripts.Save(context.Background(), types.AgentTranscript{
+		ID:            id,
+		FlowSessionID: session.ID,
+		TeamID:        "default",
+		CallID:        "coordinator",
+		Messages:      []types.Message{{Role: "system", Content: "sys"}},
+		UpdatedAt:     time.Now().UTC(),
+	}))
+
+	err := rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+		TaskID:     "task-quiet",
+		TeamID:     "owner",
+		CallerTeam: "default",
+		CallID:     "coordinator",
+		Status:     "done",
+		Reply:      "仍在推进",
+		Quiet:      true,
+	})
+	require.NoError(t, err)
+	require.Empty(t, recorder.recorded(), "a quiet result must not start a caller turn")
+	stored, loadErr := transcripts.Load(context.Background(), id)
+	require.NoError(t, loadErr)
+	require.Len(t, stored.Messages, 3, "结果仍写进调用方的对话，下次唤醒时能看到")
+}
