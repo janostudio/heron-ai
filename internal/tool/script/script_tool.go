@@ -362,6 +362,13 @@ func (t *ScriptTool) Execute(ctx context.Context, params map[string]any) (*types
 			result.Content = err.Error()
 		}
 	}
+	// A single-call round hints at batching: the round already paid a full
+	// model turn for one query, and the mechanism to do several at once
+	// (tools.all) is one line away. It is a hint, not a rule: the call and its
+	// result stay valid.
+	if err == nil && result.Success && len(ex.Steps) == 1 && batchableHintTool(ex.Steps[0].ToolName) {
+		result.Content += "\n[hint] this program made a single tool call; independent calls can be batched in one program with tools.all([...]) to save rounds."
+	}
 	resultID := scriptID
 	if scope, ok := types.ToolScopeFromContext(ctx); ok {
 		parts := make([]string, 0, 3)
@@ -548,3 +555,14 @@ func numberParam(params map[string]any, key string) (int64, bool) {
 type jsonNumber interface{ Int64() (int64, error) }
 
 func (t *ScriptTool) String() string { return fmt.Sprintf("REPL(budget=%d)", t.opts.CatalogBudget) }
+
+// batchableHintTool reports whether a single call of this tool is likely one of
+// several independent queries (reads, searches, shell lookups). Write calls are
+// single by nature and are not hinted.
+func batchableHintTool(name string) bool {
+	switch name {
+	case "Read", "Grep", "Glob", "CodeNav", "Bash":
+		return true
+	}
+	return false
+}
