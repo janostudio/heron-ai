@@ -64,18 +64,6 @@ func (t *TurnLoop) SetTaskRunner(runner *AsyncToolExecutor) {
 	t.taskRunner = runner
 }
 
-// SetFileStore wires the workspace file store used by the Bash gate
-// (bash_gate.go) to decide whether an agent has private knowledge.
-//
-// A setter rather than a NewTurnLoop parameter because it is build-time state
-// only one caller in the tree has (internal/app, which owns the workspace
-// root), and because the loop is constructed in ~30 test call sites for
-// concerns that have nothing to do with knowledge. Those loops leave it nil
-// and keep their previous Bash behaviour.
-func (t *TurnLoop) SetFileStore(files storage.FileStore) {
-	t.files = files
-}
-
 // SetMCPTools wires the provider of MCP tool schemas.
 //
 // The same shape as SetFileStore and for the same reason: only internal/app has

@@ -277,12 +277,6 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 
 	teamRuntime := team.NewRuntime(executors, store)
 	files := storage.NewFileStore(workspaceRoot)
-	// The Bash gate (internal/agent/bash_gate.go) needs the file store to ask
-	// whether an agent has a private knowledge tree, and the knowledge trees
-	// are read through it below. Wiring it here — where the workspace root is
-	// known — is what makes the gate able to answer at all; a TurnLoop without
-	// it grants Bash unconditionally.
-	turnLoop.SetFileStore(files)
 
 	// Global execution logger: rotating file logs under .agents/data/logs,
 	// configured via .agents/settings.json (logging section), with an optional

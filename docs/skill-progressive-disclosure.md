@@ -303,7 +303,7 @@ agent 目录一起拷贝"的可移植性（见 `docs/configuration/skill.md` 的
 | `StatsRecorder` / `StatsKey` / `stats.jsonl` | **删除**。hit 由注入器在匹配时记录，注入器没了就再没有生产者。`heron knowledge gc` 改为只依据 `expires_at` |
 | `KnowledgeExtractor` | **删除**。唯一用途是往索引里灌条目 |
 | `deriveSummaryFromBody` | **保留**。summary 仍是 `RebuildIndex`（写 `index.md`）与 `FindDuplicate`（learn 路径去重）的输入 |
-| `MarkdownStore.Load` 去 body | **保留**。这是纯收益（内存不驻留正文）；R5 后它还是「这棵树里有没有东西」的唯一判据，Bash gate 与指路块都问它 |
+| `MarkdownStore.Load` 去 body | **保留**。这是纯收益（内存不驻留正文）；指路块与知识树的可加载性判断都问它 |
 | `entryMatches` | **保留**（范围收窄）。检索用途随索引删除，但 `FindDuplicate` 仍用它——那是**写路径去重**，不是检索 |
 | 注入格式 | **改为**固定的轻量指路块（`internal/knowledge/pointer.go`）：只列该 agent 可读的目录，零条目内容 |
 

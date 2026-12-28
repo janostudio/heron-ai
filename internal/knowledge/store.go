@@ -24,7 +24,7 @@ type MarkdownStore struct {
 // markdownWriteMu serialises writes across every MarkdownStore instance.
 //
 // The mutex used to be a field, but stores are constructed per call site
-// (pointer.go, bash_gate.go, app/runtime.go all call NewMarkdownStore), so two
+// (pointer.go, app/runtime.go and others all call NewMarkdownStore), so two
 // concurrent writers held different locks and could interleave read-modify-write
 // on the same files — upserts read the entry, then both write it. One
 // package-level lock is the smallest thing that actually excludes them.
@@ -62,11 +62,9 @@ func (s *MarkdownStore) Exists() bool {
 // with withBody=true instead.
 //
 // What Load is still the oracle for: it defines the set of entries that exist
-// as far as the engine is concerned. The Bash gate
-// (internal/agent/bash_gate.go) and the knowledge pointer block
-// (internal/knowledge/pointer.go) both ask it "is there anything here?" so
-// that what the engine withholds, what it advertises and what the path filter
-// hides are all the same set.
+// as far as the engine is concerned. The knowledge pointer block
+// (internal/knowledge/pointer.go) asks it "is there anything here?" so that
+// what the engine advertises and what the path filter hides are the same set.
 func (s *MarkdownStore) Load(ctx context.Context) ([]types.KnowledgeEntry, error) {
 	return s.load(ctx, loadOptions{})
 }
@@ -568,8 +566,8 @@ const (
 //
 // This type is the single place that convention is encoded. Everything that
 // needs to reason about "what does this path mean" — validation here, the
-// Grep/Glob path filter in internal/tool/path_scope.go, the Bash gate in
-// internal/agent/bash_gate.go, the pointer block in pointer.go — goes through
+// Grep/Glob path filter in internal/tool/path_scope.go, the pointer block in
+// pointer.go — goes through
 // locationScopeOf and knowledgeLocationRoots rather than re-deriving the
 // layout, or the copies will drift and the drifting one will be the leak.
 func (s *MarkdownStore) placementPath(entry types.KnowledgeEntry) string {

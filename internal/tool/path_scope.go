@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -157,15 +158,18 @@ func ToolPathRestriction(ctx context.Context) workspace.Restriction {
 }
 
 // configWriteGuardError checks a Write target against the Define-owned config
-// paths. Writing .agents/{agents,teams,flows,skills,rules,crons}/** or
+// paths and the knowledge trees. Writing .agents/{agents,teams,flows,skills,rules,crons}/** or
 // .agents/settings.json with the file tool bypasses Define's validation and
 // never triggers a reload — the write looks successful and takes effect only
 // after a restart. Refusing the write points the caller at the Define action
 // that owns the path.
 //
-// Knowledge trees are explicitly NOT guarded: .agents/knowledge/** and
-// .agents/agents/<id>/knowledge/** are read on demand by path, so writing them
-// is visible immediately.
+// Knowledge trees are guarded for the same reason: pages, their generated
+// indexes and the derived SQLite index are maintained by the Knowledge tool
+// (learn distills pages, curate archives them, reindex rebuilds the index). A
+// raw write skips scope resolution, dedup and the index rebuild, and leaves the
+// entry invisible or stale until someone notices. Refusing points the caller at
+// the Knowledge action that owns the tree.
 //
 // The check runs on the RESOLVED path: relative spellings, "..", absolute
 // paths and symlinked directories all reach the same file, so comparing the
@@ -194,17 +198,19 @@ func configWriteGuardForPath(root, file string, resolveLinks bool) error {
 	if len(parts) == 2 && parts[1] == "models.json" {
 		return errors.New("refusing to write .agents/models.json with Write: model registry changes need a process restart; edit it by hand and restart")
 	}
+	// Knowledge trees (Flow-shared, team-private and agent-private) are owned by
+	// the Knowledge tool: learn distills and rewrites pages, curate archives
+	// them, reindex rebuilds the derived index.
+	if parts[1] == "knowledge" {
+		return knowledgeWriteGuardError(".agents/knowledge")
+	}
+	if len(parts) >= 4 && (parts[1] == "agents" || parts[1] == "teams") && parts[3] == "knowledge" {
+		return knowledgeWriteGuardError(fmt.Sprintf(".agents/%s/%s/knowledge", parts[1], parts[2]))
+	}
 	segment := parts[1]
 	switch segment {
-	case "knowledge", "data":
+	case "data":
 		return nil
-	case "agents", "teams":
-		// Private knowledge trees under an owner directory stay writable.
-		if len(parts) >= 4 && parts[3] == "knowledge" {
-			return nil
-		}
-	}
-	switch segment {
 	case "agents":
 		return errors.New("refusing to write .agents/agents with Write: use Define(action='create_agent') or Define(action='create_rule') so the change is validated and takes effect on the next turn")
 	case "teams":
@@ -219,6 +225,13 @@ func configWriteGuardForPath(root, file string, resolveLinks bool) error {
 		return errors.New("refusing to write .agents/crons with Write: use Define(action='create_cron') so the change is validated and takes effect on the next turn")
 	}
 	return nil
+}
+
+// knowledgeWriteGuardError refuses a Write into a knowledge tree and names the
+// tool that owns it.
+func knowledgeWriteGuardError(prefix string) error {
+	return fmt.Errorf("refusing to write %s with Write: knowledge pages are maintained by the Knowledge tool "+
+		"(Knowledge(action='learn') distills pages; Knowledge(action='curate', apply=true) archives them)", prefix)
 }
 
 // configRelativePath turns file into a workspace-relative slash path, or

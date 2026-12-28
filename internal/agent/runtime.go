@@ -42,12 +42,6 @@ type TurnLoop struct {
 	toolPolicy    ToolPolicy
 	contextPolicy ContextPolicy
 	sessionWriter storage.SessionWriter
-	// files is the workspace file store the knowledge trees live in. It is
-	// needed by the Bash gate (bash_gate.go), which asks whether the agent has
-	// a private knowledge tree before letting it run a shell. Optional: a
-	// TurnLoop without it grants Bash as before, which keeps every test that
-	// builds a loop for an unrelated concern compiling and behaving.
-	files storage.FileStore
 	// mcpTools supplies schemas for the tools the MCP adapter discovered at
 	// startup. Optional: without it an Agent's tools.mcp list yields no schema,
 	// which is the behaviour the engine has always had, so every test that
@@ -262,13 +256,11 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		maxRounds = 200
 	}
 	stuck := agent.Loop.Stuck.WithDefaults()
-	// Bash is withheld from an agent that has private knowledge (bash_gate.go).
+	// Tools this runtime's permissions refuse are withheld from the agent.
 	// Resolved once here, at the top of the turn, and then used by BOTH
 	// enforcement points: the schema list below (so the model is never told
 	// about the tool) and the policy layer (so a call that arrives anyway is
-	// refused). Computed once because the answer is a directory walk, not a
-	// per-token cost, and because two independent computations could disagree
-	// within one turn if the tree changed mid-turn.
+	// refused).
 	withheldTools, gateErr := t.withheldTools(ctx, agent, req)
 	if gateErr != nil {
 		t.emitErrorHook(ctx, agent, req, 0, gateErr)

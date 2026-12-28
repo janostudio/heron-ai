@@ -263,7 +263,8 @@ func TestResolveOwnerRuleUnchangedUpdatesFingerprint(t *testing.T) {
 }
 
 func TestRuleCompileInputCarriesNoOldRule(t *testing.T) {
-	require.Contains(t, ruleCompileSystemPrompt, "Bash or REPL")
+	require.NotContains(t, ruleCompileSystemPrompt, "Bash or REPL",
+		"private knowledge no longer costs an agent Bash")
 	require.Contains(t, ruleCompileSystemPrompt, "never create a near-synonym topic")
 	require.Contains(t, ruleCompileSystemPrompt, "at most 30 entries per topic")
 	require.Contains(t, ruleCompileSystemPrompt, "Secret, token, password")

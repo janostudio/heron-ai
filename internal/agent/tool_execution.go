@@ -299,31 +299,6 @@ func (t *TurnLoop) normalizePauseRequest(req types.AgentRequest, call types.Tool
 }
 
 func (t *TurnLoop) toolDecision(ctx context.Context, agent types.AgentConfig, req types.AgentRequest, call types.ToolCall) (ToolDecision, string, error) {
-	// The knowledge gate (bash_gate.go) is checked here, before the policy, and
-	// deliberately not in executeToolCalls' allowlist.
-	//
-	// executeToolCalls is NOT the only path from a model's ToolCall to an
-	// executed Tool. There are three, and the other two are easy to miss
-	// because they do not touch the allowlist at all:
-	//
-	//	executeToolCalls  ~1265  the ordinary batch path
-	//	the async path    ~760   selectAsyncTool -> toolDecision -> taskRunner
-	//	approval resume   ~330   checkpoint.PendingApproval -> toolDecision -> Execute
-	//
-	// The async path dispatches through the durable task runner and the resume
-	// path re-runs a call that was stored before the gate existed — a checkpoint
-	// written by an older build, or by an agent whose tree gained an entry
-	// between the approval being requested and granted. Putting the gate only in
-	// the allowlist would leave both open, and the resume path in particular
-	// would execute a Bash command that the schema layer had already stopped
-	// advertising.
-	//
-	// toolDecision is the one place all three already consult, so gating here
-	// covers the paths by construction rather than by three call sites agreeing
-	// to remember.
-	if decision, reason, denied := t.knowledgeGateDecision(ctx, agent, req, call); denied {
-		return decision, reason, nil
-	}
 	decision, reason, err := t.toolPolicyFor(ctx).Check(ctx, ToolPolicyRequest{
 		Agent: agent, Call: call, FlowID: req.FlowSessionID, TeamID: req.TeamID, CallID: req.CallID,
 	})
