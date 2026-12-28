@@ -29,6 +29,12 @@ type AgentRequest struct {
 	AgentID            string
 	AgentTurnID        string
 	Attempt            int
+	// FreshContext starts this turn from its rendered prompt alone: the Team
+	// instance keeps its task identity and records, but the transcript of its
+	// earlier turns is not carried back into the conversation. A Team dispatch
+	// sets it through params.fresh_context for a new phase of the same task
+	// whose earlier work is already summarised by records.
+	FreshContext       bool
 	RecoveryOf         string
 	ResumeCheckpointID string
 	ResumeTaskID       string

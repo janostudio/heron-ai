@@ -296,3 +296,33 @@ func TestContinueTranscriptRepairsDanglingToolCall(t *testing.T) {
 	require.GreaterOrEqual(t, callIndex, 0, "the interrupted call stays in history")
 	require.Equal(t, callIndex+1, resultIndex, "the tool result must directly follow its call")
 }
+
+// fresh_context 的回合从渲染结果重新开始：实例的 task_key 与 records 不变，
+// 上一批的对话不再进入请求，之后保存的转录只覆盖新对话。
+func TestContinueTranscriptFreshContextDropsEarlierTurns(t *testing.T) {
+	loop, _ := newTranscriptLoop(t)
+	first := transcriptReq("tt-1")
+	first.TeamSessionID = "fs-1:coding:42"
+	loop.saveTranscript(context.Background(), first,
+		[]types.Message{
+			{Role: "system", Content: "sys"},
+			{Role: "user", Content: "batch one"},
+			{Role: "assistant", Content: "batch one result"},
+		},
+		nil,
+		renderedFor("sys", "batch one"),
+	)
+
+	fresh := transcriptReq("tt-2")
+	fresh.TeamSessionID = "fs-1:coding:42"
+	fresh.FreshContext = true
+
+	got, previous := loop.continueTranscript(context.Background(), fresh, renderedFor("sys", "batch two"))
+
+	require.Nil(t, previous, "fresh context does not continue the previous transcript")
+	require.Len(t, got, 2)
+	require.Equal(t, "batch two", got[1].Content)
+	for _, message := range got {
+		require.NotContains(t, message.Content, "batch one")
+	}
+}

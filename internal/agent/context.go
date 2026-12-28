@@ -342,6 +342,15 @@ func (m *MessageContextManager) UsageRatio() float64 {
 	return float64(m.estimateMessagesLocked()) / float64(m.config.MaxInputTokens)
 }
 
+// CompactionThreshold is the share of the input window at which the engine
+// compacts on its own. A caller that warns the model ahead of compaction reads
+// it from here so the warning and the compaction cannot drift apart.
+func (m *MessageContextManager) CompactionThreshold() float64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.config.CompactionThreshold
+}
+
 func (m *MessageContextManager) NeedsCompaction() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
