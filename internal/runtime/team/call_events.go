@@ -22,7 +22,7 @@ func spawnEventPayload(payload map[string]any, spawn *agentstore.SpawnedCallSpec
 	return payload
 }
 
-func (r *Runtime) appendCallStarted(ctx context.Context, req types.CallRequest, spawn *agentstore.SpawnedCallSpec) error {
+func (r *Runtime) appendCallStarted(ctx context.Context, req types.CallRequest, spawn *agentstore.SpawnedCallSpec, wait callWait) error {
 	if r.sessions == nil {
 		return nil
 	}
@@ -79,6 +79,7 @@ func (r *Runtime) appendCallStarted(ctx context.Context, req types.CallRequest, 
 		Payload: spawnEventPayload(map[string]any{
 			"call":  req.Call,
 			"input": req.Input,
+			"wait":  wait,
 		}, spawn),
 	})
 	return err

@@ -602,17 +602,19 @@ func dependenciesCompleted(dependencies []string, completed map[string]bool) boo
 	return true
 }
 
-// fixedTargets returns the Teams a finished binding proceeds to.
+// fixedTargets returns the Teams a finished binding proceeds to, and whether
+// the routing table named them explicitly. With explicit=false and no teams the
+// caller falls back to the activating Team; explicit=true with no teams is a
+// deliberate stop that wakes nobody.
 //
 // A binding may name a record instead of a list: the verdict that Call wrote
 // then picks the destination, which is how a classification drives routing
-// without any code knowing about it. With neither, the caller falls back to the
-// activating Team.
-func fixedTargets(binding types.FlowTeamBinding, records []types.SharedRecord) []string {
+// without any code knowing about it.
+func fixedTargets(binding types.FlowTeamBinding, records []types.SharedRecord) ([]string, bool) {
 	if binding.OnProceed == nil {
-		return nil
+		return nil, false
 	}
-	return binding.OnProceed.ResolveFromRecords(records)
+	return binding.OnProceed.ResolveTargets(records)
 }
 
 func teamInput(input string, spec types.InputSpec) string {

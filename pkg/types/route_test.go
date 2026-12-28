@@ -85,13 +85,53 @@ func TestValidateRoutingRejectsContradictions(t *testing.T) {
 		ValidateRouting("flow"))
 	// Routes without from_record: nothing would ever select them.
 	require.Error(t, Route{Routes: map[string][]string{"x": {"a"}}}.ValidateRouting("flow"))
-	// An entry that activates nobody.
-	require.Error(t, Route{FromRecord: "J", Routes: map[string][]string{"x": {}}, Default: []string{"a"}}.
+	// from_field only means something once a record is named.
+	require.Error(t, Route{FromField: "phase", Routes: map[string][]string{"x": {"a"}}, Default: []string{"a"}}.
+		ValidateRouting("flow"))
+	// An entry with no teams is a deliberate stop, not a contradiction.
+	require.NoError(t, Route{FromRecord: "J", Routes: map[string][]string{"x": {}}, Default: []string{"a"}}.
 		ValidateRouting("flow"))
 
 	require.NoError(t, Route{FromRecord: "J", Routes: map[string][]string{"x": {"a"}}, Default: []string{"b"}}.
 		ValidateRouting("flow"))
 	require.NoError(t, Route{Action: NextProceed, Teams: []string{"a"}}.ValidateRouting("flow"))
+}
+
+// TestResolveTargetsReadsTheNamedFieldAndStopsOnEmptyEntry covers the two
+// behaviours a routing table needs beyond a classifier verdict: picking a value
+// out of a field the producing Call already writes, and saying "wake nobody"
+// for one of its values.
+func TestResolveTargetsReadsTheNamedFieldAndStopsOnEmptyEntry(t *testing.T) {
+	route := Route{
+		Action:     NextProceed,
+		FromRecord: "OwnerReply",
+		FromField:  "phase",
+		Routes: map[string][]string{
+			"done":    {"desk"},
+			"blocked": {"desk"},
+			"running": {},
+		},
+		Default: []string{"desk"},
+	}
+	phase := func(value string) SharedRecord {
+		return SharedRecord{Name: "OwnerReply", Data: map[string]any{"phase": value}}
+	}
+
+	teams, explicit := route.ResolveTargets([]SharedRecord{phase("done")})
+	require.Equal(t, []string{"desk"}, teams)
+	require.True(t, explicit)
+
+	teams, explicit = route.ResolveTargets([]SharedRecord{phase("running")})
+	require.Empty(t, teams)
+	require.True(t, explicit, "an empty entry is an explicit stop, not a fallback")
+
+	teams, explicit = route.ResolveTargets([]SharedRecord{phase("unknown")})
+	require.Equal(t, []string{"desk"}, teams)
+	require.False(t, explicit)
+
+	teams, explicit = route.ResolveTargets(nil)
+	require.Equal(t, []string{"desk"}, teams)
+	require.False(t, explicit)
 }
 
 // TestRouteYAMLKeepsBothExistingForms guards the compatibility the writer and

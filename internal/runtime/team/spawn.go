@@ -161,6 +161,34 @@ func (s *runState) groupCompletedLocked(callID string) bool {
 	return true
 }
 
+// pendingDependencies lists the call's dependencies whose spawn group has not
+// completed yet, in declaration order. It is why a call that is not ready is
+// waiting; a call with an empty list is ready and only waits for a parallel
+// slot.
+func (s *runState) pendingDependencies(configured types.Call) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var pending []string
+	for _, dependency := range configured.DependsOn {
+		if !s.groupCompletedLocked(dependency) {
+			pending = append(pending, dependency)
+		}
+	}
+	return pending
+}
+
+// remainingSnapshot copies the not-yet-completed calls so the scheduler can
+// inspect them without holding the run lock.
+func (s *runState) remainingSnapshot() map[string]types.Call {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]types.Call, len(s.remaining))
+	for name, configured := range s.remaining {
+		out[name] = configured
+	}
+	return out
+}
+
 // specOf returns the spawn identity of a synthetic call (nil for static
 // calls).
 func (s *runState) specOf(callID string) (*agentstore.SpawnedCallSpec, bool) {
