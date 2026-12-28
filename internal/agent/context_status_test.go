@@ -98,3 +98,21 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 			"the status describes one request and must not persist into the conversation")
 	}
 }
+
+// The hint is sent once per compaction cycle: the same band on the next round
+// carries nothing new and must stay silent, and the next cycle warns again.
+func TestContextStatusMessageOncePerCycle(t *testing.T) {
+	manager := NewContextManager(types.ContextConfig{MaxInputTokens: 170})
+	// One message: role + 560-char content + fixed overhead estimates to 145
+	// tokens, which is 0.853 of 170 — inside the lead window below 0.90.
+	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: strings.Repeat("a", 560)}))
+
+	first := manager.ContextStatusMessage()
+	require.NotNil(t, first)
+	require.Contains(t, first.Content, "usage_ratio: 0.85")
+	require.Nil(t, manager.ContextStatusMessage(), "the same cycle must not repeat the hint")
+
+	require.NoError(t, manager.Reset())
+	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: strings.Repeat("a", 560)}))
+	require.NotNil(t, manager.ContextStatusMessage(), "a new cycle warns again")
+}

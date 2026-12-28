@@ -28,8 +28,34 @@ func contextStatusMessage(ratio, compactionThreshold float64) *types.Message {
 	return &types.Message{
 		Role: "system",
 		Content: fmt.Sprintf(`<context-status>
-usage_ratio: %.2f (estimated share of the input window this request uses)
-The engine compacts this conversation automatically at %.2f of the window: it does so on its own, and there is no tool to call. Compaction is routine and the work carries on after it, so do not stop or shorten the task because of it.`,
+usage_ratio: %.2f (estimated share of the input window)
+Compaction is automatic at %.2f of the window and the work carries on after it; there is no tool to call. Do not stop or shorten the task because of it.`,
 			ratio, compactionThreshold),
 	}
+}
+
+// ContextStatusMessage returns the <context-status> hint for this request, or
+// nil when there is nothing new to say: usage is below the lead window, or the
+// hint for this cycle has already gone out. The cycle resets when usage falls
+// back below the lead window, which is what compaction does.
+func (m *MessageContextManager) ContextStatusMessage() *types.Message {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	threshold := m.config.CompactionThreshold
+	if threshold <= 0 {
+		return nil
+	}
+	ratio := 0.0
+	if m.config.MaxInputTokens > 0 {
+		ratio = float64(m.estimateMessagesLocked()) / float64(m.config.MaxInputTokens)
+	}
+	if ratio < threshold-contextStatusLead {
+		m.contextStatusAdvised = false
+		return nil
+	}
+	if m.contextStatusAdvised {
+		return nil
+	}
+	m.contextStatusAdvised = true
+	return contextStatusMessage(ratio, threshold)
 }

@@ -56,6 +56,10 @@ type MessageContextManager struct {
 	// microcompaction only touches the messages after this boundary.
 	emitted     int
 	compactHook func(summary string, droppedCount int)
+	// contextStatusAdvised records that the compaction-lead hint has already
+	// gone out in the current cycle, so it is sent once instead of on every
+	// request while usage stays in the band.
+	contextStatusAdvised bool
 }
 
 func NewContextManager(config types.ContextConfig) *MessageContextManager {
@@ -397,6 +401,7 @@ func (m *MessageContextManager) Reset() error {
 	m.canonical = nil
 	m.active = nil
 	m.emitted = 0
+	m.contextStatusAdvised = false
 	return nil
 }
 

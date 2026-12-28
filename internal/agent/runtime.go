@@ -819,7 +819,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			// The context-status hint rides at the tail for the same reason: it
 			// describes this request, not the conversation, so it is appended to
 			// the request only and never enters the context manager.
-			if statusMessage := contextStatusMessage(contextManager.UsageRatio(), contextManager.CompactionThreshold()); statusMessage != nil {
+			if statusMessage := contextManager.ContextStatusMessage(); statusMessage != nil {
 				requestMessages = append(append([]types.Message(nil), requestMessages...), *statusMessage)
 			}
 			contextStats := contextManager.Stats()

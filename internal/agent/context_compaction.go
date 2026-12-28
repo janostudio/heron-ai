@@ -153,6 +153,7 @@ func (m *MessageContextManager) compactLocked(ctx context.Context, force ...bool
 
 	m.active = candidate
 	m.compactions++
+	m.contextStatusAdvised = false
 	// Compaction rewrites the context, so the cached prefix is gone either way:
 	// masking starts over from the rebuilt messages.
 	m.emitted = 0
