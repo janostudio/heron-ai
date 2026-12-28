@@ -601,11 +601,18 @@ export function groupByTurn(events) {
     /* The words a Team meant for the user travel as a record, not as the
      * turn's reply: an intermediate turn ends with an empty reply and a
      * published CoordinatorReply. Reading only `turn.ended.reply` is why a
-     * hand-off looked like a turn with nothing to say. */
+     * hand-off looked like a turn with nothing to say. The record's own summary
+     * is capped at 200 characters, so the complete reply in its data is what an
+     * answer has to show; the summary stays as the fallback when a page ships
+     * no record data. */
     if (event.type === "session.record.published") {
       var published = payload.record || {};
-      if (published.name === "CoordinatorReply" && published.summary) {
-        turn.recordReply = published.summary;
+      if (published.name === "CoordinatorReply") {
+        var recordText = published.data && typeof published.data.reply === "string"
+          ? published.data.reply.trim()
+          : "";
+        if (!recordText) { recordText = published.summary || ""; }
+        if (recordText) { turn.recordReply = recordText; }
       }
     }
     if (event.type === "session.agent.model_response") {

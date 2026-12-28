@@ -85,9 +85,19 @@ func TestChain1ThreeTeamsInOneTurn(t *testing.T) {
 		t.Fatalf("worker's closing turn never saw probe's result: %s", truncate(requestText(worker[len(worker)-1]), 300))
 	}
 
-	// Two dispatches happened, one per edge, and both finished.
-	if tasks := completedTeamTasks(t, e.Root); tasks != 2 {
-		t.Fatalf("completed Team tasks = %d, want 2 (frontdesk→worker and worker→probe)", tasks)
+	// Two dispatches happened, one per edge, and both finished. The outer task
+	// settles a moment after the conclusion is delivered: its durable record is
+	// written by the RunTeam goroutine once the inner chain settles, so waiting
+	// for the count is part of the assertion.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if tasks := completedTeamTasks(t, e.Root); tasks == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("completed Team tasks = %d, want 2 (frontdesk→worker and worker→probe)", completedTeamTasks(t, e.Root))
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 
 	writeTrace(t, e, httpTrace{Method: http.MethodPost, Path: "/api/sessions", Status: http.StatusOK},
