@@ -59,7 +59,7 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 - 工作区根 = 进程 cwd = `.agents/` 的上一级；继承顺序 Agent > Team > Flow。
 - `read_roots` 相对**进程 cwd** 解析，不按配置文件位置；条目失效被**跳过**（不报错），代价是读不到。
 - **Bash 不受路径限制**（它是 `shell -c`，无法约束）——所以"放行读取"不等于"限制执行"。
-- **有私有 knowledge 的 agent 拿不到 Bash**：`Bash` 绕不开路径限制，私有 knowledge 就保不住，两者只能二选一，引擎在运行期直接不给这个工具。声明 `REPL` 也一样（`REPL` 隐含 `Bash`），沙箱里的 shell 照样能读到别的 agent 的私有树。首次调用报 `Bash is not available to an Agent that has private knowledge (.agents/agents/<id>/knowledge)`；`--check-config` 对这种组合给 warning。注意判据是"私有目录里有**可加载条目**"：目录存在但空、或只有 `index.md`、或条目全是 `archived`，都不算，Bash 照给。
+- **知识目录只能由 `Knowledge` 工具写**：`Write`/`Edit`（含 REPL 里的 `tools.Write`）对 `.agents/knowledge/`、`.agents/teams/<id>/knowledge/`、`.agents/agents/<id>/knowledge/` 一律拒绝，报 `refusing to write ... with Write: knowledge pages are maintained by the Knowledge tool`；条目由 `Knowledge(action="learn")` 蒸馏、`Knowledge(action="curate", apply=true)` 归档、`reindex` 重建索引。`Bash` 不受影响：私有 knowledge 不会收回 `Bash`，`Bash` 也可以读这些目录。
 - **对文件工具关闭的是两处**（与 `read_roots` 无关，改配置也打不开）：每个 owner 的私有 knowledge 子树（`.agents/agents/*/knowledge/`、`.agents/teams/*/knowledge/`，自己那份除外），以及整个 `.agents/data/`（唯一例外是调用方自己会话的临时目录，见下）。`Read`/`Write`/`Grep`/`Glob`/`CodeNav` 对它们报 `path is outside what this tool can read: <path>`——**不是** `file not found`，这个措辞是为了让调用方去换工具，而不是去改路径。
 - **会话临时目录**：每次会话在 `.agents/data/sessions/<flow_session_id>/tmp/` 有一个可写目录，Bash 里路径取自 `$HERON_TMP_DIR`（绝对路径），文件工具用工作区相对路径。它只对当前会话放行——别的会话目录与 `.agents/data/` 其余部分仍被拒绝；会话归档时删除，启动时清理超过 7 天的残留。中间脚本与查询结果写这里，不要写工作区根。
 - **定义不是私有的**：`.agents/agents/*/AGENT.md`、`.agents/teams/*/TEAM.md` 对文件工具可读——维护这棵树的人需要看别人怎么写的。写仍然走 `Define`（结构化 + 校验 + 写完 reload），不是 `Write`。
@@ -248,7 +248,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **派活类工具怎么调**：`Team` / `ListTeams` / `Collect` / `TeamSession` / `Spawn` 的参数、返回与"结果怎么回来"见 `handoff.md`。
 - **声明 `REPL` 就是代码模式**：`Bash` / `Read` / `Write` / `Grep` / `Glob` 自动进沙箱（引擎常量，不必列），模型面只留 `builtin` 里剩下的工具（`Team`、`TodoWrite`、`WebSearch`…）。"模型只有 REPL"因此是一行：`builtin: [REPL, Team, TeamSession, …]`。
 - **`REPL` 同时授予那五个工具**：只写 `[REPL]` 也能跑 shell，所以 `builtin` 不再逐项等于权限清单；把 `Bash` 写在 `REPL` 旁边是多余的（加载时打一条提示，运行时照样移进沙箱）。
-- **沙箱也要有 Bash 才谈得上沙箱**：agent 一旦有私有 knowledge，`Bash` 在两种形态下都不给（`REPL` 与其沙箱里的 shell 同样不给），因为 shell 无法被限制路径——详见 workspace 节与 knowledge 节。
+- **私有 knowledge 不影响 `Bash` / `REPL` 的可用性**：知识树靠写收口（`Write` 拒绝写知识目录，改走 `Knowledge` 工具），读仍按路径可见范围决定；不再因为私有知识收回 `Bash` 或沙箱里的 shell。
 - **不声明 `REPL` = 老行为**：`builtin` 全量注入，没有沙箱。
 - **`direct` 只在需要第三种形态时写**（比如 `builtin: [Bash, Read, REPL]` + `direct: [Bash, REPL]` 让 `Bash` 保持直连、`Read` 只在沙箱）。写了就以它为准；`--check-config` 会拦两种静默失效：`direct` 里有没声明的名字，或藏了工具却没注入 `REPL`。
 - **关掉 `REPL` 不会自动回落**：`settings.tools.repl.enabled=false` 时，声明了 `REPL` 的 agent 连 `Bash` / `Read` / `Write` / `Grep` / `Glob` 一起失去，模型面只剩非沙箱工具。要两种形态都成立（开着走程序批量，关着逐条直连），把同一份全量清单写进 `builtin` 和 `direct`，`direct` 里必须含 `REPL`，否则加载报错。
@@ -486,10 +486,9 @@ scope:
 - **内容不进 prompt**：注入的只是"可读哪些知识目录"的指路块，模型用 `Glob` / `Read` 自己取。
 - 三个位置：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`。目录与 `scope` 冲突时加载报错。
 - **三处用的是同一套解析，frontmatter 要求不因位置而变**。唯一的硬约束是 `scope` 不能与所在目录矛盾（私有目录里的 `scope: flow` 会被读成"私有，仅归属方可见"）；其余可省略并有派生规则：缺 `id` 取文件名（`foo.md` → `foo`），缺 `summary` 取正文第一段，缺 `status` 当 `active`。所以把条目在共享与私有之间搬动不会因为 frontmatter 少字段而失效。
-- **有私有 knowledge 就没有 `Bash`**：`.agents/agents/<agent>/knowledge/` 里存在可加载条目时，这个 agent 失去 `Bash`（`REPL` 隐含的也算），因为 shell 绕得开路径隔离，两者只能留一个。判据是"有可加载条目"——空目录、只有 `index.md`、或条目全部 `archived` 都不算，Bash 照给。`--check-config` 对这种组合给 warning，运行期首次调用报 `Bash is not available to an Agent that has private knowledge`。要让 agent 既能跑 shell 又读得到这些材料，把条目移到 `.agents/knowledge/`。
-- **team 级私有树不在这个判据里**：`.agents/teams/<team>/knowledge/` 对文件工具是隔离的（只有本 team 的 agent 读得到），但禁用 `Bash` 只看 agent 级目录。需要 shell 又需要私密材料时，别把材料放 agent 级私有目录。
+- **知识目录的写只走 `Knowledge` 工具**：`.agents/knowledge/`、`.agents/teams/<id>/knowledge/`、`.agents/agents/<id>/knowledge/` 下的页面、自动生成的 `index.md` 与派生索引都由 `Knowledge` 维护；`Write`/`Edit` 对这些路径报 `refusing to write ... with Write: knowledge pages are maintained by the Knowledge tool`。`Bash` 不受影响，也可以读这些目录；读的可见范围仍按位置与调用方身份决定。
 - `status` 可取 `active` / `archived`。`heron knowledge gc` 只归档**`status: active` 且 `expires_at`（RFC3339）已过期**的条目：不写 `expires_at` 就永不归档，写坏的字符串按"无过期"处理。条目按 `<topic>/<id>.md` 分组，索引在各知识根 `index.md`、`<topic>/index.md`、`.tags/<tag>.md` 自动生成；正文支持 `[[id]]` 页面链接与 `![[id]]` transclusion；派生 SQLite 索引在 `.agents/data/knowledge-index/knowledge.db`（可从文件重建）。
-- **写权限跟着位置走**：`.agents/knowledge/`（Flow 共享）任何 agent 都能写；`.agents/agents/<自己>/knowledge/` 与 `.agents/teams/<自己的 team>/knowledge/` 只有归属方能写；别人的写不了，`Write` 报 `path is outside what this tool can read`。所以"替别人改知识"没有合法路径——要么让它自己改，要么把这条挪进共享目录。
+- **文件工具的读范围按位置走**：`.agents/knowledge/`（Flow 共享）任何 agent 都能读；`.agents/agents/<自己>/knowledge/` 与 `.agents/teams/<自己的 team>/knowledge/` 只有归属方能读；别人的读不到，`Read` 报 `file not found`。写则一律不开放给文件工具（见上一条）。
 
 ## hooks
 

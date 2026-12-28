@@ -627,7 +627,7 @@ heron 的知识目录有三处，**全部不打包**：
 | `docs/configuration/agent.md` | 示例与字段说明去掉 `knowledge` |
 
 **不动的部分**（这些是目录级机制，与新字段无关）：
-`internal/knowledge/` 整体、`KnowledgePointer`、`bash_gate.go` 的 `hasPrivateKnowledge`、
+`internal/knowledge/` 整体、`KnowledgePointer`、
 `path_scope.go` 的路径过滤、`heron knowledge` CLI。
 
 #### 9.2.4 直接删除，known 集合保留一个空转键

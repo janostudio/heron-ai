@@ -22,13 +22,11 @@ func (t *TurnLoop) buildToolSchemas(agent types.AgentConfig) []types.JSONSchema 
 // wasted round trip and, worse, teaches it that the refusal is unreliable: it
 // sees Bash in its schema, calls it, gets a refusal, and has no way to tell
 // "this agent may not use Bash" from "that particular command was rejected".
-// Removing it from the schema makes the capability genuinely absent, which is
-// what the design says it is — an agent with private knowledge does not get
-// Bash, full stop.
+// Removing it from the schema makes the capability genuinely absent.
 //
 // withheld is a set rather than a predicate so this function stays free of
-// context and I/O: the caller computes the set once per turn (it is a directory
-// walk, not a per-token cost) and both enforcement points read the same answer.
+// context and I/O: the caller computes the set once per turn and both
+// enforcement points read the same answer.
 // A nil set withholds nothing, which is what keeps the ~30 test call sites that
 // use the public buildToolSchemas unaffected.
 func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.AgentConfig, withheld map[string]string) []types.JSONSchema {

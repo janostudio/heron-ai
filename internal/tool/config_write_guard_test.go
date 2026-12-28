@@ -67,23 +67,27 @@ func TestWriteToolRefusesConfigPathsInEditMode(t *testing.T) {
 	require.Equal(t, "old", string(data), "the edit must not land")
 }
 
-// Explicitly allowed: knowledge trees stay writable (they are read on demand
-// by path and are visible immediately), and ordinary files are untouched.
-func TestWriteToolAllowsKnowledgeAndOrdinaryFiles(t *testing.T) {
+// Knowledge trees are owned by the Knowledge tool: a raw Write would skip
+// scope resolution, dedup and the index rebuild, so Write refuses them and
+// points at the tool that owns the tree. Ordinary files stay writable.
+func TestWriteToolRefusesKnowledgeTreesAndAllowsOrdinaryFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := NewWriteTool(newTestWorkspace(t, dir))
 	ctx := agentAContext()
 
 	for _, target := range []string{
 		".agents/knowledge/shared.md",
+		".agents/knowledge/topic/index.md",
 		".agents/agents/a/knowledge/own.md",
+		".agents/teams/t1/knowledge/team.md",
 	} {
 		result, err := write.Execute(ctx, map[string]any{
 			"file": target, "content": "KNOWN\n", "mode": "create",
 		})
 		require.NoError(t, err)
-		require.True(t, result.Success, "%s: %s", target, result.Error)
-		require.FileExists(t, filepath.Join(dir, filepath.FromSlash(target)))
+		require.False(t, result.Success, "Write must refuse %s", target)
+		require.Contains(t, result.Error, "Knowledge", "the refusal must name the owning tool for %s", target)
+		require.NoFileExists(t, filepath.Join(dir, filepath.FromSlash(target)))
 	}
 
 	// A path merely containing .agents/ is not a config path: a project's own
@@ -162,16 +166,17 @@ func TestWriteToolConfigGuardResolvesAbsoluteTraversalAndSymlinkPaths(t *testing
 	_, statErr = os.Stat(filepath.Join(dir, ".agents", "settings.json"))
 	require.True(t, os.IsNotExist(statErr))
 
-	// The allowed trees stay writable through an absolute path too: knowledge
-	// entries are read by path and visible immediately.
+	// Knowledge trees stay refused through an absolute path too.
 	result, err := write.Execute(ctx, map[string]any{
 		"file": filepath.Join(dir, ".agents", "knowledge", "abs.md"), "content": "KNOWN\n", "mode": "create",
 	})
 	require.NoError(t, err)
-	require.True(t, result.Success, result.Error)
-	require.FileExists(t, filepath.Join(dir, ".agents", "knowledge", "abs.md"))
+	require.False(t, result.Success, "Write must refuse an absolute knowledge path")
+	require.Contains(t, result.Error, "Knowledge")
 
 	// Read is unaffected by the write guard.
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".agents", "knowledge"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".agents", "knowledge", "abs.md"), []byte("KNOWN\n"), 0o644))
 	read := NewReadTool(newTestWorkspace(t, dir))
 	readResult, err := read.Execute(ctx, map[string]any{"file": ".agents/knowledge/abs.md"})
 	require.NoError(t, err)

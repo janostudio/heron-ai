@@ -76,14 +76,16 @@ func TestWriteToolPassesPathRestrictionThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.Success, "Write must not reach the engine's session data")
 
-	// Positive controls. Without these the test would pass just as well on a
-	// WriteTool that returned failure unconditionally.
+	// Positive control. Without it the test would pass just as well on a
+	// WriteTool that returned failure unconditionally. Own knowledge is refused
+	// by the knowledge write guard, which names the owning tool.
 	result, err = write.Execute(agentAContext(), map[string]any{
 		"file": ".agents/agents/a/knowledge/own.md", "content": "OWN\n", "mode": "create",
 	})
 	require.NoError(t, err)
-	require.True(t, result.Success, result.Error)
-	require.FileExists(t, filepath.Join(dir, ".agents/agents/a/knowledge/own.md"))
+	require.False(t, result.Success, "knowledge writes go through the Knowledge tool")
+	require.Contains(t, result.Error, "Knowledge")
+	require.NoFileExists(t, filepath.Join(dir, ".agents/agents/a/knowledge/own.md"))
 
 	result, err = write.Execute(agentAContext(), map[string]any{
 		"file": "src/main.go", "content": "package main\n", "mode": "create",

@@ -250,7 +250,7 @@ Fixed constraints (always include them):
 - Reuse an existing topic; never create a near-synonym topic for the same subject.
 - Keep each entry body at most 800 characters; at most 20 entries per batch; at most 30 entries per topic.
 - Secret, token, password or personal private data must never be recorded.
-- If the agent declares Bash or REPL, its private knowledge would cost it the Bash tool, so prefer the team or flow layer for this agent's knowledge.`
+`
 
 // CompileRule asks the model for the extraction rule of one scope. The input is
 // the scope definition only: the previous rule text is never fed back, so a

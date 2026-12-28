@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/config"
-	"github.com/heron-ai/heron-engine/internal/knowledge"
 	"github.com/heron-ai/heron-engine/internal/metrics"
-	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -65,7 +63,6 @@ func checkConfigOnly(flowPath string) int {
 	printConditionalRules(defs)
 	printAgentOverrides()
 	printToolSurfaceWarnings(defs)
-	printPrivateKnowledgeBashWarnings(defs)
 	printBuiltinSkillWarnings(defs)
 	printUnknownSettingsWarnings()
 	printDispatchRecordWarnings(defs)
@@ -361,38 +358,6 @@ func printCronSpecs(defs *types.Definitions) {
 			state = "disabled"
 		}
 		fmt.Printf("cron %-20s expr=%q tz=%s team=%s %s next=%s\n", spec.ID, spec.Expr, tz, team, state, next)
-	}
-}
-
-// printPrivateKnowledgeBashWarnings reports Agents whose private knowledge tree
-// makes the tool gate withhold Bash at run time.
-//
-// The tree is read here because the definition alone cannot answer it: a
-// directory that is missing, empty, or holds only index.md protects nothing and
-// costs the Agent no tool. An unreadable tree is reported separately rather than
-// skipped — the gate treats it as private and withholds Bash, so staying quiet
-// would call the definition fine and let it fail on its first shell call.
-func printPrivateKnowledgeBashWarnings(defs *types.Definitions) {
-	if defs == nil {
-		return
-	}
-	files := storage.NewFileStore(".")
-	ctx := context.Background()
-	hasPrivate := make(map[string]bool, len(defs.Agents))
-	for name := range defs.Agents {
-		has, err := knowledge.HasPrivateEntries(ctx, files, name)
-		if err != nil {
-			fmt.Fprintf(os.Stderr,
-				"warning: agent %q: private knowledge tree could not be read (%v); Bash is withheld at run time rather than granted unread\n",
-				name, err)
-			continue
-		}
-		if has {
-			hasPrivate[name] = true
-		}
-	}
-	for _, warning := range config.PrivateKnowledgeBashWarnings(defs, hasPrivate) {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
 }
 

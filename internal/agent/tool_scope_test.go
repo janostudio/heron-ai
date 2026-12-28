@@ -161,6 +161,11 @@ func TestWriteToolDeniesForeignKnowledgeThroughRealTurnLoop(t *testing.T) {
 						"content": "A_OWN_2\n",
 						"mode":    "create",
 					}},
+					{ID: "call-3", Name: "Write", Arguments: map[string]any{
+						"file":    "notes/positive.txt",
+						"content": "PLAIN\n",
+						"mode":    "create",
+					}},
 				},
 			},
 			{Text: "done"},
@@ -188,11 +193,13 @@ func TestWriteToolDeniesForeignKnowledgeThroughRealTurnLoop(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// The foreign tree is untouched...
+	// The foreign tree is untouched, and the agent's own tree is refused by
+	// the knowledge write guard as well: pages are written through Knowledge.
 	require.NoFileExists(t, filepath.Join(root, ".agents/agents/b/knowledge/planted.md"))
-	// ...while the agent's own tree was written, which is what makes the
-	// assertion above mean "denied" rather than "the tool never ran".
-	require.FileExists(t, filepath.Join(root, ".agents/agents/a/knowledge/own-2.md"))
+	require.NoFileExists(t, filepath.Join(root, ".agents/agents/a/knowledge/own-2.md"))
+	// ...while an ordinary file landed, which is what makes the assertions
+	// above mean "refused" rather than "the tool never ran".
+	require.FileExists(t, filepath.Join(root, "notes/positive.txt"))
 }
 
 func TestToolScopeAndSpawnIdentityAgreeOnAgentID(t *testing.T) {

@@ -128,7 +128,7 @@ func (r *Runtime) runCall(
 			// not — the child runs under the target agent's definition but
 			// under its own request id — and naming the definition's tree
 			// would advertise a directory the filter denies to the actual
-			// caller. Same reasoning as internal/agent/bash_gate.go.
+			// caller.
 			agentID := configured.AgentID
 			if isSpawned {
 				agentID = spec.AgentID
