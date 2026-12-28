@@ -676,6 +676,15 @@ export function pollRowStates() {
     .catch(function () { scheduleRowPoll(); });
 }
 
+/* The workspace stream also dies half-open when the network drops, and it has
+ * no visibility change to wake it: ask for a fresh connection when the browser
+ * says it is online again. A stream that is still alive is left alone. */
+window.addEventListener("online", function () {
+  if (stateStreamDisabled || document.visibilityState === "hidden") { return; }
+  stopStateSync();
+  startStateStream();
+});
+
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "hidden") {
     stopStateSync();

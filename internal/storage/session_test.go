@@ -135,6 +135,56 @@ func TestJSONLSessionWriterSubscribeReplaysAndPublishes(t *testing.T) {
 	}
 }
 
+// A subscriber that dropped out mid-stream reconnects with Last-Event-ID, so
+// the events it missed must still be replayed from the JSONL log: the channel
+// the server dropped was the only copy in memory.
+func TestJSONLSessionWriterSubscribeReplaysAfterOfflineWindow(t *testing.T) {
+	store := NewFileStore(t.TempDir())
+	writer := NewJSONLSessionWriter(store)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	first, err := writer.Append(ctx, "flow-offline", LayerFlow, SessionEvent{EventHeader: types.EventHeader{Type: "one"}})
+	require.NoError(t, err)
+
+	// The first connection reads "one" and goes away; two events land while it
+	// is offline.
+	live, err := writer.Subscribe(ctx, "flow-offline", first.Seq)
+	require.NoError(t, err)
+	cancel()
+	select {
+	case _, ok := <-live:
+		require.False(t, ok, "the dropped connection must close its channel")
+	case <-time.After(time.Second):
+		t.Fatal("subscription did not close after context cancellation")
+	}
+
+	var cursor int64
+	for _, eventType := range []string{"two", "three"} {
+		appended, err := writer.Append(context.Background(), "flow-offline", LayerFlow, SessionEvent{EventHeader: types.EventHeader{Type: eventType}})
+		require.NoError(t, err)
+		cursor = appended.Seq
+	}
+
+	reconnected, reconnectCancel := context.WithCancel(context.Background())
+	defer reconnectCancel()
+	replayed, err := writer.Subscribe(reconnected, "flow-offline", first.Seq)
+	require.NoError(t, err)
+	var got []string
+	var lastSeq int64
+	deadline := time.After(time.Second)
+	for len(got) < 2 {
+		select {
+		case event := <-replayed:
+			got = append(got, event.Type)
+			lastSeq = event.Seq
+		case <-deadline:
+			t.Fatalf("missed events were not replayed: %v", got)
+		}
+	}
+	require.Equal(t, []string{"two", "three"}, got)
+	require.Equal(t, cursor, lastSeq)
+}
+
 func TestJSONLEvidenceStorePublishesAndReadsLatestRecord(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 	evidence := NewJSONLEvidenceStore(store)

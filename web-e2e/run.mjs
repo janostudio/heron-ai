@@ -231,6 +231,13 @@ const server = createServer(async (req, res) => {
       res.end();
       return;
     }
+    // A connection that dies half-open: headers arrive, then nothing ever
+    // comes. The page has to notice the silence and open a new stream.
+    if (subscribed === "fs_hung_stream") {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      await new Promise((resolve) => res.on("close", resolve));
+      return;
+    }
     streamServed = true;
     // A session that was already running when the page opened gets its own
     // frames: this is the case where the record is a snapshot of a turn that
@@ -1089,6 +1096,7 @@ function apiRouter(options = {}) {
         : id === "fs_tasks" ? files.taskRecord
         : id === "fs_task_live" ? files.taskLive
         : id === "fs_links" ? files.links
+        : id === "fs_hung_stream" ? Object.assign({}, files.single, { session: { id: "fs_hung_stream", status: "completed" } })
         : files.single;
 
     // The execution tree is its own endpoint in the server: the record page
@@ -1267,6 +1275,9 @@ function apiRouter(options = {}) {
       return route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
     }
     if (/^\/api\/sessions\/[^/]+\/stream$/.test(url.pathname)) {
+      if (options.hungStream) {
+        return route.continue();
+      }
       if (options.firstTurn) {
         return route.fulfill({ status: 200, headers: { "Content-Type": "text/event-stream" },
           body: files.streamFirstTurn });
@@ -3949,6 +3960,29 @@ await run("sidebar: a finished turn updates its row in place", async () => {
   check("刷新后会话行仍是同一节点", after.sameRow && after.kept);
   checkEqual("行状态跟着列表走", after.state, "waiting");
   check("行原地补出状态文字", after.label.includes("\u7b49\u5f85\u786e\u8ba4"), after.label);
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- stream: a quiet connection is reconnected by the watchdog ---------- */
+await run("stream: a connection that goes quiet is reconnected", async () => {
+  // A half-open connection never errors and never ends, so the page used to sit
+  // on it forever: no error, no retry, no events. The page counts a stream that
+  // has been silent past the heartbeat window as dead and opens a new one.
+  const { context, page, errors } = await newPage(browser, { hungStream: true });
+  await page.clock.install();
+  const streamRequests = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/sessions/fs_hung_stream/stream")) { streamRequests.push(request.url()); }
+  });
+  await page.goto(`${base}/s/fs_hung_stream`);
+  await page.waitForSelector(".chat .cs-node", { timeout: 5000 });
+  await page.waitForTimeout(300);
+  const opened = streamRequests.length;
+  await page.clock.runFor(60000);
+  await page.waitForTimeout(600);
+  check("静默超时后重新建流", streamRequests.length > opened,
+    "建流次数 " + opened + " -> " + streamRequests.length);
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });

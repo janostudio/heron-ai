@@ -225,6 +225,39 @@ func TestApprovalRequestDoesNotResendSessionID(t *testing.T) {
 		"the channel lets the server acknowledge the decision without waiting on the runtime")
 }
 
+// TestStreamWatchdogIsWired pins the reconnect path for a half-open stream. A
+// followed stream sends only a comment heartbeat when idle, so a connection
+// that dies without an error leaves the page silent for ever: the watchdog has
+// to compare timestamps (a hidden tab throttles timers), stop when closed, and
+// report the timeout to onError rather than swallowing it as AbortError.
+func TestStreamWatchdogIsWired(t *testing.T) {
+	script := pageScript(t)
+	require.Contains(t, script, "STREAM_STALE_MS", "the watchdog threshold must be named and exported")
+	require.Contains(t, script, "Date.now() - lastFrameAt <= STREAM_STALE_MS", "silence is measured on the clock, not in ticks")
+	require.Contains(t, script, `onError(new Error("stream timeout"))`, "a timeout has to reach onError, or no reconnect is scheduled")
+	require.Contains(t, script, "clearInterval(watchdog)", "stop() must release the watchdog timer")
+}
+
+// TestReplayedEventIsNotAppliedTwice: a reconnect replays from the cursor, so
+// an event at or below lastSeq is already folded. Pushing it again doubled the
+// turn on screen.
+func TestReplayedEventIsNotAppliedTwice(t *testing.T) {
+	script := pageScript(t)
+	require.Contains(t, script, `typeof event.seq === "number" && event.seq <= lastSeq`, "events at or below the cursor must be skipped")
+}
+
+// TestStaleRecordCacheIsReadAgain pins the cache TTL and the cursor it takes
+// with it: a cached history window left behind says there is nothing older to
+// load, so the reader can no longer walk back.
+func TestStaleRecordCacheIsReadAgain(t *testing.T) {
+	script := pageScript(t)
+	require.Contains(t, script, "RECORD_CACHE_TTL_MS", "the cache must expire")
+	require.Contains(t, script, "function dropHistoryWindows(sessionID)", "one helper drops a session cursor in every task scope")
+	require.Contains(t, script, "key.indexOf(sessionID + \"|\") === 0", "task-scoped cursors go with the bare key")
+	require.Contains(t, script, "RECORD_CACHE_TTL_MS) {\n    delete recordCache[sessionID];\n    dropHistoryWindows(sessionID);", "the TTL branch drops the cursor it invalidates")
+	require.Contains(t, script, "RECORD_DELTA_MAX_PAGES", "the delta catch-up must be bounded by pages")
+}
+
 // TestRunViewRefreshesOnTerminalTurn: the terminal turn event changes the
 // session runtime the run toolbar reads. Skipping the repaint there left the
 // run view showing the old running state until the next event or a tab switch.
