@@ -12,24 +12,26 @@ import (
 )
 
 func TestContextStatusMessageThresholds(t *testing.T) {
-	// Silent across the part of the window where the engine would not act:
-	// a hint that rides every request reads as "wrap the task up".
+	// Silent below the threshold: a conversation the engine would not act on
+	// has nothing for the model to do about it, and an early hint reads as
+	// "wrap the task up".
 	require.Nil(t, contextStatusMessage(0.10, 0.90))
 	require.Nil(t, contextStatusMessage(0.49, 0.90))
 	require.Nil(t, contextStatusMessage(0.84, 0.90))
+	require.Nil(t, contextStatusMessage(0.89, 0.90))
 
-	near := contextStatusMessage(0.86, 0.90)
-	require.NotNil(t, near)
-	require.Equal(t, "system", near.Role)
-	require.Contains(t, near.Content, "<context-status>")
-	require.Contains(t, near.Content, "usage_ratio: 0.86")
-	require.Contains(t, near.Content, "0.90 of the window")
-	require.NotContains(t, near.Content, "consider_compaction")
-	require.NotContains(t, near.Content, "finish the step in hand")
+	reached := contextStatusMessage(0.90, 0.90)
+	require.NotNil(t, reached)
+	require.Equal(t, "system", reached.Role)
+	require.Contains(t, reached.Content, "<context-status>")
+	require.Contains(t, reached.Content, "usage_ratio: 0.90")
+	require.Contains(t, reached.Content, "0.90 of the window")
+	require.NotContains(t, reached.Content, "consider_compaction")
+	require.NotContains(t, reached.Content, "finish the step in hand")
 
-	// The warning follows the configured threshold instead of a fixed ratio.
-	require.Nil(t, contextStatusMessage(0.59, 0.65))
-	require.NotNil(t, contextStatusMessage(0.61, 0.65))
+	// The threshold is the configured one, not a fixed ratio.
+	require.Nil(t, contextStatusMessage(0.64, 0.65))
+	require.NotNil(t, contextStatusMessage(0.65, 0.65))
 	require.Nil(t, contextStatusMessage(0.99, 0), "an unknown window carries no status")
 }
 
@@ -59,7 +61,7 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 	}}
 	loop := NewTurnLoop(model, &recordingToolExecutor{}, NewGuardrailChecker(nil, nil), NewRouteParser(),
 		NewHITLGate(time.Minute), NewHookExecutor(),
-		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: strings.Repeat("a", 200)}}})
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: strings.Repeat("a", 337)}}})
 	transcripts := &memoryTranscriptStore{}
 	loop.transcripts = transcripts
 	writer := &fakeSessionWriter{}
@@ -68,9 +70,10 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 	_, err := loop.Run(context.Background(), types.AgentConfig{
 		Name: "test-agent",
 		Context: types.ContextConfig{
-			// One 200-char user message estimates to 55 tokens, so 63 puts the
-			// request in the band just below the 0.90 compaction threshold.
-			MaxInputTokens: 63,
+			// A 337-char user message estimates to 90 tokens, exactly 0.90 of
+			// 100: at the threshold but not over it, so the request is sent
+			// without the engine compacting it first.
+			MaxInputTokens: 100,
 			Compactor:      "mechanical",
 		},
 		Loop: types.LoopConfig{MaxRounds: 1},
@@ -103,16 +106,16 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 // carries nothing new and must stay silent, and the next cycle warns again.
 func TestContextStatusMessageOncePerCycle(t *testing.T) {
 	manager := NewContextManager(types.ContextConfig{MaxInputTokens: 170})
-	// One message: role + 560-char content + fixed overhead estimates to 145
-	// tokens, which is 0.853 of 170 — inside the lead window below 0.90.
-	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: strings.Repeat("a", 560)}))
+	// One message: role + 600-char content + fixed overhead estimates to 155
+	// tokens, which is 0.91 of 170 — at the compaction threshold.
+	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: strings.Repeat("a", 600)}))
 
 	first := manager.ContextStatusMessage()
 	require.NotNil(t, first)
-	require.Contains(t, first.Content, "usage_ratio: 0.85")
+	require.Contains(t, first.Content, "usage_ratio: 0.91")
 	require.Nil(t, manager.ContextStatusMessage(), "the same cycle must not repeat the hint")
 
 	require.NoError(t, manager.Reset())
-	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: strings.Repeat("a", 560)}))
+	require.NoError(t, manager.AddMessage(types.Message{Role: "user", Content: strings.Repeat("a", 600)}))
 	require.NotNil(t, manager.ContextStatusMessage(), "a new cycle warns again")
 }
