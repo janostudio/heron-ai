@@ -42,7 +42,8 @@ func (h *Handler) previewRoots() []previewRoot {
 	if snapshot == nil || snapshot.Workspace == nil {
 		return roots
 	}
-	for _, candidate := range snapshot.Workspace.ReadRoots {
+	candidates := append(append([]string(nil), snapshot.Workspace.ReadRoots...), snapshot.Workspace.WriteRoots...)
+	for _, candidate := range candidates {
 		cleaned := strings.TrimSpace(candidate)
 		if cleaned == "" {
 			continue

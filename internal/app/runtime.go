@@ -174,11 +174,12 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	if definitions.Workspace != nil && definitions.Workspace.Type != "" && definitions.Workspace.Type != "local" {
 		workspaceService, err = workspace.New(*definitions.Workspace, workspaceRoot, injectEnv)
 	} else {
-		var readRoots []string
+		var readRoots, writeRoots []string
 		if definitions.Workspace != nil {
 			readRoots = definitions.Workspace.ReadRoots
+			writeRoots = definitions.Workspace.WriteRoots
 		}
-		workspaceService, err = workspace.NewLocalWithReadRoots(workspaceRoot, readRoots, injectEnv)
+		workspaceService, err = workspace.NewLocalWithRoots(workspaceRoot, readRoots, writeRoots, injectEnv)
 	}
 	if err != nil {
 		return nil, err
@@ -565,7 +566,8 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// and burn its calls on paths that never existed.
 	var readRootPaths []string
 	if definitions.Workspace != nil {
-		for _, root := range definitions.Workspace.ReadRoots {
+		roots := append(append([]string(nil), definitions.Workspace.ReadRoots...), definitions.Workspace.WriteRoots...)
+		for _, root := range roots {
 			root = strings.TrimSpace(root)
 			if root == "" {
 				continue

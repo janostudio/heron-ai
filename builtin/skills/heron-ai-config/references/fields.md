@@ -55,9 +55,10 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 选 | `type` | `local`（默认）/ `ssh` |
 | 选 | `ssh` | 远程工作区（`host` / `user` / `key` …） |
 | 选 | `read_roots` | 只读扩展根：根外目录对 `Read`/`Grep`/`Glob`/`CodeNav` 放行，写仍拒绝 |
+| 选 | `write_roots` | 读写扩展根：根外目录可 `Read` 也可 `Write`（如工作区外的 worktree 池）；路径仍按普通工作区路径解析 |
 
 - 工作区根 = 进程 cwd = `.agents/` 的上一级；继承顺序 Agent > Team > Flow。
-- `read_roots` 相对**进程 cwd** 解析，不按配置文件位置；条目失效被**跳过**（不报错），代价是读不到。
+- `read_roots` / `write_roots` 相对**进程 cwd** 解析，不按配置文件位置；条目失效被**跳过**（不报错），代价是读不到（写不到）。同一目录同时出现在两者时按可写处理。
 - **Bash 不受路径限制**（它是 `shell -c`，无法约束）——所以"放行读取"不等于"限制执行"。
 - **知识目录只能由 `Knowledge` 工具写**：`Write`/`Edit`（含 REPL 里的 `tools.Write`）对 `.agents/knowledge/`、`.agents/teams/<id>/knowledge/`、`.agents/agents/<id>/knowledge/` 一律拒绝，报 `refusing to write ... with Write: knowledge pages are maintained by the Knowledge tool`；条目由 `Knowledge(action="learn")` 蒸馏、`Knowledge(action="curate", apply=true)` 归档、`reindex` 重建索引。`Bash` 不受影响：私有 knowledge 不会收回 `Bash`，`Bash` 也可以读这些目录。
 - **对文件工具关闭的是两处**（与 `read_roots` 无关，改配置也打不开）：每个 owner 的私有 knowledge 子树（`.agents/agents/*/knowledge/`、`.agents/teams/*/knowledge/`，自己那份除外），以及整个 `.agents/data/`（唯一例外是调用方自己会话的临时目录，见下）。`Read`/`Write`/`Grep`/`Glob`/`CodeNav` 对它们报 `path is outside what this tool can read: <path>`——**不是** `file not found`，这个措辞是为了让调用方去换工具，而不是去改路径。
@@ -73,6 +74,8 @@ workspace:
   read_roots:
     - ../repos
     - ../shared-config
+  write_roots:
+    - ../repos/.pool
 ```
 
 ## Team（`.agents/teams/<name>.yml`）

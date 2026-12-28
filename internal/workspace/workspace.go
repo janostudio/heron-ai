@@ -66,6 +66,10 @@ type localWorkspace struct {
 	// 典型场景：engine 的 cwd 是 heron-ai/，而它要读的代码目录在上一级。
 	// 写入一律拒绝——只读扩展不是第二个 workspace。
 	readRoots []string
+	// writeRoots 是主 workspace 根之外允许 READ AND WRITE 的目录，已解析为
+	// 绝对路径。典型场景：池槽位放在 workspace 根外，编辑工具要能直接写它。
+	// 目录内的路径仍按普通 workspace 路径解析、受同一套 restriction 约束。
+	writeRoots []string
 }
 
 // NewLocal 构造本地执行后端。injectEnv 可选（可变参数）：传入时其键值会
@@ -82,6 +86,14 @@ func NewLocal(root string, injectEnv ...map[string]string) (Workspace, error) {
 // （工作区根之外的另一个目录）。路径校验按根拒绝，模型只能改走 Bash——而 Bash 不受
 // 这套校验约束，反而把边界绕过去了。给出一个显式的只读扩展比留这个后门安全。
 func NewLocalWithReadRoots(root string, readRoots []string, injectEnv ...map[string]string) (Workspace, error) {
+	return NewLocalWithRoots(root, readRoots, nil, injectEnv...)
+}
+
+// NewLocalWithRoots is NewLocalWithReadRoots plus writeRoots: directories
+// outside the workspace root that are readable and writable, for worktrees the
+// deployment keeps beside the workspace. A write root is resolved and checked
+// like an in-workspace path; a path under readRoots stays read-only.
+func NewLocalWithRoots(root string, readRoots, writeRoots []string, injectEnv ...map[string]string) (Workspace, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, errors.New("workspace root is required")
 	}
@@ -100,34 +112,71 @@ func NewLocalWithReadRoots(root string, readRoots []string, injectEnv ...map[str
 	if len(injectEnv) > 0 {
 		env = injectEnv[0]
 	}
-	normalizedRoots := make([]string, 0, len(readRoots))
-	for _, candidate := range readRoots {
+	normalizedReadRoots := normalizeExternalRoots(readRoots, "read-only root")
+	normalizedWriteRoots := normalizeExternalRoots(writeRoots, "write root")
+	// A root listed in both is writable: the wider permission wins, which is
+	// what an operator listing it twice would mean.
+	for _, root := range normalizedWriteRoots {
+		normalizedReadRoots = append(normalizedReadRoots, root)
+	}
+	return &localWorkspace{
+		root:       filepath.Clean(absolute),
+		injectEnv:  env,
+		readRoots:  dedupeClean(normalizedReadRoots),
+		writeRoots: dedupeClean(normalizedWriteRoots),
+	}, nil
+}
+
+// normalizeExternalRoots resolves the configured out-of-workspace roots once,
+// at construction: the permit checks are prefix comparisons, so a root kept in
+// its own spelling would never match the resolved path the tools open.
+//
+// A missing root is skipped rather than failing construction: these entries
+// are optional extensions of the workspace, and relative entries resolve
+// against the process cwd, so a config right in one deployment is wrong in
+// another. Refusing to start over it turns a missing convenience into an
+// outage.
+func normalizeExternalRoots(candidates []string, label string) []string {
+	out := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
 		if strings.TrimSpace(candidate) == "" {
 			continue
 		}
 		abs, absErr := filepath.Abs(candidate)
 		if absErr != nil {
-			return nil, fmt.Errorf("resolve read-only root %q: %w", candidate, absErr)
-		}
-		// Resolve symlinks once at construction: the permit check below is a
-		// prefix comparison, and a link recorded in its own spelling would
-		// never match the resolved path the tools actually open.
-		resolved, resolveErr := filepath.EvalSymlinks(abs)
-		if resolveErr != nil {
-			// A read-only root is an optional extension of the workspace, not a
-			// precondition for running: relative entries resolve against the
-			// process cwd, so a config that is right in one deployment is wrong
-			// in another. Refusing to start over it turns a missing convenience
-			// into an outage (test instance under /tmp, 2026-10-27).
 			continue
 		}
-		normalizedRoots = append(normalizedRoots, filepath.Clean(resolved))
+		resolved, resolveErr := filepath.EvalSymlinks(abs)
+		if resolveErr != nil {
+			continue
+		}
+		out = append(out, filepath.Clean(resolved))
 	}
-	return &localWorkspace{
-		root:      filepath.Clean(absolute),
-		injectEnv: env,
-		readRoots: normalizedRoots,
-	}, nil
+	return out
+}
+
+func dedupeClean(paths []string) []string {
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if _, ok := seen[p]; ok {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	return out
+}
+
+// permitsWriteRoot reports whether path (resolved, absolute) sits inside one
+// of the configured write roots.
+func (s *localWorkspace) permitsWriteRoot(path string) bool {
+	for _, root := range s.writeRoots {
+		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // permitsReadRoot reports whether path (resolved, absolute) sits inside one of

@@ -37,6 +37,18 @@ type WorkspaceConfig struct {
 	// workspace" and the model fell back to Bash, which does not enforce the
 	// same boundary.
 	ReadRoots []string `yaml:"read_roots,omitempty" json:"read_roots,omitempty"`
+	// WriteRoots lists directories outside the workspace root that the file
+	// tools may READ AND WRITE. They are the writable counterpart of
+	// ReadRoots: a path under WriteRoots is resolved like any in-workspace
+	// file and passes the same restrictions, while a path under ReadRoots
+	// stays read-only. Relative entries resolve against the process working
+	// directory.
+	//
+	// It exists for worktrees kept outside the workspace root (a pool of
+	// checked-out slots beside the workspace): without it the editor tools
+	// refuse every write there with "path escapes workspace", and the model
+	// falls back to Bash — bypassing the tool boundary and the edit checks.
+	WriteRoots []string `yaml:"write_roots,omitempty" json:"write_roots,omitempty"`
 }
 
 // SSHConfig holds connection parameters for a remote SSH workspace.

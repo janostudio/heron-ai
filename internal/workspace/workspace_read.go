@@ -225,13 +225,15 @@ func (s *localWorkspace) Write(ctx context.Context, req WriteRequest) (WriteResu
 	// does not write there", not "no such file" — the latter sends it looking
 	// for a spelling mistake instead of at the tool that owns the path.
 	if filepath.IsAbs(relative) {
-		// Read-only extension: the path is inside a configured read root, and
-		// a read root never becomes writable. Refused loudly for the reason in
-		// the comment above — a silent skip would let the model build on a file
-		// that was never written.
-		return WriteResult{}, fmt.Errorf("%w: %s (read-only root)", ErrPathOutsideWorkspace, relative)
-	}
-	if !req.Restrict.permitsWrite(relative) {
+		// Outside the workspace root. A configured write root is resolved and
+		// written like any workspace path; anything else out there — a read
+		// root included — is refused loudly for the reason in the comment
+		// above: a silent skip would let the model build on a file that was
+		// never written.
+		if !s.permitsWriteRoot(relative) {
+			return WriteResult{}, fmt.Errorf("%w: %s (read-only root)", ErrPathOutsideWorkspace, relative)
+		}
+	} else if !req.Restrict.permitsWrite(relative) {
 		return WriteResult{}, fmt.Errorf("%w: %s", ErrPathNotReadable, relative)
 	}
 	if err := contextErr(ctx); err != nil {
