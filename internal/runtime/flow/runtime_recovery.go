@@ -28,13 +28,6 @@ type liveIndex struct {
 	teams    map[string]bool
 }
 
-func (l liveIndex) running(event storage.SessionEvent) bool {
-	if event.TeamSessionID != "" {
-		return l.sessions[event.TeamSessionID]
-	}
-	return l.teams[event.TeamID]
-}
-
 func (r *Runtime) liveIndexFor(sessionID string) liveIndex {
 	return liveIndex{
 		sessions: r.liveTeamSessionsFor(sessionID),

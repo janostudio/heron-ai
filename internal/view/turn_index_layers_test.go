@@ -173,7 +173,7 @@ func TestHandleTurnEventsLayeredFallbackOnStaleIndex(t *testing.T) {
 	raw, err := records.FileStoreImpl.Read(indexPath)
 	require.NoError(t, err)
 	require.Greater(t, len(raw), 24)
-	require.NoError(t, records.FileStoreImpl.Write(indexPath, raw[:len(raw)-24]))
+	require.NoError(t, records.Write(indexPath, raw[:len(raw)-24]))
 
 	require.NotPanics(t, func() {
 		body := readTurnEventsRaw(t, handler, sessionID, "ft_1")

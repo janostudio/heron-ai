@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"path/filepath"
 )
 
@@ -356,8 +355,4 @@ func SessionLayerPath(sessionID string, layer EventLayer) (string, error) {
 		return "", err
 	}
 	return filepath.ToSlash(filepath.Join(base, layerFile(layer))), nil
-}
-
-func layerIndexLogPath(layer EventLayer) string {
-	return fmt.Sprintf("layer index %s", layerFile(layer))
 }
