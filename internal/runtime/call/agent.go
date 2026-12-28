@@ -3,6 +3,7 @@ package call
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/agentstore"
@@ -68,6 +69,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, req types.CallRequest) (typ
 		AgentID:            req.Call.AgentID,
 		AgentTurnID:        agentTurnID(req),
 		Attempt:            req.Attempt,
+		FreshContext:       truthyParam(req.DispatchParams, "fresh_context"),
 		RecoveryOf:         req.RecoveryOf,
 		ResumeCheckpointID: req.ResumeCheckpointID,
 		ResumeTaskID:       req.ResumeTaskID,
@@ -227,4 +229,14 @@ func newCallRecord(req types.CallRequest, name, kind, summary string, data map[s
 		Revision:  1,
 		CreatedAt: time.Now().UTC(),
 	}
+}
+
+// truthyParam reads a flag out of the dispatch params: absent or any other
+// spelling leaves it off, so a typo cannot silently reset a conversation.
+func truthyParam(params map[string]string, key string) bool {
+	switch strings.ToLower(strings.TrimSpace(params[key])) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }

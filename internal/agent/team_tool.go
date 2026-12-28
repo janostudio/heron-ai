@@ -111,6 +111,10 @@ func (t *TeamTool) Parameters() map[string]any {
 			"type":        "boolean",
 			"description": "Run the Team without blocking this turn (default true)",
 		},
+		"fresh_context": map[string]any{
+			"type":        "boolean",
+			"description": "Start the target Team's instance from a fresh conversation (default false): it keeps its task_key and records, but the earlier turns are not sent to the model again. Use it when the same task moves to a new phase whose earlier work is already summarised by records.",
+		},
 		"params": map[string]any{
 			"type": "object",
 			"description": "Structured values this dispatch hands to the Team's command calls and prompt (e.g. worktree_action, repo, task, branch). " +
@@ -196,6 +200,12 @@ func (t *TeamTool) Execute(ctx context.Context, params map[string]any) (*types.T
 	}
 	spec.TaskKey = taskKey
 	spec.DispatchParams = stringMapParam(params, "params")
+	if freshContext, _ := params["fresh_context"].(bool); freshContext {
+		if spec.DispatchParams == nil {
+			spec.DispatchParams = map[string]string{}
+		}
+		spec.DispatchParams["fresh_context"] = "true"
+	}
 	spec.Records = stringListParam(params, "records")
 	spec.TodoRefs = todoRefs
 	spec.DedupeKey = dedupeKey

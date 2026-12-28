@@ -160,3 +160,20 @@ func TestAgentExecutorPassesSteering(t *testing.T) {
 	runner.request.Steering()
 	require.Equal(t, 1, polls, "and it must be the same function the Flow published")
 }
+
+// fresh_context 由 dispatch params 决定；其它拼写保持原上下文，误拼不会静默复位。
+func TestAgentExecutorCarriesFreshContextFromDispatchParams(t *testing.T) {
+	runner := &captureAgentRunner{}
+	executor := NewAgentExecutor(runner)
+	req := agentExecutorRequest("")
+	req.DispatchParams = map[string]string{"fresh_context": "true"}
+
+	_, err := executor.Execute(context.Background(), req)
+	require.NoError(t, err)
+	require.True(t, runner.request.FreshContext)
+
+	req.DispatchParams = map[string]string{"fresh_context": "no"}
+	_, err = executor.Execute(context.Background(), req)
+	require.NoError(t, err)
+	require.False(t, runner.request.FreshContext)
+}

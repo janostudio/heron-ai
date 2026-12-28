@@ -210,6 +210,13 @@ func (t *TurnLoop) continueTranscript(ctx context.Context, req types.AgentReques
 	if id == "" {
 		return rendered, nil
 	}
+	// A dispatch carrying fresh_context starts this turn from the rendered
+	// prompt alone: the instance keeps its task identity and records, but the
+	// earlier turns stay out of the request. The transcript saved at the end of
+	// this turn then covers only the new conversation.
+	if req.FreshContext {
+		return rendered, nil
+	}
 	previous, err := t.transcripts.Load(ctx, id)
 	if err != nil || previous == nil {
 		// The transcript store is a cache, not the record. When there is nothing

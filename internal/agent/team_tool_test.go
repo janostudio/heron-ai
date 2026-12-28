@@ -268,3 +268,29 @@ func TestTeamToolFailedCallKeepsCompletedReply(t *testing.T) {
 	require.Contains(t, result.Content, "verify_write")
 	require.Contains(t, result.Content, "已提交并创建 PR #306")
 }
+
+// fresh_context 让同一个 task_key 的下一批从新对话开始；不带时保持续上下文。
+func TestTeamToolFreshContextParamReachesDispatchParams(t *testing.T) {
+	runner := &stubTeamRunner{answer: types.TeamCallOutcome{Status: "done", Reply: "ok"}}
+	tool := NewTeamTool(runner)
+
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"subagent_type": "owner",
+		"prompt":        "batch two",
+		"description":   "batch two",
+		"fresh_context": true,
+	})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Len(t, runner.specs, 1)
+	require.Equal(t, "true", runner.specs[0].DispatchParams["fresh_context"])
+
+	runner.specs = nil
+	_, err = tool.Execute(context.Background(), map[string]any{
+		"subagent_type": "owner",
+		"prompt":        "rework in the same batch",
+	})
+	require.NoError(t, err)
+	require.Len(t, runner.specs, 1)
+	require.NotContains(t, runner.specs[0].DispatchParams, "fresh_context")
+}

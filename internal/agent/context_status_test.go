@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,19 +12,25 @@ import (
 )
 
 func TestContextStatusMessageThresholds(t *testing.T) {
-	require.Nil(t, contextStatusMessage(0.10))
-	require.Nil(t, contextStatusMessage(0.49))
+	// Silent across the part of the window where the engine would not act:
+	// a hint that rides every request reads as "wrap the task up".
+	require.Nil(t, contextStatusMessage(0.10, 0.90))
+	require.Nil(t, contextStatusMessage(0.49, 0.90))
+	require.Nil(t, contextStatusMessage(0.84, 0.90))
 
-	consider := contextStatusMessage(0.60)
-	require.NotNil(t, consider)
-	require.Equal(t, "system", consider.Role)
-	require.Contains(t, consider.Content, "<context-status>")
-	require.Contains(t, consider.Content, "usage_ratio: 0.60")
-	require.Contains(t, consider.Content, "recommended_action: consider_compaction")
+	near := contextStatusMessage(0.86, 0.90)
+	require.NotNil(t, near)
+	require.Equal(t, "system", near.Role)
+	require.Contains(t, near.Content, "<context-status>")
+	require.Contains(t, near.Content, "usage_ratio: 0.86")
+	require.Contains(t, near.Content, "0.90 of the window")
+	require.NotContains(t, near.Content, "consider_compaction")
+	require.NotContains(t, near.Content, "finish the step in hand")
 
-	prioritize := contextStatusMessage(0.85)
-	require.NotNil(t, prioritize)
-	require.Contains(t, prioritize.Content, "recommended_action: prioritize_compaction")
+	// The warning follows the configured threshold instead of a fixed ratio.
+	require.Nil(t, contextStatusMessage(0.59, 0.65))
+	require.NotNil(t, contextStatusMessage(0.61, 0.65))
+	require.Nil(t, contextStatusMessage(0.99, 0), "an unknown window carries no status")
 }
 
 func TestContextManagerUsageRatioNeedsKnownWindow(t *testing.T) {
@@ -36,6 +43,13 @@ func TestContextManagerUsageRatioNeedsKnownWindow(t *testing.T) {
 	require.Zero(t, unknown.UsageRatio(), "a ratio against an unknown window is not a fact the model should act on")
 }
 
+func TestContextManagerCompactionThresholdReportsEffectiveValue(t *testing.T) {
+	manager := NewContextManager(types.ContextConfig{MaxInputTokens: 1000})
+	require.Equal(t, 0.90, manager.CompactionThreshold(), "default threshold applies when unset")
+	manager = NewContextManager(types.ContextConfig{MaxInputTokens: 1000, CompactionThreshold: 0.75})
+	require.Equal(t, 0.75, manager.CompactionThreshold())
+}
+
 // The status rides at the tail of the request and nowhere else: it describes
 // this request's size, so a copy persisted into the conversation or the
 // transcript would be read as the current usage long after it changed.
@@ -45,7 +59,7 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 	}}
 	loop := NewTurnLoop(model, &recordingToolExecutor{}, NewGuardrailChecker(nil, nil), NewRouteParser(),
 		NewHITLGate(time.Minute), NewHookExecutor(),
-		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "do the task"}}})
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: strings.Repeat("a", 200)}}})
 	transcripts := &memoryTranscriptStore{}
 	loop.transcripts = transcripts
 	writer := &fakeSessionWriter{}
@@ -54,11 +68,10 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 	_, err := loop.Run(context.Background(), types.AgentConfig{
 		Name: "test-agent",
 		Context: types.ContextConfig{
-			MaxInputTokens: 12,
-			// Mechanical compaction keeps the tail-of-turn summarisation from
-			// calling the mock model and overwriting the request lastMessages
-			// points at.
-			Compactor: "mechanical",
+			// One 200-char user message estimates to 55 tokens, so 63 puts the
+			// request in the band just below the 0.90 compaction threshold.
+			MaxInputTokens: 63,
+			Compactor:      "mechanical",
 		},
 		Loop: types.LoopConfig{MaxRounds: 1},
 	}, types.AgentRequest{
@@ -77,7 +90,7 @@ func TestContextStatusReachesTheRequestAndNotTheConversation(t *testing.T) {
 	require.Equal(t, "system", last.Role)
 	require.Contains(t, last.Content, "<context-status>")
 	require.Contains(t, last.Content, "usage_ratio:")
-	require.Contains(t, last.Content, "recommended_action: consider_compaction")
+	require.Contains(t, last.Content, "0.90 of the window")
 
 	require.NotEmpty(t, transcripts.saved)
 	for _, message := range transcripts.saved[len(transcripts.saved)-1].Messages {
