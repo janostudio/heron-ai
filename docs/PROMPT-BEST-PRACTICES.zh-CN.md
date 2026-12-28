@@ -76,12 +76,14 @@
 
 ### 6.2 上下文用量提示（方案 A，已落地）
 
-`internal/agent/context_status.go` 的 `contextStatusMessage` 在估算用量达到输入窗口的
-0.50（`consider_compaction`）/ 0.80（`prioritize_compaction`）时，以一条 system 消息附在
-本轮请求尾部（不进 `MessageContextManager`，也不进历史）：`<context-status>` 给出
-`usage_ratio` 与 `recommended_action`，要求模型在当步收尾、把下一轮需要的结论落盘。压缩仍
-由引擎按阈值自动执行，没有可调用的压缩工具。用量低于阈值或窗口未知（`MaxInputTokens <= 0`）
-时不出现；估算值来自 `MessageContextManager.UsageRatio()`。
+`internal/agent/context_status.go` 的 `contextStatusMessage` 只在估算用量达到
+`context.compaction_threshold`（默认 0.90，或配置的该值）时，以一条 system 消息附在本轮请求
+尾部（不进 `MessageContextManager`，也不进历史）：`<context-status>` 给出 `usage_ratio`，并
+说明压缩由引擎自动执行、无需调用工具、不要因此收尾或缩短任务。每个压缩周期最多出现一次
+（由 `contextStatusAdvised` 控制，压缩成功 / `Reset` / 用量回落到阈值以下后重置）。低于阈值
+或窗口未知（`MaxInputTokens <= 0`）时不出现；估算值来自 `MessageContextManager.UsageRatio()`。
+早期版本曾在 0.50 / 0.80 两档给出 `consider_compaction` / `prioritize_compaction` 并每轮附加，
+实测会让模型提前收尾，已移除。
 
 已知风险：提醒不一定被照做；估算有误差（估算器口径与压缩阈值一致）。
 
