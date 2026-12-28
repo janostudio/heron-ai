@@ -255,6 +255,9 @@ func (r *Runtime) resumeDispatchedTeam(
 		Error:      outcome.Error,
 		Failed:     outcome.Error != "",
 	}
+	if spec.DispatchedBy != nil {
+		signal.CallerSessionID = spec.DispatchedBy.TeamSessionID
+	}
 	if err := r.ResumeForToolResult(ctx, sessionID, signal); err != nil {
 		logging.Warn("durable recovery delivery failed", map[string]any{
 			"flow_session_id": sessionID,

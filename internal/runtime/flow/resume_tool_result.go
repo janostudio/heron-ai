@@ -31,10 +31,15 @@ type TeamResultSignal struct {
 	TeamID     string
 	CallerTeam string
 	CallID     string
-	Status     string
-	Reply      string
-	Records    []string
-	Error      string
+	// CallerSessionID is the TeamSession the call came from. An isolated caller
+	// runs on its own instance ("<fs>:<team>:<seq>"), so its transcript key and
+	// the activation that runs its wake-up turn both need that instance rather
+	// than the team id alone.
+	CallerSessionID string
+	Status          string
+	Reply           string
+	Records         []string
+	Error           string
 	// Failed says the call did not do its work. The answer text alone cannot
 	// carry this: a failure that reads like a sentence ("worker could not
 	// complete the task: ...") is indistinguishable from a result, and a turn
@@ -65,7 +70,7 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 		return err
 	}
 
-	transcriptID := callerTranscriptID(sessionID, signal.CallerTeam, signal.CallID)
+	transcriptID := callerTranscriptIDFor(sessionID, signal.CallerSessionID, signal.CallerTeam, signal.CallID)
 	transcript, loadErr := r.transcripts.Load(ctx, transcriptID)
 	if loadErr != nil || transcript == nil {
 		// The caller's own turn may still be running: its transcript is written
@@ -241,7 +246,7 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 		return nil
 	}
 	_, runErr := r.runTurnWithOrigin(ctx, r.definitions.Snapshot(), session, "", resultRelayBlocks(),
-		[]activation{{teamID: activator}}, turnOriginTool, scopeSince, nil, failure)
+		[]activation{r.toolResultActivation(ctx, session.ID, signal, activator)}, turnOriginTool, scopeSince, nil, failure)
 	if runErr != nil {
 		return fmt.Errorf("run turn for tool result: %w", runErr)
 	}
@@ -315,6 +320,53 @@ func callerTranscriptID(flowSessionID, teamID, callID string) string {
 		call = "agent"
 	}
 	return fmt.Sprintf("%s:%s:%s", flowSessionID, team, call)
+}
+
+// callerTranscriptIDFor keys the caller's conversation by its TeamSession when
+// that is known: an isolated instance's transcript is "<teamSessionID>:<call>",
+// which the team-only key never matches.
+func callerTranscriptIDFor(flowSessionID, callerSessionID, teamID, callID string) string {
+	if callerSessionID == "" {
+		return callerTranscriptID(flowSessionID, teamID, callID)
+	}
+	call := callID
+	if call == "" {
+		call = "agent"
+	}
+	return fmt.Sprintf("%s:%s", callerSessionID, call)
+}
+
+// toolResultActivation builds the activation that runs the caller's wake-up
+// turn. A shared caller needs only its team id; an isolated caller runs on its
+// own instance, so the activation carries that instance's identity (the Flow
+// refuses to run an isolated Team on the shared slot).
+func (r *Runtime) toolResultActivation(ctx context.Context, flowSessionID string, signal TeamResultSignal, activator string) activation {
+	wake := activation{teamID: activator}
+	if signal.CallerSessionID == "" {
+		return wake
+	}
+	instances, err := r.loadTeamInstances(ctx, flowSessionID)
+	if err != nil {
+		return wake
+	}
+	for _, list := range instances {
+		for _, instance := range list {
+			if instance.ID != signal.CallerSessionID {
+				continue
+			}
+			wake.sessionSeq = instance.SessionSeq
+			wake.taskKey = instance.TaskKey
+			wake.taskContextID = instance.TaskContextID
+			wake.taskDepth = instance.TaskDepth
+			wake.dispatchedBy = instance.DispatchedBy
+			wake.authorization = instance.Authorization
+			wake.subscriptions = instance.Subscriptions
+			wake.dispatchCount = instance.DispatchCount
+			wake.reopenCount = instance.ReopenCount
+			return wake
+		}
+	}
+	return wake
 }
 
 // settleCallerProgress retires the caller's progress records now that the call
