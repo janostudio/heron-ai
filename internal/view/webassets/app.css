@@ -681,6 +681,13 @@ body { overflow: hidden; }
 /* .turn-expand is a hook, not a look: the control wears .turn-process, the same
    fold the live renderer closes when a turn ends. */
 .history-note { margin: 0 0 14px; font-size: var(--fs-sm); }
+.older-bar { margin: 0 0 14px; }
+.older-bar[hidden] { display: none; }
+.older-bar button { appearance: none; border: 1px solid var(--border); background: var(--bg);
+  color: var(--text-2); border-radius: 8px; font: inherit; font-size: var(--fs-sm);
+  padding: 4px 10px; cursor: pointer; }
+.older-bar button:hover { background: var(--bg-hover); color: var(--text); }
+.older-bar button:disabled { cursor: default; color: var(--text-3); }
 
 /* Run board: the Flow's own shape. Teams are nodes, `can_activate` is an edge,
  * and the executing ones are lit. Nothing here describes the past, so a node

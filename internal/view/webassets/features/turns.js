@@ -5,7 +5,7 @@ import { cacheRate, clock, elapsed, stamp, tokenCount } from "../core/format.js"
 import { copyText, messageCopyButton, paintCode, renderCode, renderMarkdown } from "../core/render.js";
 import { languageForPath, parseJsonText } from "../core/code.js";
 import { shell } from "../core/refs.js";
-import { activeSessionID, askSlot, currentRecord, recallEpoch, setAskSlot } from "../core/state.js";
+import { activeSessionID, activeTaskKey, askSlot, currentRecord, recallEpoch, setAskSlot } from "../core/state.js";
 import { followChat, recordPane } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { humanSize, writeDraft } from "./composer.js";
@@ -424,8 +424,13 @@ function turnPagesOf(record) {
  * screen; a redraw makes a new one and drops the previous listener. */
 var olderScrollTeardown = null;
 
+/* Every renderChat is a new transcript: a page that comes back for an earlier
+ * one must not be appended to the transcript now on screen. */
+var chatGeneration = 0;
+
 export function renderChat(record) {
   var wrap = el("div", { class: "chat" });
+  var generation = ++chatGeneration;
   var turns = groupByTurn(record.events || []);
   var turnPages = turnPagesOf(record);
   fillTurnUsage(turns, record.turn_usage);
@@ -450,6 +455,23 @@ export function renderChat(record) {
    * bare "near the top" test would read those as a request. */
   var olderArmed = false;
   var OLDER_TOP_SLACK = 48;
+  /* A transcript that fits the viewport offers no scroll to trigger the walk
+   * back, so older pages are pulled in on mount until it overflows. Two pages
+   * per mount; a failed request stops that and leaves the button. */
+  var AUTO_FILL_MAX_PAGES = 2;
+  var autoFillState = "idle";
+  var autoFilledPages = 0;
+  var autoFillGrew = false;
+  var autoScope = activeTaskKey || "";
+  var olderButton = el("button", { type: "button", class: "older-button" },
+    "\u52a0\u8f7d\u66f4\u65e9\u7684\u56de\u5408");
+  olderButton.addEventListener("click", function () {
+    if (loadingOlder) { return; }
+    loadOlder(false);
+  });
+  var olderBar = el("div", { class: "older-bar" }, olderButton);
+  wrap.appendChild(olderBar);
+  syncOlderButton();
 
   function historyState() {
     return (currentRecord && currentRecord.history) || record.history || {};
@@ -463,15 +485,37 @@ export function renderChat(record) {
     if (olderScrollTeardown) { olderScrollTeardown(); olderScrollTeardown = null; }
   }
 
-  function loadOlder() {
+  function syncOlderButton() {
+    if (!olderBar) { return; }
+    olderBar.hidden = !hasOlder();
+    olderButton.disabled = loadingOlder;
+    olderButton.textContent = loadingOlder
+      ? "\u6b63\u5728\u52a0\u8f7d\u66f4\u65e9\u7684\u56de\u5408\u2026"
+      : "\u52a0\u8f7d\u66f4\u65e9\u7684\u56de\u5408";
+  }
+
+  function loadOlder(auto) {
     if (loadingOlder || !hasOlder()) { return; }
     var sessionID = recordSessionID(currentRecord) || recordSessionID(record);
     var before = historyState().oldestSeq || oldestSeqOf((currentRecord && currentRecord.events) || record.events);
     if (!sessionID || !before) { return; }
+    var scope = activeTaskKey || "";
+    /* A scroll pane clamps its scrollHeight to the viewport when the content
+     * fits, so growth is read from the content wrapper instead. */
+    var contentBefore = wrap.scrollHeight;
     loadingOlder = true;
+    autoFillGrew = false;
+    if (auto) { autoFillState = "loading"; autoFilledPages += 1; }
+    syncOlderButton();
 
     fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS + "&before=" + before)
       .then(function (page) {
+        /* The transcript on screen, or the task scope it reads from, may have
+         * moved while the page was in flight: a late page must not be merged
+         * into another conversation. */
+        if (generation !== chatGeneration || !wrap.isConnected) { return; }
+        if ((activeTaskKey || "") !== scope) { return; }
+        if ((recordSessionID(currentRecord) || recordSessionID(record)) !== sessionID) { return; }
         var pane = recordPane();
         var keepFromBottom = pane ? pane.scrollHeight - pane.scrollTop : 0;
         var olderTurns = groupByTurn(page.events || []);
@@ -486,29 +530,71 @@ export function renderChat(record) {
         questionGroups(olderTurns, (currentRecord && (currentRecord.turn_parents || currentRecord.nodes)) || []).forEach(function (group) {
           fragment.appendChild(renderQuestion(group, olderPages));
         });
-        wrap.insertBefore(fragment, wrap.firstChild);
+        wrap.insertBefore(fragment, olderBar ? olderBar.nextSibling : wrap.firstChild);
         // Inserting above the viewport must not move what the reader is looking at.
         if (pane) { pane.scrollTop = pane.scrollHeight - keepFromBottom; }
         syncAnswerBar();
+        autoFillGrew = wrap.scrollHeight > contentBefore;
       })
       .catch(function (error) {
+        if (auto) { autoFillState = "failed"; }
         if (error && error.unauthorized) { return; }
         syncRefreshNotice("\u8bfb\u53d6\u66f4\u65e9\u7684\u56de\u5408\u5931\u8d25\uff1a" + error.message);
       })
       .then(function () {
         loadingOlder = false;
         if (!hasOlder()) { teardownOlderScroll(); }
+        syncOlderButton();
+        /* Only a page that came back and made the transcript taller is followed
+         * by another one: a failure stays put for the button to retry. */
+        if (auto && autoFillState === "loading") {
+          if (autoFillGrew && autoFilledPages < AUTO_FILL_MAX_PAGES) {
+            autoFillState = "idle";
+            autoFillOlder();
+          } else {
+            autoFillState = "done";
+          }
+        }
       });
+  }
+
+  function autoFillOlder() {
+    if (generation !== chatGeneration || !wrap.isConnected) { return; }
+    if ((activeTaskKey || "") !== autoScope) { return; }
+    if (autoFillState !== "idle") { return; }
+    if (!hasOlder()) { autoFillState = "done"; return; }
+    if (autoFilledPages >= AUTO_FILL_MAX_PAGES) { autoFillState = "done"; return; }
+    var pane = recordPane();
+    if (!pane || pane.clientHeight <= 0) { return; }
+    if (pane.scrollHeight > pane.clientHeight + 1) { autoFillState = "done"; return; }
+    loadOlder(true);
+  }
+
+  function scheduleAutoFillOlder(tries) {
+    if (generation !== chatGeneration) { return; }
+    if (autoFillState !== "idle") { return; }
+    if (!hasOlder()) { autoFillState = "done"; return; }
+    if (typeof requestAnimationFrame !== "function") { return; }
+    var pane = recordPane();
+    if (!wrap.isConnected || !pane || pane.clientHeight <= 0) {
+      if (tries < 120) { requestAnimationFrame(function () { scheduleAutoFillOlder(tries + 1); }); }
+      return;
+    }
+    autoFillOlder();
   }
 
   function onOlderScroll() {
     var pane = recordPane();
     if (!wrap.isConnected || !pane) { return; }
-    if (pane.scrollTop > OLDER_TOP_SLACK) { olderArmed = true; return; }
+    var overflow = pane.scrollHeight - pane.clientHeight;
+    if (overflow <= 1) { return; }
+    /* An overflow smaller than the slack has no room to scroll that far: the
+     * top is reached once the overflow itself is passed. */
+    var slack = Math.max(1, Math.min(OLDER_TOP_SLACK, overflow - 1));
+    if (pane.scrollTop > slack) { olderArmed = true; return; }
     if (!olderArmed) { return; }
     olderArmed = false;
-    if (pane.scrollHeight <= pane.clientHeight + 1) { return; }
-    loadOlder();
+    loadOlder(false);
   }
 
   teardownOlderScroll();
@@ -543,6 +629,9 @@ export function renderChat(record) {
   setAskSlot(el("div", { class: "ask-slot" }));
   renderAskInto(askSlot, record);
   appendPendingUserMessages(wrap, recordSessionID(record) || currentSessionID());
+  /* The pane has a height only once the wrap is in the page: a transcript that
+   * fits the viewport is filled from the older pages on its own. */
+  scheduleAutoFillOlder(0);
   return wrap;
 }
 
