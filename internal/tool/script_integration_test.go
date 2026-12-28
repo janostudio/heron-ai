@@ -123,7 +123,8 @@ func TestScriptReadsStructuredToolResult(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, result.Success, "script failed: %s", result.Error)
-	assert.Equal(t, "true:1", result.Content)
+	// A single-call program carries the batch hint after its own output.
+	assert.Contains(t, result.Content, "true:1")
 }
 
 // Batch mode over the real stack: two reads, one round of tool work, ordered

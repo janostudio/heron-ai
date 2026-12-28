@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -357,7 +359,8 @@ func (s *scriptRun) eval(code string) (goja.Value, error) {
 		if errors.As(runErr, &interrupted) {
 			return nil, s.interruptedErr()
 		}
-		return nil, fmt.Errorf("script error: %s", thrownMessage(runErr))
+		message := thrownMessage(runErr)
+		return nil, fmt.Errorf("script error: %s%s", message, syntaxErrorContext(message, code))
 	}
 	return value, nil
 }
@@ -366,6 +369,42 @@ func (s *scriptRun) eval(code string) (goja.Value, error) {
 // A ToolCallError already carries the tool and the reason, so the frame only
 // adds a Go package path that the model cannot act on and pays for again on
 // every later round of the same turn.
+
+var syntaxErrorPosition = regexp.MustCompile(`Line (\d+):(\d+)`)
+
+// syntaxErrorContext appends the offending source line and a short fix hint to
+// a JavaScript syntax error. The runtime's message carries only a line/column
+// against the wrapped function body, which the model cannot map back without
+// counting lines; the usual slip (a missing brace or an unescaped quote) then
+// repeats on the next attempt.
+func syntaxErrorContext(message, code string) string {
+	if !strings.Contains(message, "SyntaxError") {
+		return ""
+	}
+	match := syntaxErrorPosition.FindStringSubmatch(message)
+	if len(match) < 2 {
+		return "\nHint: check brace/paren balance and quote escaping."
+	}
+	line, err := strconv.Atoi(match[1])
+	if err != nil {
+		return ""
+	}
+	// The program runs wrapped as "(function(){\n<body>\n})()", so the first
+	// body line is line 2 of the compiled source.
+	index := line - 2
+	lines := strings.Split(code, "\n")
+	if index < 0 || index >= len(lines) {
+		return "\nHint: check brace/paren balance and quote escaping."
+	}
+	source := strings.TrimSpace(lines[index])
+	if len(source) > 240 {
+		source = source[:240] + "..."
+	}
+	return fmt.Sprintf(
+		"\nSource line %d: %s\nHint: check brace/paren balance and quote escaping (template literals, backslashes). Multi-line Python belongs in a separate .py file, not inside a JS string.",
+		index+1, source)
+}
+
 func thrownMessage(err error) string {
 	var exception *goja.Exception
 	if errors.As(err, &exception) {
