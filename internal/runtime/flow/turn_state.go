@@ -156,18 +156,25 @@ func (r *Runtime) hasPendingToolTask(ctx context.Context, sessionID string) bool
 	return false
 }
 
-// hasPendingTeamCallFor is hasPendingTeamCall scoped to the Teams that ran in
-// this turn. With several turns live in one session, another turn's Team call
-// is not this turn's pending work, and reading it as such erased an answer
-// that was already complete.
+// hasPendingTeamCallFor reports whether a Team call THIS turn dispatched is
+// still out. Scoping by caller Team is not enough with several turns live in
+// one session: the entry Team runs every turn, so a call it dispatched in an
+// earlier turn looks like this turn's pending work and erased an answer that
+// was already complete. The Team turn that dispatched a call is recorded on
+// the task as agent_turn_id ("<team turn id>:<call>"), which is what decides
+// whether the call belongs to this turn.
 func (r *Runtime) hasPendingTeamCallFor(ctx context.Context, sessionID string, results []types.TeamTurnResult) bool {
 	if r.tasks == nil || sessionID == "" {
 		return false
 	}
 	teams := make(map[string]bool, len(results))
+	turns := make(map[string]bool, len(results))
 	for _, result := range results {
 		if result.Turn.TeamID != "" {
 			teams[result.Turn.TeamID] = true
+		}
+		if result.Turn.ID != "" {
+			turns[result.Turn.ID] = true
 		}
 	}
 	tasks, err := r.tasks.List(ctx)
@@ -181,12 +188,29 @@ func (r *Runtime) hasPendingTeamCallFor(ctx context.Context, sessionID string, r
 		if task.Status != types.ToolTaskQueued && task.Status != types.ToolTaskRunning {
 			continue
 		}
+		if agentTurn, _ := task.Arguments["agent_turn_id"].(string); agentTurn != "" && len(turns) > 0 {
+			if !dispatchedByTurn(agentTurn, turns) {
+				continue
+			}
+			return true
+		}
 		if len(teams) > 0 {
 			if caller, _ := task.Arguments["caller_team"].(string); caller != "" && !teams[caller] {
 				continue
 			}
 		}
 		return true
+	}
+	return false
+}
+
+// dispatchedByTurn reports whether a task's agent_turn_id ("<turn>:<call>")
+// belongs to one of the given Team turns.
+func dispatchedByTurn(agentTurnID string, turns map[string]bool) bool {
+	for turnID := range turns {
+		if agentTurnID == turnID || strings.HasPrefix(agentTurnID, turnID+":") {
+			return true
+		}
 	}
 	return false
 }
