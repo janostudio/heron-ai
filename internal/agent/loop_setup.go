@@ -8,17 +8,17 @@ import (
 )
 
 // WithPermissions rebuilds the tool policy from the runtime's global posture.
-// The built-in floor is merged in, so this can only add restrictions.
-func (t *TurnLoop) WithPermissions(posture types.PermissionsConfig, extraPhrases []string) *TurnLoop {
-	t.SetPermissions(posture, extraPhrases)
+// The built-in floor is merged in unless floor explicitly turns it off.
+func (t *TurnLoop) WithPermissions(posture types.PermissionsConfig, extraPhrases []string, floor types.ToolApprovalFloor) *TurnLoop {
+	t.SetPermissions(posture, extraPhrases, floor)
 	return t
 }
 
 // SetPermissions replaces the tool policy in place. Safe to call while turns
 // are running: readers take the policy through currentToolPolicy (or the copy
 // pinned in the turn's context), never the field directly.
-func (t *TurnLoop) SetPermissions(posture types.PermissionsConfig, extraPhrases []string) {
-	t.SetToolPolicy(NewPermissionPolicy(posture, extraPhrases))
+func (t *TurnLoop) SetPermissions(posture types.PermissionsConfig, extraPhrases []string, floor types.ToolApprovalFloor) {
+	t.SetToolPolicy(NewPermissionPolicy(posture, extraPhrases, floor))
 }
 
 func (t *TurnLoop) currentToolPolicy() ToolPolicy {

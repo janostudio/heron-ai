@@ -110,7 +110,8 @@ func (l *ConfigLoader) LoadLoggingSettings() types.LoggingConfig {
 }
 
 // LoadToolPolicyPhrases 读取 .agents/settings.json 的 tools.restricted_bash_phrases。
-// 这些短语会与内置安全底线合并，只增不减；文件缺失时返回 nil。
+// 这些短语会与内置安全底线合并，只增不减（关内置底线用 tools.approval_floor，
+// 且不影响这里配置的短语）；文件缺失时返回 nil。
 func (l *ConfigLoader) LoadToolPolicyPhrases() []string {
 	data, present := l.settingsBytes()
 	if !present {
@@ -125,6 +126,26 @@ func (l *ConfigLoader) LoadToolPolicyPhrases() []string {
 		return nil
 	}
 	return raw.Tools.RestrictedBashPhrases
+}
+
+// LoadApprovalFloor 读取 .agents/settings.json 的 tools.approval_floor 段。
+//
+// 两个键都是 *bool：键缺失返回 nil，语义是该内置底线生效（与没有这个配置项
+// 之前的行为一致）；显式 false 关闭对应底线。文件缺失或键缺失时返回零值。
+func (l *ConfigLoader) LoadApprovalFloor() types.ToolApprovalFloor {
+	data, present := l.settingsBytes()
+	if !present {
+		return types.ToolApprovalFloor{}
+	}
+	var raw struct {
+		Tools struct {
+			ApprovalFloor types.ToolApprovalFloor `json:"approval_floor"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return types.ToolApprovalFloor{}
+	}
+	return raw.Tools.ApprovalFloor
 }
 
 // LoadPermissions 读取 .agents/settings.json 的 permissions 段。

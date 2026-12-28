@@ -202,7 +202,7 @@ Built-in tools:
 | `Write` | Write a file | Classed as a write; passes policy and approval |
 | `Grep` | Content search | |
 | `Glob` | Path search | |
-| `Bash` | Run a shell command | Extra blocked phrases via `settings.json` `tools.restricted_bash_phrases` |
+| `Bash` | Run a shell command | Extra blocked phrases via `settings.json` `tools.restricted_bash_phrases`; the built-in floor is switched off by `tools.approval_floor.bash` |
 | `WebSearch` / `WebFetch` | Web data source | Configured on the engine, not the agent — see the `web` section below |
 | `CodeNav` | Symbol navigation over the workspace | |
 | `AskUserQuestion` | Ask the user and wait for an answer | |
@@ -438,8 +438,10 @@ file with `Bash` calls `Bash`, not `Write`, so `require: [Write]` leaves it
 unattended. Requiring `Bash` closes that path but gates every read too, because
 the entry is a tool name and the shell has no per-command granularity.
 `restricted_bash_phrases` in `settings.json` is the only mechanism that inspects
-what a command would do; `--check-config` warns when an Agent declares a program
-tool and still requires only a write tool.
+what a command would do (the built-in floor is on by default and switched off by
+`tools.approval_floor.bash: false`, a restart-required operator setting);
+`--check-config` warns when an Agent declares a program tool and still requires
+only a write tool.
 
 Approval is a durable checkpoint, not a blocking read from a terminal: the turn
 ends as `waiting_approval`, the pending approval carries the tool, the reason and

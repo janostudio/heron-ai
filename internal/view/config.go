@@ -199,9 +199,21 @@ func toolsSnapshot(settings map[string]any) map[string]any {
 		}
 	}
 	sort.Strings(phrases)
+	approvalFloor := map[string]any{"bash": true, "env_file_write": true}
+	if block := nestedObject(settings, "tools"); block != nil {
+		if object := nestedObject(block, "approval_floor"); object != nil {
+			if value, ok := object["bash"].(bool); ok {
+				approvalFloor["bash"] = value
+			}
+			if value, ok := object["env_file_write"].(bool); ok {
+				approvalFloor["env_file_write"] = value
+			}
+		}
+	}
 	return map[string]any{
 		"repl":                    repl,
 		"restricted_bash_phrases": phrases,
+		"approval_floor":          approvalFloor,
 		"image":                   optionalToolSnapshot(nestedObject(settings, "tools"), "image"),
 		"judge":                   optionalToolSnapshot(nestedObject(settings, "tools"), "judge"),
 		"speech":                  optionalToolSnapshot(nestedObject(settings, "tools"), "speech"),
@@ -514,6 +526,24 @@ func mergeTools(settings map[string]any, updates map[string]json.RawMessage) err
 				return fmt.Errorf("tools.restricted_bash_phrases must be a list of strings")
 			}
 			tools["restricted_bash_phrases"] = phrases
+		case "approval_floor":
+			fields := map[string]json.RawMessage{}
+			if err := json.Unmarshal(updates[name], &fields); err != nil {
+				return fmt.Errorf("tool approval_floor must be an object")
+			}
+			entry := ensureObject(tools, "approval_floor")
+			for _, field := range sortedRawKeys(fields) {
+				switch field {
+				case "bash", "env_file_write":
+					value, err := decodeBool(fields[field])
+					if err != nil {
+						return fmt.Errorf("tool approval_floor.%s must be true or false", field)
+					}
+					entry[field] = value
+				default:
+					return fmt.Errorf("tool approval_floor.%s is not an editable setting", field)
+				}
+			}
 		case "repl":
 			fields := map[string]json.RawMessage{}
 			if err := json.Unmarshal(updates[name], &fields); err != nil {

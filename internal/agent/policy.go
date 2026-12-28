@@ -51,7 +51,9 @@ type ToolPolicy interface {
 //	"permissions": {"shell": "allow"}
 //
 // is a statement about the machine, not a statement that wiping a directory needs
-// no second look. Configuration can add phrases, never remove these.
+// no second look. Configuration can add phrases, never remove these — the one
+// exception is the explicit opt-out in settings.json tools.approval_floor.bash
+// (false disables this list, never the configured phrases).
 var builtinBashPhrases = []string{
 	"rm -rf", "sudo ", "shutdown", "mkfs", "git reset --hard",
 }
@@ -65,26 +67,49 @@ var builtinBashPhrases = []string{
 // and no second, program-specific permission model to explain.
 type DefaultToolPolicy struct {
 	posture types.PermissionsConfig
-	phrases []string
+	// builtinPhrases 与 phrase 的区分是必须的：approval_floor.bash=false 只能关掉
+	// 内置短语，restricted_bash_phrases 配置的短语仍要生效。
+	builtinPhrases []string
+	phrase         []string
+	// bashFloor / envFileWriteFloor 为 false 时跳过对应的内置底线；
+	// 默认（未配置）为 true。
+	bashFloor         bool
+	envFileWriteFloor bool
 }
 
 // NewDefaultToolPolicy is the posture of a Flow that declares nothing: allow
 // everywhere, plus the built-in floor. It matches what every existing installation
 // did before this feature existed.
 func NewDefaultToolPolicy() *DefaultToolPolicy {
-	return NewPermissionPolicy(types.PermissionsConfig{}, nil)
+	return NewPermissionPolicy(types.PermissionsConfig{}, nil, types.ToolApprovalFloor{})
 }
 
-// NewPermissionPolicy builds the policy from the runtime's posture plus the extra
-// restricted Bash phrases from settings.json tools.restricted_bash_phrases.
+// NewPermissionPolicy builds the policy from the runtime's posture, the extra
+// restricted Bash phrases from settings.json tools.restricted_bash_phrases, and
+// the explicit floor switches from tools.approval_floor.
 //
 // Two sources rather than one because they answer different questions: the posture
 // says whether this machine may use a shell at all, the phrase list says which
-// individual commands need a human even then.
-func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string) *DefaultToolPolicy {
-	phrases := make([]string, 0, len(builtinBashPhrases)+len(extraPhrases))
-	seen := make(map[string]struct{}, len(builtinBashPhrases)+len(extraPhrases))
-	for _, phrase := range append(append([]string{}, builtinBashPhrases...), extraPhrases...) {
+// individual commands need a human even then. floor is the explicit opt-out: a
+// nil field (absent key) keeps that built-in floor enabled.
+func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string, floor types.ToolApprovalFloor) *DefaultToolPolicy {
+	builtin := normalizePhrases(builtinBashPhrases)
+	configured := normalizePhrases(extraPhrases)
+	return &DefaultToolPolicy{
+		posture:           posture.Normalize(),
+		builtinPhrases:    builtin,
+		phrase:            configured,
+		bashFloor:         floor.BashFloorEnabled(),
+		envFileWriteFloor: floor.EnvFileWriteFloorEnabled(),
+	}
+}
+
+// normalizePhrases lowercases, trims and de-duplicates a phrase list, dropping
+// empty entries: matching runs on the lowercased command text.
+func normalizePhrases(source []string) []string {
+	out := make([]string, 0, len(source))
+	seen := make(map[string]struct{}, len(source))
+	for _, phrase := range source {
 		normalized := strings.ToLower(strings.TrimSpace(phrase))
 		if normalized == "" {
 			continue
@@ -93,9 +118,9 @@ func NewPermissionPolicy(posture types.PermissionsConfig, extraPhrases []string)
 			continue
 		}
 		seen[normalized] = struct{}{}
-		phrases = append(phrases, normalized)
+		out = append(out, normalized)
 	}
-	return &DefaultToolPolicy{posture: posture.Normalize(), phrases: phrases}
+	return out
 }
 
 // Check evaluates one call.
@@ -139,13 +164,17 @@ func (p *DefaultToolPolicy) floorHit(name string, args map[string]any) (string, 
 		if strings.TrimSpace(command) == "" {
 			return "", false
 		}
-		for _, phrase := range p.phrases {
+		phrases := p.phrase
+		if p.bashFloor {
+			phrases = append(append([]string{}, p.builtinPhrases...), p.phrase...)
+		}
+		for _, phrase := range phrases {
 			if commandsPhrase(command, phrase) {
 				return fmt.Sprintf("shell command runs %q, which this engine always asks about", phrase), true
 			}
 		}
 	}
-	if name == "Write" {
+	if name == "Write" && p.envFileWriteFloor {
 		file := stringArg(args, "file")
 		if envPath(file) {
 			return fmt.Sprintf("writing %q touches an environment file, which this engine always asks about", file), true

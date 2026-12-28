@@ -45,12 +45,13 @@ type settingsSchema struct {
 	Knowledge types.KnowledgeConfig `json:"knowledge"`
 	Web       types.WebConfig       `json:"web"`
 	Tools     struct {
-		RestrictedBashPhrases []string               `json:"restricted_bash_phrases"`
-		Repl                  types.ScriptConfig     `json:"repl"`
-		Bash                  types.BashConfig       `json:"bash"`
-		Image                 types.ImageToolConfig  `json:"image"`
-		Judge                 types.JudgeToolConfig  `json:"judge"`
-		Speech                types.SpeechToolConfig `json:"speech"`
+		RestrictedBashPhrases []string                `json:"restricted_bash_phrases"`
+		Repl                  types.ScriptConfig      `json:"repl"`
+		Bash                  types.BashConfig        `json:"bash"`
+		Image                 types.ImageToolConfig   `json:"image"`
+		Judge                 types.JudgeToolConfig   `json:"judge"`
+		Speech                types.SpeechToolConfig  `json:"speech"`
+		ApprovalFloor         types.ToolApprovalFloor `json:"approval_floor"`
 	} `json:"tools"`
 	Permissions types.PermissionsConfig `json:"permissions"`
 	Env         map[string]string       `json:"env"`

@@ -19,6 +19,7 @@ model registry (endpoints and keys), `settings.json` is engine behavior.
 | `web` | `ConfigLoader.LoadWebSettings` | Data source for the `WebSearch` / `WebFetch` tools | restart |
 | `mcp` | `ConfigLoader.LoadMCPServers` | MCP servers connected at startup | restart |
 | `tools.restricted_bash_phrases` | `LoadToolPolicyPhrases` | Extra Bash policy phrases | hot (`update_settings`) |
+| `tools.approval_floor` | `LoadApprovalFloor` | Explicit switches for the two built-in safety floors (default: both on) | restart |
 | `tools.bash` / `tools.repl` / `tools.image` / `tools.judge` / `tools.speech` | `LoadScriptSettings`, `LoadImageToolSettings`, `LoadJudgeToolSettings`, `LoadSpeechToolSettings` | Optional tool sub-sections | restart |
 | `permissions` | `ConfigLoader.LoadPermissions` | Global posture: what a run on this machine may do without a human | hot (`update_settings`) |
 | `agents` | `ConfigLoader.LoadAgentOverrides` | Per-agent overrides of the model, tools and every other agent field | hot (`update_settings`) |
@@ -289,9 +290,41 @@ servers. A malformed section is an error, not a silent skip.
 ```
 
 Extra phrases merged into the builtin Bash safety floor. The list only grows —
-config cannot unblock a phrase the engine already refuses. It is a *per-command*
-backstop; the broader question ("may runs on this machine use a shell at all") is
-the `permissions` section [below](#permissions).
+config cannot unblock a phrase the engine already refuses (the one way to drop the
+built-in list is `tools.approval_floor.bash: false`, which never touches the phrases
+listed here). It is a *per-command* backstop; the broader question ("may runs on
+this machine use a shell at all") is the `permissions` section [below](#permissions).
+
+### tools.approval_floor
+
+```json
+{
+  "tools": {
+    "approval_floor": { "bash": false, "env_file_write": true }
+  }
+}
+```
+
+The two built-in safety floors are on by default; each key switches one off. A
+missing key means `true` (the floor applies), so an existing installation that
+never writes this section behaves exactly as before. An explicit `false` turns
+the floor off for that one case:
+
+- `bash` — the shell phrases `rm -rf`, `sudo `, `shutdown`, `mkfs`, `git reset --hard`
+  stop forcing approval. The posture still applies, and phrases added through
+  `tools.restricted_bash_phrases` still force approval.
+- `env_file_write` — writing a `.env*` file stops forcing approval. The rule is a
+  prefix match: `.env.local` and `.envrc` count too.
+
+Turning a floor off never loosens `permissions`: a `bash: ask` or `write: ask`
+posture still asks, and `deny` still refuses. Inside a `REPL` program a floor hit
+is refused when the Agent has HITL off (`step refused: ...`); with the floor off
+the step follows the posture and runs when the posture allows it, so an Agent
+with HITL off executes the statement directly.
+
+This section is **cold configuration**: it is read once at startup and is not in
+the `update_settings` whitelist, so the model cannot turn the floors off. Edit
+`.agents/settings.json` and restart the process.
 
 ### tools.bash
 
@@ -551,11 +584,13 @@ Each field is named after the tool it governs — there is no shared "network" o
   `repl` line would only create a second place to say the same thing.
 - **Omitting the section means `allow` everywhere**, which is what every
   installation did before the section existed.
-- **Two things are not configurable**, because a run that needs them needs a human:
-  a shell command containing `rm -rf`, `sudo `, `shutdown`, `mkfs` or
+- **Two built-in floors are on by default**, because a run that needs them needs a
+  human: a shell command containing `rm -rf`, `sudo `, `shutdown`, `mkfs` or
   `git reset --hard`, and a write to `.env`. Inside a program they behave like any
   other `ask`: the program pauses at that step.
   `tools.restricted_bash_phrases` adds phrases to the first, never removes these.
+  Both floors can be switched off explicitly through `tools.approval_floor`
+  ([above](#toolsapproval_floor)) — an operator-only, restart-required setting.
 
 One approval covers the whole program, and that includes the two floor rules above:
 a program approved under `bash: ask` may run a command the engine would otherwise

@@ -28,8 +28,8 @@ func TestTurnLoopSetPermissionsConcurrentWithDecisionIsRaceFree(t *testing.T) {
 				return
 			default:
 			}
-			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAsk}, []string{"curl | sh"})
-			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil)
+			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAsk}, []string{"curl | sh"}, types.ToolApprovalFloor{})
+			loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.ToolApprovalFloor{})
 		}
 	}()
 	for i := 0; i < 8; i++ {
@@ -58,7 +58,7 @@ func TestTurnLoopPinsToolPolicyPerTurn(t *testing.T) {
 	pinned := withToolPolicy(context.Background(), loop.currentToolPolicy())
 	require.Equal(t, ToolAllow, mustDecision(t, loop, pinned, "Bash"))
 
-	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionDeny}, nil)
+	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionDeny}, nil, types.ToolApprovalFloor{})
 
 	// The turn that pinned the old policy keeps its decision.
 	require.Equal(t, ToolAllow, mustDecision(t, loop, pinned, "Bash"))
@@ -77,7 +77,7 @@ func mustDecision(t *testing.T, loop *TurnLoop, ctx context.Context, tool string
 // SetPermissions; a reload's phrase list is honored on the next build.
 func TestSetPermissionsHonorsRestrictedPhrases(t *testing.T) {
 	loop := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
-	loop.SetPermissions(types.PermissionsConfig{}, []string{"terraform destroy"})
+	loop.SetPermissions(types.PermissionsConfig{}, []string{"terraform destroy"}, types.ToolApprovalFloor{})
 	decision, reason, err := loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
 		Agent: types.AgentConfig{Name: "a"},
 		Call:  types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
@@ -85,4 +85,33 @@ func TestSetPermissionsHonorsRestrictedPhrases(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ToolRequireApproval, decision)
 	require.Contains(t, reason, "terraform destroy")
+}
+
+// approval_floor 随 SetPermissions 一起进入新 policy：热重载后关闭的底线不能
+// 被悄悄恢复成默认，配置短语仍然生效。
+func TestSetPermissionsCarriesApprovalFloor(t *testing.T) {
+	loop := NewTurnLoop(nil, nil, nil, nil, nil, nil, nil)
+	off := false
+	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow},
+		[]string{"terraform destroy"}, types.ToolApprovalFloor{Bash: &off})
+
+	decision, _, err := loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "rm -rf tmp/"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolAllow, decision, "approval_floor.bash=false must survive SetPermissions")
+
+	decision, _, err = loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "terraform destroy"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolRequireApproval, decision, "configured phrases still apply")
+
+	// 再切回默认（nil）时底线恢复。
+	loop.SetPermissions(types.PermissionsConfig{Bash: types.PermissionAllow}, nil, types.ToolApprovalFloor{})
+	decision, _, err = loop.toolPolicyFor(context.Background()).Check(context.Background(), ToolPolicyRequest{
+		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "rm -rf tmp/"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ToolRequireApproval, decision)
 }

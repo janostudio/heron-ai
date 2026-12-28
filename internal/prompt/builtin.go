@@ -600,7 +600,8 @@ of your conversation, the files you read, or the reasons behind your plan.
 const permissionsAndApprovalTemplate = `## Permissions and Approval
 
 The runtime applies a permission posture — allow, ask or deny — to Bash, Write,
-WebSearch and WebFetch, and always asks about a few actions regardless of it:
+WebSearch and WebFetch. On top of it a built-in floor asks about a few actions
+regardless of the posture unless the operator turned that floor off in settings:
 shell commands such as ` + "`rm -rf`" + `, ` + "`sudo`" + `, ` + "`shutdown`" + `, ` + "`mkfs`" + ` or
 ` + "`git reset --hard`" + `, and writing a ` + "`.env*`" + ` file.
 

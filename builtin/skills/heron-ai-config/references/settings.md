@@ -18,6 +18,7 @@
 | `runtime` | 编排与并发的硬上限 | 全默认 |
 | `permissions` | `Bash` / `Write` / `WebSearch` / `WebFetch` 的审批姿态 | 全 `allow` |
 | `tools.restricted_bash_phrases` | 额外需要审批的命令片段 | 内置若干条 |
+| `tools.approval_floor` | 两条内置安全底线的显式开关（`bash` / `env_file_write`） | 两个都开（键缺失 = 生效） |
 | `tools.bash` | Bash 工具的默认预算 | 宽松兜底（30 分钟 / 2 分钟让出 / 1 分钟轮询） |
 | `tools.repl` | REPL 代码模式 | 关 |
 | `tools.image` / `judge` / `speech` | 三个可选能力工具 | 全关，见 `tools.md` |
@@ -99,7 +100,7 @@
 
 - 字段名就是工具名，不覆盖只读工具（`Read` / `Grep` / `Glob` / `CodeNav`）。
 - **全局**：这个运行时里的所有 Flow / Agent 都继承，不能按 agent 单独放宽。
-- 内置底线删不掉（受限 shell 短语、写 `.env` 之类），`restricted_bash_phrases` 只能加。
+- 内置底线默认生效（受限 shell 短语、写 `.env` 之类），`restricted_bash_phrases` 只能加；要关掉某一条内置底线，用 `tools.approval_floor` 的 `bash` / `env_file_write` 显式写 `false`（运维冷配置，需重启，`update_settings` 不接受）。关底线不放松 `permissions` 本身，也不影响 `restricted_bash_phrases`。
 - `REPL` 没有单独的权限配置：程序内某一步命中 `ask` 就地暂停（回合进 `waiting_approval`），
   批准后重放已完成步骤、从该步继续。
 - `ask` 需要有人能答：无人值守的常驻服务、Spawn 出来的子 agent 没有应答方，会一直挂起。
@@ -111,6 +112,7 @@
 | 子段 | 字段 | 说明 |
 |---|---|---|
 | `restricted_bash_phrases` | 数组 | 额外需要审批的命令片段。**整条命令文本的子串匹配**，会扫到 heredoc、引号内、grep 模式串 |
+| `approval_floor` | `bash` / `env_file_write` 两个布尔 | 内置安全底线的开关：键缺失或 `true` = 底线生效（默认），显式 `false` = 关闭对应底线。`bash` 关的是内置 5 条短语（`restricted_bash_phrases` 仍生效）；`env_file_write` 关的是写 `.env*` 的强制审批。需重启，模型不能通过 `update_settings` 修改 |
 | `bash` | `timeout_ms`(1800000) / `yield_time_ms`(120000) / `poll_timeout_ms`(60000) | Bash 的三项默认预算。默认给得宽松：引擎不知道业务的合理时长；已知业务耗时更短就自己写小值 |
 | `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | 代码模式；`enabled` 为 `false` 时声明了 `REPL` 的 agent 连代码工具一起失去 |
 | `image` / `judge` | `enabled` / `model` / `size` / `noul_threshold` 等 | 需要模型目录里有对应 `type` 的条目，见 `tools.md` |

@@ -256,6 +256,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	).WithPermissions(
 		definitions.Permissions,
 		definitions.ToolPolicyPhrases,
+		definitions.ApprovalFloor,
 	)
 
 	executors := call.NewRegistry()
@@ -706,7 +707,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		if defs == nil {
 			return
 		}
-		turnLoop.SetPermissions(defs.Permissions, defs.ToolPolicyPhrases)
+		turnLoop.SetPermissions(defs.Permissions, defs.ToolPolicyPhrases, defs.ApprovalFloor)
 		flowRuntime.SignalCronReload()
 	})
 	// The flow runtime is the only place that knows the session, the Team

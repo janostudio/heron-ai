@@ -36,7 +36,8 @@ export var CONFIG_LABELS = {
   catalog_budget: "\u5de5\u5177\u76ee\u5f55\u9884\u7b97",
   summary_model: "\u603b\u7ed3\u6a21\u578b",
   provider: "\u63d0\u4f9b\u65b9",
-  restricted_bash_phrases: "\u7981\u6b62\u547d\u4ee4\u7247\u6bb5"
+  restricted_bash_phrases: "\u7981\u6b62\u547d\u4ee4\u7247\u6bb5",
+  env_file_write: "\u7981\u6b62\u5199 .env \u6587\u4ef6"
 };
 
 // The order a reader expects, which is not the alphabetical order a JSON
@@ -47,7 +48,8 @@ export var CONFIG_FIELD_ORDER = {
     "max_active_team_sessions", "max_task_context_depth"],
   logging: ["level", "dir", "max_file_size", "max_backups", "retention_days"],
   permissions: ["bash", "write", "websearch", "webfetch"],
-  repl: ["enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"]
+  repl: ["enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"],
+  approval_floor: ["bash", "env_file_write"]
 };
 
 /* Definition fields as a reader names them.
@@ -444,6 +446,26 @@ export function configToolsCard(tools) {
     body.appendChild(configEditRows("repl", replValues, null, "tools.repl"));
   } else {
     body.appendChild(configValueRows("repl", repl, null));
+  }
+
+  var floor = tools.approval_floor || {};
+  var floorValues = {
+    bash: floor.bash === undefined ? true : floor.bash,
+    env_file_write: floor.env_file_write === undefined ? true : floor.env_file_write
+  };
+  body.appendChild(el("div", { class: "config-sub" }, "\u5185\u7f6e\u5b89\u5168\u5e95\u7ebf"));
+  if (configState.editing) {
+    var floorList = el("dl", { class: "config-rows" });
+    CONFIG_FIELD_ORDER.approval_floor.forEach(function (key) {
+      floorList.appendChild(el("dt", null, CONFIG_LABELS[key] || key));
+      floorList.appendChild(el("dd", null, configEditInput("tools.approval_floor." + key, floorValues[key], false)));
+    });
+    body.appendChild(floorList);
+  } else {
+    body.appendChild(configRows([
+      [CONFIG_LABELS.bash, formatConfigValue(floorValues.bash)],
+      [CONFIG_LABELS.env_file_write, formatConfigValue(floorValues.env_file_write)]
+    ]));
   }
 
   body.appendChild(el("div", { class: "config-sub" }, "\u7981\u6b62\u547d\u4ee4\u7247\u6bb5"));

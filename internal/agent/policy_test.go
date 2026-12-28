@@ -253,7 +253,7 @@ func TestIsContextLimitErrorDoesNotClassifyUnrelatedError(t *testing.T) {
 
 // 内置安全底线不能被配置清空；外部配置只能追加。
 func TestToolPolicyMergesDefaultsWithConfig(t *testing.T) {
-	policy := NewPermissionPolicy(types.PermissionsConfig{}, []string{"kubectl delete ns", " RM -RF ", ""})
+	policy := NewPermissionPolicy(types.PermissionsConfig{}, []string{"kubectl delete ns", " RM -RF ", ""}, types.ToolApprovalFloor{})
 
 	if decision, _, _ := policy.Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "git reset --hard HEAD"}},
@@ -273,7 +273,7 @@ func TestToolPolicyMergesDefaultsWithConfig(t *testing.T) {
 }
 
 func TestDefaultToolPolicyIgnoresEmptyConfig(t *testing.T) {
-	policy := NewPermissionPolicy(types.PermissionsConfig{}, nil)
+	policy := NewPermissionPolicy(types.PermissionsConfig{}, nil, types.ToolApprovalFloor{})
 	if decision, _, _ := policy.Check(context.Background(), ToolPolicyRequest{
 		Call: types.ToolCall{Name: "Bash", Arguments: map[string]any{"command": "sudo reboot"}},
 	}); decision != ToolRequireApproval {
@@ -320,4 +320,117 @@ func TestValidateContextBlocksRejectsCompressibleSystemBlock(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "system-placed and compressible")
+}
+
+func floorOf(bash, envFileWrite *bool) types.ToolApprovalFloor {
+	return types.ToolApprovalFloor{Bash: bash, EnvFileWrite: envFileWrite}
+}
+
+func boolRef(v bool) *bool { return &v }
+
+// tools.approval_floor 是内置底线的显式开关：键缺失（nil）= 与引入这个配置项之前
+// 逐字一致；显式 false 只关掉对应的那条底线，不放松 posture，也不能吞掉
+// restricted_bash_phrases 追加的短语。
+func TestPermissionPolicyApprovalFloor(t *testing.T) {
+	cases := []struct {
+		name    string
+		posture types.PermissionsConfig
+		phrases []string
+		floor   types.ToolApprovalFloor
+		tool    string
+		args    map[string]any
+		want    ToolDecision
+	}{
+		{
+			name:    "keys absent keeps the bash floor",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			floor:   types.ToolApprovalFloor{},
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "keys absent keeps the env file floor",
+			posture: types.PermissionsConfig{Write: types.PermissionAllow},
+			floor:   types.ToolApprovalFloor{},
+			tool:    "Write",
+			args:    map[string]any{"file": ".env.local"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "bash=false lets rm -rf follow the posture",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			floor:   floorOf(boolRef(false), nil),
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolAllow,
+		},
+		{
+			name:    "bash=false keeps restricted_bash_phrases",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			phrases: []string{"terraform destroy"},
+			floor:   floorOf(boolRef(false), nil),
+			tool:    "Bash",
+			args:    map[string]any{"command": "terraform destroy"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "bash=false does not touch the env file floor",
+			posture: types.PermissionsConfig{Write: types.PermissionAllow},
+			floor:   floorOf(boolRef(false), nil),
+			tool:    "Write",
+			args:    map[string]any{"file": ".env"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "env_file_write=false lets a .env write follow the posture",
+			posture: types.PermissionsConfig{Write: types.PermissionAllow},
+			floor:   floorOf(nil, boolRef(false)),
+			tool:    "Write",
+			args:    map[string]any{"file": ".env"},
+			want:    ToolAllow,
+		},
+		{
+			name:    "env_file_write=false does not touch the bash floor",
+			posture: types.PermissionsConfig{Bash: types.PermissionAllow},
+			floor:   floorOf(nil, boolRef(false)),
+			tool:    "Bash",
+			args:    map[string]any{"command": "sudo reboot"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "bash=false still honors a posture ask",
+			posture: types.PermissionsConfig{Bash: types.PermissionAsk},
+			floor:   floorOf(boolRef(false), nil),
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolRequireApproval,
+		},
+		{
+			name:    "bash=false still honors a posture deny",
+			posture: types.PermissionsConfig{Bash: types.PermissionDeny},
+			floor:   floorOf(boolRef(false), boolRef(false)),
+			tool:    "Bash",
+			args:    map[string]any{"command": "rm -rf tmp/"},
+			want:    ToolDeny,
+		},
+		{
+			name:    "env_file_write=false still honors a posture deny",
+			posture: types.PermissionsConfig{Write: types.PermissionDeny},
+			floor:   floorOf(nil, boolRef(false)),
+			tool:    "Write",
+			args:    map[string]any{"file": ".env"},
+			want:    ToolDeny,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := NewPermissionPolicy(tc.posture, tc.phrases, tc.floor)
+			decision, _, err := policy.Check(context.Background(), ToolPolicyRequest{
+				Call: types.ToolCall{Name: tc.tool, Arguments: tc.args},
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, decision)
+		})
+	}
 }

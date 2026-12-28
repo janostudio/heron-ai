@@ -379,6 +379,7 @@ const CONFIG_FIXTURE = {
   },
   tools: {
     repl: { enabled: true }, restricted_bash_phrases: [],
+    approval_floor: { bash: true, env_file_write: true },
     // Both opt-in tools on, image pinned to a model and judge left on 自动, so the
     // card has to render one of each state.
     image: { enabled: true, model: "gpt-image" },
