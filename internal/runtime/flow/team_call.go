@@ -304,6 +304,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		Status:        status,
 		Reply:         execution.result.Reply,
 		Error:         execution.result.Error,
+		Quiet:         quietOutcome(execution),
 		TeamSessionID: execution.session.ID,
 		TaskKey:       spec.TaskKey,
 		Reopened:      plan.reopened,
@@ -317,6 +318,18 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	// call must not report done and a successful one must not be skipped.
 	r.publishDispatchedTaskSummary(ctx, session, flowTurn, execution)
 	return outcome, nil
+}
+
+// quietOutcome reports whether the callee's route named nobody to wake: its
+// on_proceed table matched the recorded value with an empty target list. The
+// result still belongs to the caller's conversation, but it is an intermediate
+// round rather than a conclusion the caller has to relay.
+func quietOutcome(execution teamExecution) bool {
+	if execution.result.Error != "" {
+		return false
+	}
+	targets, explicit := fixedTargets(execution.binding, execution.result.Records)
+	return explicit && len(targets) == 0
 }
 
 // publishDispatchedTaskSummary publishes the bounded TaskSummary of a

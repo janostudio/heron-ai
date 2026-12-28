@@ -179,6 +179,11 @@ func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {
 	if task.Result != nil && !task.Result.Success {
 		signal.Failed = true
 	}
+	if task.Result != nil && task.Result.Metadata != nil {
+		if quiet, ok := task.Result.Metadata["quiet"].(bool); ok && quiet {
+			signal.Quiet = true
+		}
+	}
 	if task.Result != nil {
 		var payload struct {
 			Status  string   `json:"status"`

@@ -45,6 +45,11 @@ type TeamResultSignal struct {
 	// complete the task: ...") is indistinguishable from a result, and a turn
 	// that summarises it sounds like success.
 	Failed bool
+	// Quiet says the callee's route ended its round without addressing anybody
+	// (an on_proceed entry with no target). The answer is still appended to the
+	// caller's conversation, but it is an intermediate round, not a conclusion
+	// worth a wake-up turn.
+	Quiet bool
 }
 
 // ResumeForToolResult appends a finished Team call's answer to the caller's
@@ -170,6 +175,19 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 	transcript.UpdatedAt = time.Now().UTC()
 	if saveErr := r.transcripts.Save(ctx, *transcript); saveErr != nil {
 		return saveErr
+	}
+
+	// A quiet result is an intermediate round (the callee's route named no
+	// target): it stays in the caller's conversation for the next turn that
+	// does happen, but it does not start one of its own. A failure is never
+	// quiet — the caller has to see what failed.
+	if signal.Quiet && !signal.Failed && signal.Error == "" {
+		logging.Info("resume for tool result skipped: quiet route", map[string]any{
+			"flow_session_id": sessionID,
+			"team_id":         signal.TeamID,
+			"task_id":         signal.TaskID,
+		})
+		return nil
 	}
 
 	// Wait for the session to become idle. A Team's answer often lands while the
