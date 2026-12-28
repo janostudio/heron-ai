@@ -6,23 +6,18 @@ import (
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
-// contextStatusLead is how far below the compaction threshold the hint starts.
-// The engine already compacts on its own at ContextConfig.CompactionThreshold;
-// warning the model earlier than that is what makes it shorten the task, so
-// the hint only appears in the rounds immediately before compaction.
-const contextStatusLead = 0.05
-
 // contextStatusMessage renders the per-request <context-status> hint, or nil
-// while compaction is still ahead: a conversation that is merely long has
-// nothing to do about it, and a block that rides every request spends attention
-// on the common case. The threshold is the one the engine compacts at, so the
-// warning cannot drift from the event it announces.
+// below the compaction threshold: a conversation under that line has nothing
+// for the model to act on, and warning it earlier only makes the model shorten
+// the task while the engine was going to compact on its own. The threshold is
+// the one the engine compacts at, so the hint cannot drift from the event it
+// announces.
 //
 // The message is attached to one request, not added to the conversation: the
 // ratio it reports changes on every round, and a stale status in the history
 // would be read as the current one.
 func contextStatusMessage(ratio, compactionThreshold float64) *types.Message {
-	if compactionThreshold <= 0 || ratio < compactionThreshold-contextStatusLead {
+	if compactionThreshold <= 0 || ratio < compactionThreshold {
 		return nil
 	}
 	return &types.Message{
@@ -35,9 +30,9 @@ Compaction is automatic at %.2f of the window and the work carries on after it; 
 }
 
 // ContextStatusMessage returns the <context-status> hint for this request, or
-// nil when there is nothing new to say: usage is below the lead window, or the
-// hint for this cycle has already gone out. The cycle resets when usage falls
-// back below the lead window, which is what compaction does.
+// nil when there is nothing new to say: usage is below the compaction
+// threshold, or the hint for this cycle has already gone out. The cycle resets
+// when usage falls back below the threshold, which is what compaction does.
 func (m *MessageContextManager) ContextStatusMessage() *types.Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -49,7 +44,7 @@ func (m *MessageContextManager) ContextStatusMessage() *types.Message {
 	if m.config.MaxInputTokens > 0 {
 		ratio = float64(m.estimateMessagesLocked()) / float64(m.config.MaxInputTokens)
 	}
-	if ratio < threshold-contextStatusLead {
+	if ratio < threshold {
 		m.contextStatusAdvised = false
 		return nil
 	}
