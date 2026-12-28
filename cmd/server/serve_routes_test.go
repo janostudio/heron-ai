@@ -156,6 +156,29 @@ func TestWithMethodGuard(t *testing.T) {
 		}
 	})
 
+	// The first screen is read only too; a POST is refused with Allow: GET
+	// instead of falling through to the static handler's 404.
+	t.Run("session head is read only", func(t *testing.T) {
+		reached = 0
+		rr := httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/sessions/fs_x/head", nil))
+		if rr.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusMethodNotAllowed)
+		}
+		if allow := rr.Header().Get("Allow"); allow != http.MethodGet {
+			t.Fatalf("Allow = %q, want GET", allow)
+		}
+		if reached != 0 {
+			t.Fatalf("handler ran %d times", reached)
+		}
+		reached = 0
+		rr = httptest.NewRecorder()
+		guard.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/sessions/fs_x/head", nil))
+		if rr.Code != http.StatusOK || reached != 1 {
+			t.Fatalf("status = %d reached = %d, want 200/1", rr.Code, reached)
+		}
+	})
+
 	t.Run("session search is read only", func(t *testing.T) {
 		reached = 0
 		rr := httptest.NewRecorder()

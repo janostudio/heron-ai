@@ -63,6 +63,7 @@ var routePatterns = []routePattern{
 	{"/api/sessions/{id}", []string{http.MethodPatch}},
 	{"/api/sessions/{id}/turns", []string{http.MethodPost}},
 	{"/api/sessions/{id}/record", []string{http.MethodGet}},
+	{"/api/sessions/{id}/head", []string{http.MethodGet}},
 	{"/api/sessions/{id}/nodes", []string{http.MethodGet}},
 	{"/api/sessions/{id}/turns/{turn_id}/events", []string{http.MethodGet}},
 	{"/api/sessions/{id}/trace", []string{http.MethodGet}},

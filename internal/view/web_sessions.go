@@ -36,6 +36,12 @@ type sessionRow struct {
 	// is not showing subscribes from here, so the stream carries what happens
 	// next instead of the transcript it already has.
 	LatestSeq int64 `json:"latest_seq,omitempty"`
+	// Interrupted says a previous run left an execution unfinished in this
+	// session; it is the row-sized answer of the recovery status endpoint. The
+	// sidebar reads it instead of probing /recovery per row.
+	Interrupted bool `json:"interrupted,omitempty"`
+	// RecoveryCount is how many executions are unfinished (Interrupted is its>0 form).
+	RecoveryCount int `json:"recovery_count,omitempty"`
 }
 
 // HandleSessionList returns the session index.
@@ -61,6 +67,12 @@ type sessionBusyRuntime interface {
 type sessionBusySetRuntime interface {
 	BusySessions(ctx context.Context, sessionIDs []string) map[string]bool
 }
+
+// sessionRecoveryRuntime answers the batch recovery question for a whole list
+// in one pass: whether each session is running and whether a previous run left
+// an execution unfinished. It is the shared contract the flow runtime
+// implements, aliased so the two cannot drift apart.
+type sessionRecoveryRuntime = types.RecoveryFlagRuntime
 
 func (h *Handler) HandleSessionList(w http.ResponseWriter, r *http.Request) {
 	if h.files == nil {
@@ -122,6 +134,13 @@ func (h *Handler) sessionRows(ctx context.Context, sessions []sessionlist.Sessio
 	if batch, ok := h.runtime.(sessionBusySetRuntime); ok {
 		busySet = batch.BusySessions(ctx, busyIDs)
 	}
+	// The recovery fold runs over the same session set, in one batch: the list
+	// row carries the interrupted flag so the sidebar no longer asks /recovery
+	// per row. A runtime without the batch form leaves the flags zero.
+	var recoverySet map[string]types.RecoveryFlag
+	if batch, ok := h.runtime.(sessionRecoveryRuntime); ok {
+		recoverySet = batch.RecoveryFlags(ctx, busyIDs)
+	}
 	rows := make([]sessionRow, 0, len(sessions))
 	for _, session := range sessions {
 		state := session.State
@@ -144,17 +163,28 @@ func (h *Handler) sessionRows(ctx context.Context, sessions []sessionlist.Sessio
 				state = sessionlist.StateRunning
 			}
 		}
+		flag := recoverySet[session.ID]
+		if recoverySet == nil && !session.Archived {
+			// No batch recovery from the runtime: the derived session_state row
+			// answers the interrupted flag from the same flow-layer fold, when
+			// its index is fresh. A stale or missing index leaves the zero value.
+			if derived, ok := sessionlist.SessionStateFor(h.files, session.ID); ok && derived.Interrupted {
+				flag = types.RecoveryFlag{Interrupted: true, Count: 1}
+			}
+		}
 		rows = append(rows, sessionRow{
-			ID:        session.ID,
-			Title:     session.Title,
-			Turns:     session.Turns,
-			Tokens:    session.Tokens,
-			State:     string(state),
-			UpdatedAt: session.UpdatedAt,
-			Source:    session.Source,
-			SourceRef: session.SourceRef,
-			Archived:  session.Archived,
-			LatestSeq: session.LatestSeq,
+			ID:            session.ID,
+			Title:         session.Title,
+			Turns:         session.Turns,
+			Tokens:        session.Tokens,
+			State:         string(state),
+			UpdatedAt:     session.UpdatedAt,
+			Source:        session.Source,
+			SourceRef:     session.SourceRef,
+			Archived:      session.Archived,
+			LatestSeq:     session.LatestSeq,
+			Interrupted:   flag.Interrupted,
+			RecoveryCount: flag.Count,
 		})
 	}
 	return rows
@@ -164,22 +194,26 @@ func (h *Handler) sessionRows(ctx context.Context, sessions []sessionlist.Sessio
 // carry: what a row's state, cursor and counters say, without the title and
 // source labels that only the first list load needs.
 type sessionStateRow struct {
-	ID        string    `json:"id"`
-	State     string    `json:"state"`
-	LatestSeq int64     `json:"latest_seq,omitempty"`
-	Turns     int       `json:"turns"`
-	Tokens    int64     `json:"tokens"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID            string    `json:"id"`
+	State         string    `json:"state"`
+	LatestSeq     int64     `json:"latest_seq,omitempty"`
+	Turns         int       `json:"turns"`
+	Tokens        int64     `json:"tokens"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	Interrupted   bool      `json:"interrupted,omitempty"`
+	RecoveryCount int       `json:"recovery_count,omitempty"`
 }
 
 func compactSessionRow(row sessionRow) sessionStateRow {
 	return sessionStateRow{
-		ID:        row.ID,
-		State:     row.State,
-		LatestSeq: row.LatestSeq,
-		Turns:     row.Turns,
-		Tokens:    row.Tokens,
-		UpdatedAt: row.UpdatedAt,
+		ID:            row.ID,
+		State:         row.State,
+		LatestSeq:     row.LatestSeq,
+		Turns:         row.Turns,
+		Tokens:        row.Tokens,
+		UpdatedAt:     row.UpdatedAt,
+		Interrupted:   row.Interrupted,
+		RecoveryCount: row.RecoveryCount,
 	}
 }
 

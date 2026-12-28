@@ -116,6 +116,9 @@ type recordPageOptions struct {
 	// header cannot disagree.
 	TaskKey    string
 	taskThread *taskThread
+	// Fields is how much of each event's payload the page sends; it decides
+	// what the page budget is measured against.
+	Fields eventFieldMode
 }
 
 // turnPage is one user-visible turn: the question the user asked plus every
@@ -173,7 +176,7 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 	spent := 0
 	for start > 0 && cut-start < opts.TurnsLimit {
 		next := groups[start-1]
-		size := estimateEventBytes(next.events)
+		size := estimateEventBytes(next.events, opts.Fields)
 		if cut-start > 0 && spent+size > pageBudget {
 			break
 		}
@@ -185,16 +188,16 @@ func buildTurnPageView(facts *eval.SessionFacts, opts recordPageOptions, recalle
 	events := make([]eventView, 0, len(sessionEvents)+defaultTurnEvents)
 	foldedEvents := 0
 	for _, event := range sessionEvents {
-		events = append(events, projectEvent(event))
+		events = append(events, projectEvent(event, opts.Fields))
 	}
 	turns := make([]turnPageView, 0, len(selected))
 	turnUsage := make(map[string]any)
 	sessions := indexTeamSessions(facts.Events)
 	for _, group := range selected {
-		kept, folded := foldTurnEvents(group.events, opts.MaxEvents, opts.MaxBytes)
+		kept, folded := foldTurnEvents(group.events, opts.MaxEvents, opts.MaxBytes, opts.Fields)
 		foldedEvents += folded
 		for _, event := range kept {
-			events = append(events, projectEvent(event))
+			events = append(events, projectEvent(event, opts.Fields))
 		}
 		pageTurn := projectTurnPage(facts, group, len(group.events), folded, sessions)
 		if opts.taskThread != nil && !opts.taskThread.flowTurns[group.root] {
@@ -309,14 +312,14 @@ func rootOf(id string, parent map[string]string) string {
 // foldTurnEvents keeps the question and the answer of a turn that is too large
 // to send whole, and reports how many events it left out. A reader who wants
 // the process asks for it with the turn endpoint.
-func foldTurnEvents(events []storage.SessionEvent, maxEvents, maxBytes int) ([]storage.SessionEvent, int) {
+func foldTurnEvents(events []storage.SessionEvent, maxEvents, maxBytes int, fields eventFieldMode) ([]storage.SessionEvent, int) {
 	if maxEvents <= 0 {
 		maxEvents = defaultTurnEvents
 	}
 	if maxBytes <= 0 {
 		maxBytes = defaultTurnBytes
 	}
-	if len(events) <= maxEvents && estimateEventBytes(events) <= maxBytes {
+	if len(events) <= maxEvents && estimateEventBytes(events, fields) <= maxBytes {
 		return events, 0
 	}
 
@@ -335,13 +338,14 @@ func foldTurnEvents(events []storage.SessionEvent, maxEvents, maxBytes int) ([]s
 	return kept, len(events) - len(kept)
 }
 
-// estimateEventBytes sizes a turn before sending it: the payload is already
-// decoded, so the estimate measures the bytes that will actually be written
-// instead of guessing from the event count.
-func estimateEventBytes(events []storage.SessionEvent) int {
+// estimateEventBytes sizes a turn before sending it, measured on what the
+// response will actually carry: the projected event view, not the stored
+// payload. Sizing the raw payload made a page budget that no longer matched
+// the bytes sent once the large subtrees are projected away.
+func estimateEventBytes(events []storage.SessionEvent, fields eventFieldMode) int {
 	total := 0
 	for _, event := range events {
-		encoded, err := json.Marshal(event)
+		encoded, err := json.Marshal(projectEvent(event, fields))
 		if err != nil {
 			continue
 		}

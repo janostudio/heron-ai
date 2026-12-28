@@ -65,9 +65,18 @@ func (s *JSONLEvidenceStore) Publish(ctx context.Context, sessionID string, reco
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := filepath.Join(".agents", "data", "sessions", sessionID, "evidence.jsonl")
+	offset := int64(0)
+	if sizer, ok := s.fileStore.(FileReaderAt); ok {
+		if size, err := sizer.Size(path); err == nil {
+			offset = size
+		}
+	}
 	if err := s.fileStore.Append(path, data); err != nil {
 		return fmt.Errorf("append evidence record: %w", err)
 	}
+	// The record's byte range travels beside the log: a reader of one record
+	// then reads that range instead of the whole evidence log.
+	_ = appendLayerIndexRecord(s.fileStore, path, LayerIndex{Seq: int64(record.Revision), Offset: offset, Length: int64(len(data))})
 	return nil
 }
 
@@ -122,6 +131,20 @@ func (s *JSONLEvidenceStore) listAll(ctx context.Context, sessionID string) ([]t
 	defer s.mu.Unlock()
 
 	path := filepath.Join(".agents", "data", "sessions", sessionID, "evidence.jsonl")
+	// With the byte-range index the records are read page by page through
+	// ReadRange; a log written before the index (or interrupted mid-write)
+	// falls back to reading the whole file, exactly as before.
+	if ranged, indexed, err := ReadLayerEventBytes(context.Background(), s.fileStore, path, 0, int64(^uint64(0)>>1)); err == nil && indexed && len(ranged) > 0 {
+		records := make([]types.SharedRecord, 0, len(ranged))
+		for _, line := range ranged {
+			var record types.SharedRecord
+			if err := json.Unmarshal(line, &record); err != nil {
+				return nil, fmt.Errorf("decode evidence record: %w", err)
+			}
+			records = append(records, record)
+		}
+		return records, nil
+	}
 	data, err := s.fileStore.Read(path)
 	if err != nil {
 		return nil, err

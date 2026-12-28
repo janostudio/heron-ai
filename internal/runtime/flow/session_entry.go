@@ -415,6 +415,21 @@ func (r *Runtime) foldRecovery(
 	events []storage.SessionEvent,
 	session types.FlowSession,
 ) (types.FlowSession, []types.InterruptedExecution, []types.RecoveryEvent) {
+	return r.foldRecoverySnapshot(ctx, sessionID, lastSeq, events, session, nil)
+}
+
+// foldRecoverySnapshot is foldRecovery over a task snapshot the caller already
+// read: the batch recovery fold passes one so a list of sessions does not
+// read the durable task store once per session. A nil snapshot keeps the
+// single-session reads exactly as foldRecovery had them.
+func (r *Runtime) foldRecoverySnapshot(
+	ctx context.Context,
+	sessionID string,
+	lastSeq int64,
+	events []storage.SessionEvent,
+	session types.FlowSession,
+	snapshot *toolTaskSnapshot,
+) (types.FlowSession, []types.InterruptedExecution, []types.RecoveryEvent) {
 	interrupted := interruptedExecutions(events, r.liveIndexFor(sessionID))
 	// A Team parked on a Tool whose task record is gone is not covered by the
 	// check above: that check treats every waiting turn as resumable, which is
@@ -422,9 +437,9 @@ func (r *Runtime) foldRecovery(
 	// session has no path at all — Resume fails with "task not found",
 	// HandleInput refuses a session waiting on a Tool, and Recover reports
 	// nothing to recover.
-	interrupted = append(interrupted, r.orphanedWaitingExecutions(ctx, sessionID, lastSeq, events)...)
+	interrupted = append(interrupted, r.orphanedWaitingExecutionsSnapshot(ctx, sessionID, lastSeq, events, snapshot)...)
 	sortInterrupted(interrupted)
-	r.markResumableIsolatedTasks(ctx, sessionID, events, interrupted)
+	r.markResumableIsolatedTasksSnapshot(ctx, sessionID, events, interrupted, snapshot)
 	/* A progress checkpoint is a resume point that re-runs nothing: the turn
 	 * continues from where the tools left it. The replay policy that withdraws
 	 * "safe to retry" guards a whole-turn retry, which is a different thing. */

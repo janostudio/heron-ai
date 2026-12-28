@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,8 +17,10 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/heron-ai/heron-engine/internal/recovery"
 	"github.com/heron-ai/heron-engine/internal/searchtext"
 	"github.com/heron-ai/heron-engine/internal/storage"
+	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
 // IndexDBPath is the derived SQLite index for sessions and chat events. It is
@@ -25,7 +28,7 @@ import (
 // schema version changes; deleting it costs one re-scan and nothing else.
 const IndexDBPath = ".agents/data/session-index/sessions.db"
 
-const sessionIndexVersion = 2
+const sessionIndexVersion = 3
 
 // defaultIndexBusyTimeout is how long a writer (search/reindex) waits for the
 // SQLite write lock held by another process.
@@ -104,7 +107,7 @@ func (idx *sessionIndex) ensureSchema() error {
 		return nil
 	}
 	if version != 0 {
-		for _, table := range []string{"event_terms", "event_search", "events", "event_state", "sessions"} {
+		for _, table := range []string{"event_terms", "event_search", "events", "event_state", "sessions", "turn_index", "session_state"} {
 			if _, err := idx.db.Exec(`DROP TABLE IF EXISTS ` + table); err != nil {
 				return err
 			}
@@ -125,6 +128,28 @@ CREATE TABLE IF NOT EXISTS sessions (
 	flow_size INTEGER NOT NULL DEFAULT -1,
 	team_size INTEGER NOT NULL DEFAULT -1,
 	agent_size INTEGER NOT NULL DEFAULT -1
+);
+CREATE TABLE IF NOT EXISTS turn_index (
+	session_id TEXT NOT NULL,
+	turn_id TEXT NOT NULL,
+	root TEXT NOT NULL DEFAULT '',
+	first_seq INTEGER NOT NULL DEFAULT 0,
+	last_seq INTEGER NOT NULL DEFAULT 0,
+	awaiting TEXT NOT NULL DEFAULT '',
+	stop_reason TEXT NOT NULL DEFAULT '',
+	usage INTEGER NOT NULL DEFAULT 0,
+	input_preview TEXT NOT NULL DEFAULT '',
+	event_count INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (session_id, turn_id)
+);
+CREATE TABLE IF NOT EXISTS session_state (
+	session_id TEXT PRIMARY KEY,
+	last_seq INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT '',
+	interrupted INTEGER NOT NULL DEFAULT 0,
+	recovery_history INTEGER NOT NULL DEFAULT 0,
+	tokens INTEGER NOT NULL DEFAULT 0,
+	turns INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS events (
 	session_id TEXT NOT NULL,
@@ -289,6 +314,8 @@ func deleteSessionIndexRows(ctx context.Context, tx *sql.Tx, sessionID string) e
 		`DELETE FROM event_search WHERE session_id = ?`,
 		`DELETE FROM events WHERE session_id = ?`,
 		`DELETE FROM event_state WHERE session_id = ?`,
+		`DELETE FROM turn_index WHERE session_id = ?`,
+		`DELETE FROM session_state WHERE session_id = ?`,
 		`DELETE FROM sessions WHERE session_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, sessionID); err != nil {
@@ -438,6 +465,19 @@ type indexedEvent struct {
 }
 
 func readLayerForIndex(fs storage.FileStore, path string) []indexedEvent {
+	// A layer written with the offset index is read through its ranges: the
+	// search index never loads a whole multi-megabyte log to tokenize it.
+	if lines, indexed, err := storage.ReadLayerEventBytes(context.Background(), fs, path, 0, math.MaxInt64); err == nil && indexed {
+		events := make([]indexedEvent, 0, len(lines))
+		for _, line := range lines {
+			var event indexedEvent
+			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			events = append(events, event)
+		}
+		return events
+	}
 	data, err := fs.Read(path)
 	if err != nil {
 		if !errors.Is(err, storage.ErrNotFound) {
@@ -523,6 +563,12 @@ func (idx *sessionIndex) indexSessionEvents(ctx context.Context, fs storage.File
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ?`, name); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM turn_index WHERE session_id = ?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_state WHERE session_id = ?`, name); err != nil {
+		return err
+	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO events
 		(session_id, layer, seq, event_id, type, created_at, flow_turn_id, team_session_id, team_turn_id,
 		 team_id, call_id, call_turn_id, call_type, text)
@@ -544,8 +590,19 @@ func (idx *sessionIndex) indexSessionEvents(ctx context.Context, fs storage.File
 		{"team", "team.jsonl"},
 		{"agent", "agent.jsonl"},
 	}
+	flowEvents := []indexedEvent{}
+	teamEvents := []indexedEvent{}
+	agentEvents := []indexedEvent{}
 	for _, layer := range layers {
 		events := readLayerForIndex(fs, sessionDir+"/"+layer.file)
+		switch layer.layer {
+		case "flow":
+			flowEvents = events
+		case "team":
+			teamEvents = events
+		case "agent":
+			agentEvents = events
+		}
 		for _, event := range events {
 			text := eventText(event)
 			if _, err := stmt.ExecContext(ctx,
@@ -576,7 +633,299 @@ func (idx *sessionIndex) indexSessionEvents(ctx context.Context, fs storage.File
 		name, sizes[0], sizes[1], sizes[2]); err != nil {
 		return err
 	}
+	if err := writeDerivedIndex(ctx, tx, name, flowEvents, teamEvents, agentEvents); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// writeDerivedIndex stores the derived turn_index and session_state rows for
+// one session, folded from its flow events. They answer the two questions the
+// record page and the list ask most often (which lines a turn spans, what the
+// session's row says) without parsing the whole flow log on every request.
+func writeDerivedIndex(ctx context.Context, tx *sql.Tx, sessionID string, flowEvents, teamEvents, agentEvents []indexedEvent) error {
+	type turnRow struct {
+		id       string
+		firstSeq int64
+		lastSeq  int64
+		awaiting string
+		stop     string
+		input    string
+		count    int
+		usage    int64
+	}
+	turns := map[string]*turnRow{}
+	turnOrder := []string{}
+	getTurn := func(id string) *turnRow {
+		row := turns[id]
+		if row == nil {
+			row = &turnRow{id: id}
+			turns[id] = row
+			turnOrder = append(turnOrder, id)
+		}
+		return row
+	}
+	var lastSeq int64
+	var tokens int64
+	var turnsCount int
+	var lastTurnEvent string
+	var lastAwaiting string
+	var status string
+	questionPending := false
+	resolved := map[string]bool{}
+	origin := map[string]string{}
+	for _, event := range flowEvents {
+		if event.Seq > lastSeq {
+			lastSeq = event.Seq
+		}
+		if event.FlowTurnID != "" && !resolved[event.FlowTurnID] && event.Type != types.EventTurnRecalled {
+			getTurn(event.FlowTurnID)
+		}
+		switch event.Type {
+		case types.EventFlowSessionCreated, types.EventFlowSessionUpdated:
+			var wrapper struct {
+				Session types.FlowSession `json:"session"`
+			}
+			if json.Unmarshal(event.Payload, &wrapper) == nil && wrapper.Session.Status != "" {
+				status = string(wrapper.Session.Status)
+			}
+		case types.EventFlowTurnStarted:
+			lastTurnEvent = event.Type
+			var started struct {
+				Input string         `json:"input"`
+				Turn  types.FlowTurn `json:"turn"`
+			}
+			if json.Unmarshal(event.Payload, &started) == nil {
+				if started.Turn.Origin == "" || started.Turn.Origin == "user" {
+					turnsCount++
+				}
+				if event.FlowTurnID != "" {
+					origin[event.FlowTurnID] = started.Turn.Origin
+				}
+				if event.FlowTurnID != "" && started.Input != "" {
+					getTurn(event.FlowTurnID).input = truncateTitle(started.Input)
+				}
+			}
+		case types.EventFlowTurnEnded:
+			lastTurnEvent = event.Type
+			var ended struct {
+				Awaiting   string `json:"awaiting"`
+				StopReason string `json:"stop_reason"`
+			}
+			if json.Unmarshal(event.Payload, &ended) == nil {
+				lastAwaiting = ended.Awaiting
+				if event.FlowTurnID != "" {
+					row := getTurn(event.FlowTurnID)
+					row.awaiting = ended.Awaiting
+					row.stop = ended.StopReason
+				}
+			}
+		case types.EventAgentTurnWaitingInput:
+			var idle struct {
+				CallResult struct {
+					Status     string `json:"status"`
+					Checkpoint struct {
+						PendingInput any `json:"pending_input"`
+					} `json:"checkpoint"`
+				} `json:"call_result"`
+			}
+			if json.Unmarshal(event.Payload, &idle) == nil {
+				questionPending = idle.CallResult.Status == "waiting_input" &&
+					idle.CallResult.Checkpoint.PendingInput != nil
+			}
+		case types.EventAgentModelResponse:
+			// Per-turn usage comes from the model responses in the flow layer,
+			// the same source the record page sums for a turn without a fact.
+			var usage struct {
+				Usage types.TokenUsage `json:"usage"`
+			}
+			if json.Unmarshal(event.Payload, &usage) == nil && event.FlowTurnID != "" {
+				getTurn(event.FlowTurnID).usage += int64(usage.Usage.PromptTokens + usage.Usage.CompletionTokens)
+			}
+		case types.EventTurnRecalled:
+			if event.FlowTurnID != "" {
+				resolved[event.FlowTurnID] = true
+			}
+			var payload struct {
+				FlowTurnIDs []string `json:"flow_turn_ids"`
+			}
+			if json.Unmarshal(event.Payload, &payload) == nil {
+				for _, id := range payload.FlowTurnIDs {
+					resolved[id] = true
+				}
+			}
+		}
+	}
+	// The session's token total is the team layer's: agent_turn.completed events
+	// carry the provider usage, exactly what sumTeamTokens reads.
+	for _, event := range teamEvents {
+		if event.Type != types.EventAgentTurnCompleted {
+			continue
+		}
+		var wrapper struct {
+			CallResult types.CallResult `json:"call_result"`
+		}
+		if json.Unmarshal(event.Payload, &wrapper) != nil {
+			continue
+		}
+		tokens += int64(wrapper.CallResult.Usage.TotalTokens)
+	}
+	// Every event of the three layers belongs to the turn it names, so a turn's
+	// span covers team and agent layer events too (the record page groups by
+	// root the same way; a span that counted flow-layer lines only would miss
+	// the dispatched Team's events).
+	all := make([]indexedEvent, 0, len(flowEvents)+len(teamEvents)+len(agentEvents))
+	all = append(all, flowEvents...)
+	all = append(all, teamEvents...)
+	all = append(all, agentEvents...)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Seq < all[j].Seq })
+	for _, event := range all {
+		if event.FlowTurnID == "" || resolved[event.FlowTurnID] || event.Type == types.EventTurnRecalled {
+			continue
+		}
+		row := getTurn(event.FlowTurnID)
+		if row.firstSeq == 0 || event.Seq < row.firstSeq {
+			row.firstSeq = event.Seq
+		}
+		if event.Seq > row.lastSeq {
+			row.lastSeq = event.Seq
+		}
+		row.count++
+	}
+	roots := turnRootsOf(turnOrder, teamEvents, origin)
+	// The interrupted flag follows the same rule the runtime's recovery status
+	// uses (unfinished executions across the flow, team and call layers), over
+	// the three layers' events: one implementation, two readers.
+	interrupted := 0
+	if interruptedFromIndexed(flowEvents, teamEvents, agentEvents) {
+		interrupted = 1
+	}
+	for _, id := range turnOrder {
+		if resolved[id] {
+			continue
+		}
+		row := turns[id]
+		root := roots[id]
+		if root == "" {
+			root = id
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO turn_index
+			(session_id, turn_id, root, first_seq, last_seq, awaiting, stop_reason, usage, input_preview, event_count)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			sessionID, row.id, root, row.firstSeq, row.lastSeq, row.awaiting, row.stop,
+			row.usage, row.input, row.count); err != nil {
+			return err
+		}
+	}
+	state := string(sessionStateOf(lastTurnEvent, lastAwaiting, questionPending, types.SessionStatus(status)))
+	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO session_state
+		(session_id, last_seq, status, interrupted, recovery_history, tokens, turns)
+		VALUES (?,?,?,?,?,?,?)`,
+		sessionID, lastSeq, state, interrupted, 0, tokens, turnsCount)
+	return err
+}
+
+// interruptedFromIndexed answers "did this session leave an execution
+// unfinished" with the shared recovery fold: the same function the runtime's
+// RecoveryFlags uses, run over the three layers' events in sequence order with
+// an empty live index (the index describes what is on disk; a session running
+// right now is the runtime's Running overlay, not an interruption).
+func interruptedFromIndexed(flowEvents, teamEvents, agentEvents []indexedEvent) bool {
+	all := make([]storage.SessionEvent, 0, len(flowEvents)+len(teamEvents)+len(agentEvents))
+	appendAll := func(events []indexedEvent) {
+		for _, event := range events {
+			var payload map[string]any
+			if len(event.Payload) > 0 {
+				_ = json.Unmarshal(event.Payload, &payload)
+			}
+			all = append(all, storage.SessionEvent{
+				EventHeader: types.EventHeader{
+					Seq:           event.Seq,
+					EventID:       event.EventID,
+					Type:          event.Type,
+					FlowTurnID:    event.FlowTurnID,
+					TeamSessionID: event.TeamSessionID,
+					TeamTurnID:    event.TeamTurnID,
+					TeamID:        event.TeamID,
+					CallID:        event.CallID,
+					CallTurnID:    event.CallTurnID,
+					CallType:      types.CallType(event.CallType),
+					CreatedAt:     event.CreatedAt,
+				},
+				Payload: payload,
+			})
+		}
+	}
+	appendAll(flowEvents)
+	appendAll(teamEvents)
+	appendAll(agentEvents)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Seq < all[j].Seq })
+	return len(recovery.Executions(all, recovery.LiveIndex{})) > 0
+}
+
+// turnRootsOf resolves each turn to the user-visible turn that started it,
+// following the same links the record page groups by: a dispatched Team runs as
+// its own FlowTurn, and its TeamSession names the AgentTurn that dispatched it.
+func turnRootsOf(turnOrder []string, teamEvents []indexedEvent, origin map[string]string) map[string]string {
+	flowOfTeamTurn := map[string]string{}
+	parent := map[string]string{}
+	for _, event := range teamEvents {
+		switch event.Type {
+		case types.EventTeamTurnStarted, types.EventTeamTurnEnded:
+			if event.TeamTurnID != "" && event.FlowTurnID != "" {
+				flowOfTeamTurn[event.TeamTurnID] = event.FlowTurnID
+			}
+		case types.EventTeamSessionCreated, types.EventTeamSessionUpdated:
+			var wrapper struct {
+				TeamSession struct {
+					DispatchedBy *struct {
+						AgentTurnID string `json:"agent_turn_id"`
+					} `json:"dispatched_by"`
+				} `json:"team_session"`
+			}
+			if json.Unmarshal(event.Payload, &wrapper) != nil || wrapper.TeamSession.DispatchedBy == nil || event.FlowTurnID == "" {
+				continue
+			}
+			callTurn := wrapper.TeamSession.DispatchedBy.AgentTurnID
+			cut := strings.LastIndex(callTurn, ":")
+			if cut <= 0 {
+				continue
+			}
+			p := flowOfTeamTurn[callTurn[:cut]]
+			if p == "" || p == event.FlowTurnID {
+				continue
+			}
+			parent[event.FlowTurnID] = p
+		}
+	}
+	// A turn the engine started (a resume, a dispatch) without an explicit
+	// cause belongs to the last user turn, the same fallback the record page's
+	// fold applies, so the indexed root matches the folded group.
+	lastUser := ""
+	for _, id := range turnOrder {
+		if origin[id] == "user" {
+			lastUser = id
+			continue
+		}
+		if parent[id] == "" && lastUser != "" {
+			parent[id] = lastUser
+		}
+	}
+	roots := make(map[string]string, len(turnOrder))
+	for _, id := range turnOrder {
+		seen := map[string]bool{id: true}
+		root := id
+		for {
+			next := parent[root]
+			if next == "" || seen[next] {
+				break
+			}
+			seen[next] = true
+			root = next
+		}
+		roots[id] = root
+	}
+	return roots
 }
 
 // syncEvents refreshes the event index from the session logs. A non-empty
@@ -650,6 +999,8 @@ func (idx *sessionIndex) syncEvents(ctx context.Context, fs storage.FileStore, d
 			`DELETE FROM event_search WHERE session_id = ?`,
 			`DELETE FROM events WHERE session_id = ?`,
 			`DELETE FROM event_state WHERE session_id = ?`,
+			`DELETE FROM turn_index WHERE session_id = ?`,
+			`DELETE FROM session_state WHERE session_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, query, id); err != nil {
 				_ = tx.Rollback()

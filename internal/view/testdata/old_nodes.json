@@ -1,0 +1,34 @@
+{
+  "latest_seq": 5,
+  "nodes": [
+    {
+      "finished_at": "2026-01-02T03:04:05Z",
+      "first_seq": 0,
+      "id": "fs_old_golden",
+      "kind": "flow_session",
+      "last_seq": 0,
+      "status": "idle"
+    },
+    {
+      "finished_at": "2026-01-02T03:04:05Z",
+      "first_seq": 2,
+      "flow_turn_id": "ft_1",
+      "id": "ft_1",
+      "kind": "flow_turn",
+      "last_seq": 5,
+      "origin": "user",
+      "started_at": "2026-01-02T03:04:05Z",
+      "user_turn": true
+    },
+    {
+      "finished_at": "2026-01-02T03:04:05Z",
+      "first_seq": 4,
+      "flow_turn_id": "ft_1",
+      "id": "tt_1:worker",
+      "kind": "call_turn",
+      "last_seq": 4,
+      "status": "completed"
+    }
+  ],
+  "session_id": "fs_old_golden"
+}

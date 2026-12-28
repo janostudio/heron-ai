@@ -1,9 +1,13 @@
 package view
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +33,11 @@ type eventView struct {
 	CreatedAt     time.Time      `json:"created_at"`
 	Payload       map[string]any `json:"payload,omitempty"`
 	Truncated     bool           `json:"truncated,omitempty"`
+	// Omitted lists the payload fields left out of this projection. A client
+	// that wants them asks again with fields=full or fields=blob. It is kept
+	// apart from Truncated, which means the payload was cut for exceeding the
+	// size cap and cannot be recovered by re-asking this endpoint.
+	Omitted []string `json:"omitted,omitempty"`
 }
 
 // nodeView is one node of the execution tree.
@@ -106,6 +115,36 @@ type factsView struct {
 // into a multi-megabyte response. The page shows the cut honestly.
 const maxPayloadBytes = 256 * 1024
 
+// eventFieldMode is how much of each event's payload the record endpoints send.
+//
+// summary is the default: the large subtrees only a dedicated view reads are
+// dropped and listed in omitted. full returns the payload as stored, up to the
+// size cap. blob is the on-demand read: it skips both the summary projection
+// and the size cap so the caller gets the payload body it asked for.
+type eventFieldMode string
+
+const (
+	fieldsSummary eventFieldMode = "summary"
+	fieldsFull    eventFieldMode = "full"
+	fieldsBlob    eventFieldMode = "blob"
+)
+
+func eventFieldModeFrom(query url.Values) (eventFieldMode, error) {
+	if query.Get("with_blob") == "1" {
+		return fieldsBlob, nil
+	}
+	switch strings.TrimSpace(query.Get("fields")) {
+	case "", string(fieldsSummary):
+		return fieldsSummary, nil
+	case string(fieldsFull):
+		return fieldsFull, nil
+	case string(fieldsBlob):
+		return fieldsBlob, nil
+	default:
+		return fieldsSummary, fmt.Errorf("fields must be summary, full, or blob")
+	}
+}
+
 // HandleRecord returns what the page needs for one session: the merged
 // timeline, the derived counts, and the links the transcript groups by.
 //
@@ -140,6 +179,12 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	pageOptions.AfterSeq = afterSeq
 	pageOptions.Limit = limit
+	fields, err := eventFieldModeFrom(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	pageOptions.Fields = fields
 	withTree := r.URL.Query().Get("with_tree") == "1"
 
 	facts, err := h.sessionFacts(r.Context(), sessionID)
@@ -170,23 +215,19 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	response := buildRecordResponse(facts, afterSeq, limit, withTree)
+	response := buildRecordResponse(facts, afterSeq, limit, withTree, fields)
 	if pageOptions.TurnsLimit > 0 {
 		response = buildRecordPageResponse(facts, pageOptions, withTree)
 	}
+	if fields == fieldsFull || fields == fieldsBlob {
+		// Expand the blob bodies (checkpoint messages): full stays capped at
+		// 256KB, blob is the uncapped on-demand channel.
+		if events, ok := response["events"].([]eventView); ok {
+			restoreBlobBodies(h.files, sessionID, events, fields == fieldsFull)
+		}
+	}
 	if thread != nil {
-		recalled := agent.RecalledTurnIDs(facts.Events)
-		groups, sessionEvents := groupEventsByTurn(facts, recalled)
-		groups = filterGroupsForTask(groups, thread)
-		sessionEvents = filterSessionEventsForTask(sessionEvents, thread)
-		scoped := taskScopedFacts(facts, thread, groups, sessionEvents)
-		scopedFacts := projectFacts(scoped)
-		scopedFacts.Turns = len(thread.rootList)
-		response["facts"] = scopedFacts
-		response["pending_input"] = pendingInput(scoped.Events)
-		response["pending_approval"] = pendingApproval(scoped.Events)
-		response["recallable_turn_id"] = ""
-		response["task"] = recordTaskViewOf(taskThreads, pageOptions.TaskKey)
+		applyTaskRecordScope(facts, thread, taskThreads, pageOptions.TaskKey, response)
 	}
 	// The record's session line is folded from events; ask the runtime for the
 	// live answer so an idle-looking snapshot does not hide a running Team.
@@ -281,42 +322,73 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	fields, err := eventFieldModeFrom(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	taskKey := strings.TrimSpace(r.URL.Query().Get("task_key"))
 	if len(taskKey) > 200 || strings.ContainsAny(taskKey, "\x00\r\n") {
 		http.Error(w, "task_key is not a valid task key", http.StatusBadRequest)
 		return
 	}
 
-	facts, err := h.sessionFacts(r.Context(), sessionID)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
+	/* Fast path: a turn whose range turn_index knows is read through the
+	 * per-layer byte offset index (ReadEventsRange), without replaying the
+	 * whole session. Every uncertainty — a task-filtered view, a turn the
+	 * index does not know (a recalled turn), a missing or stale index, a store
+	 * without range reads — falls back to the folding path below, which is
+	 * the same answer an old session has always had. */
+	var all []storage.SessionEvent
+	var root string
+	indexed := false
+	if taskKey == "" {
+		if rng, ok := sessionlist.TurnRangeFor(h.files, sessionID, turnID); ok {
+			if rangeReader, ok := h.sessions.(eventRangeReader); ok {
+				if ranged, readErr := readTurnEventsRange(r.Context(), rangeReader, sessionID, rng); readErr == nil {
+					// The range holds every layer's events whose seq falls inside
+					// it; keep the turns the group names (the same membership the
+					// folding path groups by) and drop the rest.
+					kept := narrowTurnEvents(ranged, rng.TurnIDs)
+					if len(kept) > 0 || rng.LastSeq == rng.FirstSeq {
+						all, root, indexed = kept, rng.Root, true
+					}
+				}
+			}
+		}
+	}
+	if !indexed {
+		facts, err := h.sessionFacts(r.Context(), sessionID)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(facts.Events) == 0 {
 			http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if len(facts.Events) == 0 {
-		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
-		return
-	}
 
-	all, root := turnEvents(facts, turnID, agent.RecalledTurnIDs(facts.Events))
-	/* A folded turn opened from a task view has to expand to that task's
-	 * events only, the same thread the page was filtered to. */
-	if taskKey != "" {
-		thread := buildTaskThreads(facts)[taskKey]
-		if thread == nil {
-			http.Error(w, "task "+strconv.Quote(taskKey)+" not found in session "+strconv.Quote(sessionID), http.StatusNotFound)
-			return
-		}
-		kept := make([]storage.SessionEvent, 0, len(all))
-		for _, event := range all {
-			if thread.keepsEvent(event, root) {
-				kept = append(kept, event)
+		all, root = turnEvents(facts, turnID, agent.RecalledTurnIDs(facts.Events))
+		/* A folded turn opened from a task view has to expand to that task's
+		 * events only, the same thread the page was filtered to. */
+		if taskKey != "" {
+			thread := buildTaskThreads(facts)[taskKey]
+			if thread == nil {
+				http.Error(w, "task "+strconv.Quote(taskKey)+" not found in session "+strconv.Quote(sessionID), http.StatusNotFound)
+				return
 			}
+			kept := make([]storage.SessionEvent, 0, len(all))
+			for _, event := range all {
+				if thread.keepsEvent(event, root) {
+					kept = append(kept, event)
+				}
+			}
+			all = kept
 		}
-		all = kept
 	}
 	events := make([]eventView, 0, min(limit, len(all)))
 	truncated := 0
@@ -328,7 +400,17 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 			truncated++
 			continue
 		}
-		events = append(events, projectEvent(event))
+		events = append(events, projectEvent(event, fields))
+	}
+	if fields == fieldsFull {
+		// A full payload whose messages live in a blob is expanded here: the
+		// summary page keeps the reference, this read carries the body, still
+		// bounded by the >256KB cap full mode has always applied.
+		restoreBlobBodies(h.files, sessionID, events, true)
+	}
+	if fields == fieldsBlob {
+		// blob is the uncapped on-demand read.
+		restoreBlobBodies(h.files, sessionID, events, false)
 	}
 
 	latest := int64(0)
@@ -342,6 +424,52 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 		"latest_seq": latest,
 		"truncated":  truncated,
 	})
+}
+
+// eventRangeReader is what the turn-events fast path needs from the session
+// writer: the byte-offset range read over one layer.
+type eventRangeReader interface {
+	ReadEventsRange(ctx context.Context, sessionID string, layer storage.EventLayer, fromSeq, toSeq int64) ([]storage.SessionEvent, error)
+}
+
+// readTurnEventsRange reads one turn's events layer by layer through the
+// byte-offset index and merges them back into sequence order.
+func readTurnEventsRange(
+	ctx context.Context,
+	reader eventRangeReader,
+	sessionID string,
+	rng sessionlist.TurnRange,
+) ([]storage.SessionEvent, error) {
+	merged := make([]storage.SessionEvent, 0, 8)
+	for _, layer := range []storage.EventLayer{storage.LayerFlow, storage.LayerTeam, storage.LayerAgent} {
+		events, err := reader.ReadEventsRange(ctx, sessionID, layer, rng.FirstSeq, rng.LastSeq)
+		if err != nil {
+			return nil, err
+		}
+		merged = append(merged, events...)
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+	return merged, nil
+}
+
+// narrowTurnEvents keeps the events that belong to one of the turn ids: an
+// indexed span can hold lines of a sibling turn (another turn sharing the
+// root), and the folding path never includes those.
+func narrowTurnEvents(events []storage.SessionEvent, turnIDs []string) []storage.SessionEvent {
+	if len(turnIDs) == 0 {
+		return events
+	}
+	member := make(map[string]bool, len(turnIDs))
+	for _, id := range turnIDs {
+		member[id] = true
+	}
+	kept := make([]storage.SessionEvent, 0, len(events))
+	for _, event := range events {
+		if member[event.FlowTurnID] {
+			kept = append(kept, event)
+		}
+	}
+	return kept
 }
 
 // HandleTrace serves one session's span tree.
@@ -380,7 +508,7 @@ func (h *Handler) HandleTrace(w http.ResponseWriter, r *http.Request) {
 
 // buildRecordResponse turns observations into the page's shape. Split out so a
 // test can assert the projection without an HTTP round trip.
-func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int, withTree bool) map[string]any {
+func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int, withTree bool, fields eventFieldMode) map[string]any {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -401,7 +529,7 @@ func buildRecordResponse(facts *eval.SessionFacts, afterSeq int64, limit int, wi
 			truncated++
 			continue
 		}
-		events = append(events, projectEvent(event))
+		events = append(events, projectEvent(event, fields))
 	}
 
 	response := sessionScopedView(facts, recalled, withTree)
@@ -421,6 +549,31 @@ func buildRecordPageResponse(facts *eval.SessionFacts, opts recordPageOptions, w
 	}
 	response["after_seq"] = int64(0)
 	return response
+}
+
+// applyTaskRecordScope narrows a record response to one task's thread: the
+// facts, the pending human request, the recall cursor and the task header.
+// The task view reads the filtered projection, and the record and head
+// endpoints have to agree on it.
+func applyTaskRecordScope(
+	facts *eval.SessionFacts,
+	thread *taskThread,
+	taskThreads map[string]*taskThread,
+	taskKey string,
+	response map[string]any,
+) {
+	recalled := agent.RecalledTurnIDs(facts.Events)
+	groups, sessionEvents := groupEventsByTurn(facts, recalled)
+	groups = filterGroupsForTask(groups, thread)
+	sessionEvents = filterSessionEventsForTask(sessionEvents, thread)
+	scoped := taskScopedFacts(facts, thread, groups, sessionEvents)
+	scopedFacts := projectFacts(scoped)
+	scopedFacts.Turns = len(thread.rootList)
+	response["facts"] = scopedFacts
+	response["pending_input"] = pendingInput(scoped.Events)
+	response["pending_approval"] = pendingApproval(scoped.Events)
+	response["recallable_turn_id"] = ""
+	response["task"] = recordTaskViewOf(taskThreads, taskKey)
 }
 
 // callAgentView is one team call and the agent that ran it.
@@ -752,7 +905,7 @@ func truncateRunes(s string, limit int) string {
 	return string(runes[:limit]) + "…"
 }
 
-func projectEvent(event storage.SessionEvent) eventView {
+func projectEvent(event storage.SessionEvent, fields eventFieldMode) eventView {
 	view := eventView{
 		Seq:           event.Seq,
 		Type:          event.Type,
@@ -766,15 +919,135 @@ func projectEvent(event storage.SessionEvent) eventView {
 		CreatedAt:     event.CreatedAt,
 		Payload:       event.Payload,
 	}
-	if encoded, err := json.Marshal(event.Payload); err == nil && len(encoded) > maxPayloadBytes {
-		view.Payload = map[string]any{
-			"truncated": true,
-			"bytes":     len(encoded),
-			"keys":      payloadKeys(event.Payload),
+	if fields == "" {
+		fields = fieldsSummary
+	}
+	if fields == fieldsSummary {
+		view.Payload, view.Omitted = omitSummaryFields(event.Payload)
+	}
+	if fields != fieldsBlob {
+		if encoded, err := json.Marshal(view.Payload); err == nil && len(encoded) > maxPayloadBytes {
+			view.Payload = map[string]any{
+				"truncated": true,
+				"bytes":     len(encoded),
+				"keys":      payloadKeys(event.Payload),
+			}
+			view.Truncated = true
 		}
-		view.Truncated = true
 	}
 	return view
+}
+
+// omitSummaryFields drops the payload subtrees that only a dedicated view
+// reads and lists what it left out. It copies each map it edits, so the
+// event's own payload keeps its stored shape for every other reader.
+func omitSummaryFields(payload map[string]any) (map[string]any, []string) {
+	if payload == nil {
+		return nil, nil
+	}
+	out := copyMap(payload)
+	var omitted []string
+	if callResult, ok := payload["call_result"].(map[string]any); ok {
+		trimmed, paths := trimCallResult(callResult, "call_result")
+		out["call_result"] = trimmed
+		omitted = append(omitted, paths...)
+	}
+	if teamResult, ok := payload["team_result"].(map[string]any); ok {
+		trimmed, paths := trimTeamResult(teamResult, "team_result")
+		out["team_result"] = trimmed
+		omitted = append(omitted, paths...)
+	}
+	if len(omitted) > 0 {
+		out["omitted"] = omitted
+	}
+	return out, omitted
+}
+
+func trimTeamResult(teamResult map[string]any, prefix string) (map[string]any, []string) {
+	out := copyMap(teamResult)
+	var omitted []string
+	if _, ok := out["messages"]; ok {
+		delete(out, "messages")
+		omitted = append(omitted, prefix+".messages")
+	}
+	if callResults, ok := teamResult["call_results"].(map[string]any); ok {
+		trimmed := make(map[string]any, len(callResults))
+		for id, raw := range callResults {
+			callResult, ok := raw.(map[string]any)
+			if !ok {
+				trimmed[id] = raw
+				continue
+			}
+			next, paths := trimCallResult(callResult, prefix+".call_results."+id)
+			trimmed[id] = next
+			omitted = append(omitted, paths...)
+		}
+		out["call_results"] = trimmed
+	}
+	return out, omitted
+}
+
+// trimCallResult keeps what the transcript and the pending-request cards read:
+// status, reply, error, usage, pending_input and pending_approval travel, while
+// the payload-sized subtrees are dropped. checkpoint keeps its id/status and
+// pending_* fields; only its messages are left out.
+func trimCallResult(callResult map[string]any, prefix string) (map[string]any, []string) {
+	out := copyMap(callResult)
+	var omitted []string
+	for _, field := range []string{"messages", "records", "workspace_ops", "requests"} {
+		if _, ok := out[field]; ok {
+			delete(out, field)
+			omitted = append(omitted, prefix+"."+field)
+		}
+	}
+	if checkpoint, ok := callResult["checkpoint"].(map[string]any); ok {
+		if _, has := checkpoint["messages"]; has {
+			trimmed := copyMap(checkpoint)
+			delete(trimmed, "messages")
+			out["checkpoint"] = trimmed
+			omitted = append(omitted, prefix+".checkpoint.messages")
+		} else if _, has := checkpoint["messages_blob"]; has {
+			// The body already lives in a blob; the summary keeps the reference
+			// and its size/count metadata, and marks the body as omitted.
+			omitted = append(omitted, prefix+".checkpoint.messages")
+		}
+	}
+	return out, omitted
+}
+
+func copyMap(source map[string]any) map[string]any {
+	out := make(map[string]any, len(source))
+	for key, value := range source {
+		out[key] = value
+	}
+	return out
+}
+
+// restoreBlobBodies replaces every blob reference in the page's payloads with
+// its body. It runs for the two channels that ask for a payload body:
+// fields=blob (uncapped, the on-demand read) and fields=full (still bounded by
+// maxPayloadBytes: the cap is what full mode has always promised).
+func restoreBlobBodies(store storage.FileStore, sessionID string, events []eventView, capEnforced bool) {
+	if store == nil {
+		return
+	}
+	for index := range events {
+		resolved := storage.ResolveEventPayload(store, sessionID, events[index].Payload)
+		events[index].Payload = resolved
+		if !capEnforced {
+			continue
+		}
+		encoded, err := json.Marshal(resolved)
+		if err != nil || len(encoded) <= maxPayloadBytes {
+			continue
+		}
+		events[index].Payload = map[string]any{
+			"truncated": true,
+			"bytes":     len(encoded),
+			"keys":      payloadKeys(resolved),
+		}
+		events[index].Truncated = true
+	}
 }
 
 func payloadKeys(payload map[string]any) []string {

@@ -10,7 +10,9 @@
 package sessionlist
 
 import (
+	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -299,6 +301,19 @@ type event struct {
 // title and a turn count: the packed copy is read here rather than reported as
 // an empty conversation.
 func readEvents(fs storage.FileStore, path string) ([]event, error) {
+	// A layer written with the byte offset index is read through its ranges:
+	// the list never loads a multi-megabyte log to summarize it.
+	if lines, indexed, err := storage.ReadLayerEventBytes(context.Background(), fs, path, 0, math.MaxInt64); err == nil && indexed {
+		events := make([]event, 0, len(lines))
+		for _, line := range lines {
+			var ev event
+			if json.Unmarshal(line, &ev) != nil {
+				continue // a corrupt line must not hide the session
+			}
+			events = append(events, ev)
+		}
+		return events, nil
+	}
 	data, err := fs.Read(path)
 	if err != nil {
 		if err != storage.ErrNotFound {
