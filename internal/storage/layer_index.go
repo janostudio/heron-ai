@@ -174,38 +174,32 @@ func ReadLayerEvents(
 	if !ok {
 		return nil, false, nil
 	}
-	ranges := make([]LayerIndex, 0, len(entries))
+	selected := make([]LayerIndex, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Seq < fromSeq || entry.Seq > toSeq || entry.Length <= 0 {
 			continue
 		}
-		ranges = append(ranges, entry)
+		selected = append(selected, entry)
 	}
-	if len(ranges) == 0 {
+	if len(selected) == 0 {
 		return []SessionEvent{}, true, nil
 	}
-	reader, _ := fs.(RangeReader)
+	chunks, err := readLayerSpans(fs, layerPath, layerSpans(selected))
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, true, err
+	}
 	var out []SessionEvent
-	for _, entry := range ranges {
-		var line []byte
-		if reader != nil {
-			line, err = reader.ReadRange(layerPath, entry.Offset, entry.Length)
-		} else {
-			line, err = readOneRangeFallback(fs, layerPath, entry)
-		}
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return nil, false, nil
+	for _, chunk := range chunks {
+		for _, line := range splitEventLines(chunk) {
+			replay := &SessionReplay{}
+			if err := decodeEventLines(append(append([]byte{}, line...), '\n'), replay); err != nil {
+				return nil, true, err
 			}
-			return nil, true, err
+			out = append(out, replay.Events...)
 		}
-		// A range that ends mid-line still decodes when trimmed; a torn final
-		// write is skipped by the caller's usual damaged-line tolerance.
-		replay := &SessionReplay{}
-		if err := decodeEventLines(append(bytes.TrimSpace(line), '\n'), replay); err != nil {
-			return nil, true, err
-		}
-		out = append(out, replay.Events...)
 	}
 	return out, true, nil
 }
@@ -233,33 +227,109 @@ func ReadLayerEventBytes(
 	if len(entries) == 0 {
 		return nil, false, nil
 	}
-	if _, ok := layerIndexUsable(fs, layerPath, entries); !ok {
+	entries, ok := layerIndexUsable(fs, layerPath, entries)
+	if !ok {
 		return nil, false, nil
 	}
-	reader, _ := fs.(RangeReader)
+	selected := make([]LayerIndex, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Seq < fromSeq || entry.Seq > toSeq || entry.Length <= 0 {
 			continue
 		}
-		var line []byte
-		if reader != nil {
-			line, err = reader.ReadRange(layerPath, entry.Offset, entry.Length)
-		} else {
-			line, err = readOneRangeFallback(fs, layerPath, entry)
+		selected = append(selected, entry)
+	}
+	if len(selected) == 0 {
+		return [][]byte{}, true, nil
+	}
+	chunks, err := readLayerSpans(fs, layerPath, layerSpans(selected))
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, false, nil
 		}
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return nil, false, nil
-			}
-			return nil, true, err
-		}
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) == 0 {
-			continue
-		}
-		lines = append(lines, trimmed)
+		return nil, true, err
+	}
+	for _, chunk := range chunks {
+		lines = append(lines, splitEventLines(chunk)...)
 	}
 	return lines, true, nil
+}
+
+// layerSpan is one contiguous byte run holding consecutive events. Entries in
+// a valid index are offset-contiguous, so a turn's range is one span; reading
+// a span in a single ReadRange keeps a request from opening the layer file once
+// per event.
+type layerSpan struct {
+	offset int64
+	length int64
+}
+
+// layerSpans merges consecutive entries whose byte ranges touch.
+func layerSpans(entries []LayerIndex) []layerSpan {
+	spans := make([]layerSpan, 0, 1)
+	for _, entry := range entries {
+		if entry.Length <= 0 {
+			continue
+		}
+		if n := len(spans); n > 0 && spans[n-1].offset+spans[n-1].length == entry.Offset {
+			spans[n-1].length += entry.Length
+			continue
+		}
+		spans = append(spans, layerSpan{offset: entry.Offset, length: entry.Length})
+	}
+	return spans
+}
+
+// readLayerSpans reads each span's bytes once. A store without RangeReader
+// reads the whole layer once and slices the spans out of it.
+func readLayerSpans(fs FileStore, layerPath string, spans []layerSpan) ([][]byte, error) {
+	if len(spans) == 0 {
+		return nil, nil
+	}
+	reader, ok := fs.(RangeReader)
+	if ok {
+		chunks := make([][]byte, 0, len(spans))
+		for _, span := range spans {
+			data, err := reader.ReadRange(layerPath, span.offset, span.length)
+			if err != nil {
+				return nil, err
+			}
+			chunks = append(chunks, data)
+		}
+		return chunks, nil
+	}
+	data, err := fs.Read(layerPath)
+	if err != nil {
+		return nil, err
+	}
+	chunks := make([][]byte, 0, len(spans))
+	for _, span := range spans {
+		if span.offset < 0 || span.length <= 0 || span.offset+span.length > int64(len(data)) {
+			return nil, ErrIndexOutOfRange
+		}
+		chunks = append(chunks, data[span.offset:span.offset+span.length])
+	}
+	return chunks, nil
+}
+
+// splitEventLines splits one span's bytes into trimmed, non-empty event lines.
+func splitEventLines(data []byte) [][]byte {
+	var lines [][]byte
+	start := 0
+	for index, char := range data {
+		if char != '\n' {
+			continue
+		}
+		if line := bytes.TrimSpace(data[start:index]); len(line) > 0 {
+			lines = append(lines, line)
+		}
+		start = index + 1
+	}
+	if start < len(data) {
+		if line := bytes.TrimSpace(data[start:]); len(line) > 0 {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // readOneRangeFallback serves a store without ReadRange by reading the whole

@@ -223,7 +223,7 @@ func (h *Handler) HandleRecord(w http.ResponseWriter, r *http.Request) {
 		// Expand the blob bodies (checkpoint messages): full stays capped at
 		// 256KB, blob is the uncapped on-demand channel.
 		if events, ok := response["events"].([]eventView); ok {
-			restoreBlobBodies(h.files, sessionID, events, fields == fieldsFull)
+			restoreBlobBodies(r.Context(), h.files, sessionID, events, fields == fieldsFull)
 		}
 	}
 	if thread != nil {
@@ -406,11 +406,11 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 		// A full payload whose messages live in a blob is expanded here: the
 		// summary page keeps the reference, this read carries the body, still
 		// bounded by the >256KB cap full mode has always applied.
-		restoreBlobBodies(h.files, sessionID, events, true)
+		restoreBlobBodies(r.Context(), h.files, sessionID, events, true)
 	}
 	if fields == fieldsBlob {
 		// blob is the uncapped on-demand read.
-		restoreBlobBodies(h.files, sessionID, events, false)
+		restoreBlobBodies(r.Context(), h.files, sessionID, events, false)
 	}
 
 	latest := int64(0)
@@ -1023,21 +1023,36 @@ func copyMap(source map[string]any) map[string]any {
 	return out
 }
 
+// maxBlobExpandBytes bounds the decompressed blob bytes one response expands
+// across all its events: a page asking for bodies can hold several events, and
+// each single blob is already limited by storage.MaxBlobReadBytes.
+const maxBlobExpandBytes = 32 << 20
+
 // restoreBlobBodies replaces every blob reference in the page's payloads with
 // its body. It runs for the two channels that ask for a payload body:
-// fields=blob (uncapped, the on-demand read) and fields=full (still bounded by
-// maxPayloadBytes: the cap is what full mode has always promised).
-func restoreBlobBodies(store storage.FileStore, sessionID string, events []eventView, capEnforced bool) {
+// fields=blob (bypasses the projection's 256KB cap, the on-demand read) and
+// fields=full (still bounded by maxPayloadBytes, the cap full mode has always
+// promised). Both share one decode budget per request, so a page carrying more
+// bodies than fit leaves the rest as references and lists them in omitted,
+// instead of expanding the whole page into memory.
+func restoreBlobBodies(ctx context.Context, store storage.FileStore, sessionID string, events []eventView, capEnforced bool) {
 	if store == nil {
 		return
 	}
+	budget := storage.NewBlobBudget(maxBlobExpandBytes)
 	for index := range events {
-		resolved := storage.ResolveEventPayload(store, sessionID, events[index].Payload)
+		resolved, omitted := storage.ResolveEventPayload(ctx, store, sessionID, events[index].Payload, budget)
 		events[index].Payload = resolved
+		if len(omitted) > 0 {
+			events[index].Omitted = append(events[index].Omitted, omitted...)
+			withOmitted := copyMap(resolved)
+			withOmitted["omitted"] = append(existingOmitted(resolved), omitted...)
+			events[index].Payload = withOmitted
+		}
 		if !capEnforced {
 			continue
 		}
-		encoded, err := json.Marshal(resolved)
+		encoded, err := json.Marshal(events[index].Payload)
 		if err != nil || len(encoded) <= maxPayloadBytes {
 			continue
 		}
@@ -1048,6 +1063,23 @@ func restoreBlobBodies(store storage.FileStore, sessionID string, events []event
 		}
 		events[index].Truncated = true
 	}
+}
+
+// existingOmitted returns the payload's omitted list when it carries one.
+func existingOmitted(payload map[string]any) []string {
+	switch typed := payload["omitted"].(type) {
+	case []string:
+		return append([]string{}, typed...)
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func payloadKeys(payload map[string]any) []string {

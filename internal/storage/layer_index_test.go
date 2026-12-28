@@ -240,3 +240,25 @@ func TestBlobReadCapAt32MB(t *testing.T) {
 	_ = filepath.Separator
 	_ = os.Getenv
 }
+
+// Consecutive events are one byte run: reading a turn's range opens the layer
+// once, not once per event.
+func TestReadLayerEventsCoalescesIntoOneRangeRead(t *testing.T) {
+	ctx := context.Background()
+	_, store, _, path := seedIndexedSession(t, 5)
+	recording := newRecordingStore(store)
+
+	events, indexed, err := ReadLayerEvents(ctx, recording, path, 2, 4)
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.Len(t, events, 3)
+	require.Equal(t, 1, recording.calls["ReadRange"], "a contiguous span is one range read")
+	require.Equal(t, 0, recording.readFor[path], "the whole layer must not be read")
+
+	lines, indexed, err := ReadLayerEventBytes(ctx, recording, path, 2, 4)
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.Len(t, lines, 3)
+	require.Equal(t, 2, recording.calls["ReadRange"], "one more range read for the whole span")
+	require.Equal(t, 0, recording.readFor[path])
+}

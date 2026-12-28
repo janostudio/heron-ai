@@ -141,6 +141,13 @@ func (h *Handler) sessionRows(ctx context.Context, sessions []sessionlist.Sessio
 	if batch, ok := h.runtime.(sessionRecoveryRuntime); ok {
 		recoverySet = batch.RecoveryFlags(ctx, busyIDs)
 	}
+	// No batch recovery from the runtime: the derived session_state rows answer
+	// the interrupted flag from the same fold, read (and refreshed if stale) in
+	// one index pass for the whole list.
+	var derivedStates map[string]sessionlist.SessionStateRow
+	if recoverySet == nil {
+		derivedStates = sessionlist.SessionStatesFor(h.files, busyIDs)
+	}
 	rows := make([]sessionRow, 0, len(sessions))
 	for _, session := range sessions {
 		state := session.State
@@ -165,11 +172,8 @@ func (h *Handler) sessionRows(ctx context.Context, sessions []sessionlist.Sessio
 		}
 		flag := recoverySet[session.ID]
 		if recoverySet == nil && !session.Archived {
-			// No batch recovery from the runtime: the derived session_state row
-			// answers the interrupted flag from the same flow-layer fold, when
-			// its index is fresh. A stale or missing index leaves the zero value.
-			if derived, ok := sessionlist.SessionStateFor(h.files, session.ID); ok && derived.Interrupted {
-				flag = types.RecoveryFlag{Interrupted: true, Count: 1}
+			if derived, ok := derivedStates[session.ID]; ok && derived.Interrupted {
+				flag = types.RecoveryFlag{Interrupted: true, Count: derived.RecoveryCount}
 			}
 		}
 		rows = append(rows, sessionRow{

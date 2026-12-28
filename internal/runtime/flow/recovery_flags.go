@@ -55,9 +55,23 @@ func (r *Runtime) loadTask(ctx context.Context, snapshot *toolTaskSnapshot, id s
 	return task, err
 }
 
+// DerivedRecoverySource answers the batch recovery question from persisted
+// derived state when that state is fresh. Sessions it cannot answer keep the
+// live replay fold, so the index accelerates the common case without becoming
+// the only answer.
+type DerivedRecoverySource interface {
+	RecoveryFlags(sessionIDs []string) map[string]types.RecoveryFlag
+}
+
+// SetDerivedRecoverySource registers the optional derived-state source.
+func (r *Runtime) SetDerivedRecoverySource(source DerivedRecoverySource) {
+	r.derivedRecovery = source
+}
+
 // RecoveryFlags answers the recovery question for a whole list of sessions in
 // one pass: the durable task list is read once, the process's running state is
-// read once, and each session is replayed once.
+// read once, and each session is answered from the derived index when it can,
+// otherwise by replaying it once.
 //
 // It is the batch form of RecoveryStatus and keeps its two meanings: a session
 // this process is running reports Running (and is NOT interrupted — its started
@@ -70,6 +84,7 @@ func (r *Runtime) RecoveryFlags(ctx context.Context, sessionIDs []string) map[st
 	}
 	snapshot := r.readToolTaskSnapshot(ctx)
 	busy := r.busySessionsWith(ctx, sessionIDs, snapshot)
+	pending := make([]string, 0, len(sessionIDs))
 	for _, sessionID := range sessionIDs {
 		if sessionID == "" {
 			continue
@@ -78,6 +93,21 @@ func (r *Runtime) RecoveryFlags(ctx context.Context, sessionIDs []string) map[st
 			out[sessionID] = types.RecoveryFlag{Running: true}
 			continue
 		}
+		pending = append(pending, sessionID)
+	}
+	if r.derivedRecovery != nil && len(pending) > 0 {
+		derived := r.derivedRecovery.RecoveryFlags(pending)
+		remaining := make([]string, 0, len(pending))
+		for _, sessionID := range pending {
+			if flag, ok := derived[sessionID]; ok {
+				out[sessionID] = flag
+				continue
+			}
+			remaining = append(remaining, sessionID)
+		}
+		pending = remaining
+	}
+	for _, sessionID := range pending {
 		flag, ok := r.recoveryFlagFor(ctx, sessionID, snapshot)
 		if !ok {
 			continue

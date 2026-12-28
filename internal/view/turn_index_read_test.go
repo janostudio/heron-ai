@@ -115,23 +115,25 @@ func readTurnEvents(t *testing.T, handler *Handler, sessionID, turnID, query str
 
 func TestHandleTurnEventsReadsByIndexRange(t *testing.T) {
 	handler, records, sessionID := newIndexedTurnFixture(t)
+	flowPath := filepath.Join(".agents", "data", "sessions", sessionID, "flow.jsonl")
 
+	// First read: the session has no derived rows yet, so the range lookup
+	// refreshes them from the logs and the turn is served through ReadRange
+	// without replaying the whole layer.
 	foldedBody, code := readTurnEvents(t, handler, sessionID, "ft_1", "")
 	require.Equal(t, http.StatusOK, code)
 	require.Contains(t, string(foldedBody), "答一")
-	flowPath := filepath.Join(".agents", "data", "sessions", sessionID, "flow.jsonl")
-	require.Positive(t, records.count(records.readFrom, flowPath), "the fallback replays the whole log")
+	require.Equal(t, 0, records.count(records.readFrom, flowPath), "the turn is served without a whole-log replay")
+	require.Equal(t, 0, records.count(records.reads, flowPath), "no whole-file Read of the flow log")
+	beforeRanges := records.count(records.ranges, flowPath)
+	require.Positive(t, beforeRanges, "the events come from ReadRange")
 
 	_, err := sessionlist.ReindexSessions(records, sessionlist.SessionsDir)
 	require.NoError(t, err)
-	before := records.count(records.readFrom, flowPath)
-	beforeReads := records.count(records.reads, flowPath)
-	beforeRanges := records.count(records.ranges, flowPath)
-
 	indexedBody, code := readTurnEvents(t, handler, sessionID, "ft_1", "")
 	require.Equal(t, http.StatusOK, code)
-	require.Equal(t, before, records.count(records.readFrom, flowPath), "the indexed read must not replay/reload the whole flow log")
-	require.Equal(t, beforeReads, records.count(records.reads, flowPath), "the indexed read must not call Read on the flow log")
+	require.Equal(t, 0, records.count(records.readFrom, flowPath), "the indexed read must not replay the whole flow log")
+	require.Equal(t, 0, records.count(records.reads, flowPath), "the indexed read must not call Read on the flow log")
 	require.Greater(t, records.count(records.ranges, flowPath), beforeRanges, "the events come from ReadRange")
 
 	var folded, indexed struct {

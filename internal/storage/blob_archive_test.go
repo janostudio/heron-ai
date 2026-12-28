@@ -42,7 +42,7 @@ func TestArchiveKeepsBlobsAndDirectoryDeleteRemovesThem(t *testing.T) {
 	checkpoint := replay.Events[0].Payload["call_result"].(map[string]any)["checkpoint"].(map[string]any)
 	ref, ok := checkpoint[PayloadMarker].(string)
 	require.True(t, ok)
-	resolved := ResolveEventPayload(store, sessionID, replay.Events[0].Payload)
+	resolved := resolveForTest(store, sessionID, replay.Events[0].Payload)
 	restored := resolved["call_result"].(map[string]any)["checkpoint"].(map[string]any)
 	require.Contains(t, restored, "messages", "an archived session still opens its blob")
 
@@ -67,7 +67,7 @@ func TestMissingBlobLeavesTheReferenceInPlace(t *testing.T) {
 			},
 		},
 	}
-	resolved := ResolveEventPayload(store, "fs_missing_blob", payload)
+	resolved := resolveForTest(store, "fs_missing_blob", payload)
 	checkpoint := resolved["call_result"].(map[string]any)["checkpoint"].(map[string]any)
 	require.NotContains(t, checkpoint, "messages")
 	require.Equal(t, "ck_1", checkpoint["id"])
@@ -75,5 +75,5 @@ func TestMissingBlobLeavesTheReferenceInPlace(t *testing.T) {
 
 	// A payload with no blob reference is returned unchanged.
 	plain := map[string]any{"reply": "ok"}
-	require.Equal(t, plain, ResolveEventPayload(store, "fs_x", plain))
+	require.Equal(t, plain, resolveForTest(store, "fs_x", plain))
 }

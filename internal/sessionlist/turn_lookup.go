@@ -2,6 +2,8 @@ package sessionlist
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	"github.com/heron-ai/heron-engine/internal/storage"
 )
@@ -23,11 +25,12 @@ type TurnRange struct {
 // SessionStateRow is the derived row of one session: the fields the list
 // shows, folded once by syncEvents and stored in session_state.
 type SessionStateRow struct {
-	LastSeq     int64
-	Status      string
-	Interrupted bool
-	Tokens      int64
-	Turns       int
+	LastSeq       int64
+	Status        string
+	Interrupted   bool
+	RecoveryCount int
+	Tokens        int64
+	Turns         int
 }
 
 // derivedIndexReady reports whether the derived tables describe the session's
@@ -41,7 +44,7 @@ type SessionStateRow struct {
 // (not a bare size), so a packed archive's mtime counts too.
 func derivedIndexReady(idx *sessionIndex, fs storage.FileStore, id, dir string) bool {
 	var recorded [3]int64
-	err := idx.db.QueryRow(`SELECT flow_size, team_size, agent_size FROM event_state WHERE session_id = ?`, id).
+	err := idx.db.QueryRow(`SELECT flow_size, team_size, agent_size FROM session_state WHERE session_id = ?`, id).
 		Scan(&recorded[0], &recorded[1], &recorded[2])
 	if err != nil {
 		return false
@@ -59,11 +62,71 @@ func derivedIndexReady(idx *sessionIndex, fs storage.FileStore, id, dir string) 
 			return false
 		}
 	}
-	var count int
-	if err := idx.db.QueryRow(`SELECT COUNT(*) FROM session_state WHERE session_id = ?`, id).Scan(&count); err != nil || count == 0 {
-		return false
-	}
 	return true
+}
+
+// ensureDerivedSession refreshes one session's derived rows from its logs when
+// the stored signatures no longer match what is on disk, and reports whether
+// the index now answers for it. The refresh reuses the envelope-only layer
+// decoder the search index uses and writes only turn_index/session_state, so an
+// idle session pays the read once and later requests answer from the index
+// instead of replaying the whole log.
+func ensureDerivedSession(ctx context.Context, idx *sessionIndex, fs storage.FileStore, id, dir string) (bool, error) {
+	if derivedIndexReady(idx, fs, id, dir) {
+		return true, nil
+	}
+	sizer, _ := fs.(storage.FileReaderAt)
+	if sizer == nil {
+		return false, nil
+	}
+	sizes := [3]int64{
+		sessionFileSignature(fs, sizer, dir+"/flow.jsonl"),
+		sessionFileSignature(fs, sizer, dir+"/team.jsonl"),
+		sessionFileSignature(fs, sizer, dir+"/agent.jsonl"),
+	}
+	flowEvents := readLayerForIndex(fs, dir+"/flow.jsonl")
+	if len(flowEvents) == 0 {
+		return false, nil
+	}
+	teamEvents := readLayerForIndex(fs, dir+"/team.jsonl")
+	agentEvents := readLayerForIndex(fs, dir+"/agent.jsonl")
+	tx, err := idx.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, query := range []string{
+		`DELETE FROM turn_index WHERE session_id = ?`,
+		`DELETE FROM session_state WHERE session_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, id); err != nil {
+			_ = tx.Rollback()
+			return false, err
+		}
+	}
+	if err := writeDerivedIndex(ctx, tx, id, sizes, flowEvents, teamEvents, agentEvents); err != nil {
+		_ = tx.Rollback()
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return derivedIndexReady(idx, fs, id, dir), nil
+}
+
+// readSessionStateRow reads one session_state row into its struct.
+func readSessionStateRow(idx *sessionIndex, id string) (SessionStateRow, bool, error) {
+	var row SessionStateRow
+	var interrupted int
+	err := idx.db.QueryRow(`SELECT last_seq, status, interrupted, recovery_count, tokens, turns FROM session_state WHERE session_id = ?`, id).
+		Scan(&row.LastSeq, &row.Status, &interrupted, &row.RecoveryCount, &row.Tokens, &row.Turns)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return SessionStateRow{}, false, nil
+		}
+		return SessionStateRow{}, false, err
+	}
+	row.Interrupted = interrupted != 0
+	return row, true, nil
 }
 
 // TurnRangeFor answers one turn's timeline range from turn_index. ok is false
@@ -84,7 +147,7 @@ func TurnRangeFor(fs storage.FileStore, id, turnID string) (TurnRange, bool) {
 	}
 	defer func() { _ = idx.Close() }()
 	dir := SessionsDir + "/" + id
-	if !derivedIndexReady(idx, fs, id, dir) {
+	if ready, _ := ensureDerivedSession(context.Background(), idx, fs, id, dir); !ready {
 		return TurnRange{}, false
 	}
 	var rangeRow TurnRange
@@ -124,9 +187,10 @@ func TurnRangeFor(fs storage.FileStore, id, turnID string) (TurnRange, bool) {
 	return rangeRow, true
 }
 
-// SessionStateFor answers one session's derived row when the index is ready.
-// ok is false when the index is missing or stale: the caller's folding path
-// stays the answer then.
+// SessionStateFor answers one session's derived row, refreshing its derived
+// rows from the logs first when the stored signatures are stale. ok is false
+// only when no usable derived row can be produced (missing logs, unreadable
+// store): the caller's folding path stays the answer then.
 func SessionStateFor(fs storage.FileStore, id string) (SessionStateRow, bool) {
 	if fs == nil || id == "" {
 		return SessionStateRow{}, false
@@ -142,18 +206,59 @@ func SessionStateFor(fs storage.FileStore, id string) (SessionStateRow, bool) {
 	}
 	defer func() { _ = idx.Close() }()
 	dir := SessionsDir + "/" + id
-	if !derivedIndexReady(idx, fs, id, dir) {
+	if ready, _ := ensureDerivedSession(context.Background(), idx, fs, id, dir); !ready {
 		return SessionStateRow{}, false
 	}
-	var row SessionStateRow
-	var interrupted int
-	err = idx.db.QueryRow(`SELECT last_seq, status, interrupted, tokens, turns FROM session_state WHERE session_id = ?`, id).
-		Scan(&row.LastSeq, &row.Status, &interrupted, &row.Tokens, &row.Turns)
+	row, ok, _ := readSessionStateRow(idx, id)
+	return row, ok
+}
+
+// SessionStatesFor answers several sessions' derived rows over one index
+// connection, refreshing the stale ones first. Sessions left out of the map
+// have no usable derived row; the caller keeps its live folding path for them.
+func SessionStatesFor(fs storage.FileStore, ids []string) map[string]SessionStateRow {
+	out := make(map[string]SessionStateRow, len(ids))
+	if fs == nil || len(ids) == 0 {
+		return out
+	}
+	indexMu.Lock()
+	defer indexMu.Unlock()
+	idx, err := openSessionIndexWithTimeout(fs, listIndexBusyTimeout)
 	if err != nil {
-		return SessionStateRow{}, false
+		return out
 	}
-	row.Interrupted = interrupted != 0
-	return row, true
+	defer func() { _ = idx.Close() }()
+	ctx := context.Background()
+	for _, id := range ids {
+		if id == "" || storage.ValidatePathSegment("session id", id) != nil {
+			continue
+		}
+		dir := SessionsDir + "/" + id
+		ready, err := ensureDerivedSession(ctx, idx, fs, id, dir)
+		if err != nil {
+			// Another process holds the index write lock: stop instead of
+			// paying the busy timeout once per session; the caller keeps its
+			// live fold for the sessions left out.
+			if isIndexBusy(err) {
+				return out
+			}
+			continue
+		}
+		if !ready {
+			continue
+		}
+		row, ok, err := readSessionStateRow(idx, id)
+		if err != nil {
+			if isIndexBusy(err) {
+				return out
+			}
+			continue
+		}
+		if ok {
+			out[id] = row
+		}
+	}
+	return out
 }
 
 // ctxBackground is the context the index reads run under: they answer a

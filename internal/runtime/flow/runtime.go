@@ -108,6 +108,9 @@ type Runtime struct {
 	// pendingWakes de-duplicates wake retries for sessions that were still
 	// running when their wake-up arrived.
 	pendingWakes map[string]bool
+	// derivedRecovery optionally answers a session's recovery flag from the
+	// persisted session index, so a list request does not replay every log.
+	derivedRecovery DerivedRecoverySource
 
 	// wakeupMu guards wakeupIndex: the self-scheduled wake-ups this process
 	// knows about, per session. The index is a cache over the event stream

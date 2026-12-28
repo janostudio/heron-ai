@@ -32,9 +32,10 @@ func derivedSeed(t *testing.T) (*storage.FileStoreImpl, *storage.JSONLSessionWri
 	return store, writer, id
 }
 
-// The readiness check covers all three layers: a team-layer or agent-layer
-// append (with flow.jsonl untouched) makes the index stale, so the callers fall
-// back to the folding path instead of reading an outdated derived row.
+// The derived read covers all three layers: a team-layer or agent-layer append
+// (with flow.jsonl untouched) makes the stored signatures stale, and the read
+// refreshes the derived rows from the logs before answering instead of serving
+// an outdated row.
 func TestDerivedIndexReadyCoversAllLayers(t *testing.T) {
 	t.Run("all three unchanged: the index answers", func(t *testing.T) {
 		store, _, id := derivedSeed(t)
@@ -44,7 +45,7 @@ func TestDerivedIndexReadyCoversAllLayers(t *testing.T) {
 		require.True(t, ok)
 	})
 
-	t.Run("team layer appended: the index is stale", func(t *testing.T) {
+	t.Run("team layer appended: the derived read refreshes", func(t *testing.T) {
 		store, writer, id := derivedSeed(t)
 		appendLayerEvent(t, writer, id, storage.LayerTeam, storage.SessionEvent{
 			EventHeader: types.EventHeader{
@@ -53,20 +54,16 @@ func TestDerivedIndexReadyCoversAllLayers(t *testing.T) {
 			},
 			Payload: map[string]any{"input": "dispatch"},
 		})
-		_, ok := SessionStateFor(store, id)
-		require.False(t, ok, "a team-layer append invalidates the derived index")
-		_, ok = TurnRangeFor(store, id, "ft_1")
-		require.False(t, ok)
-
-		// Re-synced: the index answers again and the fold sees the unfinished team turn.
-		_, err := ReindexSessions(store, SessionsDir)
-		require.NoError(t, err)
 		state, ok := SessionStateFor(store, id)
-		require.True(t, ok)
+		require.True(t, ok, "the stale derived row is refreshed from the logs")
 		require.True(t, state.Interrupted, "an unfinished team turn is interrupted")
+		require.Equal(t, 1, state.RecoveryCount)
+		rng, ok := TurnRangeFor(store, id, "ft_1")
+		require.True(t, ok)
+		require.Equal(t, int64(4), rng.LastSeq, "the team-layer event joins the turn range")
 	})
 
-	t.Run("agent layer appended: the index is stale", func(t *testing.T) {
+	t.Run("agent layer appended: the derived read refreshes", func(t *testing.T) {
 		store, writer, id := derivedSeed(t)
 		appendLayerEvent(t, writer, id, storage.LayerAgent, storage.SessionEvent{
 			EventHeader: types.EventHeader{
@@ -75,10 +72,13 @@ func TestDerivedIndexReadyCoversAllLayers(t *testing.T) {
 			},
 			Payload: map[string]any{"input": "run"},
 		})
-		_, ok := SessionStateFor(store, id)
-		require.False(t, ok, "an agent-layer append invalidates the derived index")
-		_, ok = TurnRangeFor(store, id, "ft_1")
-		require.False(t, ok)
+		state, ok := SessionStateFor(store, id)
+		require.True(t, ok, "the stale derived row is refreshed from the logs")
+		require.True(t, state.Interrupted, "an unfinished call turn is interrupted")
+		require.Equal(t, 1, state.RecoveryCount)
+		rng, ok := TurnRangeFor(store, id, "ft_1")
+		require.True(t, ok)
+		require.Equal(t, int64(4), rng.LastSeq, "the agent-layer event joins the turn range")
 	})
 }
 

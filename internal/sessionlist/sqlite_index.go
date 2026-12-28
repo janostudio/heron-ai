@@ -28,7 +28,7 @@ import (
 // schema version changes; deleting it costs one re-scan and nothing else.
 const IndexDBPath = ".agents/data/session-index/sessions.db"
 
-const sessionIndexVersion = 3
+const sessionIndexVersion = 4
 
 // defaultIndexBusyTimeout is how long a writer (search/reindex) waits for the
 // SQLite write lock held by another process.
@@ -149,7 +149,11 @@ CREATE TABLE IF NOT EXISTS session_state (
 	interrupted INTEGER NOT NULL DEFAULT 0,
 	recovery_history INTEGER NOT NULL DEFAULT 0,
 	tokens INTEGER NOT NULL DEFAULT 0,
-	turns INTEGER NOT NULL DEFAULT 0
+	turns INTEGER NOT NULL DEFAULT 0,
+	flow_size INTEGER NOT NULL DEFAULT -1,
+	team_size INTEGER NOT NULL DEFAULT -1,
+	agent_size INTEGER NOT NULL DEFAULT -1,
+	recovery_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS events (
 	session_id TEXT NOT NULL,
@@ -633,7 +637,7 @@ func (idx *sessionIndex) indexSessionEvents(ctx context.Context, fs storage.File
 		name, sizes[0], sizes[1], sizes[2]); err != nil {
 		return err
 	}
-	if err := writeDerivedIndex(ctx, tx, name, flowEvents, teamEvents, agentEvents); err != nil {
+	if err := writeDerivedIndex(ctx, tx, name, sizes, flowEvents, teamEvents, agentEvents); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -643,7 +647,7 @@ func (idx *sessionIndex) indexSessionEvents(ctx context.Context, fs storage.File
 // one session, folded from its flow events. They answer the two questions the
 // record page and the list ask most often (which lines a turn spans, what the
 // session's row says) without parsing the whole flow log on every request.
-func writeDerivedIndex(ctx context.Context, tx *sql.Tx, sessionID string, flowEvents, teamEvents, agentEvents []indexedEvent) error {
+func writeDerivedIndex(ctx context.Context, tx *sql.Tx, sessionID string, sizes [3]int64, flowEvents, teamEvents, agentEvents []indexedEvent) error {
 	type turnRow struct {
 		id       string
 		firstSeq int64
@@ -795,9 +799,11 @@ func writeDerivedIndex(ctx context.Context, tx *sql.Tx, sessionID string, flowEv
 	roots := turnRootsOf(turnOrder, teamEvents, origin)
 	// The interrupted flag follows the same rule the runtime's recovery status
 	// uses (unfinished executions across the flow, team and call layers), over
-	// the three layers' events: one implementation, two readers.
+	// the three layers' events: one implementation, two readers. The count is
+	// the row's recovery_count.
+	executions := interruptedFromIndexed(flowEvents, teamEvents, agentEvents)
 	interrupted := 0
-	if interruptedFromIndexed(flowEvents, teamEvents, agentEvents) {
+	if len(executions) > 0 {
 		interrupted = 1
 	}
 	for _, id := range turnOrder {
@@ -819,18 +825,20 @@ func writeDerivedIndex(ctx context.Context, tx *sql.Tx, sessionID string, flowEv
 	}
 	state := string(sessionStateOf(lastTurnEvent, lastAwaiting, questionPending, types.SessionStatus(status)))
 	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO session_state
-		(session_id, last_seq, status, interrupted, recovery_history, tokens, turns)
-		VALUES (?,?,?,?,?,?,?)`,
-		sessionID, lastSeq, state, interrupted, 0, tokens, turnsCount)
+		(session_id, last_seq, status, interrupted, recovery_history, tokens, turns,
+		 flow_size, team_size, agent_size, recovery_count)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		sessionID, lastSeq, state, interrupted, 0, tokens, turnsCount,
+		sizes[0], sizes[1], sizes[2], len(executions))
 	return err
 }
 
-// interruptedFromIndexed answers "did this session leave an execution
-// unfinished" with the shared recovery fold: the same function the runtime's
+// interruptedFromIndexed answers which executions this session left
+// unfinished with the shared recovery fold: the same function the runtime's
 // RecoveryFlags uses, run over the three layers' events in sequence order with
 // an empty live index (the index describes what is on disk; a session running
 // right now is the runtime's Running overlay, not an interruption).
-func interruptedFromIndexed(flowEvents, teamEvents, agentEvents []indexedEvent) bool {
+func interruptedFromIndexed(flowEvents, teamEvents, agentEvents []indexedEvent) []types.InterruptedExecution {
 	all := make([]storage.SessionEvent, 0, len(flowEvents)+len(teamEvents)+len(agentEvents))
 	appendAll := func(events []indexedEvent) {
 		for _, event := range events {
@@ -860,7 +868,7 @@ func interruptedFromIndexed(flowEvents, teamEvents, agentEvents []indexedEvent) 
 	appendAll(teamEvents)
 	appendAll(agentEvents)
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Seq < all[j].Seq })
-	return len(recovery.Executions(all, recovery.LiveIndex{})) > 0
+	return recovery.Executions(all, recovery.LiveIndex{})
 }
 
 // turnRootsOf resolves each turn to the user-visible turn that started it,

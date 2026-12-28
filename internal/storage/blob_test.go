@@ -188,10 +188,52 @@ func TestResolveEventPayloadRestoresBlobBody(t *testing.T) {
 	replay, err := writer.Replay(ctx, sessionID)
 	require.NoError(t, err)
 	stored := replay.Events[0].Payload
-	resolved := ResolveEventPayload(store, sessionID, stored)
+	resolved := resolveForTest(store, sessionID, stored)
 	checkpoint := resolved["call_result"].(map[string]any)["checkpoint"].(map[string]any)
 	require.Contains(t, checkpoint, "messages")
 	require.Len(t, checkpoint["messages"], 2)
 	// The stored payload is unchanged (the replay cache is shared).
 	require.NotContains(t, stored["call_result"].(map[string]any)["checkpoint"].(map[string]any), "messages")
+}
+
+// resolveForTest resolves a payload with no page-level budget: the tests that
+// only check the body round trip use this.
+func resolveForTest(store FileStore, sessionID string, payload map[string]any) map[string]any {
+	resolved, _ := ResolveEventPayload(context.Background(), store, sessionID, payload, nil)
+	return resolved
+}
+
+// A page budget is shared across payloads: one body that fits expands, and the
+// next one leaves its reference in place and reports the omitted path.
+func TestResolveEventPayloadBudgetSpansPayloads(t *testing.T) {
+	ctx := context.Background()
+	store := NewFileStore(t.TempDir())
+	writer := NewJSONLSessionWriter(store)
+	const sessionID = "fs_resolve_budget"
+	_, err := writer.Append(ctx, sessionID, LayerFlow, bigCheckpointEvent(sessionID, 1, strings.Repeat("b", 4000)))
+	require.NoError(t, err)
+	_, err = writer.Append(ctx, sessionID, LayerFlow, bigCheckpointEvent(sessionID, 2, strings.Repeat("c", 4000)))
+	require.NoError(t, err)
+	replay, err := writer.Replay(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, replay.Events, 2)
+
+	field := replay.Events[0].Payload["call_result"].(map[string]any)["checkpoint"].(map[string]any)
+	size, ok := payloadByteCount(field["messages_bytes"])
+	require.True(t, ok, "externalised checkpoint carries its byte count")
+	budget := NewBlobBudget(size)
+
+	first, omittedFirst := ResolveEventPayload(ctx, store, sessionID, replay.Events[0].Payload, budget)
+	require.Empty(t, omittedFirst)
+	require.Contains(t, first["call_result"].(map[string]any)["checkpoint"].(map[string]any), "messages")
+
+	second, omittedSecond := ResolveEventPayload(ctx, store, sessionID, replay.Events[1].Payload, budget)
+	require.Equal(t, []string{"call_result.checkpoint.messages"}, omittedSecond)
+	require.NotContains(t, second["call_result"].(map[string]any)["checkpoint"].(map[string]any), "messages",
+		"a body that does not fit the remaining budget stays a reference")
+
+	// A tiny budget refuses even the first body.
+	tiny, omittedTiny := ResolveEventPayload(ctx, store, sessionID, replay.Events[0].Payload, NewBlobBudget(16))
+	require.Equal(t, []string{"call_result.checkpoint.messages"}, omittedTiny)
+	require.NotContains(t, tiny["call_result"].(map[string]any)["checkpoint"].(map[string]any), "messages")
 }

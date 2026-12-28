@@ -697,6 +697,7 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		evidenceStore,
 	)
 	flowRuntime.SetLimits(buildOpts.limitOverrides)
+	flowRuntime.SetDerivedRecoverySource(derivedRecoverySource{files: files})
 	// One refresh point for everything that is not resolved from the snapshot
 	// on its own: permissions (TurnLoop's policy) and cron reconciliation.
 	// Registered here so every Reload/Swap — Writer's reload, Web edits, cron
@@ -907,3 +908,19 @@ const webAPIKeyEnv = "WEB_SEARCH_API_KEY"
 // 前两级已由 config.LoadWebSettings 填进 definitions.Web.APIKey，这里只需要补
 // 第三级：env 段的语义是「注入子进程」，而 WebSearch / WebFetch 是同进程内的
 // 工具，读不到子进程环境，所以写在 env 段里的 key 必须在这里显式抬上来才生效。
+
+// derivedRecoverySource answers the batch recovery question from the session
+// index's persisted session_state, so a list of sessions does not replay every
+// log; sessions without a usable derived row fall back to the runtime's fold.
+type derivedRecoverySource struct {
+	files storage.FileStore
+}
+
+func (s derivedRecoverySource) RecoveryFlags(sessionIDs []string) map[string]types.RecoveryFlag {
+	rows := sessionlist.SessionStatesFor(s.files, sessionIDs)
+	out := make(map[string]types.RecoveryFlag, len(rows))
+	for id, row := range rows {
+		out[id] = types.RecoveryFlag{Interrupted: row.Interrupted, Count: row.RecoveryCount}
+	}
+	return out
+}

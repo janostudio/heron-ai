@@ -140,3 +140,45 @@ func TestRecoveryFlagsReadsTheTaskStoreOnce(t *testing.T) {
 	require.True(t, flags[ids["team"]].Interrupted)
 	require.LessOrEqual(t, tasks.listCalls, 1, "the batch reads the durable task list at most once")
 }
+
+type recordingRecoverySource struct {
+	asked []string
+	flags map[string]types.RecoveryFlag
+}
+
+func (s *recordingRecoverySource) RecoveryFlags(ids []string) map[string]types.RecoveryFlag {
+	s.asked = append(s.asked, ids...)
+	out := make(map[string]types.RecoveryFlag, len(ids))
+	for _, id := range ids {
+		if flag, ok := s.flags[id]; ok {
+			out[id] = flag
+		}
+	}
+	return out
+}
+
+// The derived source answers the non-busy sessions; a busy session keeps the
+// Running short circuit and never reaches the source, and a session the source
+// cannot answer falls back to the live fold with the same result.
+func TestRecoveryFlagsUsesDerivedSource(t *testing.T) {
+	rt, _, ids := recoveryFlagsFixture(t)
+	ctx := context.Background()
+	all := []string{ids["settled"], ids["team"], ids["legacy"], ids["busy"], ids["waiting"]}
+	baseline := rt.RecoveryFlags(ctx, all)
+	require.True(t, baseline[ids["team"]].Interrupted, "the live fold sees the unfinished team turn")
+
+	source := &recordingRecoverySource{flags: map[string]types.RecoveryFlag{
+		ids["team"]: {Interrupted: true, Count: 2},
+	}}
+	rt.SetDerivedRecoverySource(source)
+	flags := rt.RecoveryFlags(ctx, all)
+	require.Equal(t, types.RecoveryFlag{Interrupted: true, Count: 2}, flags[ids["team"]],
+		"the derived source's answer wins over the live fold")
+	require.Equal(t, baseline[ids["settled"]], flags[ids["settled"]], "unanswered sessions fall back to the fold")
+	require.Equal(t, baseline[ids["waiting"]], flags[ids["waiting"]])
+	require.True(t, flags[ids["busy"]].Running)
+	require.False(t, flags[ids["busy"]].Interrupted)
+	for _, id := range source.asked {
+		require.NotEqual(t, ids["busy"], id, "a busy session is short-circuited before the source")
+	}
+}

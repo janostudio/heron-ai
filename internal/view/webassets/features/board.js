@@ -1293,9 +1293,10 @@ function loadFullPayload(event) {
   if (!sessionID) { return Promise.reject(new Error("session id is missing")); }
   /* One page after the event's own sequence: the record returns what was
    * appended after after_seq, so asking from seq-1 makes the event the first
-   * candidate, and a small window covers a gap in the sequence numbers. */
+   * candidate. The page holds one event because blob mode expands the body
+   * inside this response's decode budget. */
   var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/record?after_seq=" +
-    Math.max(0, (event.seq || 1) - 1) + "&limit=50&fields=blob";
+    Math.max(0, (event.seq || 1) - 1) + "&limit=1&fields=blob";
   return apiFetch(path).then(function (response) {
     if (!response.ok) { throw new Error("HTTP " + response.status); }
     return response.json();
