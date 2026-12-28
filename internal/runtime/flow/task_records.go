@@ -84,8 +84,13 @@ func (r *Runtime) taskSummaryRecord(turn types.FlowTurn, execution teamExecution
 		status = "waiting"
 	}
 	summaryText := strings.TrimSpace(result.Reply)
-	if summaryText == "" {
-		summaryText = strings.TrimSpace(result.Error)
+	// A failed turn's reply may be a completed sibling call's output (e.g. an
+	// allow_failure command that replied "skipped"): the caller acting on that
+	// summary looks at the wrong problem. The turn error is the failure fact.
+	if errText := strings.TrimSpace(result.Error); status == "failed" && errText != "" {
+		summaryText = errText
+	} else if summaryText == "" {
+		summaryText = errText
 	}
 	artifacts := make([]string, 0, len(result.Records))
 	seen := make(map[string]struct{})

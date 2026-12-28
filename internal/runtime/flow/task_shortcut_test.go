@@ -524,3 +524,30 @@ func TestRecoveredInterruptedTaskPublishesFailedSummary(t *testing.T) {
 	require.Equal(t, "failed", summary["status"])
 	require.Equal(t, "repoA-143", summary["task_key"])
 }
+
+// 失败的回合摘要要给出真正的失败原因：completed sibling 的 reply（例如 allow_failure
+// 命令的 "skipped"）不能盖过 turn error。
+func TestTaskSummaryFailurePrefersTurnErrorOverSiblingReply(t *testing.T) {
+	rt, _ := newTaskShortcutRuntime(t, true)
+	execution := teamExecution{
+		session: types.TeamSession{
+			ID:        "fs-1:coding:1",
+			TeamID:    "coding",
+			Lifecycle: types.TeamLifecycleIsolated,
+			TaskKey:   "k-1",
+		},
+		result: types.TeamTurnResult{
+			Turn:  types.TeamTurn{ID: "tt-1", TeamID: "coding", StopReason: types.StopFailed},
+			Reply: "CI_WATCH skipped: dispatch param run_id is empty",
+			Error: `call "slot" failed: exit status 2`,
+		},
+	}
+
+	summary := rt.taskSummaryRecord(types.FlowTurn{ID: "ft-1", FlowSessionID: "fs-1"}, execution)
+	require.NotNil(t, summary)
+	require.Equal(t, "failed", summary.Data["status"])
+	require.Contains(t, summary.Data["summary"], `call "slot" failed: exit status 2`)
+	require.NotContains(t, summary.Data["summary"], "CI_WATCH")
+	require.Contains(t, summary.Summary, "failed")
+	require.Contains(t, summary.Summary, "slot")
+}
