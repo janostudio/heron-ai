@@ -192,7 +192,7 @@ The content above belongs in:
 | `builtin` | array | Built-in tool names |
 | `custom` | array | Custom tool names |
 | `mcp` | array | MCP server tool names |
-| `direct` | array | Overrides the derived surface: exactly these tools are injected, the rest of `builtin` stays reachable from inside a program. Rarely needed — see [REPL surface](#repl-surface-declaring-repl-switches-the-tool-surface) |
+| `direct` | array | Legacy override: keeps the old complementary split (exactly these tools are injected, the rest of `builtin` is sandbox-only). Leave unset for the default hybrid surface — see [Tool surface](#tool-surface-hybrid-by-default) |
 
 Built-in tools:
 
