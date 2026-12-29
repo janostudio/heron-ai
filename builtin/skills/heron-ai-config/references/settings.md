@@ -20,7 +20,7 @@
 | `permissions` | `Bash` / `Write` / `WebSearch` / `WebFetch` 的审批姿态 | 全 `allow` |
 | `tools.restricted_bash_phrases` | 额外需要审批的命令片段 | 内置若干条 |
 | `tools.bash` | Bash 工具的默认预算 | 宽松兜底（30 分钟 / 2 分钟让出 / 1 分钟轮询） |
-| `tools.repl` | REPL 代码模式 | 关 |
+| `tools.repl` | REPL 程序编排（代码模式） | 关 |
 | `tools.image` / `judge` / `speech` | 三个可选能力工具 | 全关，见 `tools.md` |
 | `web` | `WebSearch` / `WebFetch` 的数据源 | `duckduckgo`（免 key） |
 | `mcp` | MCP server 列表 | 空 |
@@ -128,7 +128,7 @@
 |---|---|---|
 | `restricted_bash_phrases` | 数组 | 额外需要审批的命令片段。按 shell 命令分词匹配：`grep "rm -rf"`、引号内或 heredoc 里的数据不算命中；`bash -c "rm -rf …"`、命令替换、续行会命中。`permission_mode: "bypass"` 时整条跳过 |
 | `bash` | `timeout_ms`(1800000) / `yield_time_ms`(120000) / `poll_timeout_ms`(60000) | Bash 的三项默认预算。默认给得宽松：引擎不知道业务的合理时长；已知业务耗时更短就自己写小值 |
-| `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | 代码模式；`enabled` 为 `false` 时声明了 `REPL` 的 agent 连代码工具一起失去 |
+| `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | 程序编排（代码模式）；`enabled` 为 `false` 时只关掉 `REPL` 工具本身，直连的内置工具不受影响 |
 | `image` / `judge` | `enabled` / `model` / `size` / `noul_threshold` 等 | 需要模型目录里有对应 `type` 的条目，见 `tools.md` |
 | `speech` | `enabled` / `provider` / `base_url` / `api_key` / `model` / `voice` / `format` / `speed` / `instructions` / `timeout_ms` | 自带 endpoint，不依赖模型目录 |
 
