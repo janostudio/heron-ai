@@ -210,7 +210,7 @@ jq -r 'select(.type=="session.context.compacted") | .payload.dropped_count' $S/a
 
 `settings.json` 的 `tools.repl.enabled` 缺省关。分析、巡检、扫日志、跨会话统计这类"同类调用 ≥3 次或中间结果 >10KB"的 agent 建议开着：一次程序里跑多个 `Config` / `Record` / `Logs` / shell 查询并当场聚合，比来回十次工具调用省回合。
 
-开了之后不需要额外声明：agent 的 `builtin` 里有可脚本化工具（`Bash/Read/Write/Grep/Glob/…`）或 `tools.mcp` 时，引擎自动注入 `REPL`（不需要在 `builtin` 里声明 `REPL`）。关掉 REPL 只失去 `REPL` 本身，直连工具仍在，不需要再写 `tools.direct`。
+开了之后不需要额外声明：agent 的 `builtin` 里有可脚本化工具（`Bash/Read/Write/Grep/Glob/…`）或 `tools.mcp` 时，引擎自动注入 `REPL`（不需要在 `builtin` 里声明 `REPL`）。关掉 REPL 只失去 `REPL` 本身，直连工具仍在。
 
 代价是程序内某一步命中审批会让整个回合停在那行，前面已执行的步骤却已经发生。写入、配置变更、需要人逐步确认的动作不要塞进程序。
 

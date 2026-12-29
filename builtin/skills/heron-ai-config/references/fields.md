@@ -8,7 +8,7 @@
 | 必 | 不写跑不起来或跑错对象 |
 | 选 | 默认够用；有明确目标才写 |
 | 别 | 默认即设计；写了会缩小能力 |
-| 禁 | 已移除或不存在；写已移除的加载报错，自造键静默丢弃 |
+| 禁 | 引擎没有的键；YAML 非严格解码，静默丢弃 |
 
 本文件是字段清单的唯一定义处。与代码冲突时以代码为准，并把冲突回报出来。
 
@@ -46,7 +46,6 @@ Flow → Team 绑定 → Call(agent | command | webhook) → Agent
 | 选 | `lifecycle` | `shared`（默认，一个 FlowSession 一个 TeamSession）/ `isolated`（每任务一个）。**entry 禁止 isolated**；`isolated` 必须同时 `inputs.user_message: true`，否则加载报错 |
 | 选 | `inputs` | 用户消息 + SharedRecord 输入 |
 | 选 | `on_proceed` | Team 以 `proceed` 结束后的固定路由 |
-| 禁 | `coordinator` | 已移除；写了加载报错并给出替代写法 |
 
 ## workspace（Flow / Team / Agent 三级继承）
 
@@ -213,7 +212,6 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Config` `Record` `Logs` `Define` `Knowledge` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
 | 选 | `custom` / `mcp` | 自定义 / MCP 工具 |
-| 选 | `direct` | 旧兼容：写了就回到旧的分面（只有这些注入、其余 `builtin` 只进沙箱）；新定义不要写 |
 
 - **没有 `Edit`**：改文件用 `Read` → `Write`（整文件覆盖）。
 - **`Config` / `Record` / `Logs` 是三个只读自查工具**：分别读"当前生效的配置快照"、"本会话的事件时间线"、"引擎执行日志"。排查时先让 agent 自己读，比让它猜或让人翻文件快；三者的参数见 `observe.md`。
@@ -251,10 +249,8 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **派活类工具怎么调**：`Team` / `ListTeams` / `Collect` / `TeamSession` / `Spawn` 的参数、返回与"结果怎么回来"见 `handoff.md`。
 - **工具面由 `builtin` 推导，没有模式配置**：`builtin` 里的工具全部直连（同一轮可并发多个只读 `tool_calls`）；可脚本化的内置工具（`Bash/Read/Write/Grep/Glob/CodeNav/WebSearch/WebFetch`）同时可在 REPL 程序里调用。`REPL` 由引擎自动注入，不需要写进 `builtin`。
 - **MCP 工具只在 REPL 目录**：`tools.mcp` 声明的工具不出现在顶层 schema，模型在 REPL 程序里通过 `tools.<mcp工具名>({...})` 调用（`REPL` 的 `code` 描述里会列出它们）；直接顶层调用会被拒绝并提示改走程序。
-- **老定义里声明 `REPL` 仍兼容**：只写 `[REPL, Team, …]` 时引擎把 `Bash/Read/Write/Grep/Glob` 视为隐含声明，直连与沙箱都可用（与新默认一致）。
 - **私有 knowledge 不影响 `Bash` / `REPL` 的可用性**：知识树靠写收口（`Write` 拒绝写知识目录，改走 `Knowledge` 工具），读仍按路径可见范围决定。
-- **`direct` 只用于遗留的显式分面**：写了 `direct` 就按旧的互补规则执行（只有 `direct` 注入、其余 `builtin` 只进沙箱），`--check-config` 会打一条弃用提示；新定义不要写。
-- **关掉 REPL 不会连带失去工具**：`settings.tools.repl.enabled=false` 只关闭 `REPL` 本身，`builtin` 的直连工具保持可用（旧行为里"声明 REPL 就丢代码工具"已取消）。
+- **关掉 REPL 不会连带失去工具**：`settings.tools.repl.enabled=false` 只关闭 `REPL` 本身，`builtin` 的直连工具保持可用。
 - `WebSearch` / `WebFetch` 的数据源在 `settings.json` 的 `web` 段：默认 `duckduckgo`（免 key，仅 search）；换 provider 必须显式写 `{"web": {"provider": "tinyfish", "api_key": "..."}}`——只写 api_key **不会**切换 provider。key 三级来源：`web.api_key` > `WEB_SEARCH_API_KEY` > `env` 段。
 
 ### loop
@@ -271,7 +267,6 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `stuck.max_same_failure_class` | 3 | 同一工具同一错误类连续失败几次判停；**第一次触顶只提示模型换手段，再次触顶才判停** |
 | 选 | `stuck.action` | `ask_user` | `ask_user` / `fail`（`ask_user` 在无人可答的子 agent 会挂起） |
 | 别 | `max_model_retries` | 引擎默认 | provider 瞬时失败重试 |
-| 禁 | `timeout` | — | 已移除，写了加载报错 |
 
 ### context
 
