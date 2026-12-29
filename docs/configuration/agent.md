@@ -192,7 +192,7 @@ The content above belongs in:
 | `builtin` | array | Built-in tool names |
 | `custom` | array | Custom tool names |
 | `mcp` | array | MCP server tool names |
-| `direct` | array | Legacy override: keeps the old complementary split (exactly these tools are injected, the rest of `builtin` is sandbox-only). Leave unset for the default hybrid surface — see [Tool surface](#tool-surface-hybrid-by-default) |
+| `direct` | array | Legacy override: keeps the old complementary split (exactly these tools are injected, the rest of `builtin` is sandbox-only). Leave unset — see [Tool surface](#tool-surface) |
 
 Built-in tools:
 
@@ -216,16 +216,19 @@ Built-in tools:
 | `Logs` | Read and filter the engine's log for one day | Filter by `level` / `span_id` / `contains`; defaults to the current session |
 | `Knowledge` | Knowledge wiki: distill session events, search/list pages, read with transclusions expanded, inspect links/backlinks/graph/tags, archive expired pages, reindex, or propose/apply curation | `action` = `learn` / `gc` / `list` / `find` / `read` / `links` / `graph` / `tags` / `reindex` / `curate`; `session_id`, `model`, `scope`, `kind`, `topic`, `tag`, `id`, `query`, `status`, `limit`, `apply` are optional |
 | `Define` | Create Agent/Team definitions from inside a conversation | See `builtin/skills/heron-ai-config/references/define.md` |
-| `REPL` | Run a script that orchestrates several tool calls | **Only when** `settings.json` sets `tools.repl.enabled`. The program has no permission settings of its own: every step runs under the runtime's `permissions` section ([settings.md](./settings.md#permissions)) unless `permission_mode` is `bypass`, so a step marked `allow` runs unattended and a step marked `ask` **pauses the program there** — the turn parks as `waiting_approval`, and approving it resumes the same program with the finished steps replayed (that needs `hitl.enabled`) |
+| `REPL` | Run a script that orchestrates several tool calls | Injected automatically (not listed in `tools.builtin`) when `settings.json` sets `tools.repl.enabled` and the agent has a scriptable builtin or an MCP tool. The program has no permission settings of its own: every step runs under the runtime's `permissions` section ([settings.md](./settings.md#permissions)) unless `permission_mode` is `bypass`, so a step marked `allow` runs unattended and a step marked `ask` **pauses the program there** — the turn parks as `waiting_approval`, and approving it resumes the same program with the finished steps replayed (that needs `hitl.enabled`) |
 | `ScheduleWakeup` / `CancelWakeup` | Wake a session later | **Only under `--serve`**, the one mode whose process outlives its turns |
 
-A tool must be both listed here and declared in the agent's `tools.builtin` to
-be visible to the model. Declaring a name that the registry does not know has
-no effect and produces no error at load time.
+A tool must be both compiled in and declared in the agent's `tools.builtin` to
+be visible to the model — subject to the surface rules below (every declared
+builtin is a direct call, `REPL` is injected automatically, MCP tools stay in
+its catalog). Declaring a name that the registry does not know has no effect and
+produces no error at load time.
 
-#### Tool surface (hybrid by default)
+#### Tool surface
 
-The default surface is **hybrid** — no mode switch or declaration needed:
+The surface is derived from the declaration — there is no mode switch or
+surface configuration field:
 
 - every tool listed in `tools.builtin` is injected as a direct call (independent
   read-only calls issued in one model response run concurrently);

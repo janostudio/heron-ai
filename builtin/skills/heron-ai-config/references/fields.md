@@ -247,9 +247,9 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **`CodeNav` 不给能力保证**：只有装了 `codels` 才有类型化查询，否则调用就失败（引擎不会替它降级），模型得自己换 Read/Grep。给它配上时别当默认手段。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
-- **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写（MCP 工具在默认 hybrid 面只进 REPL 目录，不再顶层广告）。
+- **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写（MCP 工具只在 REPL 目录，不进顶层 schema）。
 - **派活类工具怎么调**：`Team` / `ListTeams` / `Collect` / `TeamSession` / `Spawn` 的参数、返回与"结果怎么回来"见 `handoff.md`。
-- **默认是混合工具面（hybrid）**：`builtin` 里的工具全部直连（同一轮可并发多个只读 `tool_calls`）；可脚本化的内置工具（`Bash/Read/Write/Grep/Glob/CodeNav/WebSearch/WebFetch`）同时进入 REPL 沙箱。`REPL` 由引擎自动注入，不需要写进 `builtin`。
+- **工具面由 `builtin` 推导，没有模式配置**：`builtin` 里的工具全部直连（同一轮可并发多个只读 `tool_calls`）；可脚本化的内置工具（`Bash/Read/Write/Grep/Glob/CodeNav/WebSearch/WebFetch`）同时可在 REPL 程序里调用。`REPL` 由引擎自动注入，不需要写进 `builtin`。
 - **MCP 工具只在 REPL 目录**：`tools.mcp` 声明的工具不出现在顶层 schema，模型在 REPL 程序里通过 `tools.<mcp工具名>({...})` 调用（`REPL` 的 `code` 描述里会列出它们）；直接顶层调用会被拒绝并提示改走程序。
 - **老定义里声明 `REPL` 仍兼容**：只写 `[REPL, Team, …]` 时引擎把 `Bash/Read/Write/Grep/Glob` 视为隐含声明，直连与沙箱都可用（与新默认一致）。
 - **私有 knowledge 不影响 `Bash` / `REPL` 的可用性**：知识树靠写收口（`Write` 拒绝写知识目录，改走 `Knowledge` 工具），读仍按路径可见范围决定。

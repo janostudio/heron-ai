@@ -450,10 +450,9 @@ transcript.
 The `REPL` tool lets a model orchestrate several synchronous tool calls in
 one REPL call, keeping intermediate results out of the context. It is **off by
 default**; the switch has to be explicit. Turning it on does not narrow the
-rest of the surface: under the default hybrid surface every `tools.builtin` tool
-stays a direct call and `REPL` is added automatically whenever the agent has a
-scriptable tool (or an MCP tool) to call; turning it off removes only the
-`REPL` tool itself.
+rest of the surface: every `tools.builtin` tool stays a direct call and `REPL` is
+added automatically whenever the agent has a scriptable tool (or an MCP tool) to
+call; turning it off removes only the `REPL` tool itself.
 
 ```json
 {
