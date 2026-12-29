@@ -96,6 +96,9 @@ func printLearnResult(result knowledge.LearnResult) {
 		}
 	}
 	fmt.Printf("Learned %d session(s).\n", result.Learned)
+	if result.BudgetReached {
+		fmt.Printf("Budget reached; remaining: %d\n", len(result.RemainingSessions))
+	}
 }
 
 // runKnowledgeCLI dispatches `heron knowledge <sid|gc>`. With no argument it

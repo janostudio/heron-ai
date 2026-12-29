@@ -31,6 +31,7 @@ func (t *KnowledgeTool) Description() string {
 	return "Read, distill and curate the workspace knowledge wiki. " +
 		"action=learn distills events added since the last checkpoint for one session (session_id) or every session " +
 		"into structured Markdown pages under .agents/knowledge/<topic>/, overwriting an existing page when a matching one exists. " +
+		"learn stops at a per-call time budget and returns remaining_sessions; call learn again to continue. " +
 		"action=gc archives active pages whose expires_at has passed. " +
 		"action=list returns page metadata filtered by scope, kind, topic, tag, status and a result limit. " +
 		"action=find full-text searches pages via the derived index (id, title, summary, keys, tags, body) for query. " +
