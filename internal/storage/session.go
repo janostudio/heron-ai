@@ -424,8 +424,18 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 			return SessionEvent{}, err
 		}
 	}
-	offset := int64(0)
+	// An index, whichever location it lives in, has to keep up with new events
+	// or the coverage check rejects it on the next read.
+	indexPath := ""
 	if v2 {
+		indexPath = layerIndexPath(path)
+	} else if derived := derivedLayerIndexPath(path); derived != "" && w.fileStore.Exists(derived) {
+		indexPath = derived
+	} else if w.fileStore.Exists(layerIndexPath(path)) {
+		indexPath = layerIndexPath(path)
+	}
+	offset := int64(0)
+	if indexPath != "" {
 		if sizer, ok := w.fileStore.(FileReaderAt); ok {
 			if size, sizeErr := sizer.Size(path); sizeErr == nil {
 				offset = size
@@ -435,11 +445,11 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 	if err := w.fileStore.Append(path, data); err != nil {
 		return SessionEvent{}, fmt.Errorf("append session event: %w", err)
 	}
-	if v2 {
+	if indexPath != "" {
 		// The index is what makes a turn readable without loading the whole log.
 		// A failure here must not lose the event: a reader without the index
 		// falls back to the whole file, so this is best-effort.
-		_ = appendLayerIndexRecord(w.fileStore, path, LayerIndex{Seq: event.Seq, Offset: offset, Length: int64(len(data))})
+		_ = appendLayerIndexRecordAt(w.fileStore, indexPath, LayerIndex{Seq: event.Seq, Offset: offset, Length: int64(len(data))})
 	}
 	w.mu.Lock()
 	w.publishLocked(sessionID, event)
@@ -617,6 +627,11 @@ func (w *JSONLSessionWriter) ReadEventsRange(
 			return nil, nil
 		}
 		data = packed
+	} else {
+		// An old session has no byte offset index yet. Build it from the bytes
+		// this request already read, once: later reads of any turn then pay
+		// only for their own range instead of the whole layer.
+		w.backfillLayerIndex(sessionID, path, data)
 	}
 	replay := &SessionReplay{}
 	if err := decodeEventLines(data, replay); err != nil {
@@ -630,6 +645,48 @@ func (w *JSONLSessionWriter) ReadEventsRange(
 		kept = append(kept, event)
 	}
 	return kept, nil
+}
+
+// backfillLayerIndex writes the byte offset index for a layer of an old
+// session. The index is derived from the log and never rewrites it, so a
+// failure (or a log the coverage check cannot accept) just leaves the reader
+// on the whole-file path. Re-reading under the session lock keeps the index
+// and the file in step with any append that landed meanwhile.
+func (w *JSONLSessionWriter) backfillLayerIndex(sessionID, path string, data []byte) {
+	derived := derivedLayerIndexPath(path)
+	if derived == "" {
+		return
+	}
+	entries, ok := buildLayerIndex(data)
+	if !ok {
+		return
+	}
+	unlock := w.sessionLock(sessionID)
+	defer unlock()
+	if _, ok := usableLayerIndexEntries(w.fileStore, path); ok {
+		return
+	}
+	// The bytes the caller read are reused when the layer has not grown since;
+	// otherwise the log is read again under the lock so the index covers it to
+	// the last byte.
+	grown := true
+	if sizer, ok := w.fileStore.(FileReaderAt); ok {
+		if size, err := sizer.Size(path); err == nil {
+			grown = size != int64(len(data))
+		}
+	}
+	if grown {
+		fresh, err := w.fileStore.Read(path)
+		if err != nil {
+			return
+		}
+		var built bool
+		entries, built = buildLayerIndex(fresh)
+		if !built {
+			return
+		}
+	}
+	_ = w.fileStore.Write(derived, encodeLayerIndex(entries))
 }
 
 func (w *JSONLSessionWriter) Replay(ctx context.Context, sessionID string) (*SessionReplay, error) {
