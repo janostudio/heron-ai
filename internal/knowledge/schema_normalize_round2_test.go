@@ -60,6 +60,21 @@ func TestParseKnowledgeMarkdownRound2SplitsInlineFieldsAfterTitle(t *testing.T) 
 	require.Contains(t, draft.Entry.Summary, "编写或审查")
 }
 
+func TestParseKnowledgeMarkdownRound2KeepsFieldMentionInsideValue(t *testing.T) {
+	var titles = []string{
+		"meta 会话由 source=meta 标记，每个工作区只保留一个",
+		"转述后台在跑不可信：Collect status=completed 也可能是零工具调用空转",
+		"run_tests.sh 在 scope=changed 下按工具链跑 build/vet/test",
+	}
+	for _, title := range titles {
+		md := "---\nschema_version: v1\nkind: fact\ntopic: t\ntitle: " + title + "\nsummary: 说明 status=idle 何时出现\nconfidence: high\n---\n\nBody"
+		draft, err := parseKnowledgeMarkdown(md, "s1")
+		require.NoError(t, err)
+		require.Equal(t, title, draft.Entry.Title)
+		require.Equal(t, "说明 status=idle 何时出现", draft.Entry.Summary)
+	}
+}
+
 func TestDigestServiceLearnSilentlySkipsNoDocumentReply(t *testing.T) {
 	files, model, service := newDigestFixture(t)
 	model.responses = []string{"Nothing qualifies."}

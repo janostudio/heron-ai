@@ -371,7 +371,7 @@ func expandInlineFenceLine(lines []string) ([]string, bool) {
 		closedInline = true
 		rest = strings.TrimSpace(strings.TrimSuffix(rest, "---"))
 	}
-	parts := splitInlineFrontmatterLine(rest)
+	parts := splitInlineFrontmatterLine(rest, false)
 	if len(parts) < 2 {
 		return nil, false
 	}
@@ -410,12 +410,15 @@ func expandInlineFenceLine(lines []string) ([]string, bool) {
 // (for example "--- schema_version: v1 kind: fact topic: x") back into one
 // line per key. It only splits before a known key preceded by whitespace and
 // followed by a colon or equals sign, and only when at least two parts result.
+// A line inside the block is split only at boundaries that open a quoted value:
+// a plain value with a prose mention such as "status=completed" is one field,
+// not two.
 func expandInlineFrontmatterLines(lines []string) []string {
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "---") && strings.TrimSpace(strings.TrimPrefix(trimmed, "---")) != "" {
-			parts := splitInlineFrontmatterLine(strings.TrimSpace(strings.TrimPrefix(trimmed, "---")))
+			parts := splitInlineFrontmatterLine(strings.TrimSpace(strings.TrimPrefix(trimmed, "---")), false)
 			if len(parts) >= 2 {
 				out = append(out, "---")
 				out = append(out, parts...)
@@ -424,7 +427,7 @@ func expandInlineFrontmatterLines(lines []string) []string {
 			out = append(out, line)
 			continue
 		}
-		if parts := splitInlineFrontmatterLine(trimmed); len(parts) >= 2 && startsWithKnownField(trimmed) {
+		if parts := splitInlineFrontmatterLine(trimmed, true); len(parts) >= 2 && startsWithKnownField(trimmed) {
 			out = append(out, parts...)
 			continue
 		}
@@ -435,8 +438,9 @@ func expandInlineFrontmatterLines(lines []string) []string {
 
 // splitInlineFrontmatterLine splits the text after "---" at known-key
 // boundaries: whitespace, a known frontmatter key, then ":" or "=".
-// Boundaries inside a quoted value are ignored.
-func splitInlineFrontmatterLine(rest string) []string {
+// Boundaries inside a quoted value are ignored; with quotedOnly a boundary
+// also has to open a quoted value.
+func splitInlineFrontmatterLine(rest string, quotedOnly bool) []string {
 	var cut []int
 	var quote byte
 	for i := 0; i < len(rest); i++ {
@@ -464,6 +468,9 @@ func splitInlineFrontmatterLine(rest string) []string {
 		if !isKnownFrontmatterField(rest[start:i]) {
 			continue
 		}
+		if quotedOnly && !opensQuotedValue(rest[i+1:]) {
+			continue
+		}
 		cut = append(cut, start)
 	}
 	if len(cut) == 0 {
@@ -481,6 +488,13 @@ func splitInlineFrontmatterLine(rest string) []string {
 		parts = append(parts, strings.TrimSpace(rest[pos:endPos]))
 	}
 	return parts
+}
+
+// opensQuotedValue reports whether the text after a key separator starts a
+// quoted scalar.
+func opensQuotedValue(rest string) bool {
+	trimmed := strings.TrimLeft(rest, " \t")
+	return strings.HasPrefix(trimmed, "\"") || strings.HasPrefix(trimmed, "'")
 }
 
 // splitKnownFieldWithoutColon recognizes a line that starts with a known
