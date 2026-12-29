@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -242,6 +243,17 @@ func (a *MCPAdapter) Connect(ctx context.Context, server MCPServer) error {
 	}
 	client := NewClient(server.Name, transport)
 	client.SetMediaStore(a.opts.MediaStore)
+	// list_changed arrives on the transport read loop, so the callback only
+	// hands the refresh to a goroutine with its own deadline; doing I/O there
+	// would deadlock the loop.
+	client.SetToolsChangedHandler(func() {
+		go a.refreshServerTools(server.Name, client)
+	})
+	client.SetReconnectedHandler(func() {
+		a.mu.Lock()
+		a.reindex()
+		a.mu.Unlock()
+	})
 	// A stdio server is a child process and can die on its own. Only stdio gets
 	// a factory: an HTTP endpoint is not restarted by us, and re-running the
 	// handshake against a healthy server would be pointless work.
@@ -325,6 +337,48 @@ func (a *MCPAdapter) newTransport(server MCPServer) (Transport, error) {
 		return NewHTTPTransport(server.URL, server.Headers, a.opts.HTTPClient), nil
 	default:
 		return NewStdioTransport(server.Command, server.Args, server.Env, a.opts.GlobalEnv), nil
+	}
+}
+
+// RefreshTools re-reads one server's tool list and reinstalls its tools in the
+// index, bypassing the client-side cache when refresh is true. The tools list
+// of other servers is untouched.
+func (a *MCPAdapter) RefreshTools(ctx context.Context, server string, refresh bool) error {
+	if a == nil {
+		return nil
+	}
+	a.mu.RLock()
+	conn := a.conns[server]
+	a.mu.RUnlock()
+	if conn == nil || conn.client == nil {
+		return fmt.Errorf("mcp server %q: not connected", server)
+	}
+	if err := conn.client.RefreshTools(ctx, refresh); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.reindex()
+	a.mu.Unlock()
+	return nil
+}
+
+// refreshServerTools refreshes one server's tools after a list_changed
+// notification. A failure keeps the previous list; the error is logged and
+// nothing is cleared.
+func (a *MCPAdapter) refreshServerTools(name string, client *Client) {
+	if a == nil || client == nil {
+		return
+	}
+	a.mu.RLock()
+	conn := a.conns[name]
+	a.mu.RUnlock()
+	if conn == nil || conn.client != client {
+		return
+	}
+	ctx, cancel := withTimeout(context.Background(), a.opts.callTimeout())
+	defer cancel()
+	if err := a.RefreshTools(ctx, name, true); err != nil {
+		logging.Warn("mcp tools refresh failed", map[string]any{"server": name, "error": err.Error()})
 	}
 }
 

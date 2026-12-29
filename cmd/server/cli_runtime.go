@@ -388,17 +388,13 @@ func writePromptResult(w io.Writer, flowID, modelName string, result types.FlowT
 		printf("Tokens: %d (prompt %d, completion %d)\n", usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens)
 		// How much of the prompt the provider served from its cache. Without it
 		// the numbers below look the same whether the stable prefix was reused
-		// or billed again in full.
-		hit := usage.CacheHitTokens()
-		if hit > 0 {
-			prompted := hit + usage.PromptCacheMissTokens
-			if usage.PromptCacheMissTokens == 0 {
-				prompted = usage.PromptTokens
-			}
-			if prompted > 0 {
-				printf("Cache: %d of %d prompt tokens (%.1f%%)\n",
-					hit, prompted, float64(hit)/float64(prompted)*100)
-			}
+		// or billed again in full. Unreported counters print a dash rather than
+		// a 0% that would read as a measured miss.
+		if rate, reported := usage.CacheHitRate(); reported {
+			printf("Cache: %d of %d prompt tokens (%.1f%%)\n",
+				usage.CacheHitTokens(), usage.PromptTokens, rate)
+		} else {
+			printf("Cache: \u2014\n")
 		}
 	}
 	if reply := replyForCaller(result); strings.TrimSpace(reply) != "" {

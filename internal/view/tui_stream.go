@@ -442,14 +442,7 @@ func (m *TUIModel) streamReplyShown(reply string) bool {
 }
 
 func (m *TUIModel) addUsage(u types.TokenUsage) {
-	m.totalUsage.PromptTokens += u.PromptTokens
-	m.totalUsage.CompletionTokens += u.CompletionTokens
-	m.totalUsage.ReasoningTokens += u.ReasoningTokens
-	m.totalUsage.TotalTokens += u.TotalTokens
-	m.totalUsage.PromptCacheHitTokens += u.PromptCacheHitTokens
-	m.totalUsage.PromptCacheMissTokens += u.PromptCacheMissTokens
-	m.totalUsage.CacheReadInputTokens += u.CacheReadInputTokens
-	m.totalUsage.CacheCreationInputTokens += u.CacheCreationInputTokens
+	m.totalUsage.Accumulate(u)
 }
 
 func (m *TUIModel) cancelRun(runner StreamingRunner) tea.Cmd {

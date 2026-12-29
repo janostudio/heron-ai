@@ -37,7 +37,9 @@
         "prompt_tokens": 12345,
         "completion_tokens": 244,
         "cache_hit_tokens": 9000,
-        "cache_miss_tokens": 3345
+        "cache_miss_tokens": 3345,
+        "cache_reported": true,
+        "cache_hit_rate": 72.9
       },
       "models": [
         "demo-model"
@@ -51,7 +53,10 @@
     "output_tokens": 244,
     "models": [
       "demo-model"
-    ]
+    ],
+    "cache_hit_tokens": 9000,
+    "cache_reported": true,
+    "cache_hit_rate": 72.9
   },
   "turn_usage": {
     "ft_folded": {
@@ -59,7 +64,9 @@
         "prompt_tokens": 12345,
         "completion_tokens": 244,
         "cache_hit_tokens": 9000,
-        "cache_miss_tokens": 3345
+        "cache_miss_tokens": 3345,
+        "cache_reported": true,
+        "cache_hit_rate": 72.9
       },
       "models": [
         "demo-model"

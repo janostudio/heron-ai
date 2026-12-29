@@ -279,6 +279,7 @@ func usageFromAny(value any) types.TokenUsage {
 	case types.TokenUsage:
 		return typed
 	case map[string]any:
+		reported := cacheReportedFromMap(typed)
 		return types.TokenUsage{
 			PromptTokens:             usageField(typed, "prompt_tokens", "PromptTokens"),
 			CompletionTokens:         usageField(typed, "completion_tokens", "CompletionTokens"),
@@ -288,9 +289,25 @@ func usageFromAny(value any) types.TokenUsage {
 			PromptCacheMissTokens:    usageField(typed, "prompt_cache_miss_tokens", "PromptCacheMissTokens"),
 			CacheReadInputTokens:     usageField(typed, "cache_read_input_tokens", "CacheReadInputTokens"),
 			CacheCreationInputTokens: usageField(typed, "cache_creation_input_tokens", "CacheCreationInputTokens"),
+			CacheReported:            reported,
 		}
 	}
 	return types.TokenUsage{}
+}
+
+// cacheReportedFromMap applies the same rule as TokenUsage.CacheHitRate:
+// either the explicit flag or a non-zero cache counter marks the report as
+// reported. Both wire spellings are accepted because the payload is decoded
+// from JSON (camelCase) or handed over as a Go map (exported names).
+func cacheReportedFromMap(values map[string]any) bool {
+	for _, key := range []string{"cache_reported", "CacheReported"} {
+		if flag, ok := values[key].(bool); ok && flag {
+			return true
+		}
+	}
+	return usageField(values, "prompt_cache_hit_tokens", "PromptCacheHitTokens") > 0 ||
+		usageField(values, "cache_read_input_tokens", "CacheReadInputTokens") > 0 ||
+		usageField(values, "cache_creation_input_tokens", "CacheCreationInputTokens") > 0
 }
 
 func usageField(values map[string]any, keys ...string) int {

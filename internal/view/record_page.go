@@ -396,12 +396,7 @@ func collectTurnUsage(facts *eval.SessionFacts, group *turnPage, out map[string]
 		}
 		entry := make(map[string]any, 2)
 		if usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
-			entry["usage"] = turnUsageView{
-				PromptTokens:     usage.PromptTokens,
-				CompletionTokens: usage.CompletionTokens,
-				CacheHitTokens:   usage.CacheHitTokens(),
-				CacheMissTokens:  usage.PromptCacheMissTokens,
-			}
+			entry["usage"] = newTurnUsageView(usage)
 		}
 		if models := turnModels(group.events, id); len(models) > 0 {
 			entry["models"] = models
@@ -436,12 +431,8 @@ func applyTurnFacts(view *turnPageView, turn eval.FlowTurnFact, events []storage
 		usage = eventUsage(events, turn.FlowTurnID)
 	}
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 {
-		view.Usage = &turnUsageView{
-			PromptTokens:     usage.PromptTokens,
-			CompletionTokens: usage.CompletionTokens,
-			CacheHitTokens:   usage.CacheHitTokens(),
-			CacheMissTokens:  usage.PromptCacheMissTokens,
-		}
+		turnView := newTurnUsageView(usage)
+		view.Usage = &turnView
 	}
 	view.Models = turnModels(events, turn.FlowTurnID)
 }
@@ -461,11 +452,7 @@ func eventUsage(events []storage.SessionEvent, turnID string) types.TokenUsage {
 		if json.Unmarshal(encoded, &usage) != nil {
 			continue
 		}
-		total.PromptTokens += usage.PromptTokens
-		total.CompletionTokens += usage.CompletionTokens
-		total.PromptCacheHitTokens += usage.PromptCacheHitTokens
-		total.PromptCacheMissTokens += usage.PromptCacheMissTokens
-		total.CacheReadInputTokens += usage.CacheReadInputTokens
+		total.Accumulate(usage)
 	}
 	return total
 }
@@ -496,10 +483,24 @@ func turnModels(events []storage.SessionEvent, turnID string) []string {
 // by the client: a folded turn sends only its question and answer, so the events
 // the client would sum never arrive.
 type turnUsageView struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	CacheHitTokens   int `json:"cache_hit_tokens"`
-	CacheMissTokens  int `json:"cache_miss_tokens"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	CacheHitTokens   int     `json:"cache_hit_tokens"`
+	CacheMissTokens  int     `json:"cache_miss_tokens"`
+	CacheReported    bool    `json:"cache_reported"`
+	CacheHitRate     float64 `json:"cache_hit_rate"`
+}
+
+func newTurnUsageView(usage types.TokenUsage) turnUsageView {
+	rate, reported := usage.CacheHitRate()
+	return turnUsageView{
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		CacheHitTokens:   usage.CacheHitTokens(),
+		CacheMissTokens:  usage.PromptCacheMissTokens,
+		CacheReported:    reported,
+		CacheHitRate:     rate,
+	}
 }
 
 // turnPageView is one turn in the page's own shape.

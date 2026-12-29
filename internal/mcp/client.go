@@ -68,6 +68,17 @@ type Client struct {
 	tools   []ToolDefinition
 	server  ServerInfo
 	version string
+	// toolsStale is set by notifications/tools/list_changed and cleared when
+	// a fetch commits. toolsExpires is the server-supplied ttlMs deadline;
+	// zero means "never expires" and invalidation relies on list_changed,
+	// reconnect or an explicit refresh. transportGen guards tool-list writes:
+	// a fetch that started before a notification or a reconnect must not
+	// overwrite the newer list.
+	toolsStale     bool
+	toolsExpires   time.Time
+	transportGen   uint64
+	onToolsChanged func()
+	onReconnected  func()
 	// mediaStore persists image blocks returned by tools. Nil drops them with
 	// a note in the result text.
 	mediaStore types.MediaStore
@@ -144,8 +155,10 @@ func (c *Client) Connect(ctx context.Context) error {
 func (c *Client) handshake(ctx context.Context) error {
 	params := map[string]any{
 		"protocolVersion": ProtocolVersion,
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": clientName},
+		"capabilities": map[string]any{
+			"tools": map[string]any{"listChanged": true},
+		},
+		"clientInfo": map[string]any{"name": clientName},
 	}
 	res, err := c.call(ctx, "initialize", params)
 	if err != nil {
@@ -168,20 +181,91 @@ func (c *Client) handshake(ctx context.Context) error {
 	// connection over an acknowledgement would be a poor trade.
 	_ = c.transport.Notify(ctx, Notification{JSONRPC: jsonrpcVersion, Method: "notifications/initialized"})
 
-	tools, err := c.listTools(ctx)
+	tools, ttl, err := c.listTools(ctx)
 	if err != nil {
 		return fmt.Errorf("mcp server %q: tools/list: %w", c.name, err)
 	}
 	c.mu.Lock()
 	c.tools = tools
+	c.toolsStale = false
+	c.transportGen++
+	if ttl > 0 {
+		c.toolsExpires = time.Now().Add(ttl)
+	} else {
+		c.toolsExpires = time.Time{}
+	}
 	c.mu.Unlock()
 	return nil
 }
 
-// listTools walks tools/list to exhaustion, following cursors.
-func (c *Client) listTools(ctx context.Context) ([]ToolDefinition, error) {
+// SetToolsChangedHandler installs the callback for
+// notifications/tools/list_changed. It is invoked from the transport's read
+// loop, so the handler must not perform any transport I/O; it is expected to
+// wake something else up (for example, start a goroutine).
+func (c *Client) SetToolsChangedHandler(handler func()) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onToolsChanged = handler
+	c.mu.Unlock()
+}
+
+// SetReconnectedHandler installs the callback invoked after a reconnect
+// finishes its handshake with a fresh tool list. It runs on the reconnecting
+// caller's goroutine, not on a read loop.
+func (c *Client) SetReconnectedHandler(handler func()) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onReconnected = handler
+	c.mu.Unlock()
+}
+
+// RefreshTools re-reads the tool list when the cache is stale or expired, or
+// when refresh is true. A cache hit returns without any request. A failed
+// fetch leaves the previous list in place; a fetch superseded by a newer
+// generation (a list_changed notification or a reconnect) is discarded.
+func (c *Client) RefreshTools(ctx context.Context, refresh bool) error {
+	if c == nil || c.transport == nil {
+		return errors.New("mcp client: not connected")
+	}
+	c.mu.RLock()
+	gen := c.transportGen
+	have := c.tools != nil
+	stale := c.toolsStale
+	expires := c.toolsExpires
+	c.mu.RUnlock()
+	if !refresh && have && !stale && (expires.IsZero() || time.Now().Before(expires)) {
+		return nil
+	}
+	tools, ttl, err := c.listTools(ctx)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.transportGen != gen {
+		return nil
+	}
+	c.tools = tools
+	c.toolsStale = false
+	c.transportGen++
+	if ttl > 0 {
+		c.toolsExpires = time.Now().Add(ttl)
+	} else {
+		c.toolsExpires = time.Time{}
+	}
+	return nil
+}
+
+// listTools walks tools/list to exhaustion, following cursors. It also
+// returns the cache lifetime the server advertised (ttlMs, zero when absent).
+func (c *Client) listTools(ctx context.Context) ([]ToolDefinition, time.Duration, error) {
 	tools := make([]ToolDefinition, 0, 16)
 	cursor := ""
+	ttl := time.Duration(0)
 	for page := 0; page < maxToolPages; page++ {
 		params := map[string]any{}
 		if cursor != "" {
@@ -189,14 +273,18 @@ func (c *Client) listTools(ctx context.Context) ([]ToolDefinition, error) {
 		}
 		res, err := c.call(ctx, "tools/list", params)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		var pageResult struct {
 			Tools      []mcpTool `json:"tools"`
 			NextCursor string    `json:"nextCursor"`
+			TTLMs      *int      `json:"ttlMs"`
 		}
 		if err := json.Unmarshal(res.Result, &pageResult); err != nil {
-			return nil, fmt.Errorf("decode tools/list result: %w", err)
+			return nil, 0, fmt.Errorf("decode tools/list result: %w", err)
+		}
+		if page == 0 && pageResult.TTLMs != nil && *pageResult.TTLMs > 0 {
+			ttl = time.Duration(*pageResult.TTLMs) * time.Millisecond
 		}
 		for _, tool := range pageResult.Tools {
 			if tool.Name == "" {
@@ -210,11 +298,11 @@ func (c *Client) listTools(ctx context.Context) ([]ToolDefinition, error) {
 			})
 		}
 		if pageResult.NextCursor == "" || len(pageResult.Tools) == 0 {
-			return tools, nil
+			return tools, ttl, nil
 		}
 		cursor = pageResult.NextCursor
 	}
-	return tools, errors.New("tools/list did not finish within the page limit")
+	return tools, 0, errors.New("tools/list did not finish within the page limit")
 }
 
 type mcpTool struct {
@@ -332,6 +420,21 @@ type notificationProgress struct {
 }
 
 func (c *Client) handleNotification(method string, params json.RawMessage) {
+	// This runs on the transport's read loop, so nothing here may do I/O: no
+	// tools/list, no write to the server. Only mark the cache stale, bump the
+	// generation so in-flight fetches are discarded, and hand off to the
+	// callback, which is expected to start a goroutine.
+	if method == "notifications/tools/list_changed" {
+		c.mu.Lock()
+		c.toolsStale = true
+		c.transportGen++
+		handler := c.onToolsChanged
+		c.mu.Unlock()
+		if handler != nil {
+			handler()
+		}
+		return
+	}
 	if method != "notifications/progress" {
 		return
 	}
@@ -462,6 +565,12 @@ func (c *Client) reconnectServer(ctx context.Context, failed Transport) error {
 		logging.Info("mcp server reconnected", map[string]any{
 			"server": c.name, "attempt": attempt,
 		})
+		c.mu.RLock()
+		handler := c.onReconnected
+		c.mu.RUnlock()
+		if handler != nil {
+			handler()
+		}
 		return nil
 	}
 	return lastErr

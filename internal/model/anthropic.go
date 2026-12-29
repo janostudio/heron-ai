@@ -104,7 +104,7 @@ func (p *AnthropicProvider) SetMediaResolver(resolver types.MediaResolver) {
 type anthropicRequest struct {
 	Model        string                 `json:"model"`
 	MaxTokens    int                    `json:"max_tokens"`
-	System       string                 `json:"system,omitempty"`
+	System       any                    `json:"system,omitempty"`
 	Messages     []anthropicMessage     `json:"messages"`
 	Tools        []anthropicTool        `json:"tools,omitempty"`
 	Temperature  *float64               `json:"temperature,omitempty"`
@@ -131,6 +131,13 @@ type anthropicBlock struct {
 	ToolUseID string                `json:"tool_use_id,omitempty"`
 	Content   string                `json:"content,omitempty"`
 	Source    *anthropicMediaSource `json:"source,omitempty"`
+	// CacheControl marks a prompt-cache breakpoint on this block. Nil leaves
+	// the field out of the JSON entirely.
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+type anthropicCacheControl struct {
+	Type string `json:"type"`
 }
 
 type anthropicMediaSource struct {
@@ -144,6 +151,8 @@ type anthropicTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	InputSchema map[string]any `json:"input_schema"`
+	// CacheControl marks the prompt-cache breakpoint on the last tool.
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 type anthropicThinking struct {
@@ -257,12 +266,28 @@ func (p *AnthropicProvider) buildRequest(
 		Stream: stream,
 	}
 	var err error
-	req.System, req.Messages, err = p.convertMessages(ctx, messages)
+	system, messagesOut, err := p.convertMessages(ctx, messages)
 	if err != nil {
 		return anthropicRequest{}, err
 	}
+	req.Messages = messagesOut
+	if system != "" {
+		req.System = system
+	}
 	if profileAllowsToolCalls(p.profile, len(tools) > 0) {
 		req.Tools = convertAnthropicTools(tools)
+	}
+	if p.profile.PromptCache && req.System != nil {
+		// A breakpoint has to sit on the last block of the prefix it covers,
+		// so the system prompt becomes a single block carrying it.
+		req.System = []anthropicBlock{{
+			Type:         "text",
+			Text:         system,
+			CacheControl: &anthropicCacheControl{Type: "ephemeral"},
+		}}
+	}
+	if p.profile.PromptCache && len(req.Tools) > 0 {
+		req.Tools[len(req.Tools)-1].CacheControl = &anthropicCacheControl{Type: "ephemeral"}
 	}
 	if limit := effective.OutputTokenLimit(); limit != nil && *limit > 0 {
 		req.MaxTokens = *limit
@@ -630,13 +655,18 @@ func anthropicStructuredFormat(schema *types.StructuredOutput) *anthropicOutputF
 }
 
 func convertAnthropicResponse(resp anthropicResponse) *types.ChatResponse {
+	// Anthropic's input_tokens excludes cached reads and cache writes, while
+	// PromptTokens everywhere else in the engine is the full prompt. Folding
+	// both back in keeps the hit rate and the budget on one denominator.
+	promptTokens := resp.Usage.InputTokens + resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens
 	result := &types.ChatResponse{
 		Usage: types.TokenUsage{
-			PromptTokens:             resp.Usage.InputTokens,
+			PromptTokens:             promptTokens,
 			CompletionTokens:         resp.Usage.OutputTokens,
-			TotalTokens:              resp.Usage.InputTokens + resp.Usage.OutputTokens,
+			TotalTokens:              promptTokens + resp.Usage.OutputTokens,
 			CacheReadInputTokens:     resp.Usage.CacheReadInputTokens,
 			CacheCreationInputTokens: resp.Usage.CacheCreationInputTokens,
+			CacheReported:            true,
 		},
 	}
 	result.FinishReason = resp.StopReason
@@ -668,7 +698,24 @@ func hasAnthropicOptionalParameters(req anthropicRequest) bool {
 		req.TopP != nil ||
 		req.TopK != nil ||
 		req.Thinking != nil ||
-		req.OutputConfig != nil
+		req.OutputConfig != nil ||
+		hasAnthropicCacheControl(req)
+}
+
+func hasAnthropicCacheControl(req anthropicRequest) bool {
+	if blocks, ok := req.System.([]anthropicBlock); ok {
+		for _, block := range blocks {
+			if block.CacheControl != nil {
+				return true
+			}
+		}
+	}
+	for _, tool := range req.Tools {
+		if tool.CacheControl != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func withoutAnthropicOptionalParameters(req anthropicRequest) anthropicRequest {
@@ -677,6 +724,19 @@ func withoutAnthropicOptionalParameters(req anthropicRequest) anthropicRequest {
 	req.TopK = nil
 	req.Thinking = nil
 	req.OutputConfig = nil
+	if blocks, ok := req.System.([]anthropicBlock); ok {
+		for i := range blocks {
+			blocks[i].CacheControl = nil
+		}
+		req.System = blocks
+	}
+	if len(req.Tools) > 0 {
+		tools := append([]anthropicTool(nil), req.Tools...)
+		for i := range tools {
+			tools[i].CacheControl = nil
+		}
+		req.Tools = tools
+	}
 	return req
 }
 

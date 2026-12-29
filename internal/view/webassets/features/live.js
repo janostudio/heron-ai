@@ -6,7 +6,7 @@ import { activeSessionID, activeTaskKey, activeTurns, askSlot, currentRecord, re
 import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
-import { bumpHeaderStat, currentInterrupted, interruptedHint, refreshRecord, reloadRecord, retryFailedRecord } from "./record.js";
+import { bumpHeaderStat, currentInterrupted, interruptedHint, markLiveCacheReported, refreshRecord, reloadRecord, retryFailedRecord } from "./record.js";
 import { scheduleTaskRailRefresh } from "./tasks.js";
 import { applyRowState, ensureSessionRow, noteSessionSeq, scheduleQuickPoll } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, resolvePendingUserMessageForEvent, syncRecallable } from "./turns.js";
@@ -505,6 +505,9 @@ export function attachSessionStream(body) {
       bumpHeaderStat("cacheHitPrompt", liveUsage.prompt_cache_hit_tokens || 0);
       bumpHeaderStat("cacheHitRead", liveUsage.cache_read_input_tokens || 0);
       bumpHeaderStat("cacheMiss", liveUsage.prompt_cache_miss_tokens || 0);
+      /* cache_reported is the Go projection (TokenUsage.CacheHitRate, including
+       * the legacy fallback), so the page reads it rather than re-deriving it. */
+      markLiveCacheReported(liveUsage.cache_reported === true);
     } else if (event.type === "session.tool_call.started") {
       bumpHeaderStat("tools", 1);
     }

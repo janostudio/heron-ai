@@ -244,6 +244,11 @@ const server = createServer(async (req, res) => {
     // keeps growing.
     const subscribedID = subscribed;
     const streamText = subscribedID === "fs_open_turn" ? files.streamOpenTurn
+      // Same frames as fs_open_turn, but the streamed model response reports no
+      // cache counters: the snapshot says reported while the live event does
+      // not, so the card must fold them with AND and show a dash.
+      : subscribedID === "fs_open_turn_unreported"
+        ? files.streamOpenTurn.replace('"cache_reported": true', '"cache_reported": false')
       : subscribedID === "fs_live_call" ? files.streamLiveCall
       : subscribedID === "fs_live_refresh" ? files.streamLiveRefresh
       : subscribedID === "fs_run_live" ? files.streamRunLive
@@ -1068,7 +1073,7 @@ function apiRouter(options = {}) {
         : files.single.events.map((event) => {
           if (event.type !== "session.agent.model_response") { return event; }
           const copy = JSON.parse(JSON.stringify(event));
-          copy.payload.usage = { prompt_tokens: 12345, completion_tokens: 244, prompt_cache_hit_tokens: 9000, prompt_cache_miss_tokens: 3345 };
+          copy.payload.usage = { prompt_tokens: 12345, completion_tokens: 244, prompt_cache_hit_tokens: 9000, prompt_cache_miss_tokens: 3345, cache_reported: true, cache_hit_rate: 72.9 };
           return copy;
         });
       return route.fulfill({
@@ -1143,6 +1148,7 @@ function apiRouter(options = {}) {
         : id === "fs_live_turn" ? files.liveTurn
         : id === "fs_reasoning" ? files.reasoning
         : id === "fs_open_turn" ? files.openTurn
+        : id === "fs_open_turn_unreported" ? Object.assign({}, files.openTurn, { session: { id: "fs_open_turn_unreported", status: "running" } })
         : id === "fs_live_call" ? files.liveCall
         : id === "fs_approval" ? files.approval
         : id === "fs_approval_pending" ? files.approvalPending
@@ -5546,6 +5552,37 @@ await run("record: the card's cache numbers follow the stream", async () => {
     const after = await cardRows();
     checkEqual("流里的用量计入缓存命中率", after["缓存命中"], "85%");
     checkEqual("流里的用量计入命中与未命中", after["命中 / 未命中"], "1.1k / 200");
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
+  }
+});
+
+/* ---------- snapshot reports the cache, stream does not: AND shows a dash ---------- */
+await run("record: the card's cache flag folds snapshot and stream with AND", async () => {
+  // The snapshot says cache_reported=true (90% hit); the streamed model response
+  // reports no cache at all (cache_reported=false). Go's Accumulate folds usage
+  // with AND, so the card must stop showing a rate and print a dash — the same
+  // rule the Go side uses for an aggregate over an unreported contributor.
+  streamStartDelayMs = 800;
+  const { context, page, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(base + "/s/fs_open_turn_unreported");
+    await page.waitForSelector(".stats-toggle", { timeout: 5000 });
+    await page.locator(".stats-toggle").click();
+    const hitRow = () => page.evaluate(() => {
+      const node = Array.from(document.querySelectorAll(".stats-pop .pop-row"))
+        .find((item) => item.querySelector(".pop-label").textContent === "缓存命中");
+      return node ? node.querySelector("b").textContent : "";
+    });
+    checkEqual("卡片先显示快照的缓存命中率", await hitRow(), "90%");
+    await page.waitForFunction(() => {
+      const node = Array.from(document.querySelectorAll(".stats-pop .pop-row"))
+        .find((item) => item.querySelector(".pop-label").textContent === "缓存命中");
+      return Boolean(node) && node.querySelector("b").textContent === "—";
+    }, null, { timeout: 8000 });
+    checkEqual("流里未报告缓存后命中率显示破折号", await hitRow(), "—");
     check("无 console error", errors.length === 0, errors.join(" | "));
   } finally {
     await context.close();

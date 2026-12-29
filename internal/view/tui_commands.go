@@ -449,14 +449,7 @@ func (m *TUIModel) SeedHistory(turns []HistoryTurn) {
 		m.messages = append(m.messages, historyMessages(turn.Messages, round)...)
 		// Restore the session's historical token spend so the header reads as a
 		// session total, not just this run.
-		m.totalUsage.PromptTokens += turn.Usage.PromptTokens
-		m.totalUsage.CompletionTokens += turn.Usage.CompletionTokens
-		m.totalUsage.ReasoningTokens += turn.Usage.ReasoningTokens
-		m.totalUsage.TotalTokens += turn.Usage.TotalTokens
-		m.totalUsage.PromptCacheHitTokens += turn.Usage.PromptCacheHitTokens
-		m.totalUsage.PromptCacheMissTokens += turn.Usage.PromptCacheMissTokens
-		m.totalUsage.CacheReadInputTokens += turn.Usage.CacheReadInputTokens
-		m.totalUsage.CacheCreationInputTokens += turn.Usage.CacheCreationInputTokens
+		m.totalUsage.Accumulate(turn.Usage)
 	}
 	m.roundNum = len(turns)
 	if m.ready {

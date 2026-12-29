@@ -109,6 +109,12 @@ type factsView struct {
 	// and takes the larger of the two totals.
 	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
 	CacheReadInputTokens int `json:"cache_read_input_tokens"`
+	// CacheReported is true only when every contributing response reported a
+	// cache counter. CacheHitRate is the Go-computed percentage (hit over
+	// PromptTokens, clamped to 100) so the page prints the same number the CLI
+	// does instead of deriving a second formula in script.
+	CacheReported bool    `json:"cache_reported"`
+	CacheHitRate  float64 `json:"cache_hit_rate"`
 }
 
 // maxPayloadBytes keeps one runaway tool output from turning the whole record
@@ -906,6 +912,7 @@ func truncateRunes(s string, limit int) string {
 }
 
 func projectEvent(event storage.SessionEvent, fields eventFieldMode) eventView {
+	payload := withProjectedUsage(event).Payload
 	view := eventView{
 		Seq:           event.Seq,
 		Type:          event.Type,
@@ -917,20 +924,20 @@ func projectEvent(event storage.SessionEvent, fields eventFieldMode) eventView {
 		CallID:        event.CallID,
 		CallType:      event.CallType,
 		CreatedAt:     event.CreatedAt,
-		Payload:       event.Payload,
+		Payload:       payload,
 	}
 	if fields == "" {
 		fields = fieldsSummary
 	}
 	if fields == fieldsSummary {
-		view.Payload, view.Omitted = omitSummaryFields(event.Payload)
+		view.Payload, view.Omitted = omitSummaryFields(payload)
 	}
 	if fields != fieldsBlob {
 		if encoded, err := json.Marshal(view.Payload); err == nil && len(encoded) > maxPayloadBytes {
 			view.Payload = map[string]any{
 				"truncated": true,
 				"bytes":     len(encoded),
-				"keys":      payloadKeys(event.Payload),
+				"keys":      payloadKeys(payload),
 			}
 			view.Truncated = true
 		}
@@ -1148,6 +1155,7 @@ func projectFacts(facts *eval.SessionFacts) factsView {
 	view.CacheMissTokens = usage.PromptCacheMissTokens
 	view.PromptCacheHitTokens = usage.PromptCacheHitTokens
 	view.CacheReadInputTokens = usage.CacheReadInputTokens
+	view.CacheHitRate, view.CacheReported = usage.CacheHitRate()
 
 	models := make(map[string]bool)
 	for _, turn := range facts.FlowTurns {
