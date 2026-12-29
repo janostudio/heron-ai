@@ -223,68 +223,39 @@ A tool must be both listed here and declared in the agent's `tools.builtin` to
 be visible to the model. Declaring a name that the registry does not know has
 no effect and produces no error at load time.
 
-#### REPL surface (declaring `REPL` switches the tool surface)
+#### Tool surface (hybrid by default)
 
-Declaring `REPL` in `tools.builtin` is the whole switch. It moves the code tools
-into the program, so the definition lists REPL plus the tools that are **not**
-code work:
+The default surface is **hybrid** — no mode switch or declaration needed:
 
-```yaml
-tools:
-  builtin: [REPL, Team, TeamSession]      # the code tools are implied
-```
+- every tool listed in `tools.builtin` is injected as a direct call (independent
+  read-only calls issued in one model response run concurrently);
+- the scriptable builtins (`Bash` `Read` `Write` `Grep` `Glob` `CodeNav`
+  `WebSearch` `WebFetch`) are also bound inside a `REPL` program;
+- `REPL` itself is injected automatically whenever there is something scriptable
+  to call — a definition does not list it;
+- `tools.mcp` tools are sandbox-only: they are not advertised at the top level
+  (they are listed in the `REPL` `code` description) and are called inside a
+  program as `tools.<name>({...})`. Keeping MCP out of the top-level schema keeps
+  the request small as the MCP tool set grows;
+- coordination tools (`Team`, `Spawn`, `Collect`, `State`, …) stay direct-only
+  and never bind inside a program.
 
-| | `REPL` declared | `REPL` not declared |
-|---|---|---|
-| Injected into the request | `builtin` minus the code tools | `builtin` unchanged |
-| Callable from inside a program | `Bash` `Read` `Write` `Grep` `Glob` | nothing |
-| Callable at all | `builtin` plus the code tools | `builtin` |
-
-The code tools are a constant (`types.REPLCodeTools`), not a second config list:
-"which tools are code tools" is a property of the engine, and repeating the set in
-every definition is a second place to get wrong. Listing one of them next to
-`REPL` is implied rather than wrong — `--check-config` prints a note for it and the
-runtime moves it into the sandbox either way.
-
-The two surfaces never overlap: a tool is either injected or bound inside the
-program. `REPL`'s `code` parameter description lists exactly the sandbox half, and
-a call to a sandbox tool at the conversation layer is refused with the call site
-named (`call it inside a program as tools.Bash({...})`) instead of "not allowed".
-
-Declaring REPL also grants the code tools: an Agent that declares only `[REPL]`
-can still run `tools.Bash`. That is deliberate — the alternative is a code box with
-nothing in it — but it means `builtin` no longer reads as a verbatim permission
-list.
-
-##### tools.direct (explicit override)
-
-`direct` overrides the derivation, for a surface that is neither "everything
-declared" nor "REPL only": the tools it leaves out stay callable from inside a
-program. It is normally not written at all.
+A legacy definition that declares `REPL` in `tools.builtin` keeps its implied
+code tools: the five code tools are treated as declared and appear in both
+places. A definition that still sets `tools.direct` keeps the old complementary
+split (`direct` is exactly what is injected; the rest of `builtin` is
+sandbox-only) and receives a deprecation note from `--check-config`.
 
 ```yaml
 tools:
-  builtin: [Bash, Read, Write, REPL]
-  direct:  [Bash, REPL]        # Bash stays a direct call, Write is sandbox-only
+  builtin: [Bash, Read, Write, Grep, Glob, Team, TeamSession]   # REPL is added automatically
 ```
 
-`--check-config` rejects the two `direct` shapes that would otherwise fail
-silently:
-
-- a `direct` name that `builtin`/`custom`/`mcp` do not declare — the schema loop
-  skips unknown names, so the definition would lose a tool it claims to have;
-- builtin tools left out of `direct` while `REPL` is not injected — those tools
-  would have no caller at all (this includes a `builtin` that never declares REPL).
-
-Two consequences worth knowing either way:
-
-- **Hand-off tools never bind inside a program.** `Team`, `Spawn` and `Collect`
-  dispatch work that finishes after the synchronous run ends, so the sandbox
-  refuses to bind them. They have to be injected — listing them in `builtin`
-  alongside `REPL` is what keeps them reachable.
-- **Tools a Skill grants land on the `builtin` side.** A skill's `tools:` list is
-  appended to `tools.builtin` for that call; under a REPL surface a granted code
-  tool is reachable from inside a program, not as a direct call.
+The `REPL` program contract is unchanged: tools inside a program are synchronous
+(`tools.Bash({...})`, `tools.all([...])` runs read-only members concurrently);
+writes and shell commands are serial at the conversation layer too — the engine
+runs a contiguous read-only segment concurrently and keeps everything else in
+request order.
 
 ### web (data source for `WebSearch` / `WebFetch`)
 

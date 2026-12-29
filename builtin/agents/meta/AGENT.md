@@ -2,7 +2,6 @@
 name: meta
 tools:
   builtin:
-    - REPL
     - Bash
     - Read
     - Write
@@ -14,17 +13,7 @@ tools:
     - Define
     - Knowledge
     - ScheduleWakeup
-  # 只直连五件事：写程序（REPL）、写定义（Define / Write）、排定时（一次性 ScheduleWakeup；长期周期任务走 Define(action=create_cron)）、整理知识（Knowledge）。
-  # 取数类（Bash / Read / Grep / Glob）与取证类（Config / Record / Logs）留在沙箱里，
-  # 由 REPL 程序批量调用：12 个全直连会让注入的 schema 变长，模型也更倾向一条条敲，
-  # 而不是写一段程序一次取完。
-  # 代价：settings.tools.repl.enabled 关掉时，沙箱内的工具随之消失，meta 只剩这五个。
-  direct:
-    - REPL
-    - Define
-    - Write
-    - Knowledge
-    - ScheduleWakeup
+  # 默认 hybrid 工具面：所有 builtin 直连，可脚本化工具同时在 REPL 里可用（REPL 自动注入）。
 skills:
   - heron-ai-config
   - heron-meta
