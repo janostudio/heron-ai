@@ -86,7 +86,7 @@
 | `max_task_context_depth` | 10 | `isolated` 任务的嵌套深度 |
 
 `max_parallel` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
-已删除的旧字段写进配置会报错。什么时候才动这些值见 `tuning.md` §6。
+什么时候才动这些值见 `tuning.md` §6。
 
 ## permission_mode
 
@@ -283,5 +283,5 @@ HTTP 与 IM 看到的是同一批会话。
 | `logging.output` | 没有消费者，日志只写文件 |
 | `paths.data` | 数据目录固定 `.agents/data/` |
 | `agent`（单数） | 没有这个段；覆盖 agent 定义用 `agents`，默认轮次上限在 `runtime.max_agent_rounds` |
-| `observability` | 相关包已删 |
+| `observability` | 没有这个段 |
 | `im[].show_thinking` | 解析了但没有消费点 |

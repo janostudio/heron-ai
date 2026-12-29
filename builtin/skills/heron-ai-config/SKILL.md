@@ -48,7 +48,7 @@ tools:
 | 必写 | 不写跑不起来或跑错对象 |
 | 有目标才写 | 默认够用；出现对应症状、且你明确要那个效果时才写 |
 | 别写 | 默认即设计；写了会缩小能力或制造新的失败面 |
-| 不能写 | 已移除或不存在；写已移除的**加载报错**，自造键**静默丢弃** |
+| 不能写 | 引擎没有的键；YAML 非严格解码，**静默丢弃** |
 
 ### 必须写
 
@@ -64,7 +64,6 @@ tools:
 | `model.model` | 只有要把某个 agent 钉在特定模型上时才写。**不写就跟随 `models.json` 顶层 `model`**，这是多数 agent 想要的行为；写了则固定，全局换模型时它不跟着变 |
 | `context.max_tool_output_chars` | 单条工具输出会挤掉上下文（日志、大文件）；先跑，看到压缩频繁再加 |
 | `loop.max_rounds` | 没写时用 `runtime.max_agent_rounds`（200）；只在"确实要更早停"时写 |
-| `loop.stuck.*` | 四个阈值默认开启（5 / 10 / 3 / 10，`ask_user`）；只在真的被判停、且确认模型在有效推进时放宽 |
 | `budget.max_input_tokens` | 有明确的单轮成本上限要求时（按窗口 × 轮数估，别凭感觉给数） |
 | `budget.max_file_changes` | 只读任务想硬性禁写时 |
 | `completion.*` | 只在 prompt 已写清完成判据、模型仍反复不收口时开 |
@@ -72,7 +71,6 @@ tools:
 | `workspace.read_roots` | agent 必须读工作区根之外的目录时 |
 | `workspace.write_roots` | agent 必须**写**工作区根之外的目录（如 worktree 池）时 |
 | `skills` / `rules` | 需要该能力时（引用不存在的会加载报错） |
-| `tools.direct` | 旧兼容字段：写了就回到 "direct 注入、其余进沙箱" 的旧分面并得到弃用提示；新定义不要写；默认即声明的 builtin 全直连 + REPL 自动注入 |
 
 ### 别写（默认即设计）
 
@@ -81,13 +79,21 @@ tools:
 | `context.max_input_tokens` | 模型容量（如 960000） | 它是**容量覆盖**。写 40000 = 窗口砍到 1/24，压缩线落到 36K，长任务的历史被反复折掉——最常见的自伤 |
 | `context.target_ratio` / `compaction_threshold` | 0.45 / 0.90 | 晚压压狠是算过成本的：每次压缩 = 一次摘要调用 + 一次缓存重置 |
 | `context.compactor` | `llm` | 内部旋钮；调之前先有压缩相关的证据 |
-| `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` / `max_same_failure_class` | 5 / 10 / 3 / 3 | 判停守卫；放宽前先确认不是真的卡住 |
+| `loop.stuck.*` | 见下 | 判停守卫，默认全部开启；只在被判停、且确认模型在有效推进时才放宽对应那一项 |
+
+`loop.stuck` 的默认值：
+
+- `max_same_tool_calls`：5
+- `max_no_progress_rounds`：10
+- `max_same_model_texts`：3
+- `max_repeated_reads`：10
+- `max_same_failure_class`：3
+- `action`：`ask_user`
 
 ### 不能写
 
 | 键 | 现状 |
 |---|---|
-| 已删除的旧键 | 加载报错，错误信息会指出替代字段或"已移除" |
 | `handoffs` / `spawn_targets` 等自造键 | 引擎没有这些字段；YAML 非严格解码 → **静默丢弃**，不报错也不生效 |
 
 ## 3. 症状 → 改哪个键
@@ -135,8 +141,7 @@ heron --check-config      # 退出码 0 才算合法
 |---|---|
 | `entry` / `agent` / `skill` / `rule` / `record` 引用缺失 | 未知键（静默丢弃） |
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
-| 已删除的旧配置键（加载报错） | 字段缺失带来的默认行为 |
-| 比率顺序（`target < threshold`） | — |
+| 比率顺序（`target < threshold`） | 字段缺失带来的默认行为 |
 | `can_activate` / `routes` 指向 `user_only` 的 team | MCP 的连接参数（`transport` / `command` / `url` 在建连时才校验） |
 | `settings.json` 的 `agents` 覆盖了不存在的 agent | skill 脚本运行期失败（只校验声明与文件存在） |
 

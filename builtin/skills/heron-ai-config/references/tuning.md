@@ -10,7 +10,7 @@
          ? settings.runtime.max_agent_rounds   # agent 没写时的默认值（默认 200）
 ```
 
-轮次只有一个字段，写下就是生效值；已删除的旧字段会在加载时报错。
+轮次只有一个字段，写下就是生效值。
 
 ## 0.5 起手值：一组，不分类型
 
@@ -52,7 +52,9 @@
 | `loop.stuck.max_repeated_reads` | 10 | 纯只读任务（取证、分析），第一次触顶提示后仍合理重读 | 放宽后真的原地打转时更晚被发现 |
 | `loop.stuck.max_same_failure_class` | 3 | 确认同一错误类的连续失败仍在有效推进（如连续调试命令） | 放宽后同一面墙反复撞更晚被发现 |
 | `loop.stuck.action` | `ask_user` | 无人应答的子 agent 希望直接失败时改 `fail` | `ask_user` 需要有人能回答；Spawn 出来的子 agent 无人可答，会挂起 |
-| `loop.stuck.max_same_tool_calls` / `max_no_progress_rounds` / `max_same_model_texts` | 5 / 10 / 3 | 只在确认"模型在有效推进但被判停"时 | 与 `max_repeated_reads` 同 |
+| `loop.stuck.max_same_tool_calls` | 5 | 只在确认"模型在有效推进但被判停"时 | 与 `max_repeated_reads` 同 |
+| `loop.stuck.max_no_progress_rounds` | 10 | 同上 | 同上 |
+| `loop.stuck.max_same_model_texts` | 3 | 同上 | 同上 |
 
 五个阈值都默认开启；"无进展"只认新证据（新内容的工具结果或写操作），重复返回旧内容的成功调用不计进展。
 
@@ -96,7 +98,7 @@
 | `runtime.max_active_team_sessions` | 100 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
 | `logging.level` | `info` | 要 `model request usage` 之类细节 | 日志体积上涨 |
 | `tools.restricted_bash_phrases` | 内置 5 条 | 需要额外禁用某类命令 | 命中是"需审批"而非拒绝，无人审批时挂起。按 shell 命令分词匹配：`grep "rm -rf"`、引号内或 heredoc 里的数据不算命中；`bash -c "rm -rf …"`、命令替换、续行会命中，`rm -r -f` 不匹配 `rm -rf`。整机无人值守放行用 `permission_mode: "bypass"` |
-| `tools.repl.enabled` | 关（**默认建议开**） | 批量任务（同类调用 ≥3 次或中间结果 >10KB） | 单次调用写成程序反而更贵；程序内无法暂停等审批。关掉后只失去 `REPL` 本身，直连的 `Bash`/`Read` 等不受影响（不需要 `direct` 回落写法） |
+| `tools.repl.enabled` | 关（**默认建议开**） | 批量任务（同类调用 ≥3 次或中间结果 >10KB） | 单次调用写成程序反而更贵；程序内无法暂停等审批。关掉后只失去 `REPL` 本身，直连的 `Bash`/`Read` 等不受影响 |
 | `permissions`（settings） | 四个工具全 `allow` + 内置底线 | 要让这台机器上的 Bash / Write / 联网走审批或被禁 | `ask` 对 REPL 是"程序跑到该步暂停、批准后续跑"；逐条命令仍受内置底线约束 |
 | `permission_mode` | `default`（保留内置底线） | 无人值守任务里 `rm -rf tmp/` 或写 `.env` 反复弹审批，需要整机放行审批 | 顶层 `permission_mode: "bypass"` 跳过所有审批（冷配置需重启）；显式 `deny` 仍拒绝；不提供文件/网络隔离 |
 

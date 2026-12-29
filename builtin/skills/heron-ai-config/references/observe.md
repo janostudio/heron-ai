@@ -309,7 +309,7 @@ Record(layer="trace")
   → 看是哪类工具（`tool_call` 的 `detail`）；两者都不大但 `wall_ms` 高 → `orchestration_ms`，
   也就是调度、压缩、审批等待。
 - **断了**：`status=failed` 的 span 与 `detail.error`；`timing=unknown` 说明这条记录没有
-  可用的起止（老版本事件或没回答的回合），不要当成"瞬间完成"。
+  可用的起止（没有回答的回合），不要当成"瞬间完成"。
 
 ## 9. 执行日志
 
