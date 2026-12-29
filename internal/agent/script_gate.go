@@ -309,6 +309,18 @@ func sandboxOnlyReason(agent types.AgentConfig, name string) (string, bool) {
 				name, name), true
 		}
 	}
+	// Under the default hybrid surface MCP tools live in the REPL catalog only;
+	// a direct call is refused with the same pointer to the program form. Legacy
+	// definitions that set tools.direct keep their old top-level MCP behaviour.
+	if len(agent.Tools.Direct) == 0 {
+		for _, mcpTool := range agent.Tools.MCP {
+			if mcpTool == name {
+				return fmt.Sprintf(
+					"%s is not a direct tool for this Agent: call it inside a program as tools.%s({...})",
+					name, name), true
+			}
+		}
+	}
 	return "", false
 }
 

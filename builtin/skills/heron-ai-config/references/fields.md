@@ -213,7 +213,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 选 | `builtin` | `Read` `Write` `Grep` `Glob` `Bash` `WebSearch` `WebFetch` `CodeNav` `AskUserQuestion` `TodoWrite` `TodoRead` `Spawn` `Collect` `ListTeams` `Team` `TeamSession` `State` `Config` `Record` `Logs` `Define` `Knowledge` `REPL` `ScheduleWakeup` `CancelWakeup` `Image` `Judge` `Speech` |
 | 选 | `custom` / `mcp` | 自定义 / MCP 工具 |
-| 选 | `direct` | 覆盖推导：只有这些注入，其余 `builtin` 只进沙箱。一般不用写 |
+| 选 | `direct` | 旧兼容：写了就回到旧的分面（只有这些注入、其余 `builtin` 只进沙箱）；新定义不要写 |
 
 - **没有 `Edit`**：改文件用 `Read` → `Write`（整文件覆盖）。
 - **`Config` / `Record` / `Logs` 是三个只读自查工具**：分别读"当前生效的配置快照"、"本会话的事件时间线"、"引擎执行日志"。排查时先让 agent 自己读，比让它猜或让人翻文件快；三者的参数见 `observe.md`。
@@ -227,7 +227,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 读 | `Config` / `Record` / `Logs` | 生效配置 / 本会话事件 / 执行日志，见 `observe.md` |
 | 写 | `Write` | 整文件覆盖（没有 `Edit`） |
 | 写 | `Bash` | 宿主 shell，受 `permissions.bash` 与 `restricted_bash_phrases` 约束；`permission_mode: "bypass"` 时跳过审批（显式 `deny` 仍拒绝） |
-| 写 | `REPL` | 代码模式：把只读工具搬进一次程序，见 `tools.md` |
+| 批处理 | `REPL` | 程序编排入口：沙箱内调可脚本化工具与 MCP；默认自动注入，不用声明 |
 | 派活 | `Team` / `ListTeams` | 把活交给别的 Team / 列出当前 Flow 能交给谁，见 `handoff.md` |
 | 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
@@ -247,14 +247,14 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 - **`CodeNav` 不给能力保证**：只有装了 `codels` 才有类型化查询，否则调用就失败（引擎不会替它降级），模型得自己换 Read/Grep。给它配上时别当默认手段。
 - 写错工具名**不报错**，只是模型看不见 → "模型说没有某能力"先核名字。
 - `Spawn` / `State` / `Define` 按需开启；不写进 `builtin` 就没有。
-- **`Collect` 自动授予**：声明了 `Team`、`Spawn` 或 MCP 工具（`mcp` 非空）时引擎自动加入允许清单，不用手写。
+- **`Collect` 自动授予**：声明了 `Team` 或 `Spawn` 时引擎自动加入允许清单，不用手写（MCP 工具在默认 hybrid 面只进 REPL 目录，不再顶层广告）。
 - **派活类工具怎么调**：`Team` / `ListTeams` / `Collect` / `TeamSession` / `Spawn` 的参数、返回与"结果怎么回来"见 `handoff.md`。
-- **声明 `REPL` 就是代码模式**：`Bash` / `Read` / `Write` / `Grep` / `Glob` 自动进沙箱（引擎常量，不必列），模型面只留 `builtin` 里剩下的工具（`Team`、`TodoWrite`、`WebSearch`…）。"模型只有 REPL"因此是一行：`builtin: [REPL, Team, TeamSession, …]`。
-- **`REPL` 同时授予那五个工具**：只写 `[REPL]` 也能跑 shell，所以 `builtin` 不再逐项等于权限清单；把 `Bash` 写在 `REPL` 旁边是多余的（加载时打一条提示，运行时照样移进沙箱）。
-- **私有 knowledge 不影响 `Bash` / `REPL` 的可用性**：知识树靠写收口（`Write` 拒绝写知识目录，改走 `Knowledge` 工具），读仍按路径可见范围决定；不再因为私有知识收回 `Bash` 或沙箱里的 shell。
-- **不声明 `REPL` = 老行为**：`builtin` 全量注入，没有沙箱。
-- **`direct` 只在需要第三种形态时写**（比如 `builtin: [Bash, Read, REPL]` + `direct: [Bash, REPL]` 让 `Bash` 保持直连、`Read` 只在沙箱）。写了就以它为准；`--check-config` 会拦两种静默失效：`direct` 里有没声明的名字，或藏了工具却没注入 `REPL`。
-- **关掉 `REPL` 不会自动回落**：`settings.tools.repl.enabled=false` 时，声明了 `REPL` 的 agent 连 `Bash` / `Read` / `Write` / `Grep` / `Glob` 一起失去，模型面只剩非沙箱工具。要两种形态都成立（开着走程序批量，关着逐条直连），把同一份全量清单写进 `builtin` 和 `direct`，`direct` 里必须含 `REPL`，否则加载报错。
+- **默认是混合工具面（hybrid）**：`builtin` 里的工具全部直连（同一轮可并发多个只读 `tool_calls`）；可脚本化的内置工具（`Bash/Read/Write/Grep/Glob/CodeNav/WebSearch/WebFetch`）同时进入 REPL 沙箱。`REPL` 由引擎自动注入，不需要写进 `builtin`。
+- **MCP 工具只在 REPL 目录**：`tools.mcp` 声明的工具不出现在顶层 schema，模型在 REPL 程序里通过 `tools.<mcp工具名>({...})` 调用（`REPL` 的 `code` 描述里会列出它们）；直接顶层调用会被拒绝并提示改走程序。
+- **老定义里声明 `REPL` 仍兼容**：只写 `[REPL, Team, …]` 时引擎把 `Bash/Read/Write/Grep/Glob` 视为隐含声明，直连与沙箱都可用（与新默认一致）。
+- **私有 knowledge 不影响 `Bash` / `REPL` 的可用性**：知识树靠写收口（`Write` 拒绝写知识目录，改走 `Knowledge` 工具），读仍按路径可见范围决定。
+- **`direct` 只用于遗留的显式分面**：写了 `direct` 就按旧的互补规则执行（只有 `direct` 注入、其余 `builtin` 只进沙箱），`--check-config` 会打一条弃用提示；新定义不要写。
+- **关掉 REPL 不会连带失去工具**：`settings.tools.repl.enabled=false` 只关闭 `REPL` 本身，`builtin` 的直连工具保持可用（旧行为里"声明 REPL 就丢代码工具"已取消）。
 - `WebSearch` / `WebFetch` 的数据源在 `settings.json` 的 `web` 段：默认 `duckduckgo`（免 key，仅 search）；换 provider 必须显式写 `{"web": {"provider": "tinyfish", "api_key": "..."}}`——只写 api_key **不会**切换 provider。key 三级来源：`web.api_key` > `WEB_SEARCH_API_KEY` > `env` 段。
 
 ### loop

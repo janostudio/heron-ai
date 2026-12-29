@@ -44,13 +44,22 @@ func TestREPLSurfaceSplitsReadsIntoProgram(t *testing.T) {
 	}
 }
 
-// Declaring REPL without a direct list moves every code tool into the program,
-// which is why the documented recipe sets Direct explicitly.
-func TestREPLWithoutDirectMovesCodeToolsIntoProgram(t *testing.T) {
+// Without tools.direct the default hybrid surface applies: every effective
+// builtin is injected directly and the same scriptable tools sit in the REPL
+// catalog, so a legacy definition that declared REPL without listing the code
+// tools keeps them in both places.
+func TestREPLWithoutDirectUsesHybridSurface(t *testing.T) {
 	tools := ToolConfig{Builtin: []string{"REPL", "Read", "Bash", "Define"}}
 
-	if got := tools.InjectedBuiltin(); len(got) != 2 || got[0] != "REPL" || got[1] != "Define" {
-		t.Fatalf("InjectedBuiltin = %v, want [REPL Define]", got)
+	injected := tools.InjectedBuiltin()
+	wantInjected := map[string]bool{"REPL": true, "Read": true, "Bash": true, "Write": true, "Grep": true, "Glob": true, "Define": true}
+	if len(injected) != len(wantInjected) {
+		t.Fatalf("InjectedBuiltin = %v, want %v", injected, wantInjected)
+	}
+	for _, name := range injected {
+		if !wantInjected[name] {
+			t.Fatalf("unexpected injected tool %q", name)
+		}
 	}
 	if got := tools.SandboxBuiltin(); len(got) != 5 {
 		t.Fatalf("SandboxBuiltin = %v, want the five code tools", got)

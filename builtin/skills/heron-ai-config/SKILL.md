@@ -55,7 +55,7 @@ tools:
 | 键 | 不写会怎样 |
 |---|---|
 | `name` | 加载失败 `agent definition name is required` |
-| `tools.builtin` | 没有工具。写错名字**不报错**，只是模型看不见那个工具；声明 `REPL` 时它同时是"模型面 + 沙箱面"的划分依据（见 `references/fields.md` 的 tools 节） |
+| `tools.builtin` | 没有工具。写错名字**不报错**，只是模型看不见那个工具；默认 hybrid 面下声明的工具全部直连，可脚本化工具同时进 REPL 沙箱（`REPL` 自动注入，见 `references/fields.md` 的 tools 节） |
 
 ### 有目标才写
 
@@ -72,7 +72,7 @@ tools:
 | `workspace.read_roots` | agent 必须读工作区根之外的目录时 |
 | `workspace.write_roots` | agent 必须**写**工作区根之外的目录（如 worktree 池）时 |
 | `skills` / `rules` | 需要该能力时（引用不存在的会加载报错） |
-| `tools.direct` | 只在声明了 `REPL` 时需要：它决定模型直接可调的那份工具，`builtin − direct` 才是程序里能调的。写错等于把写操作塞进程序（见 `references/tools.md`） |
+| `tools.direct` | 旧兼容字段：写了就回到 "direct 注入、其余进沙箱" 的旧分面并得到弃用提示；新定义不要写，默认即 hybrid |
 
 ### 别写（默认即设计）
 

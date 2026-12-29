@@ -171,31 +171,25 @@ Body.
 	require.ErrorContains(t, err, "reachable only from inside REPL")
 }
 
-// TestToolSurfaceWarningsReportsImpliedCodeTools keeps the redundancy note narrow:
-// it fires for a code tool listed next to REPL, and for nothing else.
-func TestToolSurfaceWarningsReportsImpliedCodeTools(t *testing.T) {
-	warnings := ToolSurfaceWarnings(types.AgentConfig{
-		Name:  "repl-only",
+// TestToolSurfaceWarningsOnlyForLegacyDirect: the default hybrid surface is not
+// warned about; a definition still using tools.direct gets a deprecation note.
+func TestToolSurfaceWarningsOnlyForLegacyDirect(t *testing.T) {
+	require.Empty(t, ToolSurfaceWarnings(types.AgentConfig{
+		Name:  "hybrid",
 		Tools: types.ToolConfig{Builtin: []string{"Bash", "REPL"}},
+	}), "code tools next to REPL are the default hybrid surface")
+
+	warnings := ToolSurfaceWarnings(types.AgentConfig{
+		Name:  "legacy",
+		Tools: types.ToolConfig{Builtin: []string{"Bash", "REPL"}, Direct: []string{"REPL"}},
 	})
 	require.Len(t, warnings, 1)
-	require.Contains(t, warnings[0], "Bash")
-	require.Contains(t, warnings[0], "REPL already implies")
-
-	require.Empty(t, ToolSurfaceWarnings(types.AgentConfig{
-		Name:  "native",
-		Tools: types.ToolConfig{Builtin: []string{"Bash", "Read"}},
-	}), "no REPL means no derivation to report")
-
-	require.Empty(t, ToolSurfaceWarnings(types.AgentConfig{
-		Name:  "override",
-		Tools: types.ToolConfig{Builtin: []string{"Bash", "REPL"}, Direct: []string{"Bash", "REPL"}},
-	}), "an explicit surface is the author's decision, not a warning")
+	require.Contains(t, warnings[0], "tools.direct")
 }
 
-// TestLoadDefinitionsDerivesSurfaceFromREPL is the one-line definition end to end:
-// the YAML carries REPL and Team, and the loader hands the runtime a surface where
-// the code tools are sandbox-only.
+// TestLoadDefinitionsDerivesSurfaceFromREPL is the definition end to end: the
+// YAML carries REPL and Team, and the loader hands the runtime a hybrid surface
+// where the implied code tools are both direct and sandboxed.
 func TestLoadDefinitionsDerivesSurfaceFromREPL(t *testing.T) {
 	root := t.TempDir()
 	agentsDir := filepath.Join(root, ".agents", "agents")
@@ -231,13 +225,14 @@ You work through REPL.
 	})
 	require.NoError(t, err)
 	agent := definitions.Agents["repl-only"]
-	require.Equal(t, []string{"REPL", "Team"}, agent.Tools.InjectedBuiltin())
+	require.Equal(t, []string{"REPL", "Team", "Bash", "Read", "Write", "Grep", "Glob"}, agent.Tools.InjectedBuiltin())
 	require.Equal(t, []string{"Bash", "Read", "Write", "Grep", "Glob"}, agent.Tools.SandboxBuiltin())
 }
 
-// TestREPLDisabledWarningsCoversTheEmptySurface: declaring REPL while the tool is
-// switched off leaves the Agent without its code tools and without a replacement.
-func TestREPLDisabledWarningsCoversTheEmptySurface(t *testing.T) {
+// TestREPLDisabledWarningsAreGone: under the hybrid surface disabling
+// tools.repl only removes REPL itself; every direct builtin stays callable, so
+// no agent loses its code tools and there is nothing to warn about.
+func TestREPLDisabledWarningsAreGone(t *testing.T) {
 	defs := &types.Definitions{
 		Script: types.ScriptConfig{Enabled: false},
 		Agents: map[string]types.AgentConfig{
@@ -245,11 +240,5 @@ func TestREPLDisabledWarningsCoversTheEmptySurface(t *testing.T) {
 			"native":    {Name: "native", Tools: types.ToolConfig{Builtin: []string{"Bash"}}},
 		},
 	}
-	warnings := REPLDisabledWarnings(defs)
-	require.Len(t, warnings, 1)
-	require.Contains(t, warnings[0], "repl-only")
-	require.NotContains(t, warnings[0], "native")
-
-	defs.Script.Enabled = true
-	require.Empty(t, REPLDisabledWarnings(defs), "nothing to report once the tool is on")
+	require.Empty(t, REPLDisabledWarnings(defs))
 }
