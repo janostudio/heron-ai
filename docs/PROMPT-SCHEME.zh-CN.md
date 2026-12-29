@@ -27,13 +27,8 @@ agent 不需要知道如何 spawn 子 agent，也不需要知道如何产出结�
 | `delegation` | 派发纪律：自包含任务单、自己综合、验证后上报 | agent 的 `tools.builtin` 或 `tools.direct` 声明了 `Spawn` 或 `Team` |
 | `file-references` | 回复里引用文件的写法 | 始终 |
 | `output-format` | 输出格式约束 | agent 声明了 `structured_output` |
-| `knowledge-query` | 知识使用规范 | **未装配**：`BuildSystemPrompt` 不引用它 |
 
-`knowledge-query` 是历史遗留：它按"知识被注入进上下文"的旧机制写的，而现在的知识走
-agentic search（见 §3），既没有可注入的文本，这条指令也没有落点。保留常量但没有引用点，
-改外部行为时不要以为它在生效。
-
-**工具描述不在上表里**：模型读到的工具说明是 `internal/agent/runtime.go` 的 `builtinSchemas`
+**工具描述不在上表里**：模型读到的工具说明是 `internal/agent/tool_schemas.go` 的 `builtinSchemas`
 各条目的 `Description`，不是 `internal/tool/*.go` 的 `Description()`（后者只进 REPL 的工具
 目录摘要）。Read / Bash / Grep / Glob 的这两处文本由 `TestBuiltinSchemasMirrorToolDescriptions`
 校验一致；改其它工具的描述时以 schema 为准。

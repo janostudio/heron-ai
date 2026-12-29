@@ -106,7 +106,7 @@ tools:
 | 配了 `speed` / `instructions` 但没变化 | provider 是不是 `elevenlabs` | 这两个字段只有 openai 形状有；换 `provider: openai` 或接受忽略（加载时会提示） |
 | 子 agent 返回 `needs_input` / 找不到文件 | 路径是否相对**进程 cwd** | 改路径，或补 `read_roots` |
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
-| 答复开头标"已达到轮次上限 N 轮" | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `loop.max_rounds`。触顶会返回已有产出，不再判失败 |
+| 答复开头标"已达到轮次上限 N 轮" | 任务真的大，还是提示词/路由有问题 | 先修提示词；确需更久再抬 `loop.max_rounds`。触顶会返回已有产出，不判失败 |
 | 模型每轮都重发大段工具输出、token 涨得快 | 是否整读文件 | 加 `max_tool_output_chars`，或改用 Grep 定位 |
 | 模型反复派同一个任务，或在回复里"等结果" | 有没有看到自动回传的 `Collect` 结果与 `[任务清单]` | 先读 `references/handoff.md`：结果由引擎回传，不需要等也不需要再派一次 |
 | 派活之后没有任何下文 | 这次是 `--prompt` 一次性运行还是 `--serve` | 换 `--serve`：回传靠常驻进程的唤醒 |
@@ -182,7 +182,7 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 |---|---|
 | 把一个 Team 的活交给另一个 Team，并拿回结果 | `references/handoff.md` |
 | 让 agent 生图、做判定，或把文本变成语音 | `references/tools.md` |
-| 让 agent 在对话里自建 agent / team | `references/define.md` |
+| 让 agent 在对话里自建 agent / team / cron / skill / rule，或改 settings 热段 | `references/define.md` |
 | 跑内置 skill 带的脚本 | `heron skill <name> <script>`，包内有什么用 `heron skill <name>` 看 |
 | 改 agent / rule / skill 的正文 | `heron-prompt` skill |
 

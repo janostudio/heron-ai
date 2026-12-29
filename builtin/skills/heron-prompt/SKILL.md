@@ -5,6 +5,7 @@ tools:
   - Read
   - Grep
   - Glob
+  - Define
 ---
 
 # 三类产物的正文
@@ -21,15 +22,15 @@ tools:
 
 **写之前先定一件事：这段话会被读几次。** 判据与取舍见 `references/layers.md`。
 
-三类产物的**写入通道不一样**，选错工具会白跑一趟：
+三类产物都走 `Define` 落盘，文件工具对这些路径的写入会被拒绝：
 
-| 产物 | 怎么落盘 | 为什么是这条 |
-|---|---|---|
-| agent 的 `AGENT.md` | `Define({action: "create_agent", mode: "upsert", spec: {name, body, ...}})` | 文件工具对 `.agents/agents/**` 只读；`Define` 带结构校验与写完 reload |
-| rule | `Write` 到 `.agents/rules/<name>.md` | 这条路径没被限制，也没有对应的结构化工具 |
-| skill 的 `SKILL.md` 与 `references/*` | `Write` 到 `.agents/skills/<name>/` | 同上 |
+| 产物 | 怎么落盘 |
+|---|---|
+| agent 的 `AGENT.md` | `Define({action: "create_agent", mode: "upsert", spec: {name, body, ...}})`；只改几句用 `body_edits` |
+| rule | `Define({action: "create_rule", spec: {id, content, scope, paths}})`；挂在某个 agent 名下时加 `spec.agent` |
+| skill 的 `SKILL.md` 与 `references/*` | `Define({action: "create_skill", spec: {name, description, body, files, ...}})`；`files` 的键是 skill 目录内的相对路径 |
 
-`Define` 的 `action` 只有 `create_agent` / `create_team`——它管不了 rule 和 skill。反过来，agent 的 body **不要**用 `Write` 或 `Bash` 去改，那会绕过校验。
+`Define` 带结构校验，写完 reload。用 `Bash` 绕过文件工具的拒绝去改这些文件，等于绕过校验。
 
 **只改正文不用跑 `--check-config`。** 它校验的是结构（frontmatter、引用、字段），正文是它读不到的字符串。改 body、改 rule 的规则正文、改 references——改完就可以报结果。只有把一段话**换了位置**（从 body 挪进 rule、给常驻 rule 加 `paths` 变成条件 rule）才动到了结构，那种才算"改了配置"。
 

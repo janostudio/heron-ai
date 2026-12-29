@@ -4,7 +4,7 @@
 
 ## 0. 先说明，再动手
 
-按 `AGENT.md` §零：方案说清后直接做，不需要逐步等用户点头；只有意图歧义、覆盖已有定义、前置条件缺失三种情况才停（见 §零、§零·五）。
+按 `AGENT.md` §零：方案说清后直接做，不逐步等用户点头；前置条件的核对与缺失时的收口见 §零·五。
 
 ```text
 1) 复述需求 + 模式（一句）
@@ -12,8 +12,6 @@
 3) 直接做最小骨架 → --check-config → 报结果
 4) 按需扩展，每加一步说清"加了什么、解决什么"
 ```
-
-动手前先按 `AGENT.md` §零·五 核对需求里的路径/命令/通道等前置条件；不满足就停在方案阶段。
 
 ## 1. 先把需求压成一句话
 
@@ -81,4 +79,4 @@ heron --prompt "@<另一个入口> 同样的问题"                 # 多入口�
 
 - 不要一上来就写完整套 flow + 三个 team + 五个 agent：结构越复杂，第一次跑不通时越难定位。
 - 不要把"我希望它稳一点"翻译成一堆预算键，先把职责与完成判据写清。
-- 不要用 `Write` / `Bash` 手写 `.agents/` 配置：`Define` 会给校验与发布，手写只给一个可能是错的文件；文件工具对 `.agents/{agents,teams,flows,skills,rules,crons}/`、`.agents/settings.json` 与 `.agents/models.json` 的写入会被拒绝（知识树 `.agents/knowledge/` 仍可直接写）。`Define` 的 `action`：`create_agent` / `create_team` / `create_cron` / `create_skill` / `create_rule` / `update_settings`（settings 仅热段 runtime/knowledge/permissions/agents/tools.restricted_bash_phrases；`permission_mode` 等其余需重启）。
+- 不要用 `Write` / `Bash` 手写 `.agents/` 配置：`Define` 会给校验与发布，手写只给一个可能是错的文件；文件工具对 `.agents/{agents,teams,flows,skills,rules,crons}/`、`.agents/settings.json`、`.agents/models.json` 与知识树 `.agents/knowledge/` 的写入都会被拒绝。`Define` 的 `action`：`create_agent` / `create_team` / `create_cron` / `create_skill` / `create_rule` / `update_settings`（settings 仅热段 runtime/knowledge/permissions/agents/tools.restricted_bash_phrases；`permission_mode` 等其余需重启，meta 不动 `permissions`）。flow 只能随 `create_team` 的 `spec.bind` 写入绑定，其余手写后重启；`models.json` 手写后重启。

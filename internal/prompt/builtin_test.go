@@ -11,7 +11,7 @@ import (
 )
 
 func TestBuiltinTemplates(t *testing.T) {
-	expected := []string{"execution-management", "tool-usage", "state-management", "knowledge-query", "perspective-isolation", "output-format", "file-references", "harness-reminders", "delegation", "permissions-and-approval"}
+	expected := []string{"execution-management", "tool-usage", "state-management", "perspective-isolation", "output-format", "file-references", "harness-reminders", "delegation", "permissions-and-approval"}
 	if len(BuiltinTemplates) != len(expected) {
 		t.Fatalf("templates=%d want=%d", len(BuiltinTemplates), len(expected))
 	}

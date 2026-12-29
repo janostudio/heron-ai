@@ -473,7 +473,7 @@ func (t *SkillTool) Execution() types.ToolExecutionSpec {
 
 **双重注册**（否则工具对模型不可见且无任何报错）：
 1. `internal/app/runtime.go` 里 `toolRegistry.Register(...)`
-2. `internal/agent/runtime.go` 的 `builtinSchemas` map
+2. `internal/agent/tool_schemas.go` 的 `builtinSchemas` map
 3. 使用 `UseSkill` 的 agent 需在 `AGENT.md` 的 `tools.builtin` 里声明它
 
 ### 4.5 不变量（必须保持）
