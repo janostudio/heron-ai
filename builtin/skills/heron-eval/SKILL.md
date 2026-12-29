@@ -79,7 +79,7 @@ heron eval results .agents/data/evals/runs --detail
 ## 5. 红线
 
 - 不改用户已有的 `AGENT.md` / team / flow / `models.json` / `settings.json` 权限——要改配置是「调」模式的事，不是出题。
-- 不读不写 `.agents/data/**` 里的文件；跑出来的结果只用 `heron eval results` 读。
+- 不手工读写 `.agents/data/**` 里的评测产物，不论文件工具是否放行；跑出来的结果只用 `heron eval results` 读。
 - 不把 `.agents/data`、`.agents/evals`、凭据或客户隐私拷进 fixture。
 - 不跑大批次：默认 1 题 1 次；跑前说明成本。
 - 结果留在默认目录：`eval run` 用默认输出（`<workspace>/.agents/data/evals/runs`），不要为“不污染”改写到临时目录；用户明确指定 `--output` 时，收口里要给那个路径。

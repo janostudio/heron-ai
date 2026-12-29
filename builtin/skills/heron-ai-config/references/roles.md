@@ -14,10 +14,10 @@
 
 ## 为什么只写"你是 X、不负责 Y"会失效
 
-实测里常出现这种退化：一个 orchestrator（编排者）收到上游任务单写着"改某个文件、
-跑某条命令"后，自己动手改了源码，若干回合里一次 `Team` 都没调（本该派给 fixer）。
+典型退化形状：orchestrator（编排者）收到上游任务单写着"改某个文件、跑某条命令"，
+自己动手改了源码，一次 `Team` 都没调（本该派给 fixer）。
 
-四个原因叠在一起：
+成因有四个，会叠加：
 
 - 上游任务单写了实现步骤和文件清单，直接写了"授权范围含改代码、跑测试"；
 - 角色提示里豁免多于必须："文档自己写、不派 fixer"出现多次，"改源码必须派 fixer"
@@ -124,19 +124,7 @@
 可统计指标（现有事件流就能算）：每角色 self-action 次数与 delegate 率、跨角色写入
 次数、任务单含实现步骤的比例、证据缺失率。
 
-## 八、和业内的对应
-
-- 已经一致的部分：Orchestrator 不卷入实现细节；worker 窄任务 + 干净上下文 +
-  结构化交接；Validator 独立验证而不是实现者自证；"每个子任务携带可机读契约"
-  （目标与边界、已知上下文、能力与权限、预算、输出与证据、失败语义、验收条件）；
-  子 agent 的 `description` 写清"何时委托给谁"。
-- 业界没有统一、需要自建的部分：把职责写成可被 `--check-config` 校验的声明式契约、
-  把"声称 → record 血缘"做成运行期 gate。业内多靠工具白名单 + 独立上下文 + 人工评审
-  + eval 兜底。
-- 所以：既不要把"收工具"当边界方案（会误伤合法的写文档/读文件），也不要把职责只写在
-  persona 里（挡不住更具体的上游指令）；写成契约 + 证据 gate 才稳。
-
-## 九、新增一个下游 team：增量清单
+## 八、新增一个下游 team：增量清单
 
 加下游是增量：新增 team 自己的文件写自己的契约，调用方只在路由表加一行。不要靠"大概
 在提示里加一句"。
@@ -170,38 +158,19 @@
 - `can_activate` 是硬边界，缺了 `Team` 会被引擎拒绝（在 `--check-config` 的审核项里）。
   写好它的同时别把下游的实现步骤写进调用方职责表或任务单——沿用任务单契约与冲突规则。
 
-### 别让提示词盖过引擎已有的委派机制
-
-引擎已实现、提示词只要用对就够的几项（现在常被硬编码替代或干脆不用）：
+### 用引擎已有的委派机制，不在提示词里重造
 
 - **路由看 `ListTeams()`**：不要在调用方 prompt 里硬编码 team 清单与路由表；`ListTeams`
-  返回的 `responsibility/receives/produces/required_params` 就是给模型决策用的。只写一句
-  "调用 ListTeams" 不够——同一页又摆了一张手写 team 表，模型会照表走。
-- **传参用引擎已有字段**：`params`（`required_params` 给出的必带）+ `records`（上游
-  已产出 record 名）+ `todo_refs` + `dedupe_key`（同 revision 复验去重）+ `fresh_context`
-  （新批清上下文）。这些引擎都校验；不要用文字描述替代它们。
-- **提示词不要再复述引擎实现**：records 截断/取原文（`Record` 工具）、重启后判 failed、
-  参数校验的报错原文都归 `handoff.md` 与 `--check-config`。AGENT.md 只留"分诊与边界"
-  和本契约的四块，长复述会把边界淹没（一个 5 万字符的编排 agent 提示里"不派 fixer"出现
-  多次、"改源码必须派 fixer"只隐含在一行路由表里，是反例）。
-
-## 十、新 agent 出厂清单（引擎能力对照）
-
-新建一个 agent / team 时，按下表把引擎已有的能力接进配置，而不是在提示词里重造：
-
-- **路由**：调用方派发前先 `ListTeams()`，按 `responsibility` 选目标、按 `required_params`
-  带 `params`；不要把 team 清单写成手写表当唯一依据。下游的"何时派我"写在自己
-  `teams/<x>.yml` 的 `goal`（优先于首条 call 的 `responsibility`）。
-- **派发字段**：`task_key`（`isolated` 必带，root key 全程沿用）、`continue_of`（同任务
-  续派）、`records`（本轮已产出且在可见集内）、`todo_refs`（同批待办编号）、
-  `dedupe_key`（同 revision 复验去重）、`fresh_context`（新一批清上下文）。
+  返回的 `responsibility/receives/produces/required_params` 就是给模型决策用的。同一页再摆一张
+  手写 team 表，模型会照表走。
+- **派发字段**：`task_key`（`isolated` 必带，root key 全程沿用）、`continue_of`（同任务续派）、
+  `params`（`required_params` 给出的必带）、`records`（本轮已产出且在可见集内的 record 名）、
+  `todo_refs`（同批待办编号）、`dedupe_key`（同 revision 复验去重）、`fresh_context`（新一批清上下文）。
+  引擎都会校验，不要用文字描述替代它们。
 - **取数与状态**：`Record`（取 record 原文，不翻 `flow.jsonl`）、`State`（待办与备忘）、
-  `Knowledge`（先查知识库再动手）——这些是引擎工具，不用自己拼文本。
-- **证据**：`structured_output.schema` 里的字段要有"声称 → 证据"（`gate` / `reply` 引用
-  下游 record）；分析 / 改码 / 校验分给不同 team，不让一个 agent 自证。
-- **边界写法**：四段契约（职责表 / 派发契约 / 证据契约 / 冲突消解）写进 AGENT.md 正文；
-  引擎实现细节（records 截断、重启判 failed、参数校验报错原文）交给 `handoff.md` 与
-  `--check-config`，提示词不复制。
-- **出厂验收**：`--check-config` 通过（结构、引用、record 生产者）；
-  四类场景用例（职责内 / 跨职责 / 冲突任务单 / 无证据）跑一遍；
-  指标能算（self-action 与 delegate 率、跨角色写入次数、任务单含实现步骤比例、证据缺失率）。
+  `Knowledge`（先查知识库再动手）。
+- **证据**：`structured_output.schema` 里的字段要有"声称 → 证据"（`gate` / `reply` 引用下游 record）；
+  分析、改码、校验分给不同 team，不让一个 agent 自证。
+- **不复述引擎实现**：records 截断与取原文、重启后判 failed、参数校验的报错原文都归 `handoff.md`
+  与 `--check-config`。AGENT.md 只留"分诊与边界"和四段契约（职责表 / 派发契约 / 证据契约 / 冲突消解）；
+  长复述会把边界淹没，"不派 X"出现多次而"必须派 X"只隐含在一行路由表里是典型失衡。

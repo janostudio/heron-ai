@@ -13,7 +13,6 @@ var BuiltinTemplates = map[string]string{
 	"execution-management":     executionManagementTemplate,
 	"tool-usage":               toolUsageTemplate,
 	"state-management":         stateManagementTemplate,
-	"knowledge-query":          knowledgeQueryTemplate,
 	"perspective-isolation":    perspectiveIsolationTemplate,
 	"output-format":            outputFormatTemplate,
 	"file-references":          fileReferencesTemplate,
@@ -150,9 +149,7 @@ func (p *PromptRenderer) Render(agent types.AgentConfig, req types.AgentRequest,
 		//
 		// Name what happened rather than saying "continue": a generic prompt
 		// leaves the model unsure whether the job it handed over is still
-		// running, and it dispatches it again (s17, and the same shape one
-		// level down when a Team re-dispatched after its own sub-Team
-		// answered).
+		// running, and it dispatches it again.
 		if len(reportedBy) > 0 {
 			userPrompt = fmt.Sprintf("%s has reported back; the report is the message above.",
 				strings.Join(reportedBy, ", "))
@@ -501,16 +498,6 @@ between conversations or sibling instances.
 - Never copy a turn's final answer into state: the session already carries it,
   and a stored answer reads as a finding on the next task.`
 
-const knowledgeQueryTemplate = `## Knowledge Usage
-When background knowledge is injected into your context:
-- Treat injected knowledge as guidance, not fact. Current Workspace files and
-  Session records always take precedence over knowledge.
-- Weigh each entry by its confidence and basis. Lower-confidence or stale
-  knowledge must not override what you can verify directly.
-- Cross-reference multiple entries when they overlap; note when information is
-  uncertain or conflicting.
-- Use knowledge to avoid re-deriving known constraints, not to skip verification.`
-
 const perspectiveIsolationTemplate = `## Perspective Isolation
 You are one agent in a multi-agent team. Keep your knowledge boundary explicit.
 
@@ -541,10 +528,8 @@ func structuredOutputContract(schema *types.StructuredOutput) string {
 		"If a field is unavailable, use an empty string, empty array, false, or null according to its type.\n" +
 		// Without this line the model writes every prose field as one long
 		// line: constrained to output only JSON, it plays safe and omits
-		// newlines inside strings entirely, so multi-point replies arrive as a
-		// single unreadable paragraph (ISSUE-structured-output-forces-single-line).
-		// Newlines inside a JSON string are legal and encouraged for
-		// readability; say so explicitly, because the other rules here are all
+		// newlines inside strings entirely. Newlines inside a JSON string are
+		// legal; say so explicitly, because the other rules here are all
 		// prohibitions and the model generalizes them into "no formatting".
 		"Inside string fields, use `\\n` to separate points, steps, or paragraphs — newlines in string values are valid JSON and make long replies readable; do not collapse everything onto one line.\n" +
 		// A raw quote inside a string is the most common way the envelope

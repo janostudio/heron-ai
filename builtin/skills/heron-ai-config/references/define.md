@@ -1,9 +1,10 @@
-# Define 工具：Agent 自建 Agent / Team / 定时任务定义
+# Define 工具：Agent 自建 Agent / Team / 定时任务 / Skill / Rule，并改 settings 热段
 
 ## 它是什么
 
 `Define` 是内置工具，让一个正在运行的 Agent **在对话中**创建或修改
-Agent / Team 定义，或创建 / 修改定时任务（cron）。调用一次 = 写文件 + 校验 + 发布到运行中的引擎。
+Agent / Team 定义、定时任务（cron）、skill、rule，以及 `settings.json` 的热段。调用一次 = 写文件 + 校验 + 发布到运行中的引擎。
+文件工具对这些路径的写入会被拒绝并指向对应的 `Define` action。
 
 没有 `Define` 时，扩展编排只能靠人改 `.agents/` 再重启；有了它，Agent
 可以在解决一个具体问题的过程中，把「我需要的那个角色/那条流水线」写成
@@ -34,7 +35,7 @@ tools:
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `action` | 是 | `create_agent`、`create_team` 或 `create_cron` |
+| `action` | 是 | `create_agent`、`create_team`、`create_cron`、`create_skill`、`create_rule` 或 `update_settings` |
 | `spec` | 是 | 定义内容，形状见下 |
 | `mode` | 否 | `create`（默认）或 `upsert` |
 | `template` | 否 | 内置模板名：`agent.generic` / `team.sequential` / `team.fanout` |
@@ -140,6 +141,18 @@ enabled: true                      # 可选；缺省 true；false = 先不触发
 - `mode=upsert` + `spec.id`（或 `name`）可修改已存在的 cron：只改 spec 里给出的字段（`expr` / `prompt` / `tz` / `team` / `enabled`），其余保留。
 - 没有删除 action：停用用 `enabled: false`；彻底删除需人工删 `.agents/crons/<id>.yml` 并 reload / 重启。
 - 与 `ScheduleWakeup` 的分工：`ScheduleWakeup` 是当前会话里的一次性 / 短周期自唤醒；**长期周期任务用 `create_cron`**，它持久、可在配置页「定时」tab 查看 / 编辑 / 启停。
+
+### `action=create_skill` 的 spec
+
+写 `.agents/skills/<name>/SKILL.md`。`name` 必填；可选 `description`、`tools`、`allowed_tools`、`scripts`（相对 skill 目录且文件必须存在）、`body`（skill 正文）、`body_edits`（仅 upsert，语义同 agent 正文）。`files` 是 `相对 skill 目录的路径 → 文件内容` 的映射，用来一并写入 `references/*`、`scripts/*`。
+
+### `action=create_rule` 的 spec
+
+写 `.agents/rules/<id>.md`；设了 `spec.agent` 则写 `.agents/agents/<agent>/rules/<id>.md`。`id` 必填；可选 `content`（规则正文）、`body_edits`（仅 upsert，作用于 `content`）、`scope`（`{type: all|team|agents, teams, agents}`）、`paths`（工作区相对模式，绝对路径或格式错误会被拒绝）。
+
+### `action=update_settings` 的 spec
+
+`spec` 是一个补丁对象，只接受热段：`runtime`、`knowledge`、`permissions`、`agents`、`tools.restricted_bash_phrases`。对象按 key 合并，列表与标量整体替换，未提到的 key 保留；不使用 `mode`。其余段（`permission_mode`、`server`、`logging`、`web`、`mcp`、`env`、`im`、`tools.bash/image/judge/speech/repl`）需要重启，会被拒绝并提示。
 
 ## create 与 upsert
 

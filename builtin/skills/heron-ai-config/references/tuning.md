@@ -14,17 +14,15 @@
 
 ## 0.5 起手值：一组，不分类型
 
-| `max_rounds` | `loop.stuck`（默认一组） |
+| `max_rounds` | `loop.stuck` |
 |---|---|
-| 120 | `max_repeated_reads: 10`、`action: ask_user`，其余取默认 |
+| 120 | 不写，取默认 |
 
 1. **`max_rounds` 是唯一轮次上限**。写 120 就是 120，不会被 settings 里更大的默认值顶掉，也不会被别的字段压小。
-2. **卡死检测默认开启**：同参数工具 5 次 / 无新证据 10 轮 / 同文回复 3 次 / 重复读 10 次，命中后按 `action`（默认 `ask_user`）停下来问。默认值已经为只读分析留了余量，通常不用改。
-3. **触顶不再丢弃成果**：轮次用尽时返回最后一次文本（或已有答复摘要）作为部分产出，并在回复里标明已达到轮次上限。要在收口窗口前主动收口，见 §7 的轮次观测。
+2. **卡死检测默认开启**：同参数工具 5 次 / 无新证据 10 轮 / 同文回复 3 次 / 重复读 10 次 / 同类失败 3 次，命中后按 `action`（默认 `ask_user`）停下来问。默认值已经为只读分析留了余量，通常不用改。
+3. **触顶返回部分产出**：轮次用尽时返回最后一次文本（或已有答复摘要），并在回复里标明已达到轮次上限。要在收口窗口前主动收口，见 §7 的轮次观测。
 
-内置 agent 的取值写在各自的 `AGENT.md` 里（如 `meta` 的 120），`settings.json` 的 `agents` 段只对文件定义的 agent 生效，覆盖不了内建定义。
-
-**内置 agent 也有写死值**：`meta`（引擎内建）是 120，且 `settings.json` 的 `agents` 段覆盖不了它（具名报 `overrides an unknown agent`，`"*"` 只作用于文件定义的 agent）。要改就在工作区放同名 `.agents/agents/<name>/AGENT.md`。
+内置 agent 的取值写在各自的 `AGENT.md` 里（如 `meta` 的 `max_rounds` 是 120），`settings.json` 的 `agents` 段覆盖不了它：具名报 `overrides an unknown agent`，`"*"` 只作用于文件定义的 agent。要改就在工作区放同名 `.agents/agents/<name>/AGENT.md`。
 
 ## 1. 上下文与压缩
 
@@ -68,7 +66,7 @@
 | `budget.max_input_tokens` | 0（不限） | 有明确成本上限（如"这个 agent 每次最多 X token"） | 它是**累计** prompt token，不是窗口。按窗口 × 轮数估：24 轮 × 25K ≈ 600K；写 120000 会在第 5 轮左右中止 |
 | `budget.max_file_changes` | 0 | 只读 agent 想硬性禁止写 | 读工具的"写"计数口径要确认（改文件才计） |
 
-不再有工具调用次数预算：轮次和并发上限已经给出上界，需要限制工具量时调 `max_rounds` 或 `runtime.max_parallel`。
+没有工具调用次数预算：轮次和并发上限已经给出上界，需要限制工具量时调 `max_rounds` 或 `runtime.max_parallel`。
 
 ## 4. 工具与执行模式
 
@@ -93,7 +91,7 @@
 | 段 | 默认 | 什么时候改 | 代价 |
 |---|---|---|---|
 | `runtime.max_team_turns` | 100 / 每 FlowTurn | 合法的长编排被截断（先确认不是路由成环） | 调高会掩盖成环问题 |
-| `runtime.max_agent_rounds` | 200 | agent 没写 `loop.max_rounds` 时的默认值；要全局收紧只能改各 agent 的定义 | 不再覆盖 agent 显式写的值 |
+| `runtime.max_agent_rounds` | 200 | agent 没写 `loop.max_rounds` 时的默认值；要全局收紧只能改各 agent 的定义 | 不覆盖 agent 显式写的值 |
 | `runtime.max_parallel` | 20 | 同时并行的 Team / Call / 工具不够用 | 调高会同时产生多条大输出，上下文与耗时一起涨 |
 | `runtime.max_active_team_sessions` | 100 | `isolated` 实例不够用（未关闭的实例计入配额） | 太高会累积未关闭实例 |
 | `logging.level` | `info` | 要 `model request usage` 之类细节 | 日志体积上涨 |

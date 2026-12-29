@@ -5,7 +5,7 @@
 
 ## 工具描述
 
-模型读到的工具说明来自 `internal/agent/runtime.go` 的 `builtinSchemas`（`Description` 与参数
+模型读到的工具说明来自 `internal/agent/tool_schemas.go` 的 `builtinSchemas`（`Description` 与参数
 描述）；`internal/tool/*.go` 的 `Description()` 只进 REPL 的工具目录摘要。Read / Bash /
 Grep / Glob 的两处文本由 `TestBuiltinSchemasMirrorToolDescriptions` 校验一致；改其它工具的
 描述时以 schema 为准。

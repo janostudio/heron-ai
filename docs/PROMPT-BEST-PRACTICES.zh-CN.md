@@ -15,7 +15,7 @@
 
 模型实际读到的工具说明有两个来源，必须一起改：
 
-- `internal/agent/runtime.go` 的 `builtinSchemas`：模型可见的 schema（顶层 `Description` + 参数）。
+- `internal/agent/tool_schemas.go` 的 `builtinSchemas`：模型可见的 schema（顶层 `Description` + 参数）。
 - `internal/tool/*.go` 的 `Description()`：只进 REPL 工具目录摘要，不进对话 schema。
 - Read / Bash / Grep / Glob 的两处文本由 `TestBuiltinSchemasMirrorToolDescriptions` 校验一致；
   其它工具以 schema 为准。

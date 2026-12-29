@@ -86,7 +86,7 @@
 | `max_task_context_depth` | 10 | `isolated` 任务的嵌套深度 |
 
 `max_parallel` 写 `<= 0` 或省略都会取默认值，不存在"设成 0 表示不限制"。
-已删除的旧字段不再兼容，写进配置会报错。什么时候才动这些值见 `tuning.md` §6。
+已删除的旧字段写进配置会报错。什么时候才动这些值见 `tuning.md` §6。
 
 ## permission_mode
 
