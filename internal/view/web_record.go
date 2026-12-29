@@ -348,16 +348,26 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 	var all []storage.SessionEvent
 	var root string
 	indexed := false
+	latestIndexed := int64(0)
 	if taskKey == "" {
 		if rng, ok := sessionlist.TurnRangeFor(h.files, sessionID, turnID); ok {
 			if rangeReader, ok := h.sessions.(eventRangeReader); ok {
-				if ranged, readErr := readTurnEventsRange(r.Context(), rangeReader, sessionID, rng); readErr == nil {
+				// The page is served by reading only the part of the turn the
+				// caller has not seen yet; the covered range stops at the turn's
+				// last seq instead of its first.
+				from := rng.FirstSeq
+				if afterSeq >= from {
+					from = afterSeq + 1
+				}
+				if from > rng.LastSeq {
+					all, root, indexed, latestIndexed = nil, rng.Root, true, rng.LastSeq
+				} else if ranged, readErr := readTurnEventsRange(r.Context(), rangeReader, sessionID, rng, from); readErr == nil {
 					// The range holds every layer's events whose seq falls inside
 					// it; keep the turns the group names (the same membership the
 					// folding path groups by) and drop the rest.
 					kept := narrowTurnEvents(ranged, rng.TurnIDs)
-					if len(kept) > 0 || rng.LastSeq == rng.FirstSeq {
-						all, root, indexed = kept, rng.Root, true
+					if len(kept) > 0 || rng.LastSeq == rng.FirstSeq || from > rng.FirstSeq {
+						all, root, indexed, latestIndexed = kept, rng.Root, true, rng.LastSeq
 					}
 				}
 			}
@@ -423,6 +433,9 @@ func (h *Handler) HandleTurnEvents(w http.ResponseWriter, r *http.Request) {
 	if n := len(all); n > 0 {
 		latest = all[n-1].Seq
 	}
+	if indexed && latestIndexed > latest {
+		latest = latestIndexed
+	}
 	writeJSON(w, map[string]any{
 		"turn_id":    turnID,
 		"root_id":    root,
@@ -439,16 +452,19 @@ type eventRangeReader interface {
 }
 
 // readTurnEventsRange reads one turn's events layer by layer through the
-// byte-offset index and merges them back into sequence order.
+// byte-offset index and merges them back into sequence order. The covered
+// range starts at fromSeq: a page that already showed the earlier events reads
+// only the rest of the turn.
 func readTurnEventsRange(
 	ctx context.Context,
 	reader eventRangeReader,
 	sessionID string,
 	rng sessionlist.TurnRange,
+	fromSeq int64,
 ) ([]storage.SessionEvent, error) {
 	merged := make([]storage.SessionEvent, 0, 8)
 	for _, layer := range []storage.EventLayer{storage.LayerFlow, storage.LayerTeam, storage.LayerAgent} {
-		events, err := reader.ReadEventsRange(ctx, sessionID, layer, rng.FirstSeq, rng.LastSeq)
+		events, err := reader.ReadEventsRange(ctx, sessionID, layer, fromSeq, rng.LastSeq)
 		if err != nil {
 			return nil, err
 		}

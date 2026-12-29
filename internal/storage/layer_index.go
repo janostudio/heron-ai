@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 )
@@ -38,6 +39,24 @@ func layerIndexPath(layerPath string) string {
 	return layerPath + LayerIndexSuffix
 }
 
+// derivedLayerIndexPath is where the index of an old session is backfilled.
+// The session directory of an old session is read-only — reading it must not
+// add files there — so the derived copy lives in the shared cache tree beside
+// the session index database:
+//
+//	.agents/data/sessions/<id>/flow.jsonl
+//	.agents/data/session-index/layers/<id>/flow.jsonl.idx
+func derivedLayerIndexPath(layerPath string) string {
+	cleaned := filepath.Clean(layerPath)
+	dir := filepath.Dir(cleaned)
+	sessionsDir := filepath.Dir(dir)
+	dataDir := filepath.Dir(sessionsDir)
+	if filepath.Base(sessionsDir) != "sessions" || filepath.Base(dataDir) != "data" || filepath.Base(filepath.Dir(dataDir)) != ".agents" {
+		return ""
+	}
+	return filepath.Join(dataDir, "session-index", "layers", filepath.Base(dir), filepath.Base(cleaned)+LayerIndexSuffix)
+}
+
 // encodeLayerIndexRecord packs one record.
 func encodeLayerIndexRecord(entry LayerIndex) []byte {
 	buf := make([]byte, layerIndexRecordBytes)
@@ -65,10 +84,62 @@ func decodeLayerIndex(data []byte) []LayerIndex {
 
 // appendLayerIndexRecord adds one record to the layer's index file.
 func appendLayerIndexRecord(fs FileStore, layerPath string, entry LayerIndex) error {
+	return appendLayerIndexRecordAt(fs, layerIndexPath(layerPath), entry)
+}
+
+// appendLayerIndexRecordAt adds one record to the index file at indexPath.
+func appendLayerIndexRecordAt(fs FileStore, indexPath string, entry LayerIndex) error {
 	if fs == nil {
 		return nil
 	}
-	return fs.Append(layerIndexPath(layerPath), encodeLayerIndexRecord(entry))
+	return fs.Append(indexPath, encodeLayerIndexRecord(entry))
+}
+
+// encodeLayerIndex packs every record into the bytes the index file holds.
+func encodeLayerIndex(entries []LayerIndex) []byte {
+	buf := make([]byte, 0, len(entries)*layerIndexRecordBytes)
+	for _, entry := range entries {
+		buf = append(buf, encodeLayerIndexRecord(entry)...)
+	}
+	return buf
+}
+
+// buildLayerIndex derives an index from one layer's complete log. It refuses
+// anything the coverage check cannot accept — a partial last line, an empty
+// line, an undecodable event, a seq that does not climb — so a caller can
+// trust a true result without re-validating it.
+func buildLayerIndex(data []byte) ([]LayerIndex, bool) {
+	if len(data) == 0 {
+		return nil, false
+	}
+	entries := make([]LayerIndex, 0, bytes.Count(data, []byte("\n")))
+	offset := 0
+	for offset < len(data) {
+		end := bytes.IndexByte(data[offset:], '\n')
+		if end < 0 {
+			return nil, false
+		}
+		line := data[offset : offset+end+1]
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			return nil, false
+		}
+		var header struct {
+			Seq int64 `json:"seq"`
+		}
+		if err := json.Unmarshal(trimmed, &header); err != nil || header.Seq <= 0 {
+			return nil, false
+		}
+		if n := len(entries); n > 0 && header.Seq <= entries[n-1].Seq {
+			return nil, false
+		}
+		entries = append(entries, LayerIndex{Seq: header.Seq, Offset: int64(offset), Length: int64(len(line))})
+		offset += len(line)
+	}
+	if len(entries) == 0 {
+		return nil, false
+	}
+	return entries, true
 }
 
 // ReadLayerIndex reads one layer's index file. A missing index (an old
@@ -98,7 +169,16 @@ func layerIndexUsable(fs FileStore, layerPath string, entries []LayerIndex) ([]L
 		return nil, false
 	}
 	data, err := fs.Read(layerIndexPath(layerPath))
-	if err != nil || len(data) == 0 || len(data)%layerIndexRecordBytes != 0 {
+	if err != nil {
+		return nil, false
+	}
+	return layerIndexUsableBytes(fs, layerPath, data, entries)
+}
+
+// layerIndexUsableBytes is layerIndexUsable over index bytes the caller has
+// already read, for a caller that tried more than one index location.
+func layerIndexUsableBytes(fs FileStore, layerPath string, data []byte, entries []LayerIndex) ([]LayerIndex, bool) {
+	if len(entries) == 0 || len(data) == 0 || len(data)%layerIndexRecordBytes != 0 {
 		return nil, false
 	}
 	size := int64(-1)
@@ -145,6 +225,31 @@ func layerIndexUsable(fs FileStore, layerPath string, entries []LayerIndex) ([]L
 	return entries, true
 }
 
+// usableLayerIndexEntries returns a layer's index when it can be trusted. The
+// index written alongside the log (a session that carries one) is tried
+// first; an old session has none there, so the backfilled copy in the cache
+// tree is tried next.
+func usableLayerIndexEntries(fs FileStore, layerPath string) ([]LayerIndex, bool) {
+	candidates := []string{layerIndexPath(layerPath)}
+	if derived := derivedLayerIndexPath(layerPath); derived != "" {
+		candidates = append(candidates, derived)
+	}
+	for _, indexPath := range candidates {
+		data, err := fs.Read(indexPath)
+		if err != nil {
+			continue
+		}
+		entries := decodeLayerIndex(data)
+		if len(entries) == 0 {
+			continue
+		}
+		if _, ok := layerIndexUsableBytes(fs, layerPath, data, entries); ok {
+			return entries, true
+		}
+	}
+	return nil, false
+}
+
 // ReadLayerEvents reads the events whose seq falls in [fromSeq, toSeq] from one
 // layer file, using the layer's offset index when it exists.
 //
@@ -162,14 +267,7 @@ func ReadLayerEvents(
 	if err := contextErr(ctx); err != nil {
 		return nil, false, err
 	}
-	entries, err := ReadLayerIndex(fs, layerPath)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(entries) == 0 {
-		return nil, false, nil
-	}
-	entries, ok := layerIndexUsable(fs, layerPath, entries)
+	entries, ok := usableLayerIndexEntries(fs, layerPath)
 	if !ok {
 		return nil, false, nil
 	}
@@ -219,14 +317,7 @@ func ReadLayerEventBytes(
 	if err := contextErr(ctx); err != nil {
 		return nil, false, err
 	}
-	entries, err := ReadLayerIndex(fs, layerPath)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(entries) == 0 {
-		return nil, false, nil
-	}
-	entries, ok := layerIndexUsable(fs, layerPath, entries)
+	entries, ok := usableLayerIndexEntries(fs, layerPath)
 	if !ok {
 		return nil, false, nil
 	}
