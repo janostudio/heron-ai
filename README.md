@@ -226,7 +226,9 @@ Package layout, the full data model, and where each fact lands on disk are in
 ### Built-in tools
 
 A tool reaches the model only when it is both compiled in and declared in the
-agent's `tools.builtin`. Three groups:
+agent's `tools.builtin`. Every declared builtin is injected as a direct call;
+`REPL` is added automatically for an agent that declares a scriptable builtin or
+an MCP tool, and MCP tools are called inside a `REPL` program only. Three groups:
 
 **Always available** (21)
 
@@ -245,11 +247,12 @@ agent's `tools.builtin`. Three groups:
 
 | Tool | Switched on by |
 |---|---|
-| `REPL` | `tools.repl.enabled` in `settings.json`. A program has no permission settings of its own: every step runs under the runtime `permissions` section, and a step that needs approval parks the turn |
+| `REPL` | `tools.repl.enabled` in `settings.json` — then injected automatically when there is a scriptable builtin or an MCP tool to call. A program has no permission settings of its own: every step runs under the runtime `permissions` section, and a step that needs approval parks the turn |
 
 Declaring a name the registry does not know has no effect and no load-time error.
-Per-tool parameters, and the `tools.direct` variant that moves a tool into the
-REPL program, are in [docs/configuration/agent.md](docs/configuration/agent.md).
+Per-tool parameters and the surface rules are in
+[docs/configuration/agent.md](docs/configuration/agent.md); `tools.direct` is a
+legacy split-surface override that new definitions do not need.
 
 ## Documentation
 

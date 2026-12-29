@@ -146,10 +146,13 @@ Each agent can be configured with:
   (`builtinSchemas`) — Read, Write, Bash, WebSearch, WebFetch, CodeNav,
   AskUserQuestion, Grep, Glob, TodoWrite, TodoRead, Spawn, ListTeams, Team,
   TeamSession, Collect, ScheduleWakeup, CancelWakeup, State, Define, Knowledge. An agent
-  only gets the subset listed in its `tools.builtin`; a name that is registered
-  but missing from `builtinSchemas` runs but stays invisible to the model.
-  Two tools are conditional: `REPL` only appears when
-  `settings.json` sets `tools.repl.enabled`, and `ScheduleWakeup` /
+  only gets the subset listed in its `tools.builtin` (all of it is injected as a
+  direct call); a name that is registered but missing from `builtinSchemas` runs
+  but stays invisible to the model. MCP tools are sandbox-only: they stay out of
+  the top-level schema and are called inside a `REPL` program. Two tools are
+  conditional: `REPL` is injected automatically when `settings.json` sets
+  `tools.repl.enabled` and the agent has a scriptable tool or an MCP tool; and
+  `ScheduleWakeup` /
   `CancelWakeup` only exist under `--serve`, the one mode whose process
   outlives its turns. `REPL` has no permission settings of its own: a program is
   bound to the tools its Agent may call, minus the tools the runtime's

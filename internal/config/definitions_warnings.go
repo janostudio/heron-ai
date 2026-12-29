@@ -53,23 +53,23 @@ func checkToolVisibility(agent types.AgentConfig) error {
 }
 
 // ToolSurfaceWarnings reports declarations the derived tool surface makes
-// redundant or legacy. The default surface is hybrid — every builtin is direct
-// and every scriptable builtin is also in the REPL catalog — so listing a code
-// tool next to REPL is expected, not redundant. A definition that still sets
-// tools.direct keeps the old complementary split and gets a deprecation note.
+// redundant or legacy. By default every builtin is direct and every scriptable
+// builtin is also callable in the REPL catalog, so listing a code tool next to
+// REPL is expected, not redundant. A definition that still sets tools.direct
+// keeps the old complementary split and gets a deprecation note.
 func ToolSurfaceWarnings(agent types.AgentConfig) []string {
 	if len(agent.Tools.Direct) == 0 {
 		return nil
 	}
 	return []string{fmt.Sprintf(
-		"agent %q sets tools.direct, which keeps the legacy split surface; leave it unset to use the default hybrid surface (builtins direct + REPL catalog)",
+		"agent %q sets tools.direct, which keeps the legacy split surface; leave it unset so declared builtins are injected directly and REPL is added automatically",
 		agent.Name)}
 }
 
 // REPLDisabledWarnings is retained for callers that print configuration
-// warnings. Under the hybrid surface disabling tools.repl only removes the REPL
-// tool itself: every direct builtin stays callable, so no agent loses its code
-// tools and there is nothing to warn about.
+// warnings. Disabling tools.repl only removes the REPL tool itself: every direct
+// builtin stays callable, so no agent loses its code tools and there is nothing
+// to warn about.
 func REPLDisabledWarnings(defs *types.Definitions) []string {
 	return nil
 }

@@ -13,7 +13,7 @@ tools:
     - Define
     - Knowledge
     - ScheduleWakeup
-  # 默认 hybrid 工具面：所有 builtin 直连，可脚本化工具同时在 REPL 里可用（REPL 自动注入）。
+  # 所有 builtin 直连，可脚本化工具同时在 REPL 程序里可用（REPL 自动注入）。
 skills:
   - heron-ai-config
   - heron-meta
