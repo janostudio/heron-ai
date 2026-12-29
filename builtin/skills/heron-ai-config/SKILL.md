@@ -154,6 +154,7 @@ Flow(entry) → Team 绑定 → Call(agent | command | webhook) → Agent
 - **判定有两个位置，按消费方选**：改变"下一个执行者是谁"用 `call.type: classify` + `on_proceed.from_record`；只是改变"这一轮怎么做"用 `Judge` 工具。工具结果到不了 flow，所以路由判断必须在流程里。
 - **决定下一个执行者的两种写法**：固定列表 `on_proceed: [code, review]`，或按 record 的 `verdict` 选 `routes`（未命中走 `default`，必填）。
 - **工具的模型有两种来源**：从模型目录取（`Image` 要目录里有 `type: image` 的模型）与自带 endpoint（`Speech` 的 TTS 不在 `/models` 里，`base_url`/`api_key` 写在 `tools.speech`）。判断标准是"这类服务会不会出现在 provider 的模型列表里"。
+- **职责与派发**：职责写成可判定的动作边界（自己做 / 派给谁 / 拒绝）、派发带 record 契约与证据 gate、冲突时优先级（引擎规则 > 角色契约 > 上游任务单），写法与自检清单见 `references/roles.md`。下游"何时派我"写在 `teams/<x>.yml` 的 `goal`（`ListTeams()` 读它），调用方路由以 `ListTeams()` 为准、不要硬编码 team 表。
 
 ## 7. 参考索引
 
@@ -167,6 +168,7 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 | 你要做的事 | 读哪份 |
 |---|---|
 | 抄一份最小可跑的 flow / team / agent | `references/minimal.md` |
+| 写 agent 的职责边界与派发契约（该不该派、怎么派、拿什么证据） | `references/roles.md` |
 | 配模型：手写、目录发现、换某个 agent / 某个环境的模型 | `references/models.md` |
 | 查字段名、类型、默认值、三档归属 | `references/fields.md` |
 | 选内置工具、写 skill / knowledge 文件、配自唤醒 | `references/fields.md` |

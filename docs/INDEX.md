@@ -58,6 +58,7 @@
 | 文件 | 什么时候读 |
 |---|---|
 | [../builtin/skills/heron-ai-config/SKILL.md](../builtin/skills/heron-ai-config/SKILL.md) | 入口：默认优先、三档字段、症状 → 改哪个键、自检范围 |
+| [../builtin/skills/heron-ai-config/references/roles.md](../builtin/skills/heron-ai-config/references/roles.md) | 角色职责与派发怎么写：职责表、派发契约、证据契约、冲突消解、新增 team / agent 的增量清单 |
 | [../builtin/skills/heron-ai-config/references/minimal.md](../builtin/skills/heron-ai-config/references/minimal.md) | 最小可跑模板（单 agent / 两跳 / command 链） |
 | [../builtin/skills/heron-ai-config/references/tuning.md](../builtin/skills/heron-ai-config/references/tuning.md) | 哪个症状才该调哪个旋钮、代价与验证方式 |
 | [../builtin/skills/heron-ai-config/references/diagnose.md](../builtin/skills/heron-ai-config/references/diagnose.md) | 判定标准、异常模式对照、配置 vs 运行 vs 环境的边界 |
