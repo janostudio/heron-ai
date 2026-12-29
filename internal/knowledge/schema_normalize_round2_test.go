@@ -19,12 +19,12 @@ func TestParseKnowledgeMarkdownRound2QuotesFlowListElements(t *testing.T) {
 }
 
 func TestParseKnowledgeMarkdownRound2SplitsInlineFrontmatter(t *testing.T) {
-	md := "--- schema_version: v1 kind: fact topic: repo-registry title: .codebuddy/repos-config.json 是受管仓库登记表：slug、primary 路径、primary_branch summary: 需要定位受管仓库的本地只读副本 confidence: high ---\n\nBody"
+	md := "--- schema_version: v1 kind: fact topic: repo-registry title: .agents/registry.json 是仓库登记表：slug、路径、默认分支 summary: 需要定位受管仓库的本地只读副本 confidence: high ---\n\nBody"
 	draft, err := parseKnowledgeMarkdown(md, "s1")
 	require.NoError(t, err)
 	require.Equal(t, "fact", draft.Entry.Kind)
 	require.Equal(t, "repo-registry", draft.Entry.Topic)
-	require.Contains(t, draft.Entry.Title, "repos-config.json")
+	require.Contains(t, draft.Entry.Title, "registry.json")
 }
 
 func TestParseKnowledgeMarkdownRound2InlineFrontmatterWithoutClosingFence(t *testing.T) {
