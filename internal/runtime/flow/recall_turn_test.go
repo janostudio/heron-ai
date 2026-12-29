@@ -153,3 +153,31 @@ func TestRecallTurnAcceptsThePreviousTurnAfterOneRecall(t *testing.T) {
 	_, err = fixture.runtime.RecallTurn(ctx, fixture.sessionID, types.FlowTurnRecallRequest{FlowTurnID: recallTurnID(1)})
 	require.NoError(t, err)
 }
+
+// A Team dispatch leaves a FlowTurn behind that never wrote a flow turn event:
+// it has no Origin, no Input and no timestamps. It is not the latest user turn,
+// so it must neither be recalled as one nor block the question before it.
+func TestRecallTurnSkipsLegacyBypassTurns(t *testing.T) {
+	fixture := newRecallFixture(t, 1, true)
+	require.NoError(t, appendRecallEvent(t, fixture.writer, fixture.sessionID, types.EventTeamTurnStarted, "ft_dispatch", map[string]any{
+		"team_turn": types.TeamTurn{ID: "tt_dispatch", TeamID: "t1"},
+	}))
+	require.NoError(t, appendRecallEvent(t, fixture.writer, fixture.sessionID, types.EventTeamTurnEnded, "ft_dispatch", map[string]any{
+		"team_turn": types.TeamTurn{ID: "tt_dispatch", TeamID: "t1"},
+	}))
+
+	facts, err := recallFacts(context.Background(), fixture.runtime, fixture.sessionID)
+	require.NoError(t, err)
+	assert.Equal(t, recallTurnID(1), latestUserTurn(facts.FlowTurns, map[string]bool{}))
+
+	_, err = fixture.runtime.RecallTurn(context.Background(), fixture.sessionID, types.FlowTurnRecallRequest{
+		FlowTurnID: "ft_dispatch",
+	})
+	require.ErrorIs(t, err, types.ErrRecallNotUserTurn)
+
+	result, err := fixture.runtime.RecallTurn(context.Background(), fixture.sessionID, types.FlowTurnRecallRequest{
+		FlowTurnID: recallTurnID(1),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, recallTurnID(1), result.FlowTurnIDs[0])
+}

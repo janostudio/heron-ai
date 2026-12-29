@@ -66,7 +66,7 @@ func (r *Runtime) RecallTurn(ctx context.Context, sessionID string, req types.Fl
 	if target == nil {
 		return types.FlowTurnRecallResult{}, types.ErrRecallTurnNotFound
 	}
-	if target.Origin != "" && target.Origin != "user" {
+	if !target.IsUserTurn() {
 		return types.FlowTurnRecallResult{}, types.ErrRecallNotUserTurn
 	}
 	// A turn recalled earlier is no longer the latest anything: the candidate is
@@ -250,7 +250,7 @@ func findFlowTurn(turns []eval.FlowTurnFact, flowTurnID string) *eval.FlowTurnFa
 
 func latestUserTurn(turns []eval.FlowTurnFact, recalled map[string]bool) string {
 	for i := len(turns) - 1; i >= 0; i-- {
-		if turns[i].Origin != "" && turns[i].Origin != "user" {
+		if !turns[i].IsUserTurn() {
 			continue
 		}
 		if recalled[turns[i].FlowTurnID] {

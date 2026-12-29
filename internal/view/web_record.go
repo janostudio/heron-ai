@@ -659,7 +659,7 @@ func turnTreeMaps(facts *eval.SessionFacts) (causes map[string]string, userTurns
 		if turn.CausedBy != "" {
 			causes[turn.FlowTurnID] = turn.CausedBy
 		}
-		userTurns[turn.FlowTurnID] = isUserTurn(turn)
+		userTurns[turn.FlowTurnID] = turn.IsUserTurn()
 		origins[turn.FlowTurnID] = turn.Origin
 	}
 	return causes, userTurns, origins
@@ -751,7 +751,7 @@ func recallableTurnID(facts *eval.SessionFacts, recalled map[string]bool) string
 	candidate := ""
 	for i := len(facts.FlowTurns) - 1; i >= 0; i-- {
 		turn := facts.FlowTurns[i]
-		if turn.Origin != "" && turn.Origin != "user" {
+		if !turn.IsUserTurn() {
 			continue
 		}
 		if recalled[turn.FlowTurnID] {
@@ -1143,23 +1143,6 @@ func projectNode(node *eval.Node) nodeView {
 	return view
 }
 
-// isUserTurn reports whether a FlowTurn started from a user message.
-//
-// Origin is the direct answer. Records written before Origin existed carry the
-// user's text as Input and nothing else, so a non-empty Input stands in for
-// them; a turn with neither is a Team dispatch the engine numbered as a Flow
-// turn, and counting it would make one question look like four.
-func isUserTurn(turn eval.FlowTurnFact) bool {
-	switch turn.Origin {
-	case "user":
-		return true
-	case "":
-		return strings.TrimSpace(turn.Input) != ""
-	default:
-		return false
-	}
-}
-
 func projectFacts(facts *eval.SessionFacts) factsView {
 	view := factsView{}
 	usage := facts.Usage()
@@ -1175,7 +1158,7 @@ func projectFacts(facts *eval.SessionFacts) factsView {
 
 	models := make(map[string]bool)
 	for _, turn := range facts.FlowTurns {
-		if isUserTurn(turn) {
+		if turn.IsUserTurn() {
 			view.Turns++
 		} else {
 			view.InternalTurns++
