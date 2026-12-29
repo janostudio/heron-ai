@@ -1000,7 +1000,7 @@ function apiRouter(options = {}) {
         : files.single.events.map((event) => {
           if (event.type !== "session.agent.model_response") { return event; }
           const copy = JSON.parse(JSON.stringify(event));
-          copy.payload.usage = { prompt_tokens: 12345, completion_tokens: 244, prompt_cache_hit_tokens: 9000, prompt_cache_miss_tokens: 3345 };
+          copy.payload.usage = { prompt_tokens: 12345, completion_tokens: 244, prompt_cache_hit_tokens: 9000, prompt_cache_miss_tokens: 3345, cache_reported: true, cache_hit_rate: 72.92 };
           return copy;
         });
       return route.fulfill({

@@ -295,6 +295,11 @@ type ModelProfile struct {
 	// fallback before it is retried. 0 means the default (600s).
 	CooldownSeconds int `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
 
+	// PromptCache enables explicit Anthropic cache_control breakpoints on the
+	// system prompt and the last tool definition. Default false keeps the
+	// request body byte-identical to the previous wire shape.
+	PromptCache bool `json:"prompt_cache,omitempty"`
+
 	// ProviderRef names the providers[] template this profile inherits
 	// base_url/api_key/protocol from. Empty means the profile is
 	// self-contained, which is how every models.json written before
@@ -448,6 +453,11 @@ type TokenUsage struct {
 	PromptCacheMissTokens    int `json:"prompt_cache_miss_tokens,omitempty"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	// CacheReported records whether the provider actually reported cache
+	// counters. False with all counters zero means "not reported", which is
+	// different from a reported zero-hit (0%). Aggregates keep it true only
+	// when every contributor reported (AND).
+	CacheReported bool `json:"cache_reported,omitempty"`
 }
 
 // CacheHitTokens is how much of PromptTokens the provider served from its
@@ -464,6 +474,61 @@ func (u TokenUsage) CacheHitTokens() int {
 		return u.CacheReadInputTokens
 	}
 	return u.PromptCacheHitTokens
+}
+
+// Empty reports whether no token count has been recorded yet.
+func (u TokenUsage) Empty() bool {
+	return u.PromptTokens == 0 &&
+		u.CompletionTokens == 0 &&
+		u.ReasoningTokens == 0 &&
+		u.TotalTokens == 0 &&
+		u.PromptCacheHitTokens == 0 &&
+		u.PromptCacheMissTokens == 0 &&
+		u.CacheReadInputTokens == 0 &&
+		u.CacheCreationInputTokens == 0 &&
+		!u.CacheReported
+}
+
+// Accumulate folds other into u field by field. CacheReported follows AND
+// across contributors: an aggregate counts as reported only when every
+// contributor reported, and an empty accumulator takes the first one's flag.
+func (u *TokenUsage) Accumulate(other TokenUsage) {
+	if u == nil || other.Empty() {
+		return
+	}
+	if u.Empty() {
+		u.CacheReported = other.CacheReported
+	} else {
+		u.CacheReported = u.CacheReported && other.CacheReported
+	}
+	u.PromptTokens += other.PromptTokens
+	u.CompletionTokens += other.CompletionTokens
+	u.ReasoningTokens += other.ReasoningTokens
+	u.TotalTokens += other.TotalTokens
+	u.PromptCacheHitTokens += other.PromptCacheHitTokens
+	u.PromptCacheMissTokens += other.PromptCacheMissTokens
+	u.CacheReadInputTokens += other.CacheReadInputTokens
+	u.CacheCreationInputTokens += other.CacheCreationInputTokens
+}
+
+// CacheHitRate returns the prompt-cache hit size as a percentage of
+// PromptTokens (0-100, clamped) and whether the provider reported cache
+// counters at all. Legacy records predate CacheReported: any non-zero cache
+// counter counts as reported.
+func (u TokenUsage) CacheHitRate() (float64, bool) {
+	hit := u.CacheHitTokens()
+	reported := u.CacheReported || hit > 0 || u.CacheCreationInputTokens > 0 || u.PromptCacheHitTokens > 0
+	if !reported || u.PromptTokens <= 0 {
+		return 0, false
+	}
+	rate := float64(hit) / float64(u.PromptTokens) * 100
+	if rate > 100 {
+		rate = 100
+	}
+	if rate < 0 {
+		rate = 0
+	}
+	return rate, true
 }
 
 // DiscoverySnapshot reports one provider's catalog as the configuration page

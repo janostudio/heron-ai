@@ -248,6 +248,9 @@ func overlayProfile(base, override types.ModelProfile) types.ModelProfile {
 	if override.OnlyReasoning {
 		result.OnlyReasoning = true
 	}
+	if override.PromptCache {
+		result.PromptCache = true
+	}
 	if override.Reasoning != nil {
 		result.Reasoning = override.Reasoning
 	}

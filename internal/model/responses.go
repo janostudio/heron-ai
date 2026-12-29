@@ -138,8 +138,8 @@ type responsesOutputContent struct {
 type responsesUsage struct {
 	InputTokens        int `json:"input_tokens"`
 	OutputTokens       int `json:"output_tokens"`
-	InputTokensDetails struct {
-		CachedTokens int `json:"cached_tokens"`
+	InputTokensDetails *struct {
+		CachedTokens *int `json:"cached_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
@@ -153,13 +153,17 @@ type responsesError struct {
 }
 
 func (u responsesUsage) tokenUsage() types.TokenUsage {
-	return types.TokenUsage{
-		PromptTokens:         u.InputTokens,
-		CompletionTokens:     u.OutputTokens,
-		TotalTokens:          u.InputTokens + u.OutputTokens,
-		PromptCacheHitTokens: u.InputTokensDetails.CachedTokens,
-		ReasoningTokens:      u.OutputTokensDetails.ReasoningTokens,
+	usage := types.TokenUsage{
+		PromptTokens:     u.InputTokens,
+		CompletionTokens: u.OutputTokens,
+		TotalTokens:      u.InputTokens + u.OutputTokens,
+		ReasoningTokens:  u.OutputTokensDetails.ReasoningTokens,
 	}
+	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens != nil {
+		usage.PromptCacheHitTokens = *u.InputTokensDetails.CachedTokens
+		usage.CacheReported = true
+	}
+	return usage
 }
 
 // Chat sends one request and returns the aggregated answer.

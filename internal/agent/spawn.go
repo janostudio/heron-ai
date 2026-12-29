@@ -429,10 +429,7 @@ func (t *SpawnTool) Execute(ctx context.Context, params map[string]any) (*types.
 			}
 			continue
 		}
-		usage.PromptTokens += outcome.Usage.PromptTokens
-		usage.CompletionTokens += outcome.Usage.CompletionTokens
-		usage.ReasoningTokens += outcome.Usage.ReasoningTokens
-		usage.TotalTokens += outcome.Usage.TotalTokens
+		usage.Accumulate(outcome.Usage)
 	}
 
 	var content []byte

@@ -145,19 +145,28 @@ type openAIFunctionCall struct {
 // call — and this engine streams everything — recorded cache hits as zero even
 // when the gateway reported them.
 type openAIUsage struct {
-	PromptTokens             int `json:"prompt_tokens"`
-	CompletionTokens         int `json:"completion_tokens"`
-	TotalTokens              int `json:"total_tokens"`
-	PromptCacheHitTokens     int `json:"prompt_cache_hit_tokens"`
-	PromptCacheMissTokens    int `json:"prompt_cache_miss_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+	// Pointer fields make "absent" distinguishable from a reported zero: a
+	// gateway that omits cache counters must not look like a 0% hit rate.
+	PromptCacheHitTokens     *int `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens    *int `json:"prompt_cache_miss_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 	PromptTokensDetails      *struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens *int `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
+}
+
+func intOrZero(value *int) int {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 // tokenUsage converts the wire report into the engine's usage type. Providers
@@ -167,15 +176,20 @@ func (u openAIUsage) tokenUsage() types.TokenUsage {
 		PromptTokens:             u.PromptTokens,
 		CompletionTokens:         u.CompletionTokens,
 		TotalTokens:              u.TotalTokens,
-		PromptCacheHitTokens:     u.PromptCacheHitTokens,
-		PromptCacheMissTokens:    u.PromptCacheMissTokens,
-		CacheReadInputTokens:     u.CacheReadInputTokens,
-		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		PromptCacheHitTokens:     intOrZero(u.PromptCacheHitTokens),
+		PromptCacheMissTokens:    intOrZero(u.PromptCacheMissTokens),
+		CacheReadInputTokens:     intOrZero(u.CacheReadInputTokens),
+		CacheCreationInputTokens: intOrZero(u.CacheCreationInputTokens),
+		CacheReported: u.PromptCacheHitTokens != nil ||
+			u.PromptCacheMissTokens != nil ||
+			u.CacheReadInputTokens != nil ||
+			u.CacheCreationInputTokens != nil ||
+			(u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens != nil),
 	}
 	if u.PromptTokensDetails != nil &&
-		u.PromptTokensDetails.CachedTokens > 0 &&
+		intOrZero(u.PromptTokensDetails.CachedTokens) > 0 &&
 		usage.CacheReadInputTokens == 0 {
-		usage.CacheReadInputTokens = u.PromptTokensDetails.CachedTokens
+		usage.CacheReadInputTokens = intOrZero(u.PromptTokensDetails.CachedTokens)
 	}
 	if u.CompletionTokensDetails != nil {
 		usage.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens

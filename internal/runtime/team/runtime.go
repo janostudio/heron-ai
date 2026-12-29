@@ -485,14 +485,7 @@ func addUsage(total *types.TokenUsage, usage types.TokenUsage) {
 	if total == nil {
 		return
 	}
-	total.PromptTokens += usage.PromptTokens
-	total.CompletionTokens += usage.CompletionTokens
-	total.ReasoningTokens += usage.ReasoningTokens
-	total.TotalTokens += usage.TotalTokens
-	total.PromptCacheHitTokens += usage.PromptCacheHitTokens
-	total.PromptCacheMissTokens += usage.PromptCacheMissTokens
-	total.CacheReadInputTokens += usage.CacheReadInputTokens
-	total.CacheCreationInputTokens += usage.CacheCreationInputTokens
+	total.Accumulate(usage)
 }
 
 func pendingToolTaskForCall(req types.TeamTurnRequest, callID string, result types.CallResult) types.PendingToolTask {

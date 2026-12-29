@@ -470,6 +470,16 @@ function refreshTaskTopology(record) {
  * numbers stood still until a reload. */
 export var headerStats = null;
 
+/* The stream reports usage that the snapshot predates. Once a live event
+ * carries cache counters — flagged or non-zero, the same rule Go's
+ * TokenUsage.CacheHitRate applies — the card stops treating the totals as
+ * unreported and paints a rate over the accumulated prompt tokens. */
+export function markLiveCacheReported() {
+  if (!headerStats) { return; }
+  headerStats.values.liveCacheReported = true;
+  if (headerStats.refresh) { headerStats.refresh(); }
+}
+
 export function bumpHeaderStat(key, delta) {
   if (!headerStats || !delta) { return; }
   headerStats.values[key] = (headerStats.values[key] || 0) + delta;
@@ -998,7 +1008,10 @@ export function paintRecord(sessionID, record, topology) {
       tools: facts.tool_calls || 0,
       cacheHitPrompt: facts.prompt_cache_hit_tokens || 0,
       cacheHitRead: facts.cache_read_input_tokens || 0,
-      cacheMiss: facts.cache_miss_tokens || 0
+      cacheMiss: facts.cache_miss_tokens || 0,
+      cacheReported: Boolean(facts.cache_reported),
+      cacheHitRate: facts.cache_hit_rate || 0,
+      liveCacheReported: false
     }
   };
   // Painted by CSS off body.turn-active: the stream owns that class, so the
@@ -1041,7 +1054,11 @@ export function paintRecord(sessionID, record, topology) {
     row("\u8f93\u51fa", tokenCount(values.output || 0));
     row("\u5de5\u5177", String(values.tools || 0));
     var cacheHit = Math.max(values.cacheHitPrompt || 0, values.cacheHitRead || 0);
-    row("\u7f13\u5b58\u547d\u4e2d", cacheRate(cacheHit, values.cacheMiss, values.input) || "\u2014");
+    var reported = values.liveCacheReported || values.cacheReported;
+    var rate = values.liveCacheReported
+      ? (values.input > 0 ? cacheHit / values.input * 100 : 0)
+      : values.cacheHitRate;
+    row("\u7f13\u5b58\u547d\u4e2d", cacheRate(reported, rate) || "\u2014");
     row("\u547d\u4e2d / \u672a\u547d\u4e2d",
       tokenCount(cacheHit) + " / " + tokenCount(values.cacheMiss || 0));
   }

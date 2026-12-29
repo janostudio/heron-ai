@@ -176,14 +176,6 @@ func teamTurnData(payload json.RawMessage) teamTurnFields {
 
 // addUsage sums two token usages field by field.
 func addUsage(a, b types.TokenUsage) types.TokenUsage {
-	return types.TokenUsage{
-		PromptTokens:             a.PromptTokens + b.PromptTokens,
-		CompletionTokens:         a.CompletionTokens + b.CompletionTokens,
-		ReasoningTokens:          a.ReasoningTokens + b.ReasoningTokens,
-		TotalTokens:              a.TotalTokens + b.TotalTokens,
-		PromptCacheHitTokens:     a.PromptCacheHitTokens + b.PromptCacheHitTokens,
-		PromptCacheMissTokens:    a.PromptCacheMissTokens + b.PromptCacheMissTokens,
-		CacheReadInputTokens:     a.CacheReadInputTokens + b.CacheReadInputTokens,
-		CacheCreationInputTokens: a.CacheCreationInputTokens + b.CacheCreationInputTokens,
-	}
+	a.Accumulate(b)
+	return a
 }

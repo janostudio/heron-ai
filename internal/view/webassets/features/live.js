@@ -6,7 +6,7 @@ import { activeSessionID, activeTaskKey, activeTurns, askSlot, currentRecord, re
 import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
-import { bumpHeaderStat, currentInterrupted, interruptedHint, refreshRecord, reloadRecord, retryFailedRecord } from "./record.js";
+import { bumpHeaderStat, currentInterrupted, interruptedHint, markLiveCacheReported, refreshRecord, reloadRecord, retryFailedRecord } from "./record.js";
 import { scheduleTaskRailRefresh } from "./tasks.js";
 import { applyRowState, ensureSessionRow, noteSessionSeq, scheduleQuickPoll } from "./sidebar.js";
 import { groupByTurn, markRecallable, refreshLiveGroups, renderAskInto, resolvePendingUserMessageForEvent, syncRecallable } from "./turns.js";
@@ -505,6 +505,16 @@ export function attachSessionStream(body) {
       bumpHeaderStat("cacheHitPrompt", liveUsage.prompt_cache_hit_tokens || 0);
       bumpHeaderStat("cacheHitRead", liveUsage.cache_read_input_tokens || 0);
       bumpHeaderStat("cacheMiss", liveUsage.prompt_cache_miss_tokens || 0);
+      /* Same rule as TokenUsage.CacheHitRate in Go: the live event counts as
+       * reported when the flag says so or any cache counter is non-zero, so
+       * recordings that predate the flag still show a rate instead of a dash. */
+      var cacheReported = liveUsage.cache_reported === true ||
+        (liveUsage.prompt_cache_hit_tokens || 0) > 0 ||
+        (liveUsage.cache_read_input_tokens || 0) > 0 ||
+        (liveUsage.cache_creation_input_tokens || 0) > 0;
+      if (cacheReported) {
+        markLiveCacheReported();
+      }
     } else if (event.type === "session.tool_call.started") {
       bumpHeaderStat("tools", 1);
     }

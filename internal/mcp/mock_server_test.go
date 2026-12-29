@@ -49,6 +49,9 @@ const (
 	// mockModeSlowCall answers the handshake immediately and sleeps only on
 	// tools/call, so an idle-timeout test does not wait for the handshake.
 	mockModeSlowCall = "slow-call"
+	// mockModeListChanged serves a second tool list and emits
+	// notifications/tools/list_changed when a tools/call asks it to poke.
+	mockModeListChanged = "list-changed"
 )
 
 // envMockCrashMarker names the file whose absence means "crash now".
@@ -108,6 +111,14 @@ func runMockServer() {
 			// Real servers do this: npm warnings and deprecation notices end
 			// up on stdout, where they must not desynchronise the framing.
 			_, _ = out.WriteString("npm warn deprecated inflight@1.0.6\n")
+		}
+		if mode == mockModeListChanged {
+			// A second tools/list after the first one returns a different tool.
+			if req.Method == "tools/call" && string(req.Params) != "" {
+				if changed := bumpMockListGeneration(); changed {
+					writeMockNotification(out, "notifications/tools/list_changed", map[string]any{})
+				}
+			}
 		}
 		switch req.Method {
 		case "initialize":
@@ -183,11 +194,39 @@ func mockTool(name, description string) map[string]any {
 	}
 }
 
+// mockListGeneration counts tools/list requests in mockModeListChanged; the
+// test drives the change by writing a marker file so the second list differs.
+const envMockListMarker = "HERON_MCP_MOCK_LIST_MARKER"
+
+func bumpMockListGeneration() bool {
+	marker := os.Getenv(envMockListMarker)
+	if marker == "" {
+		return true
+	}
+	if _, err := os.Stat(marker); err == nil {
+		return false
+	}
+	_ = os.WriteFile(marker, []byte("changed"), 0o600)
+	return true
+}
+
 func mockToolsListResult(raw json.RawMessage, mode string) map[string]any {
 	var params struct {
 		Cursor string `json:"cursor"`
 	}
 	_ = json.Unmarshal(raw, &params)
+	if mode == mockModeListChanged {
+		if marker := os.Getenv(envMockListMarker); marker != "" {
+			if _, err := os.Stat(marker); err == nil {
+				return map[string]any{
+					"tools": []any{mockTool("echo", "Echo the message"), mockTool("added", "Added later")},
+				}
+			}
+		}
+		return map[string]any{
+			"tools": []any{mockTool("echo", "Echo the message")},
+		}
+	}
 	if mode == mockModePaged {
 		if params.Cursor == "" {
 			return map[string]any{

@@ -524,14 +524,7 @@ func newRecordFact(record types.SharedRecord) RecordFact {
 }
 
 func addUsage(dst *types.TokenUsage, src types.TokenUsage) {
-	dst.PromptTokens += src.PromptTokens
-	dst.CompletionTokens += src.CompletionTokens
-	dst.ReasoningTokens += src.ReasoningTokens
-	dst.TotalTokens += src.TotalTokens
-	dst.PromptCacheHitTokens += src.PromptCacheHitTokens
-	dst.PromptCacheMissTokens += src.PromptCacheMissTokens
-	dst.CacheReadInputTokens += src.CacheReadInputTokens
-	dst.CacheCreationInputTokens += src.CacheCreationInputTokens
+	dst.Accumulate(src)
 }
 
 func appendUnique(values []string, value string) []string {

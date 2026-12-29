@@ -659,6 +659,10 @@ export function fillTurnUsage(turns, index) {
       turn.completionTokens = extra.usage.completion_tokens || 0;
       turn.cacheHitTokens = extra.usage.cache_hit_tokens || 0;
       turn.cacheMissTokens = extra.usage.cache_miss_tokens || 0;
+      turn.cacheReported = extra.usage.cache_reported === true ||
+        (extra.usage.cache_hit_tokens || 0) > 0 || (extra.usage.cache_miss_tokens || 0) > 0;
+      turn.cacheHitRate = extra.usage.cache_hit_rate ||
+        (extra.usage.prompt_tokens > 0 ? (extra.usage.cache_hit_tokens || 0) / extra.usage.prompt_tokens * 100 : 0);
     }
     if (!turn.models.length && extra.models) { turn.models = extra.models; }
   });
@@ -714,6 +718,11 @@ export function groupByTurn(events) {
       // 否则命中率会翻倍。
       turn.cacheHitTokens += Math.max(usage.prompt_cache_hit_tokens || 0, usage.cache_read_input_tokens || 0);
       turn.cacheMissTokens += usage.prompt_cache_miss_tokens || 0;
+      var reported = usage.cache_reported === true ||
+        (usage.prompt_cache_hit_tokens || 0) > 0 || (usage.cache_read_input_tokens || 0) > 0 ||
+        (usage.cache_creation_input_tokens || 0) > 0;
+      turn.cacheReported = turn.seenUsage ? (turn.cacheReported && reported) : reported;
+      turn.seenUsage = true;
     }
     if (event.type === "session.turn.started") {
       if (payload.input) { turn.input = payload.input; }
@@ -2549,6 +2558,8 @@ export function turnFoot(turnSpan, turn) {
   var usage = {
     prompt: turn.promptTokens || 0, completion: turn.completionTokens || 0,
     hit: turn.cacheHitTokens || 0, miss: turn.cacheMissTokens || 0,
+    reported: turn.cacheReported === true,
+    hitRate: turn.cacheHitRate || 0,
     models: (turn.models || []).slice()
   };
 
@@ -2560,10 +2571,13 @@ export function turnFoot(turnSpan, turn) {
   var title = "\u8f93\u5165 / \u8f93\u51fa token";
   var text = (usage.models.length ? usage.models.join(", ") + " \u00b7 " : "") +
     tokenCount(usage.prompt) + " / " + tokenCount(usage.completion);
-  var rate = cacheRate(usage.hit, usage.miss, usage.prompt);
+  var computedRate = usage.hitRate || (usage.prompt > 0 ? usage.hit / usage.prompt * 100 : 0);
+  var rate = usage.reported ? cacheRate(true, computedRate) : "";
   if (rate) {
     title += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(usage.hit);
     text += " \u00b7 \u7f13\u5b58 " + rate;
+  } else {
+    text += " \u00b7 \u7f13\u5b58 \u2014";
   }
   foot.appendChild(el("span", { class: "turn-usage", title: title }, text));
   return foot;

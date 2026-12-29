@@ -103,22 +103,19 @@ export function tokenCount(value) {
   return shortNumber(value);
 }
 
-// cacheRate 把命中量换成一个百分比。分母优先用 miss（网关亲口说"这部分
-// 是现读的"），没有 miss 时退回输入总量；两个都没有就返回空，让调用方
-// 显示 "—"，不要用 0% 冒充"没命中"。
-export function cacheRate(hit, miss, input) {
-  hit = hit || 0;
-  var total = (miss || 0) > 0 ? hit + miss : (input || 0);
-  if (!hit && !total) { return ""; }
-  if (!total) { return ""; }
-  var pct = hit / total * 100;
+// cacheRate 把一个 Go 侧投影好的命中率（cache_hit_rate，分母是完整 prompt
+// token、已封顶 100%）渲染成百分比。reported 为假说明 provider 根本没报缓存
+// 字段，此时返回空串让调用方显示 "—"，不要用 0% 冒充"没命中"。
+export function cacheRate(reported, rate) {
+  if (!reported) { return ""; }
+  var pct = Math.min(100, Math.max(0, Number(rate) || 0));
   return (pct >= 10 ? String(Math.round(pct)) : pct.toFixed(1).replace(/\.0$/, "")) + "%";
 }
 
 // cacheKpi 是 KPI 里那一格：命中率 + 命中量。百分比是判断"前缀有没有被复用"
 // 的唯一直接信号，命中量说明这个百分比有没有分量（1 token 的 100% 没意义）。
 export function cacheKpi(facts) {
-  var rate = cacheRate(facts.cache_hit_tokens, facts.cache_miss_tokens, facts.input_tokens);
+  var rate = cacheRate(facts.cache_reported, facts.cache_hit_rate);
   if (!rate) { return "\u2014"; }
   return rate + " \u00b7 " + tokenCount(facts.cache_hit_tokens);
 }

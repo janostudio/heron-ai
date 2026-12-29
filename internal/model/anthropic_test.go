@@ -163,11 +163,14 @@ func TestConvertAnthropicResponse_UsageAndFinishReason(t *testing.T) {
 	}
 	out := convertAnthropicResponse(resp)
 	assert.Equal(t, "end_turn", out.FinishReason)
-	assert.Equal(t, 10, out.Usage.PromptTokens)
+	// PromptTokens is normalized to the full prompt: input + cache_read +
+	// cache_creation, with TotalTokens following it.
+	assert.Equal(t, 15, out.Usage.PromptTokens)
 	assert.Equal(t, 5, out.Usage.CompletionTokens)
-	assert.Equal(t, 15, out.Usage.TotalTokens)
+	assert.Equal(t, 20, out.Usage.TotalTokens)
 	assert.Equal(t, 3, out.Usage.CacheReadInputTokens)
 	assert.Equal(t, 2, out.Usage.CacheCreationInputTokens)
+	assert.True(t, out.Usage.CacheReported)
 	assert.Equal(t, "hello", out.Text)
 }
 

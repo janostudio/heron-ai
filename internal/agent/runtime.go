@@ -1038,14 +1038,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 			return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage, round+1, resp.Text, workspaceOps, toolCalls, types.TurnFailed, budgetErr, nil,
 				loopStateSnapshot(lastToolSignature, sameToolCalls, noProgressRounds, sameModelTexts, usedTools, successfulTools, failureStreaks, softenedFailures)), nil
 		}
-		totalUsage.PromptTokens += resp.Usage.PromptTokens
-		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
-		totalUsage.ReasoningTokens += resp.Usage.ReasoningTokens
-		totalUsage.TotalTokens += resp.Usage.TotalTokens
-		totalUsage.PromptCacheHitTokens += resp.Usage.PromptCacheHitTokens
-		totalUsage.PromptCacheMissTokens += resp.Usage.PromptCacheMissTokens
-		totalUsage.CacheReadInputTokens += resp.Usage.CacheReadInputTokens
-		totalUsage.CacheCreationInputTokens += resp.Usage.CacheCreationInputTokens
+		totalUsage.Accumulate(resp.Usage)
 		// Info, not debug: a round of model traffic is the unit a production
 		// incident is diagnosed in (latency, retries, token burn, empty replies).
 		// At debug the only record of it in a shipped deployment is nothing.

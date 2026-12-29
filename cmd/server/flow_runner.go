@@ -190,14 +190,7 @@ func opOutputs(ops []types.WorkspaceOperation) []view.OpOutput {
 func aggregateTeamUsage(results []types.TeamTurnResult) types.TokenUsage {
 	var usage types.TokenUsage
 	for _, result := range results {
-		usage.PromptTokens += result.Usage.PromptTokens
-		usage.CompletionTokens += result.Usage.CompletionTokens
-		usage.ReasoningTokens += result.Usage.ReasoningTokens
-		usage.TotalTokens += result.Usage.TotalTokens
-		usage.PromptCacheHitTokens += result.Usage.PromptCacheHitTokens
-		usage.PromptCacheMissTokens += result.Usage.PromptCacheMissTokens
-		usage.CacheReadInputTokens += result.Usage.CacheReadInputTokens
-		usage.CacheCreationInputTokens += result.Usage.CacheCreationInputTokens
+		usage.Accumulate(result.Usage)
 	}
 	return usage
 }
