@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/adrg/frontmatter"
 	_ "modernc.org/sqlite"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
@@ -323,7 +322,7 @@ type indexedPageFile struct {
 
 func parseIndexedPage(root, path string, data []byte) (indexedPageFile, error) {
 	var entry types.KnowledgeEntry
-	bodyBytes, err := frontmatter.Parse(strings.NewReader(string(data)), &entry)
+	bodyBytes, err := parseFrontmatterTolerant(data, &entry)
 	if err != nil {
 		return indexedPageFile{}, err
 	}

@@ -35,6 +35,10 @@ const (
 	maxRootIndexBytes   = 20 * 1024
 	minEntriesForExpiry = 10
 	minExpiryCoverage   = 0.9
+	// defaultLearnBudget bounds one full-mode Learn call. It leaves headroom
+	// below the 60m tool timeout, and the per-batch checkpoint lets the rest
+	// resume on the next call.
+	defaultLearnBudget = 45 * time.Minute
 )
 
 // ErrDigestBusy is returned when another digest run is in flight, either in
@@ -88,6 +92,9 @@ type DigestOptions struct {
 	// split into sequential batches so one oversized input cannot blow the
 	// context window.
 	MaxBatchChars int
+	// LearnBudget bounds one full-mode Learn call; zero or negative uses
+	// defaultLearnBudget. A single-session pass is not bounded.
+	LearnBudget time.Duration
 }
 
 // DigestService runs incremental knowledge distillation, listing, expiry
@@ -108,6 +115,7 @@ type DigestService struct {
 	sessionsDir      string
 	maxSourceChars   int
 	maxBatchChars    int
+	learnBudget      time.Duration
 	progress         *LearnProgress
 	mu               sync.Mutex
 	now              func() time.Time
@@ -132,6 +140,10 @@ func NewDigestService(opts DigestOptions) *DigestService {
 	if maxBatchChars <= 0 {
 		maxBatchChars = defaultMaxBatchChars
 	}
+	learnBudget := opts.LearnBudget
+	if learnBudget <= 0 {
+		learnBudget = defaultLearnBudget
+	}
 	return &DigestService{
 		files:            opts.Files,
 		provider:         opts.Provider,
@@ -147,6 +159,7 @@ func NewDigestService(opts DigestOptions) *DigestService {
 		sessionsDir:      sessionsDir,
 		maxSourceChars:   maxSourceChars,
 		maxBatchChars:    maxBatchChars,
+		learnBudget:      learnBudget,
 		progress:         NewLearnProgress(opts.Files, root),
 		now:              func() time.Time { return time.Now().UTC() },
 	}
@@ -159,6 +172,9 @@ type LearnRequest struct {
 	SessionID string
 	// Model overrides the configured summary model for this pass.
 	Model string
+	// MaxSessions caps how many sessions a full-mode pass processes; zero
+	// means no count cap. It is not exposed as a tool parameter.
+	MaxSessions int
 }
 
 // LearnedEntry is one entry saved by a pass.
@@ -202,6 +218,12 @@ type LearnResult struct {
 	Sessions []LearnSessionResult `json:"sessions"`
 	// Learned counts sessions that saved at least one entry.
 	Learned int `json:"learned"`
+	// BudgetReached reports that a full-mode pass stopped before every
+	// session was processed.
+	BudgetReached bool `json:"budget_reached,omitempty"`
+	// RemainingSessions lists the session ids left for the next call, in
+	// traversal order.
+	RemainingSessions []string `json:"remaining_sessions,omitempty"`
 }
 
 // GCResult is the outcome of one GC call.
@@ -249,6 +271,7 @@ func (s *DigestService) Learn(ctx context.Context, req LearnRequest) (LearnResul
 		if err != nil {
 			return LearnResult{}, fmt.Errorf("list sessions: %w", err)
 		}
+		pending := make([]string, 0, len(names))
 		for _, name := range names {
 			sessionID := strings.TrimSpace(name)
 			if sessionID == "" {
@@ -256,6 +279,27 @@ func (s *DigestService) Learn(ctx context.Context, req LearnRequest) (LearnResul
 			}
 			if err := storage.ValidatePathSegment("session id", sessionID); err != nil {
 				continue
+			}
+			pending = append(pending, sessionID)
+		}
+		started := s.now()
+		for i, sessionID := range pending {
+			// The budget is checked before a session starts so one session's
+			// batches always finish and checkpoint; the first session of a call
+			// always runs so the pass makes progress.
+			elapsed := s.now().Sub(started)
+			overBudget := len(result.Sessions) > 0 && elapsed >= s.learnBudget
+			overCount := req.MaxSessions > 0 && len(result.Sessions) >= req.MaxSessions
+			if ctx.Err() != nil || overBudget || overCount {
+				result.BudgetReached = true
+				result.RemainingSessions = append([]string{}, pending[i:]...)
+				logging.Info("knowledge learn budget reached", map[string]any{
+					"processed": len(result.Sessions),
+					"remaining": len(result.RemainingSessions),
+					"budget":    s.learnBudget.String(),
+					"elapsed":   elapsed.String(),
+				})
+				break
 			}
 			result.Sessions = append(result.Sessions, s.learnSession(ctx, sessionID, req.Model))
 		}
