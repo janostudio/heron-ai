@@ -388,6 +388,13 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 			draft, parseErr := parseKnowledgeMarkdown(md, sessionID)
 			if parseErr != nil {
 				preview := truncateText(strings.Join(strings.Fields(md), " "), 160)
+				if errors.Is(parseErr, errKnowledgeNoDocument) {
+					logging.Info("knowledge learn skipped no-document reply", map[string]any{
+						"session_id": sessionID,
+						"preview":    preview,
+					})
+					continue
+				}
 				result.Warnings = append(result.Warnings, fmt.Sprintf("skip unparsable knowledge (%s): %v", preview, parseErr))
 				logging.Warn("knowledge learn skipped unparsable document", map[string]any{
 					"session_id": sessionID,

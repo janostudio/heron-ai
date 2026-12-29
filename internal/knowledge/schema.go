@@ -161,6 +161,12 @@ var knownFrontmatterFields = map[string]struct{}{
 // wrapped values or unquoted title/summary values containing ": ".
 func normalizeModelFrontmatter(text string) string {
 	lines := strings.Split(text, "\n")
+	// A whole frontmatter block written on the opening line (possibly with
+	// its closing fence on that same line) is expanded before the usual
+	// per-line repair runs.
+	if expanded, ok := expandInlineFenceLine(lines); ok {
+		lines = expanded
+	}
 	start := -1
 	for i, line := range lines {
 		if strings.TrimSpace(line) == "---" {
@@ -186,7 +192,7 @@ func normalizeModelFrontmatter(text string) string {
 	}
 	fm := make([]string, 0, end-1)
 	inBlock := false
-	for _, raw := range lines[1:end] {
+	for _, raw := range expandInlineFrontmatterLines(lines[1:end]) {
 		line := raw
 		if key, value, ok := splitFullWidthColon(line); ok {
 			line = key + ": " + value
@@ -195,6 +201,9 @@ func normalizeModelFrontmatter(text string) string {
 			line = key + ": " + value
 		}
 		if key, value, ok := splitKnownFieldTightColon(line); ok {
+			line = key + ": " + value
+		}
+		if key, value, ok := splitKnownFieldEquals(line); ok {
 			line = key + ": " + value
 		}
 		trimmed := strings.TrimSpace(line)
@@ -223,8 +232,13 @@ func normalizeModelFrontmatter(text string) string {
 				inBlock = false
 			}
 			field := strings.TrimSpace(key)
-			if (field == "title" || field == "summary") && needsScalarQuoting(trimmedValue) {
+			if (field == "title" || field == "summary" || field == "topic" || field == "kind") && needsScalarQuoting(trimmedValue) {
 				line = key + ": '" + strings.ReplaceAll(trimmedValue, "'", "''") + "'"
+			}
+			if isListFrontmatterField(field) {
+				if quoted, ok := quoteFlowListElements(trimmedValue); ok {
+					line = key + ": " + quoted
+				}
 			}
 		}
 		fm = append(fm, line)
@@ -235,6 +249,235 @@ func normalizeModelFrontmatter(text string) string {
 	out = append(out, "---")
 	out = append(out, lines[end+1:]...)
 	return strings.Join(out, "\n")
+}
+
+// isListFrontmatterField reports whether a frontmatter key holds a YAML list.
+func isListFrontmatterField(field string) bool {
+	switch strings.ToLower(strings.TrimSpace(field)) {
+	case "keys", "keywords", "tags", "updates":
+		return true
+	default:
+		return false
+	}
+}
+
+// quoteFlowListElements rewrites a one-line flow list so elements carrying
+// YAML flow syntax are single-quoted, e.g. keys: [a: b, c] -> keys: ['a: b', c].
+// It returns ok=false for block lists, empty lists and anything it cannot
+// split safely.
+func quoteFlowListElements(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) < 2 || trimmed[0] != '[' || trimmed[len(trimmed)-1] != ']' {
+		return "", false
+	}
+	inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	if inner == "" {
+		return "", false
+	}
+	parts, ok := splitFlowListElements(inner)
+	if !ok {
+		return "", false
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		elem := strings.TrimSpace(part)
+		if elem == "" {
+			return "", false
+		}
+		if elem[0] == '"' || elem[0] == '\'' {
+			out = append(out, elem)
+			continue
+		}
+		if strings.ContainsAny(elem, ":#[]@") {
+			elem = "'" + strings.ReplaceAll(elem, "'", "''") + "'"
+		}
+		out = append(out, elem)
+	}
+	return "[" + strings.Join(out, ", ") + "]", true
+}
+
+// splitFlowListElements splits a flow-list body on commas outside quotes.
+// It returns ok=false when a quote is left unbalanced.
+func splitFlowListElements(inner string) ([]string, bool) {
+	var parts []string
+	start := 0
+	var quote byte
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == ',' {
+			parts = append(parts, inner[start:i])
+			start = i + 1
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	parts = append(parts, inner[start:])
+	return parts, true
+}
+
+// startsWithKnownField reports whether the line begins with a known frontmatter
+// key followed by a colon or equals sign, so inline splitting only starts on a
+// real field line and never inside a free-text value.
+func startsWithKnownField(line string) bool {
+	i := 0
+	for i < len(line) && line[i] != ':' && line[i] != '=' && line[i] != ' ' && line[i] != '\t' {
+		i++
+	}
+	if i >= len(line) || (line[i] != ':' && line[i] != '=') {
+		return false
+	}
+	return isKnownFrontmatterField(line[:i])
+}
+
+// expandInlineFenceLine rewrites an opening delimiter line that also carries
+// the frontmatter ("--- schema_version: v1 kind: fact ...", optionally ending
+// with a closing "---") into a normal multi-line fenced block.
+func expandInlineFenceLine(lines []string) ([]string, bool) {
+	idx := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "---") {
+			idx = i
+		}
+		break
+	}
+	if idx < 0 {
+		return nil, false
+	}
+	trimmed := strings.TrimSpace(lines[idx])
+	if trimmed == "---" {
+		return nil, false
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "---"))
+	closedInline := false
+	if strings.HasSuffix(rest, "---") {
+		closedInline = true
+		rest = strings.TrimSpace(strings.TrimSuffix(rest, "---"))
+	}
+	parts := splitInlineFrontmatterLine(rest)
+	if len(parts) < 2 {
+		return nil, false
+	}
+	tail := lines[idx+1:]
+	closedLater := false
+	for _, later := range tail {
+		if strings.TrimSpace(later) == "---" {
+			closedLater = true
+			break
+		}
+	}
+	if closedInline {
+		// The closing fence was on the opening line; drop a duplicate
+		// standalone fence if the block also repeats one.
+		if closedLater {
+			for i, later := range tail {
+				if strings.TrimSpace(later) == "---" {
+					tail = append(append([]string{}, tail[:i]...), tail[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(lines)+len(parts)+1)
+	out = append(out, lines[:idx]...)
+	out = append(out, "---")
+	out = append(out, parts...)
+	if closedInline || !closedLater {
+		out = append(out, "---")
+	}
+	out = append(out, tail...)
+	return out, true
+}
+
+// expandInlineFrontmatterLines splits a frontmatter block written on one line
+// (for example "--- schema_version: v1 kind: fact topic: x") back into one
+// line per key. It only splits before a known key preceded by whitespace and
+// followed by a colon or equals sign, and only when at least two parts result.
+func expandInlineFrontmatterLines(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "---") && strings.TrimSpace(strings.TrimPrefix(trimmed, "---")) != "" {
+			parts := splitInlineFrontmatterLine(strings.TrimSpace(strings.TrimPrefix(trimmed, "---")))
+			if len(parts) >= 2 {
+				out = append(out, "---")
+				out = append(out, parts...)
+				continue
+			}
+			out = append(out, line)
+			continue
+		}
+		if parts := splitInlineFrontmatterLine(trimmed); len(parts) >= 2 && startsWithKnownField(trimmed) {
+			out = append(out, parts...)
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// splitInlineFrontmatterLine splits the text after "---" at known-key
+// boundaries: whitespace, a known frontmatter key, then ":" or "=".
+// Boundaries inside a quoted value are ignored.
+func splitInlineFrontmatterLine(rest string) []string {
+	var cut []int
+	var quote byte
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if i == 0 || (rest[i-1] != ' ' && rest[i-1] != '\t') {
+			continue
+		}
+		start := i
+		for i < len(rest) && rest[i] != ' ' && rest[i] != '\t' && rest[i] != ':' && rest[i] != '=' {
+			i++
+		}
+		if i >= len(rest) || (rest[i] != ':' && rest[i] != '=') {
+			continue
+		}
+		if !isKnownFrontmatterField(rest[start:i]) {
+			continue
+		}
+		cut = append(cut, start)
+	}
+	if len(cut) == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(cut)+1)
+	if first := strings.TrimSpace(rest[:cut[0]]); first != "" {
+		parts = append(parts, first)
+	}
+	for idx, pos := range cut {
+		endPos := len(rest)
+		if idx+1 < len(cut) {
+			endPos = cut[idx+1]
+		}
+		parts = append(parts, strings.TrimSpace(rest[pos:endPos]))
+	}
+	return parts
 }
 
 // splitKnownFieldWithoutColon recognizes a line that starts with a known
@@ -278,6 +521,30 @@ func splitKnownFieldTightColon(line string) (key, value string, ok bool) {
 		return "", "", false
 	}
 	value = strings.TrimSpace(line[idx+1:])
+	if value == "" {
+		return "", "", false
+	}
+	return key, value, true
+}
+
+// splitKnownFieldEquals recognizes a known frontmatter key joined to its value
+// by "=" instead of a colon, e.g. title="X" or topic=payments.
+func splitKnownFieldEquals(line string) (key, value string, ok bool) {
+	if line == "" || line[0] == ' ' || line[0] == '\t' {
+		return "", "", false
+	}
+	idx := strings.Index(line, "=")
+	if idx <= 0 || idx+1 >= len(line) {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	if !isKnownFrontmatterField(key) {
+		return "", "", false
+	}
+	value = strings.TrimSpace(line[idx+1:])
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
 	if value == "" {
 		return "", "", false
 	}
@@ -328,7 +595,10 @@ func needsScalarQuoting(value string) bool {
 	if strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{") || strings.HasPrefix(value, "|") || strings.HasPrefix(value, ">") {
 		return false
 	}
-	return strings.Contains(value, ": ")
+	if strings.IndexByte("@%*&!?-:{,#>|", value[0]) >= 0 {
+		return true
+	}
+	return strings.Contains(value, ": ") || strings.Contains(value, " #")
 }
 
 // truncateText bounds one source fragment to limit runes, keeping the head.

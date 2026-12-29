@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -185,12 +186,29 @@ func eventSourceText(event storage.SessionEvent) string {
 	return fmt.Sprintf("%s %s", event.Type, string(data))
 }
 
+// errKnowledgeNoDocument marks a summarizer reply that carries no frontmatter
+// document at all (for example a prose "Nothing qualifies."), which is a
+// legitimate no-op rather than an unparsable document.
+var errKnowledgeNoDocument = errors.New("knowledge summarizer emitted no frontmatter document")
+
+// hasFrontmatterFence reports whether the text opens with a "---" fence. A
+// whole frontmatter block written on the opening line counts as fenced too;
+// prose without a leading fence ("Nothing qualifies.") does not.
+func hasFrontmatterFence(md string) bool {
+	trimmed := strings.TrimSpace(md)
+	return strings.HasPrefix(trimmed, "---")
+}
+
 // parseKnowledgeMarkdown converts one summarizer document into a KnowledgeEntry
 // draft. The model supplies the content fields; the id, status, source, basis
 // and timestamps are assigned here so two passes over the same topic land on
 // the same entry.
 func parseKnowledgeMarkdown(md, sessionID string) (knowledgeDraft, error) {
-	md = normalizeModelFrontmatter(stripCodeFence(md))
+	md = stripCodeFence(md)
+	if !hasFrontmatterFence(md) {
+		return knowledgeDraft{}, errKnowledgeNoDocument
+	}
+	md = normalizeModelFrontmatter(md)
 	var meta struct {
 		SchemaVersion string      `yaml:"schema_version"`
 		Kind          string      `yaml:"kind"`
