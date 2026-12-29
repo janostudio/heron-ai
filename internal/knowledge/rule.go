@@ -11,8 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/adrg/frontmatter"
-
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -172,7 +170,7 @@ func LoadRule(files storage.FileStore, root, scope, owner string) (*ExtractionRu
 		Fingerprint   string `yaml:"fingerprint"`
 		GeneratedAt   string `yaml:"generated_at"`
 	}
-	body, err := frontmatter.Parse(strings.NewReader(string(data)), &meta)
+	body, err := parseFrontmatterTolerant(data, &meta)
 	if err != nil {
 		return nil, nil
 	}

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/adrg/frontmatter"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 	"gopkg.in/yaml.v3"
@@ -106,7 +105,7 @@ func (s *MarkdownStore) load(ctx context.Context, opts loadOptions) ([]types.Kno
 		}
 
 		var entry types.KnowledgeEntry
-		body, err := frontmatter.Parse(strings.NewReader(string(data)), &entry)
+		body, err := parseFrontmatterTolerant(data, &entry)
 		if err != nil {
 			return nil, fmt.Errorf("parse knowledge %s: %w", path, err)
 		}

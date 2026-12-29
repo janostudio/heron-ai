@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"reflect"
 	"strings"
 	"unicode"
+
+	"github.com/adrg/frontmatter"
 )
 
 // KnowledgeSchemaVersion is written to every entry this package distills.
@@ -329,6 +332,46 @@ func needsScalarQuoting(value string) bool {
 		return false
 	}
 	return strings.Contains(value, ": ")
+}
+
+// parseFrontmatterTolerant parses a knowledge Markdown file the way the
+// strict parser does, and retries once on normalizeModelFrontmatter output
+// when the strict parse fails. A file that is already valid is parsed exactly
+// as before; out is reset to its zero value before the retry so a partial
+// first parse cannot leak into the result.
+func parseFrontmatterTolerant(data []byte, out any) ([]byte, error) {
+	body, err := frontmatter.Parse(strings.NewReader(string(data)), out)
+	if err == nil {
+		return body, nil
+	}
+	text := string(data)
+	normalized := normalizeModelFrontmatter(text)
+	if normalized == text {
+		return nil, err
+	}
+	if resetErr := zeroFrontmatterTarget(out); resetErr != nil {
+		return nil, err
+	}
+	body, retryErr := frontmatter.Parse(strings.NewReader(normalized), out)
+	if retryErr != nil {
+		return nil, retryErr
+	}
+	return body, nil
+}
+
+// zeroFrontmatterTarget resets a pointer to a struct so a retried parse
+// starts from a clean value.
+func zeroFrontmatterTarget(out any) error {
+	v := reflect.ValueOf(out)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return fmt.Errorf("frontmatter target must be a non-nil pointer")
+	}
+	elem := v.Elem()
+	if elem.Kind() != reflect.Struct {
+		return nil
+	}
+	elem.Set(reflect.Zero(elem.Type()))
+	return nil
 }
 
 // truncateText bounds one source fragment to limit runes, keeping the head.
