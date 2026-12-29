@@ -136,6 +136,44 @@ type JSONLSessionWriter struct {
 	nextSubID    int
 	allSubs      map[int]chan SessionEventEnvelope
 	nextAllSubID int
+	// blobs stores the payload bodies too large to inline (checkpoint messages).
+	blobs *BlobStore
+	// v2Format caches whether a session uses the v2 layout (blob references and
+	// byte offset indexes). Entries absent from the map are re-read from the marker.
+	formatMu sync.Mutex
+	v2Format map[string]bool
+}
+
+// blobsStore returns the writer's blob store, created on first use.
+func (w *JSONLSessionWriter) blobsStore() *BlobStore {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.blobs == nil {
+		w.blobs = NewBlobStore(w.fileStore)
+	}
+	return w.blobs
+}
+
+// sessionV2 reports whether a session writes the v2 layout, reading the marker
+// once and caching it.
+func (w *JSONLSessionWriter) sessionV2(sessionID string) (bool, error) {
+	w.formatMu.Lock()
+	if w.v2Format == nil {
+		w.v2Format = make(map[string]bool)
+	}
+	if v2, known := w.v2Format[sessionID]; known {
+		w.formatMu.Unlock()
+		return v2, nil
+	}
+	w.formatMu.Unlock()
+	v2, err := ensureV2Format(w.fileStore, sessionID)
+	if err != nil {
+		return false, err
+	}
+	w.formatMu.Lock()
+	w.v2Format[sessionID] = v2
+	w.formatMu.Unlock()
+	return v2, nil
 }
 
 // sessionLock serialises one session's append/replay/subscribe work. Callers
@@ -359,6 +397,19 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 		event.CreatedAt = now()
 	}
 
+	// A session marked v2 (one written from now on) externalises the huge
+	// message bodies into blobs and records byte offsets for each event. An
+	// older session stays inline and unindexed: it is only read, never rewritten.
+	v2, err := w.sessionV2(sessionID)
+	if err != nil {
+		return SessionEvent{}, err
+	}
+	if v2 {
+		if _, err := externalizeEventPayload(ctx, w.blobsStore(), sessionID, event.Payload); err != nil {
+			return SessionEvent{}, err
+		}
+	}
+
 	data, err := json.Marshal(event)
 	if err != nil {
 		return SessionEvent{}, fmt.Errorf("marshal session event: %w", err)
@@ -373,8 +424,22 @@ func (w *JSONLSessionWriter) Append(ctx context.Context, sessionID string, layer
 			return SessionEvent{}, err
 		}
 	}
+	offset := int64(0)
+	if v2 {
+		if sizer, ok := w.fileStore.(FileReaderAt); ok {
+			if size, sizeErr := sizer.Size(path); sizeErr == nil {
+				offset = size
+			}
+		}
+	}
 	if err := w.fileStore.Append(path, data); err != nil {
 		return SessionEvent{}, fmt.Errorf("append session event: %w", err)
+	}
+	if v2 {
+		// The index is what makes a turn readable without loading the whole log.
+		// A failure here must not lose the event: a reader without the index
+		// falls back to the whole file, so this is best-effort.
+		_ = appendLayerIndexRecord(w.fileStore, path, LayerIndex{Seq: event.Seq, Offset: offset, Length: int64(len(data))})
 	}
 	w.mu.Lock()
 	w.publishLocked(sessionID, event)
@@ -511,6 +576,60 @@ func (w *JSONLSessionWriter) SubscribeAll(ctx context.Context) (<-chan SessionEv
 		w.mu.Unlock()
 	}()
 	return ch, nil
+}
+
+// ReadEventsRange reads the events of one layer whose seq lies in [fromSeq,
+// toSeq]. With a per-layer offset index only the matching byte ranges are read
+// (ReadRange); a session without one (an old session) reads the whole layer
+// exactly as before.
+func (w *JSONLSessionWriter) ReadEventsRange(
+	ctx context.Context,
+	sessionID string,
+	layer EventLayer,
+	fromSeq int64,
+	toSeq int64,
+) ([]SessionEvent, error) {
+	if err := contextErr(ctx); err != nil {
+		return nil, err
+	}
+	if err := ValidatePathSegment("session id", sessionID); err != nil {
+		return nil, err
+	}
+	path, err := SessionLayerPath(sessionID, layer)
+	if err != nil {
+		return nil, err
+	}
+	events, indexed, err := ReadLayerEvents(ctx, w.fileStore, path, fromSeq, toSeq)
+	if err != nil {
+		return nil, err
+	}
+	if indexed {
+		return events, nil
+	}
+	// No index: the old path, the whole layer (including a packed archive).
+	data, readErr := w.fileStore.Read(path)
+	if readErr != nil {
+		if !errors.Is(readErr, ErrNotFound) {
+			return nil, readErr
+		}
+		packed, packedErr := Unpack(w.fileStore, path+PackedSuffix)
+		if packedErr != nil {
+			return nil, nil
+		}
+		data = packed
+	}
+	replay := &SessionReplay{}
+	if err := decodeEventLines(data, replay); err != nil {
+		return nil, err
+	}
+	kept := make([]SessionEvent, 0, len(replay.Events))
+	for _, event := range replay.Events {
+		if event.Seq < fromSeq || event.Seq > toSeq {
+			continue
+		}
+		kept = append(kept, event)
+	}
+	return kept, nil
 }
 
 func (w *JSONLSessionWriter) Replay(ctx context.Context, sessionID string) (*SessionReplay, error) {

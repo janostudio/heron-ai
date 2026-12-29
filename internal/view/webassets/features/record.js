@@ -12,7 +12,7 @@ import { focusComposer, renderComposer } from "./composer.js";
 import { HISTORY_PAGE_TURNS, attachSessionStream, clearOpenTeamTurns, lastSeqOf, oldestSeqOf, syncTurnChrome } from "./live.js";
 import { sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { openPreviewBrowser } from "./preview.js";
-import { toggleTasksRail } from "./tasks.js";
+import { applyHeadTasks, toggleTasksRail } from "./tasks.js";
 import { currentSessionID, fail } from "../core/router.js";
 import { syncSidebarTitle } from "./sidebar.js";
 import { indexCallAgents, renderChatShell } from "./turns.js";
@@ -180,12 +180,32 @@ export function mergeRecordEvents(page) {
   currentRecord.turns = mergeTurnPages(page.turns, currentRecord.turns);
 }
 
-export function fetchRecord(sessionID) {
-  return fetchRecordPage(sessionID, "limit_turns=" + HISTORY_PAGE_TURNS)
+export function fetchRecord(sessionID, fields) {
+  var query = "limit_turns=" + HISTORY_PAGE_TURNS;
+  if (fields) { query += "&fields=" + encodeURIComponent(fields); }
+  return fetchRecordPage(sessionID, query)
     .then(function (record) {
       rememberHistory(sessionID, record, "tail");
       return record;
     });
+}
+
+/* fetchHead asks for the first screen of a session in one request: the record
+ * page, the task rail summary, the topology snapshot and the recovery state.
+ * The tree, older pages and the delta stay on their own endpoints. */
+export function fetchHead(sessionID, taskKey) {
+  var query = "limit_turns=" + HISTORY_PAGE_TURNS;
+  if (taskKey) { query += "&task_key=" + encodeURIComponent(taskKey); }
+  var path = "/api/sessions/" + encodeURIComponent(sessionID) + "/head?" + query;
+  return apiFetch(path).then(function (response) {
+    if (response.status === 404) {
+      return response.text().then(function (text) {
+        throw new Error(/task /.test(text || "") ? "\u8be5\u4efb\u52a1\u4e0d\u5b58\u5728" : "\u4f1a\u8bdd\u4e0d\u5b58\u5728");
+      });
+    }
+    if (!response.ok) { throw new Error("HTTP " + response.status); }
+    return response.json();
+  });
 }
 
 /* How many events one delta request may carry. The server caps it too; asking
@@ -196,7 +216,9 @@ export var RECORD_DELTA_LIMIT = 500;
  * already in memory on a return visit, so re-downloading it byte for byte is
  * the one cost this page can avoid entirely. */
 export function fetchRecordDelta(sessionID, afterSeq) {
-  return fetchRecordPage(sessionID, "after_seq=" + afterSeq + "&limit=" + RECORD_DELTA_LIMIT);
+  var query = "after_seq=" + afterSeq + "&limit=" + RECORD_DELTA_LIMIT;
+  if (currentMode === "raw") { query += "&fields=full"; }
+  return fetchRecordPage(sessionID, query);
 }
 
 /* lastSeqOfEvents is the highest sequence the page holds, which is where the
@@ -303,7 +325,7 @@ export var TURN_EVENT_PAGE = 200;
 export function loadTurnEvents(sessionID, turnID) {
   function load(events, afterSeq) {
     var query = "/api/sessions/" + encodeURIComponent(sessionID) + "/turns/" +
-      encodeURIComponent(turnID) + "/events?limit=" + TURN_EVENT_PAGE;
+      encodeURIComponent(turnID) + "/events?limit=" + TURN_EVENT_PAGE + "&fields=summary";
     if (afterSeq > 0) { query += "&after_seq=" + afterSeq; }
     /* Expanding a folded turn from a task view keeps the task filter: the
      * whole turn holds other tasks and the shared entry's process too. */
@@ -365,7 +387,10 @@ export function refreshRecord(sessionID) {
   var scope = historyScopeKey(sessionID);
   if (recordRefresh && recordRefresh.scope === scope) { return recordRefresh.promise; }
   var entry = { sessionID: sessionID, scope: scope };
-  entry.promise = fetchRecord(sessionID)
+  // The raw view exists to read whole payloads: it asks for the unprojected
+  // payload while every other view keeps the default summary projection.
+  var fields = currentMode === "raw" ? "full" : "";
+  entry.promise = fetchRecord(sessionID, fields)
     .then(function (record) {
       if (recordRefresh === entry) { recordRefresh = null; }
       applyRecord(record);
@@ -593,8 +618,9 @@ export function restoreRecordView(entry) {
 export function reloadRecord(sessionID) {
   delete recordCache[sessionID];
   dropHistoryWindows(sessionID);
-  return fetchRecord(sessionID).then(function (record) {
-    paintRecord(sessionID, record, null);
+  var fields = currentMode === "raw" ? "full" : "";
+  return fetchRecord(sessionID, fields).then(function (record) {
+    paintRecord(sessionID, record, null, null);
     return record;
   });
 }
@@ -689,43 +715,38 @@ export function renderRecord(sessionID) {
     if (sidebar) { sidebar.classList.add("side-loading"); }
   }
 
-  fetchRecord(sessionID)
-    .then(function (record) {
-      /* The topology request is optional: an older server answers 404/501 and
-       * the board falls back to the event-derived view it used before. A task
-       * focus asks for that task's part of the Flow. */
-      var topologyPath = "/api/sessions/" + encodeURIComponent(sessionID) + "/topology";
-      if (requestedTask) { topologyPath += "?task_key=" + encodeURIComponent(requestedTask); }
-      return apiFetch(topologyPath)
-        .then(function (response) {
-          return response.ok ? response.json() : null;
-        })
-        .catch(function () { return null; })
-        .then(function (topology) {
-          // The reader moved on: this answer belongs to a page that is no
-          // longer the one on screen.
-          if (sessionInPath() !== sessionID) { return; }
-          if ((activeTaskKey || "") !== requestedTask) { return; }
-          if (cached && lastSeqOf(record) === cached.seq) {
-            // Nothing arrived. Recording the fresh topology is all this round
-            // is worth; the pane stays exactly as the reader left it.
-            cached.topology = topology;
-            return;
-          }
-          // New events: redraw, keeping the reader's distance from the bottom
-          // so a turn landing below does not yank the view.
-          var pane = recordPane();
-          var fromBottom = 0;
-          var atBottom = true;
-          if (pane) {
-            fromBottom = pane.scrollHeight - pane.scrollTop;
-            atBottom = (fromBottom - pane.clientHeight) < 160;
-          }
-          paintRecord(sessionID, record, topology);
-          if (pane && !atBottom) {
-            pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
-          }
-        });
+  /* The first screen is one request: the record page, the task rail summary,
+   * the topology snapshot and the recovery answer all come back from /head.
+   * The tree, the walk back and the delta stay on their own endpoints. */
+  fetchHead(sessionID, requestedTask)
+    .then(function (head) {
+      // The reader moved on: this answer belongs to a page that is no longer
+      // the one on screen.
+      if (sessionInPath() !== sessionID) { return; }
+      if ((activeTaskKey || "") !== requestedTask) { return; }
+      var topology = head.topology || null;
+      applyHeadTasks(sessionID, head.tasks || null);
+      if (cached && lastSeqOf(head) === cached.seq) {
+        // Nothing arrived. Recording the fresh topology is all this round is
+        // worth; the pane stays exactly as the reader left it.
+        cached.topology = topology;
+        applyHeadRecovery(sessionID, head);
+        return;
+      }
+      // New events: redraw, keeping the reader's distance from the bottom so a
+      // turn landing below does not yank the view.
+      var pane = recordPane();
+      var fromBottom = 0;
+      var atBottom = true;
+      if (pane) {
+        fromBottom = pane.scrollHeight - pane.scrollTop;
+        atBottom = (fromBottom - pane.clientHeight) < 160;
+      }
+      rememberHistory(sessionID, head, "tail");
+      paintRecord(sessionID, head, topology, head);
+      if (pane && !atBottom) {
+        pane.scrollTop = Math.max(0, pane.scrollHeight - fromBottom);
+      }
     })
     .catch(function (error) {
       if (error && error.unauthorized) { return; }
@@ -733,7 +754,7 @@ export function renderRecord(sessionID) {
       // with an error message would be the worse outcome.
       noteRecordLoadFailure(sessionID);
       if (cached) { return; }
-      fail("\u8bfb\u53d6\u4f1a\u8bdd\u8bb0\u5f55\u5931\u8d25\uff1a" + error.message);
+      fail("读取会话记录失败：" + error.message);
     });
 }
 
@@ -798,31 +819,44 @@ export function startTitleEdit(host, sessionID, current, onSaved) {
 /* Keyed by session: an array means "this many executions are unfinished", null
  * means "asked, nothing to recover". */
 export var interruptedCache = {};
+/* The last recovery answer each session received (from the head, a refresh or
+ * the recovery endpoint), so a repaint from the cache does not re-ask it. */
+var lastRecovery = {};
 
 /* Asking once is not enough: paintRecord clears the page and rebuilds it, and a
  * banner inserted by an earlier render goes with the old DOM. Every render
  * re-applies the cached answer instead of re-asking. */
+function applyRecoveryStatus(sessionID, status) {
+  var interrupted = (status && status.interrupted) || [];
+  lastRecovery[sessionID] = { running: Boolean(status && status.running === true), interrupted: interrupted };
+  interruptedCache[sessionID] = interrupted.length ? interrupted : null;
+  if (status && typeof status.running === "boolean") {
+    if (status.running) {
+      setSessionRuntime(sessionID, "running");
+    } else if (interrupted.length) {
+      setSessionRuntime(sessionID, "interrupted");
+    } else if (sessionRuntime(sessionID) === "running") {
+      if (sessionID === activeSessionID) { clearStaleTurnState(); }
+      else { setSessionRuntime(sessionID, "done"); }
+    }
+  } else if (interrupted.length) {
+    setSessionRuntime(sessionID, "interrupted");
+  }
+  if (sessionID === activeSessionID) { syncTurnChrome(); }
+}
+
+/* The first screen carries the recovery answer in its own response; a later
+ * re-read (a refresh or a tab switch) still asks for it on its own. */
+export function applyHeadRecovery(sessionID, head) {
+  if (!sessionID || !head) { return; }
+  applyRecoveryStatus(sessionID, { running: head.running === true, interrupted: head.interrupted || [] });
+}
+
 export function checkInterrupted(sessionID) {
   if (!sessionID) { return; }
   apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/recovery")
     .then(function (response) { return response.ok ? response.json() : null; })
-    .then(function (status) {
-      var interrupted = (status && status.interrupted) || [];
-      interruptedCache[sessionID] = interrupted.length ? interrupted : null;
-      if (status && typeof status.running === "boolean") {
-        if (status.running) {
-          setSessionRuntime(sessionID, "running");
-        } else if (interrupted.length) {
-          setSessionRuntime(sessionID, "interrupted");
-        } else if (sessionRuntime(sessionID) === "running") {
-          if (sessionID === activeSessionID) { clearStaleTurnState(); }
-          else { setSessionRuntime(sessionID, "done"); }
-        }
-      } else if (interrupted.length) {
-        setSessionRuntime(sessionID, "interrupted");
-      }
-      if (sessionID === activeSessionID) { syncTurnChrome(); }
-    })
+    .then(function (status) { applyRecoveryStatus(sessionID, status); })
     .catch(function () { interruptedCache[sessionID] = null; });
 }
 
@@ -932,7 +966,7 @@ export function requestResume(sessionID, interrupted, onError) {
   }).catch(function (error) { onError("\u7ee7\u7eed\u5931\u8d25\uff1a" + (error.message || error)); });
 }
 
-export function paintRecord(sessionID, record, topology) {
+export function paintRecord(sessionID, record, topology, recovery) {
   // A new page: the place remembered from another session's transcript must
   // not be applied to this one.
   chatPlace = null;
@@ -941,7 +975,13 @@ export function paintRecord(sessionID, record, topology) {
   // Kept for the delta path: returning to this session paints from memory and
   // needs the board it was drawn with.
   record.topology = topology || null;
-  checkInterrupted(sessionID);
+  if (recovery) {
+    applyHeadRecovery(sessionID, recovery);
+  } else if (lastRecovery[sessionID]) {
+    applyHeadRecovery(sessionID, lastRecovery[sessionID]);
+  } else {
+    checkInterrupted(sessionID);
+  }
   setTopologyState(topology || null);
   topologySnapshotSeq = Math.max(lastSeqOf(record), record.latest_seq || 0);
   indexCallAgents(record, topologyState);

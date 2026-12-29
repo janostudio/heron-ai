@@ -67,11 +67,19 @@ func (r *Runtime) SessionBusy(ctx context.Context, sessionID string) bool {
 // task store is read once for the whole set: SessionBusy reads it per call,
 // which makes a list of N sessions cost N scans of the task directory.
 func (r *Runtime) BusySessions(ctx context.Context, sessionIDs []string) map[string]bool {
+	return r.busySessionsWith(ctx, sessionIDs, nil)
+}
+
+// busySessionsWith is BusySessions over a task snapshot the caller already read.
+// A nil snapshot reads the durable task store once here, which is what
+// BusySessions does; the batch recovery fold passes its own snapshot so the
+// list and the recovery answer share one pass.
+func (r *Runtime) busySessionsWith(ctx context.Context, sessionIDs []string, tasks *toolTaskSnapshot) map[string]bool {
 	out := make(map[string]bool, len(sessionIDs))
 	if len(sessionIDs) == 0 {
 		return out
 	}
-	pending := r.pendingToolTaskSessions(ctx)
+	pending := r.pendingToolTaskSessions(ctx, tasks)
 	for _, sessionID := range sessionIDs {
 		if sessionID == "" {
 			continue
@@ -86,14 +94,20 @@ func (r *Runtime) BusySessions(ctx context.Context, sessionIDs []string) map[str
 
 // pendingToolTaskSessions is the session set of every queued or running Tool
 // task, read from the store once.
-func (r *Runtime) pendingToolTaskSessions(ctx context.Context) map[string]bool {
+func (r *Runtime) pendingToolTaskSessions(ctx context.Context, snapshot *toolTaskSnapshot) map[string]bool {
 	out := make(map[string]bool)
-	if r.tasks == nil {
-		return out
-	}
-	tasks, err := r.tasks.List(ctx)
-	if err != nil {
-		return out
+	tasks := []types.ToolTask(nil)
+	if snapshot != nil && snapshot.loaded {
+		tasks = snapshot.tasks
+	} else {
+		if r.tasks == nil {
+			return out
+		}
+		listed, err := r.tasks.List(ctx)
+		if err != nil {
+			return out
+		}
+		tasks = listed
 	}
 	for _, task := range tasks {
 		if task.FlowSessionID == "" {

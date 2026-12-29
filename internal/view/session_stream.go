@@ -162,5 +162,7 @@ func sameSessionRow(a, b sessionRow) bool {
 		a.Source == b.Source &&
 		a.SourceRef == b.SourceRef &&
 		a.Archived == b.Archived &&
-		a.LatestSeq == b.LatestSeq
+		a.LatestSeq == b.LatestSeq &&
+		a.Interrupted == b.Interrupted &&
+		a.RecoveryCount == b.RecoveryCount
 }

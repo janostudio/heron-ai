@@ -102,7 +102,7 @@ func TestRecordNestsExecutionTurnsUnderTheirUserTurn(t *testing.T) {
 		},
 	}
 
-	response := buildRecordResponse(facts, 0, 0, true)
+	response := buildRecordResponse(facts, 0, 0, true, fieldsSummary)
 	nodes := response["nodes"].([]nodeView)
 	byID := make(map[string]nodeView, len(nodes))
 	for _, node := range nodes {
@@ -116,7 +116,7 @@ func TestRecordNestsExecutionTurnsUnderTheirUserTurn(t *testing.T) {
 
 	// The same link travels without the tree, so the transcript can group its
 	// turns without downloading the node projection.
-	light := buildRecordResponse(facts, 0, 0, false)
+	light := buildRecordResponse(facts, 0, 0, false, fieldsSummary)
 	require.NotContains(t, light, "nodes")
 	require.Equal(t, map[string]string{"ft_exec": "ft_user"}, light["turn_parents"])
 }

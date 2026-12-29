@@ -121,7 +121,7 @@ func TestProjectEventCarriesProjectedUsage(t *testing.T) {
 			"usage": map[string]any{"prompt_tokens": 80, "prompt_cache_hit_tokens": 20},
 		},
 	}
-	view := projectEvent(event)
+	view := projectEvent(event, fieldsSummary)
 	usage, ok := view.Payload["usage"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, usage["cache_reported"])
@@ -136,7 +136,7 @@ func TestProjectEventCarriesProjectedUsage(t *testing.T) {
 			"blob":  string(make([]byte, maxPayloadBytes+16)),
 		},
 	}
-	bigView := projectEvent(big)
+	bigView := projectEvent(big, fieldsSummary)
 	require.True(t, bigView.Truncated)
 	assert.Equal(t, true, bigView.Payload["truncated"])
 }

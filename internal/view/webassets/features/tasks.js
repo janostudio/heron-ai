@@ -67,6 +67,9 @@ function previewOpen() {
 
 var railSession = "";
 var railTasks = null;      // the last sidebar answer
+/* The rail's tasks per session, so a session the page already read (the first
+ * screen's head answer carried its summary) paints without another request. */
+var tasksBySession = {};
 var railOpen = readOpen();
 var railFilter = readFilter();
 var refreshTimer = 0;
@@ -109,29 +112,43 @@ export function renderTasks(sessionID) {
   var panel = taskRail();
   if (!panel) { return; }
   if (railSession !== (sessionID || "")) {
-    railTasks = null;
     railFilter = "";
     writeFilter("");
   }
   railSession = sessionID || "";
   if (!railSession) {
+    railTasks = null;
     clear(panel);
     syncTaskRail();
     return;
   }
+  /* The first screen's head answer carries the session's task summary, so the
+   * route change paints from what is already known instead of asking /tasks
+   * again. A session with no answer yet shows its loading line until the head
+   * lands; the rail's own refreshes (a live task, the rail toggled open) still
+   * read the /tasks endpoint on demand. */
+  railTasks = tasksBySession[railSession] || null;
   if (railTasks) {
-    /* The list is already in memory: repaint so the selected row follows the
-     * focus right away, then refresh it from the server. */
     paintTasks();
   } else {
     clear(panel);
     panel.appendChild(el("div", { class: "task-head" },
-      el("b", null, "\u4efb\u52a1"),
-      el("span", { class: "task-count" }, "\u2026")));
-    panel.appendChild(el("div", { class: "task-empty" }, "\u52a0\u8f7d\u4e2d\u2026"));
+      el("b", null, "任务"),
+      el("span", { class: "task-count" }, "…")));
+    panel.appendChild(el("div", { class: "task-empty" }, "加载中…"));
   }
   syncTaskRail();
-  fetchTasks(railSession);
+}
+
+/* applyHeadTasks takes the task summary the first screen answered with and
+ * paints it for the session it belongs to. */
+export function applyHeadTasks(sessionID, payload) {
+  if (!sessionID) { return; }
+  var view = payload || { summary: { total: 0 }, tasks: [] };
+  tasksBySession[sessionID] = view;
+  if (railSession !== sessionID) { return; }
+  railTasks = view;
+  paintTasks();
 }
 
 export function fetchTasks(sessionID) {
@@ -143,8 +160,9 @@ export function fetchTasks(sessionID) {
       return response.json();
     })
     .then(function (payload) {
+      if (!payload) { payload = { summary: { total: 0 }, tasks: [] }; }
+      tasksBySession[sessionID] = payload;
       if (railSession !== sessionID) { return; }
-      if (!payload) { railTasks = { summary: { total: 0 }, tasks: [] }; paintTasks(); return; }
       railTasks = payload;
       paintTasks();
     })
@@ -154,8 +172,8 @@ export function fetchTasks(sessionID) {
       var panel = taskRail();
       if (!panel) { return; }
       clear(panel);
-      panel.appendChild(el("div", { class: "task-head" }, el("b", null, "\u4efb\u52a1")));
-      panel.appendChild(el("div", { class: "task-empty" }, "\u4efb\u52a1\u5217\u8868\u8bfb\u53d6\u5931\u8d25\uff1a" + error.message));
+      panel.appendChild(el("div", { class: "task-head" }, el("b", null, "任务")));
+      panel.appendChild(el("div", { class: "task-empty" }, "任务列表读取失败：" + error.message));
     });
 }
 

@@ -131,7 +131,7 @@ func TestProjectEventCarriesTheTeamSession(t *testing.T) {
 			CreatedAt:     time.Now().UTC(),
 		},
 	}
-	view := projectEvent(event)
+	view := projectEvent(event, fieldsSummary)
 	assert.Equal(t, "fs_test_session:worker:1", view.TeamSessionID)
 	assert.Equal(t, "writer", view.CallID)
 	assert.Equal(t, types.CallAgent, view.CallType)
