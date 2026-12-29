@@ -102,9 +102,9 @@ func IsREPLCodeTool(name string) bool {
 	return false
 }
 
-// DeclaresREPL reports whether the Agent works through a program. Declaring REPL
-// is the whole switch: it moves REPLCodeTools into the sandbox, so a definition
-// that wants that surface lists REPL and the tools that are NOT code work.
+// DeclaresREPL reports whether the Agent explicitly lists REPL in its builtin
+// list. It is still recognised for backwards compatibility: a legacy definition
+// written before the hybrid surface relied on REPL implying the code tools.
 func (c ToolConfig) DeclaresREPL() bool {
 	for _, name := range c.Builtin {
 		if name == replToolName {
@@ -114,39 +114,97 @@ func (c ToolConfig) DeclaresREPL() bool {
 	return false
 }
 
-// InjectedBuiltin is the builtin list rendered into the model-facing schema.
-// In order: Direct when set; otherwise Builtin minus REPLCodeTools when REPL is
-// declared; otherwise Builtin unchanged. Every branch keeps one tool in exactly
-// one place — a model that can call Bash directly has no reason to write a
-// program that calls it, and vice versa.
-func (c ToolConfig) InjectedBuiltin() []string {
-	if len(c.Direct) > 0 {
-		return c.Direct
-	}
-	if !c.DeclaresREPL() {
-		return c.Builtin
-	}
-	out := make([]string, 0, len(c.Builtin))
-	for _, name := range c.Builtin {
-		if IsREPLCodeTool(name) {
-			continue
+// SandboxBuiltinTools are the builtin tools a REPL program may call under the
+// default hybrid surface. The list is the engine's property: every tool a
+// program can drive is here, so definitions do not repeat it.
+var SandboxBuiltinTools = []string{"Bash", "Read", "Write", "Grep", "Glob", "CodeNav", "WebSearch", "WebFetch"}
+
+// IsSandboxBuiltinTool reports whether name can be called inside a REPL program.
+func IsSandboxBuiltinTool(name string) bool {
+	for _, tool := range SandboxBuiltinTools {
+		if tool == name {
+			return true
 		}
+	}
+	return false
+}
+
+// effectiveBuiltin is the builtin set the definition means, before any decision
+// about where a tool is exposed: every declared builtin, plus the five code
+// tools when a legacy definition declares REPL without listing them.
+func (c ToolConfig) effectiveBuiltin() []string {
+	out := make([]string, 0, len(c.Builtin)+len(REPLCodeTools))
+	seen := make(map[string]struct{}, len(c.Builtin)+len(REPLCodeTools))
+	add := func(name string) {
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
 		out = append(out, name)
+	}
+	for _, name := range c.Builtin {
+		add(name)
+	}
+	if c.DeclaresREPL() {
+		for _, name := range REPLCodeTools {
+			add(name)
+		}
 	}
 	return out
 }
 
-// SandboxBuiltin is what a program may call. In order: Builtin minus Direct when
-// Direct is set (the two lists complementary); otherwise all of REPLCodeTools when
-// REPL is declared, listed or not — a definition that declares REPL is asking for
-// them, and making the author repeat the set would be the second surface this
-// design removes; otherwise nothing.
+// hasSandboxSurface reports whether a program would have anything to call: at
+// least one scriptable builtin or one MCP tool. When true the REPL itself is
+// injected automatically; no definition needs to list it.
+func (c ToolConfig) hasSandboxSurface() bool {
+	if len(c.MCP) > 0 {
+		return true
+	}
+	for _, name := range c.effectiveBuiltin() {
+		if IsSandboxBuiltinTool(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// InjectedBuiltin is the builtin list rendered into the model-facing schema.
+//
+// Default (hybrid) surface: every effective builtin is injected directly, and
+// REPL is added automatically whenever the agent has a sandboxable tool or MCP
+// tool. The same tool can therefore be called directly (and several read-only
+// calls can run in parallel in one round) or inside a REPL program.
+//
+// Legacy surface: when tools.direct is set, exactly that list is injected and
+// the remaining builtins are reachable only inside a program (old behaviour kept
+// for existing definitions).
+func (c ToolConfig) InjectedBuiltin() []string {
+	if len(c.Direct) > 0 {
+		return c.Direct
+	}
+	out := c.effectiveBuiltin()
+	if c.hasSandboxSurface() {
+		if !containsString(out, replToolName) {
+			out = append(out, replToolName)
+		}
+	}
+	return out
+}
+
+// SandboxBuiltin is what a REPL program may call.
+//
+// Default (hybrid): the scriptable subset of the effective builtins. MCP tools
+// are appended by the caller (agent.Tools.MCP is the sandbox universe for MCP).
+// Legacy (tools.direct set): Builtin minus Direct, exactly as before.
 func (c ToolConfig) SandboxBuiltin() []string {
 	if len(c.Direct) == 0 {
-		if !c.DeclaresREPL() {
-			return nil
+		var out []string
+		for _, name := range c.effectiveBuiltin() {
+			if IsSandboxBuiltinTool(name) {
+				out = append(out, name)
+			}
 		}
-		return append([]string(nil), REPLCodeTools...)
+		return out
 	}
 	direct := make(map[string]struct{}, len(c.Direct))
 	for _, name := range c.Direct {
@@ -162,26 +220,40 @@ func (c ToolConfig) SandboxBuiltin() []string {
 	return out
 }
 
-// CallableBuiltin is every builtin name the Agent may call: its sandbox tools
-// included, because those are not free text — a program may only call what the
-// executor allows. The execution allowlist and the Bash gate read this rather than
-// Builtin, or a sandboxed tool would be advertised inside a program and refused at
-// the executor, and a sandboxed Bash would slip past the knowledge gate.
+// CallableBuiltin is every builtin name the Agent may call: direct tools and
+// sandbox tools alike, including the auto-injected REPL. The execution allowlist
+// and the Bash gate read this rather than Builtin.
 func (c ToolConfig) CallableBuiltin() []string {
-	sandbox := c.SandboxBuiltin()
-	if len(sandbox) == 0 {
-		return c.Builtin
-	}
-	seen := make(map[string]struct{}, len(c.Builtin)+len(sandbox))
-	out := make([]string, 0, len(c.Builtin)+len(sandbox))
-	for _, name := range append(append([]string(nil), c.Builtin...), sandbox...) {
-		if _, duplicate := seen[name]; duplicate {
-			continue
+	if len(c.Direct) > 0 {
+		sandbox := c.SandboxBuiltin()
+		if len(sandbox) == 0 {
+			return c.Builtin
 		}
-		seen[name] = struct{}{}
-		out = append(out, name)
+		seen := make(map[string]struct{}, len(c.Builtin)+len(sandbox))
+		out := make([]string, 0, len(c.Builtin)+len(sandbox))
+		for _, name := range append(append([]string(nil), c.Builtin...), sandbox...) {
+			if _, duplicate := seen[name]; duplicate {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+		return out
+	}
+	out := c.effectiveBuiltin()
+	if c.hasSandboxSurface() && !containsString(out, replToolName) {
+		out = append(out, replToolName)
 	}
 	return out
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 // HasBuiltin reports whether the Agent declared one builtin tool. Callers use

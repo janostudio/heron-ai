@@ -189,9 +189,9 @@ func (t *ScriptTool) contractText() string {
 	b.WriteString("JavaScript program body, synchronous only. It runs as a function body, so `return` is allowed and top-level declarations are local.\n")
 	b.WriteString("Contract:\n")
 	b.WriteString("- SYNC ONLY: tools are synchronous — call `const r = tools.Read({file: \"x\"})` directly; a leading `await` and `Promise.all([...])` are accepted as synchronous no-ops, but there are no real Promises, async functions or timers.\n")
-	b.WriteString("- The tools bound here are this Agent's sandbox tools: the ones it may not call directly. A tool offered as a direct call is not bound here, and vice versa.\n")
-	b.WriteString("- Worth a program: several calls of the same kind (a loop over files/rows), or intermediate output large enough that only the conclusion matters. " +
-		"If a tool is also offered as a direct call, a single small call is cheaper there; inside a program it costs one parse and one extra hop.\n")
+	b.WriteString("- The tools bound here are this Agent's sandbox tools; most are also offered as direct calls at the conversation layer.\n")
+	b.WriteString("- Direct tools are the normal path for one-off steps, and several independent read-only tool calls can be issued in one response (the engine runs them concurrently). " +
+		"Worth a program: related multi-step work — the same operation over many items (a loop over files/rows), filtering/aggregation where intermediate output should stay out of context, or a later step depending on an earlier result.\n")
 	b.WriteString("- Every tool returns {ok, content, metadata?}; failures throw a ToolCallError you can catch.\n")
 	b.WriteString("- Only the returned value and console.log output are sent back. Return a small answer, e.g. `return {count: hits.length, files: hits.slice(0, 20)}`; never console.log or return a whole large tool result.\n")
 	b.WriteString("- Results larger than the output budget keep a head/tail preview; the full text is saved under `.agents/data/tool-results/` and can be read in slices with `tools.ReadResult({ref, offset, max_bytes})`.\n")

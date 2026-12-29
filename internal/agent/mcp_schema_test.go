@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,7 @@ func mcpTestLoop(t *testing.T, provider MCPToolProvider) *TurnLoop {
 	t.Helper()
 	loop := NewTurnLoop(nil, nil, nil, NewRouteParser(), nil, nil, nil)
 	loop.SetMCPTools(provider)
+	loop.SetScriptDescription(func([]string) string { return "CATALOG" })
 	return loop
 }
 
@@ -67,12 +69,20 @@ func TestBuildToolSchemasIncludesMCPTools(t *testing.T) {
 	for _, schema := range schemas {
 		names = append(names, schema.Name)
 	}
-	// An agent that can call MCP tools is also advertised Collect: a long call
-	// yields a task handle and Collect is how the model waits for it.
-	assert.Equal(t, []string{"Read", "github_search", "github_issue", "Collect"}, names)
+	// Default hybrid surface: MCP tools stay out of the top-level schema and are
+	// offered inside the REPL catalog instead; REPL is injected automatically.
+	assert.Equal(t, []string{"REPL", "Read"}, names)
 	// The provider is asked for exactly what the agent declared, so an agent
 	// that does not list a server's tools does not get them.
 	assert.Equal(t, []string{"github_search", "github_issue"}, provider.asked)
+	var replDesc string
+	for _, schema := range schemas {
+		if schema.Name == "REPL" {
+			replDesc = schema.Properties["code"].Description
+		}
+	}
+	assert.Contains(t, replDesc, "tools.github_search")
+	assert.Contains(t, replDesc, "tools.github_issue")
 }
 
 func TestBuildToolSchemasWithoutMCPProvider(t *testing.T) {
@@ -96,7 +106,15 @@ func TestBuildToolSchemasMCPOnlyForDeclaredTools(t *testing.T) {
 	for _, schema := range schemas {
 		names = append(names, schema.Name)
 	}
-	assert.Equal(t, []string{"github_search", "Collect"}, names)
+	assert.Equal(t, []string{"REPL"}, names)
+	var replDesc string
+	for _, schema := range schemas {
+		if schema.Name == "REPL" {
+			replDesc = schema.Properties["code"].Description
+		}
+	}
+	assert.Contains(t, replDesc, "tools.github_search")
+	assert.NotContains(t, replDesc, "github_issue")
 }
 
 // A tool the policy layer will refuse must not be advertised, for the same
@@ -110,7 +128,10 @@ func TestBuildToolSchemasHidesWithheldMCPTools(t *testing.T) {
 	schemas := loop.buildToolSchemasFiltered(context.Background(), agent,
 		map[string]string{"github_search": "private knowledge"})
 
-	assert.Empty(t, schemas)
+	// REPL is still advertised, but the withheld MCP tool is absent from its catalog.
+	require.Len(t, schemas, 1)
+	require.Equal(t, "REPL", schemas[0].Name)
+	assert.NotContains(t, schemas[0].Properties["code"].Description, "github_search")
 }
 
 func TestBuildToolSchemasMCPDoesNotShadowBuiltin(t *testing.T) {
@@ -119,25 +140,70 @@ func TestBuildToolSchemasMCPDoesNotShadowBuiltin(t *testing.T) {
 	loop := mcpTestLoop(t, provider)
 
 	// "Read" resolves to the builtin first, and a second schema with the same
-	// name would confuse a provider's tool list, so the builtin wins.
+	// name would confuse a provider's tool list, so the builtin wins. MCP is
+	// otherwise catalog-only under the hybrid surface.
 	agent := types.AgentConfig{Tools: types.ToolConfig{
 		Builtin: []string{"Read"},
 		MCP:     []string{"Read"},
 	}}
 	schemas := loop.buildToolSchemas(agent)
 
-	require.Len(t, schemas, 1)
-	assert.NotEqual(t, "impostor", schemas[0].Description)
+	require.Len(t, schemas, 2)
+	for _, schema := range schemas {
+		if schema.Name == "Read" {
+			assert.NotEqual(t, "impostor", schema.Description)
+		}
+	}
+	assert.True(t, collectSchemaNames(schemas)["REPL"])
+	assert.True(t, collectSchemaNames(schemas)["Read"])
 }
 
-// Long-running MCP calls hand off to a background task with a handle; the
-// model needs Collect to wait for that handle, so MCP implies Collect exactly
-// as Team and Spawn do.
-func TestBuildToolSchemasAdvertisesCollectWithMCP(t *testing.T) {
+// MCP tools are catalog-only (REPL) under the hybrid surface, so the model does
+// not get a top-level MCP schema or the Collect companion that used to ride with
+// it; REPL is advertised instead.
+func TestBuildToolSchemasKeepsMCPInReplCatalog(t *testing.T) {
 	provider := newStubMCPTools()
 	loop := mcpTestLoop(t, provider)
 	schemas := loop.buildToolSchemas(types.AgentConfig{
 		Tools: types.ToolConfig{MCP: []string{"github_search"}},
 	})
-	require.True(t, collectSchemaNames(schemas)["Collect"], "MCP tools imply Collect")
+	names := collectSchemaNames(schemas)
+	require.True(t, names["REPL"])
+	require.False(t, names["Collect"], "sandbox-only MCP does not imply Collect at the top level")
+	require.False(t, names["github_search"])
+}
+
+// TestHybridRefusesDirectMCPCall: MCP tools are catalog-only, so a model that
+// calls one at the conversation layer is refused with the pointer to the program
+// form instead of silently executing it.
+func TestHybridRefusesDirectMCPCall(t *testing.T) {
+	model := &mockModelProvider{responses: []types.ChatResponse{
+		{ToolCalls: []types.ToolCall{{ID: "c1", Name: "github_search", Arguments: map[string]any{"q": "x"}}}},
+		{Text: `{"reply":"ok"}`, FinishReason: "stop"},
+	}}
+	executor := &sandboxCallRecorder{}
+	loop := NewTurnLoop(model, executor, nil, NewRouteParser(), nil, nil,
+		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "hi"}}})
+	loop.SetScriptDescription(func([]string) string { return "CATALOG" })
+	loop.SetMCPTools(newStubMCPTools())
+	result, err := loop.Run(context.Background(), types.AgentConfig{
+		Name:  "mcp-agent",
+		Tools: types.ToolConfig{Builtin: []string{"Read"}, MCP: []string{"github_search"}},
+		Loop:  types.LoopConfig{MaxRounds: 3},
+	}, types.AgentRequest{
+		CallID:        "call",
+		AgentID:       "mcp-agent",
+		AgentTurnID:   "turn",
+		ContextBlocks: []types.ContextBlock{{Kind: "input", Text: "hi"}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, result.Reply)
+	require.NotContains(t, executor.calls, "github_search")
+	var told string
+	for _, message := range model.lastMessages {
+		if strings.Contains(message.Content, "inside a program") {
+			told = message.Content
+		}
+	}
+	require.Contains(t, told, "tools.github_search")
 }

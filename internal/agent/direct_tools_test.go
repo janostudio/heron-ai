@@ -133,10 +133,10 @@ func TestRunRefusesDirectCallToSandboxTool(t *testing.T) {
 	require.Contains(t, told, "call it inside a program as tools.Bash")
 }
 
-// TestDeclaringREPLAloneNarrowsTheSurface is the configuration this design exists
-// for: one list, no direct field. The code tools leave the schema and show up in the
-// catalog instead.
-func TestDeclaringREPLAloneNarrowsTheSurface(t *testing.T) {
+// TestDeclaringREPLAloneUsesHybridSurface: one list, no direct field. The
+// implied code tools are injected directly AND listed in the REPL catalog, so the
+// model may call them one by one (multiple per round) or batch them in a program.
+func TestDeclaringREPLAloneUsesHybridSurface(t *testing.T) {
 	var catalogued []string
 	loop := &TurnLoop{}
 	loop.SetScriptDescription(func(names []string) string {
@@ -150,14 +150,17 @@ func TestDeclaringREPLAloneNarrowsTheSurface(t *testing.T) {
 	require.True(t, names["REPL"])
 	require.True(t, names["Team"])
 	require.True(t, names["Collect"], "Team implies Collect")
-	require.False(t, names["Bash"], "the code tools are implied, not injected")
+	require.True(t, names["Bash"], "implied code tools are injected directly in the hybrid surface")
+	require.True(t, names["Read"])
+	require.True(t, names["Write"])
+	require.True(t, names["Grep"])
+	require.True(t, names["Glob"])
 	require.Equal(t, []string{"Bash", "Glob", "Grep", "Read", "Write"}, catalogued)
 }
 
-// TestDirectCallToImplicitCodeToolIsRefused covers the refusal on the same shape:
-// Bash is never declared, only implied, and calling it at the conversation layer is
-// still refused rather than executed.
-func TestDirectCallToImplicitCodeToolIsRefused(t *testing.T) {
+// TestImplicitCodeToolIsCallableDirectly: under the hybrid surface Bash is
+// reachable at the conversation layer even when the definition only listed REPL.
+func TestImplicitCodeToolIsCallableDirectly(t *testing.T) {
 	model := &mockModelProvider{responses: []types.ChatResponse{
 		{ToolCalls: []types.ToolCall{{ID: "c1", Name: "Bash", Arguments: map[string]any{"command": "ls"}}}},
 		{Text: `{"reply":"ok"}`, FinishReason: "stop"},
@@ -167,15 +170,15 @@ func TestDirectCallToImplicitCodeToolIsRefused(t *testing.T) {
 		&mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "hi"}}})
 	loop.SetScriptDescription(func([]string) string { return "CATALOG" })
 	_, err := loop.Run(context.Background(), types.AgentConfig{
-		Name:  "repl-only",
+		Name:  "hybrid",
 		Tools: types.ToolConfig{Builtin: []string{"REPL", "Team"}},
 		Loop:  types.LoopConfig{MaxRounds: 3},
 	}, types.AgentRequest{
 		CallID:        "call",
-		AgentID:       "repl-only",
+		AgentID:       "hybrid",
 		AgentTurnID:   "turn",
 		ContextBlocks: []types.ContextBlock{{Kind: "input", Text: "hi"}},
 	})
 	require.NoError(t, err)
-	require.NotContains(t, executor.calls, "Bash")
+	require.Contains(t, executor.calls, "Bash")
 }

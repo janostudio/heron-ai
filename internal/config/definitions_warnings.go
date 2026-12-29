@@ -53,46 +53,25 @@ func checkToolVisibility(agent types.AgentConfig) error {
 }
 
 // ToolSurfaceWarnings reports declarations the derived tool surface makes
-// redundant, one line each: a code tool listed next to REPL. It is a warning rather
-// than an error because the runtime resolves it the same way either way, and it is
-// reported by --check-config rather than the logger because the person who can fix
-// it is the one running the check.
+// redundant or legacy. The default surface is hybrid — every builtin is direct
+// and every scriptable builtin is also in the REPL catalog — so listing a code
+// tool next to REPL is expected, not redundant. A definition that still sets
+// tools.direct keeps the old complementary split and gets a deprecation note.
 func ToolSurfaceWarnings(agent types.AgentConfig) []string {
-	if len(agent.Tools.Direct) > 0 || !agent.Tools.DeclaresREPL() {
+	if len(agent.Tools.Direct) == 0 {
 		return nil
 	}
-	var out []string
-	for _, name := range agent.Tools.Builtin {
-		if types.IsREPLCodeTool(name) {
-			out = append(out, fmt.Sprintf(
-				"agent %q declares %s, which REPL already implies: it runs inside the program either way",
-				agent.Name, name))
-		}
-	}
-	return out
+	return []string{fmt.Sprintf(
+		"agent %q sets tools.direct, which keeps the legacy split surface; leave it unset to use the default hybrid surface (builtins direct + REPL catalog)",
+		agent.Name)}
 }
 
-// REPLDisabledWarnings reports Agents that declare REPL while settings.json turns the
-// tool off. The surface is derived from that declaration, so the Agent loses its code
-// tools and gets nothing in their place — a configuration that runs but cannot work.
+// REPLDisabledWarnings is retained for callers that print configuration
+// warnings. Under the hybrid surface disabling tools.repl only removes the REPL
+// tool itself: every direct builtin stays callable, so no agent loses its code
+// tools and there is nothing to warn about.
 func REPLDisabledWarnings(defs *types.Definitions) []string {
-	if defs == nil || defs.Script.Enabled {
-		return nil
-	}
-	names := make([]string, 0, len(defs.Agents))
-	for name := range defs.Agents {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var out []string
-	for _, name := range names {
-		if defs.Agents[name].Tools.DeclaresREPL() {
-			out = append(out, fmt.Sprintf(
-				"agent %q declares REPL but settings.json sets tools.repl.enabled false: its code tools are removed and nothing replaces them",
-				name))
-		}
-	}
-	return out
+	return nil
 }
 
 // HITLScriptWarnings reports Agents whose approval list names a write tool while

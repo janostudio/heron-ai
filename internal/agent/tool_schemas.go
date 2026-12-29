@@ -473,13 +473,50 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 	// carries the per-session catalog, so without it the tool would be an empty
 	// promise: a code box with no list of callable tools.
 	if t.scriptDescriber != nil {
+		codeDescription := t.scriptDescriber(scriptVisibleTools(agent, t.deniedToolsFor(ctx)))
+		// MCP tools are sandbox-only under the default hybrid surface, so the
+		// REPL catalog is the one place the model learns their names and shapes.
+		if t.mcpTools != nil && len(agent.Tools.MCP) > 0 {
+			var lines []string
+			for _, schema := range t.mcpTools.ToolSchemas(agent.Tools.MCP) {
+				name := strings.TrimSpace(schema.Name)
+				if name == "" {
+					continue
+				}
+				if _, hidden := withheld[name]; hidden {
+					continue
+				}
+				args := make([]string, 0, len(schema.Properties))
+				for key := range schema.Properties {
+					args = append(args, key)
+				}
+				sort.Strings(args)
+				desc := strings.TrimSpace(schema.Description)
+				if len(desc) > 200 {
+					desc = desc[:200] + "…"
+				}
+				line := "- tools." + name + "({"
+				if len(args) > 0 {
+					line += strings.Join(args, ", ")
+					line += "}): "
+				} else {
+					line += "}): "
+				}
+				line += desc
+				lines = append(lines, line)
+			}
+			if len(lines) > 0 {
+				codeDescription += "\n\nMCP tools callable inside this program:\n" + strings.Join(lines, "\n")
+			}
+		}
 		builtinSchemas[ScriptToolName] = types.JSONSchema{
 			Name: ScriptToolName, Type: "object",
 			Description: "Run a JavaScript program that calls this session's tools synchronously. " +
-				"Intermediate results stay inside the program; only the returned value and console output come back. " +
-				"Use it for batch work: scan many files, aggregate, filter, then return only the conclusion.",
+				"Direct tools are also available in this session: call them directly for one-off or independent steps (several read-only calls can be issued in one response and run concurrently). " +
+				"Use REPL for related multi-step work — the same operation over many items, loops, filtering/aggregation, or steps depending on earlier program results. " +
+				"Intermediate results stay inside the program; only the returned value and console output come back.",
 			Properties: map[string]types.JSONProperty{
-				"code": {Type: "string", Description: t.scriptDescriber(scriptVisibleTools(agent, t.deniedToolsFor(ctx)))},
+				"code": {Type: "string", Description: codeDescription},
 				"timeout_ms": {Type: "integer", Description: "Compute budget in milliseconds. Tool calls do not count against it. " +
 					"Default 300000, max 1800000."},
 			},
@@ -557,7 +594,11 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 		}
 	}
 	mcpAdvertised := false
-	if t.mcpTools != nil && len(agent.Tools.MCP) > 0 {
+	// Default (hybrid) surface keeps MCP tools out of the top-level schema: they
+	// live in the REPL catalog so a growing MCP tool set does not inflate every
+	// request. Legacy definitions that explicitly set tools.direct keep MCP
+	// tools advertised at the top level as before.
+	if len(agent.Tools.Direct) > 0 && t.mcpTools != nil && len(agent.Tools.MCP) > 0 {
 		for _, schema := range t.mcpTools.ToolSchemas(agent.Tools.MCP) {
 			if schema.Name == "" {
 				continue
