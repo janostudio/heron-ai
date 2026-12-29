@@ -141,6 +141,23 @@ type RecordFact struct {
 	Producer types.ProducerRef
 }
 
+// IsUserTurn reports whether the turn started from a user message.
+//
+// Origin is the direct answer. Records written before Origin existed carry the
+// user's text as Input and nothing else, so a non-empty Input stands in for
+// them; a turn with neither is a Team dispatch the engine numbered as a Flow
+// turn, and counting it would make one question look like four.
+func (f FlowTurnFact) IsUserTurn() bool {
+	switch f.Origin {
+	case "user":
+		return true
+	case "":
+		return strings.TrimSpace(f.Input) != ""
+	default:
+		return false
+	}
+}
+
 // Usage returns the Flow-level token total, summed from the TeamTurns. There
 // is no Flow-level usage field in the event stream; per the consumption model
 // the consumer computes it, and this is where eval does.

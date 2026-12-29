@@ -417,7 +417,7 @@ func collectTurnUsage(facts *eval.SessionFacts, group *turnPage, out map[string]
 // to travel with the page instead of being summed by the client.
 func applyTurnFacts(view *turnPageView, turn eval.FlowTurnFact, events []storage.SessionEvent) {
 	view.Origin = turn.Origin
-	view.UserTurn = isUserTurn(turn)
+	view.UserTurn = turn.IsUserTurn()
 	if !turn.StartedAt.IsZero() {
 		started := turn.StartedAt
 		view.StartedAt = &started

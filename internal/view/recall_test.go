@@ -112,3 +112,35 @@ func TestRecallableTurnIgnoresDispatchTurns(t *testing.T) {
 	}
 	require.Equal(t, "ft_a", buildRecordResponse(facts, 0, 0, false, fieldsSummary)["recallable_turn_id"])
 }
+
+// A Team dispatch leaves a FlowTurn behind with no Origin, no Input and no
+// timestamps. It is not a user turn, so it must not hide the question before
+// it: the control has to stay on the last finished user turn.
+func TestRecallableTurnSkipsLegacyBypassTurns(t *testing.T) {
+	bypass := eval.FlowTurnFact{FlowTurnID: "ft_dispatch"}
+	facts := &eval.SessionFacts{
+		FlowSessionID: "fs_recall",
+		Events:        []storage.SessionEvent{recordEvent(1, types.EventFlowTurnEnded, "ft_a", nil)},
+		FlowTurns:     turnFacts(userTurn("ft_a", true), bypass),
+	}
+	response := buildRecordResponse(facts, 0, 0, false, fieldsSummary)
+	assert.Equal(t, "ft_a", response["recallable_turn_id"])
+	// The bypass turn still counts as an internal turn, not a question.
+	factsView := response["facts"].(factsView)
+	assert.Equal(t, 1, factsView.Turns)
+	assert.Equal(t, 1, factsView.InternalTurns)
+}
+
+// A bypass turn after a still-running user turn does not make that question
+// recallable: the latest user turn is unfinished, so there is no candidate.
+func TestRecallableTurnStaysEmptyAfterBypassFollowingRunningUserTurn(t *testing.T) {
+	running := eval.FlowTurnFact{FlowTurnID: "ft_run", Origin: "user", Input: "还在跑"}
+	bypass := eval.FlowTurnFact{FlowTurnID: "ft_dispatch"}
+	facts := &eval.SessionFacts{
+		FlowSessionID: "fs_recall",
+		Events:        []storage.SessionEvent{recordEvent(1, types.EventFlowTurnStarted, "ft_run", map[string]any{"input": "还在跑"})},
+		FlowTurns:     turnFacts(running, bypass),
+	}
+	response := buildRecordResponse(facts, 0, 0, false, fieldsSummary)
+	assert.Equal(t, "", response["recallable_turn_id"])
+}
