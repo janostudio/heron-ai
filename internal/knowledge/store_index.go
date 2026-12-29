@@ -13,9 +13,15 @@ import (
 
 // Index size thresholds. A topic index lists at most topicIndexEntryLimit
 // entries; a larger index logs a warning after it is written.
+//
+// rootIndexTopicLimit is how many topics the root index lists inline. Above it
+// the full list moves into per-letter shards under index/<letter>.md and the
+// root index only links the shards, so the root index stays bounded however
+// many topics the workspace accumulates (661 topics = 138 KB in one file).
 const (
 	topicIndexEntryLimit = 30
 	topicIndexWarnBytes  = 8 * 1024
+	rootIndexTopicLimit  = 200
 )
 
 func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
@@ -60,7 +66,36 @@ func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
 		if err := s.rebuildTopicIndex(topic, group); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s/index.md) — %d %s\n", topic, topic, len(group), pluralEntries(len(group)))
+	}
+	if len(topics) > rootIndexTopicLimit {
+		// Large workspace: shard the topic list by first letter under index/.
+		// The root index only links the shards, keeping it small.
+		shards := map[string][]string{}
+		for _, topic := range topics {
+			key := shardKey(topic)
+			shards[key] = append(shards[key], topic)
+		}
+		keys := make([]string, 0, len(shards))
+		for key := range shards {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			var shard strings.Builder
+			_, _ = fmt.Fprintf(&shard, "# Knowledge Index · %s\n\n", key)
+			for _, topic := range shards[key] {
+				_, _ = fmt.Fprintf(&shard, "- [%s](%s/index.md) — %d %s\n", topic, topic, len(byTopic[topic]), pluralEntries(len(byTopic[topic])))
+			}
+			if err := s.files.Write(filepath.Join(s.root, "index", key+".md"), []byte(shard.String())); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(&rootIndex, "- [%s](index/%s.md) — %d topics\n", key, key, len(shards[key]))
+		}
+		rootIndex.WriteString("\n> The topic list is split by first letter under index/<letter>.md; each topic lives at <topic>/index.md.\n")
+	} else {
+		for _, topic := range topics {
+			_, _ = fmt.Fprintf(&rootIndex, "- [%s](%s/index.md) — %d %s\n", topic, topic, len(byTopic[topic]), pluralEntries(len(byTopic[topic])))
+		}
 	}
 	if len(tagGroups) > 0 {
 		tags := make([]string, 0, len(tagGroups))
@@ -68,14 +103,23 @@ func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
 			tags = append(tags, tag)
 		}
 		sort.Strings(tags)
-		rootIndex.WriteString("\n## Tags\n\n")
+		// Tag pages live under .tags/ and their index is .tags/index.md: the
+		// root index only lists topics. Listing every tag slug in the root
+		// index made it grow with the number of tags (1700+ pages in a large
+		// workspace) rather than with the number of topics.
+		var tagIndex strings.Builder
+		tagIndex.WriteString("# Knowledge Tags\n\n")
+		tagIndex.WriteString("> Generated index of tag pages under .tags/.\n\n")
 		for _, tag := range tags {
 			group := tagGroups[tag]
 			sort.SliceStable(group, func(i, j int) bool { return group[i].ID < group[j].ID })
 			if err := s.rebuildTagPage(tag, group); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(&rootIndex, "- [%s](.tags/%s.md) — %d %s\n", tag, tag, len(group), pluralEntries(len(group)))
+			_, _ = fmt.Fprintf(&tagIndex, "- [%s](.tags/%s.md) — %d %s\n", tag, tag, len(group), pluralEntries(len(group)))
+		}
+		if err := s.files.Write(filepath.Join(s.root, ".tags", "index.md"), []byte(tagIndex.String())); err != nil {
+			return err
 		}
 	}
 	if len(untopiced) > 0 {
@@ -232,6 +276,18 @@ func (s *MarkdownStore) rebuildTagPage(tag string, entries []types.KnowledgeEntr
 		_, _ = fmt.Fprintf(&builder, "- [[%s|%s]] — %s\n", ref, title, entry.Summary)
 	}
 	return s.files.Write(filepath.Join(s.root, ".tags", tag+".md"), []byte(builder.String()))
+}
+
+// shardKey maps a topic slug to its shard file name (first letter or digit).
+func shardKey(topic string) string {
+	if topic == "" {
+		return "_"
+	}
+	r := rune(topic[0])
+	if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+		return string(r)
+	}
+	return "_"
 }
 
 func pluralEntries(count int) string {

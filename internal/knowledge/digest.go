@@ -23,6 +23,10 @@ const (
 	defaultMaxSourceChars = 4000
 	defaultMaxBatchChars  = 48000
 	maxRelatedEntries     = 8
+	// maxKnownTopics caps the topic slug list shown to the summarizer: enough
+	// to cover the live topics, bounded so a large workspace cannot grow the
+	// prompt without limit.
+	maxKnownTopics = 120
 
 	// maxSessionEntries caps how many entries one session may add in one learn
 	// pass, so a long session cannot flood the knowledge base.
@@ -396,6 +400,9 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 	// still advances on the next one instead of re-spending its whole budget on
 	// the same documents.
 	newEntries := 0
+	// The workspace's existing topic slugs: shown to the summarizer so it
+	// reuses a topic instead of inventing a near-synonym for the same subject.
+	knownTopics := s.knownTopics(ctx, visibleRoots)
 	capWarning := func() string {
 		return fmt.Sprintf(
 			"session %s reached the per-session entry cap (%d new entries); remaining events stay unlearned for the next pass",
@@ -416,7 +423,7 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 		teamGoal := s.resolveTeamGoal(owners["team"], &result)
 		ruleText := s.resolveBatchRule(ctx, owners, model, ruleCache, &result)
 		related := s.relatedEntries(ctx, sources, owners)
-		docs, err := summarizer.SummarizeLayered(ctx, sources, related, agentGoal, teamGoal, ruleText)
+		docs, err := summarizer.SummarizeLayeredWithTopics(ctx, sources, related, agentGoal, teamGoal, ruleText, knownTopics)
 		if err != nil {
 			result.Status = LearnStatusFailed
 			result.Error = fmt.Sprintf("summarize knowledge: %v", err)
@@ -892,6 +899,37 @@ func (s *DigestService) relatedEntries(ctx context.Context, sources []LayeredSou
 		hints[i] = candidate.entry
 	}
 	return hints
+}
+
+// knownTopics collects the distinct topic slugs in the visible knowledge roots
+// (sorted, capped) so the summarizer can reuse an existing topic.
+func (s *DigestService) knownTopics(ctx context.Context, roots []string) []string {
+	seen := map[string]struct{}{}
+	for _, root := range roots {
+		entries, err := NewMarkdownStore(s.files, root).Load(ctx)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.Status != "active" {
+				continue
+			}
+			topic := normalizeTopic(entry.Topic)
+			if topic == "" {
+				continue
+			}
+			seen[topic] = struct{}{}
+		}
+	}
+	topics := make([]string, 0, len(seen))
+	for topic := range seen {
+		topics = append(topics, topic)
+	}
+	sort.Strings(topics)
+	if len(topics) > maxKnownTopics {
+		topics = topics[:maxKnownTopics]
+	}
+	return topics
 }
 
 // eventFragments renders the new events into budgeted source fragments.

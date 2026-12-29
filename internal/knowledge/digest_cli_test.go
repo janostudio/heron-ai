@@ -192,7 +192,6 @@ func TestParseKnowledgeMarkdownRejectsTopicWithSeparators(t *testing.T) {
 
 func TestParseKnowledgeMarkdownRejectsInvalidMetadata(t *testing.T) {
 	cases := map[string]string{
-		"missing kind":       "---\ntopic: t\nconfidence: high\ntitle: X\n---\n\nBody",
 		"unknown kind":       "---\nkind: opinion\ntopic: t\nconfidence: high\ntitle: X\n---\n\nBody",
 		"missing topic":      "---\nkind: fact\nconfidence: high\ntitle: X\n---\n\nBody",
 		"missing confidence": "---\nkind: fact\ntopic: t\ntitle: X\n---\n\nBody",
@@ -203,6 +202,17 @@ func TestParseKnowledgeMarkdownRejectsInvalidMetadata(t *testing.T) {
 		if _, err := parseKnowledgeMarkdown(md, "s1"); err == nil {
 			t.Fatalf("%s: expected parse error", name)
 		}
+	}
+}
+
+func TestParseKnowledgeMarkdownDefaultsMissingKindToFact(t *testing.T) {
+	md := "---\ntopic: t\nconfidence: high\ntitle: X\n---\n\nBody"
+	draft, err := parseKnowledgeMarkdown(md, "s1")
+	if err != nil {
+		t.Fatalf("missing kind must fall back to fact, got error: %v", err)
+	}
+	if draft.Entry.Kind != "fact" {
+		t.Fatalf("kind = %q, want fact", draft.Entry.Kind)
 	}
 }
 

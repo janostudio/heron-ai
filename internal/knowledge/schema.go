@@ -234,8 +234,8 @@ func normalizeModelFrontmatter(text string) string {
 			default:
 				inBlock = false
 			}
-			field := strings.TrimSpace(key)
-			if (field == "title" || field == "summary" || field == "topic" || field == "kind") && needsScalarQuoting(trimmedValue) {
+			field := strings.ToLower(strings.TrimSpace(key))
+			if isScalarQuotableField(field) && needsScalarQuoting(trimmedValue) {
 				line = key + ": '" + strings.ReplaceAll(trimmedValue, "'", "''") + "'"
 			}
 			if isListFrontmatterField(field) {
@@ -244,6 +244,7 @@ func normalizeModelFrontmatter(text string) string {
 				}
 			}
 		}
+		line = closeBracketKeys(line)
 		fm = append(fm, line)
 	}
 	out := make([]string, 0, len(fm)+2+len(lines)-end-1)
@@ -262,6 +263,44 @@ func isListFrontmatterField(field string) bool {
 	default:
 		return false
 	}
+}
+
+// isScalarQuotableField reports whether a frontmatter key holds a plain
+// scalar that must be quoted when it contains YAML-significant characters.
+// List-valued keys (keys/tags/updates/basis) and block-valued keys are not
+// quoted here.
+func isScalarQuotableField(field string) bool {
+	switch field {
+	case "title", "summary", "topic", "kind", "confidence", "status", "expires_at", "source", "updated_at", "created_at", "owner":
+		return true
+	default:
+		return false
+	}
+}
+
+// closeBracketKeys repairs a list-valued keys/tags line whose flow sequence
+// is missing its closing `]` (the model sometimes stops mid-list).
+func closeBracketKeys(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return line
+	}
+	key, _, ok := strings.Cut(line, ":")
+	if !ok {
+		return line
+	}
+	k := strings.ToLower(strings.TrimSpace(key))
+	if k != "keys" && k != "tags" && k != "keywords" && k != "updates" {
+		return line
+	}
+	v := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
+	if !strings.HasPrefix(v, "[") {
+		return line
+	}
+	if strings.HasSuffix(v, "]") {
+		return line
+	}
+	return strings.TrimRight(line, " \t") + "]"
 }
 
 // quoteFlowListElements rewrites a one-line flow list so elements carrying

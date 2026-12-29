@@ -222,7 +222,10 @@ func TestRebuildIndexWritesTagPagesSkippedByLoad(t *testing.T) {
 	require.Contains(t, string(tagPage), "[[guide/a|Page A]]")
 	rootIndex, err := files.Read(".agents/knowledge/index.md")
 	require.NoError(t, err)
-	require.Contains(t, string(rootIndex), "[shared](.tags/shared.md)")
+	require.NotContains(t, string(rootIndex), ".tags/", "tag pages are indexed under .tags/index.md, not the root index")
+	tagIndex, err := files.Read(".agents/knowledge/.tags/index.md")
+	require.NoError(t, err)
+	require.Contains(t, string(tagIndex), "[shared](.tags/shared.md)")
 
 	entries, err := store.Load(ctx)
 	require.NoError(t, err)
@@ -466,9 +469,9 @@ func TestReindexCountsDistinctTagsAndRefreshesGeneratedIndexes(t *testing.T) {
 	require.Equal(t, 2, stats.ActiveTags)
 	require.True(t, files.Exists(".agents/knowledge/.tags/fresh.md"),
 		"reindex must refresh generated tag pages")
-	rootIndex, err := files.Read(".agents/knowledge/index.md")
+	tagIndex, err := files.Read(".agents/knowledge/.tags/index.md")
 	require.NoError(t, err)
-	require.Contains(t, string(rootIndex), "fresh")
+	require.Contains(t, string(tagIndex), "fresh")
 }
 
 func TestVisibleRootsIncludeOwnTreesBeforeDirectoryExists(t *testing.T) {
