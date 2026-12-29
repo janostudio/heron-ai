@@ -98,8 +98,13 @@
         "reply": "已经开始执行，先等它跑完。",
         "text": "{\"reply\":\"已经开始执行，先等它跑完。\",\"next\":{\"action\":\"proceed\"}}",
         "usage": {
-          "prompt_tokens": 120,
-          "completion_tokens": 40
+          "prompt_tokens": 1000,
+          "completion_tokens": 40,
+          "prompt_cache_hit_tokens": 900,
+          "prompt_cache_miss_tokens": 100,
+          "cache_read_input_tokens": 900,
+          "cache_reported": true,
+          "cache_hit_rate": 90
         }
       },
       "call_id": "runner"

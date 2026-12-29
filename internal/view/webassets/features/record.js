@@ -1,7 +1,7 @@
 /* One conversation, read-only: the record fetch and its paging cache, the
  * interrupted-turn recovery, the KPI strip and the timeline. */
 import { clear, el, icon, link, tag, text } from "../core/dom.js";
-import { cacheRate, clock, elapsed, eventClass, relativeTime, tokenCount } from "../core/format.js";
+import { cacheHitPercent, cacheRate, clock, elapsed, eventClass, relativeTime, tokenCount } from "../core/format.js";
 import { paintHighlight } from "../core/code.js";
 import { app, sidebar } from "../core/refs.js";
 import { activeSessionID, activeTaskKey, askSlot, chatFollow, currentMode, currentRecord, scrollToBottom, topologyState, setActiveSessionID, setActiveTurns, setChatFollow, setCurrentMode, setCurrentRecord, setScrollToBottom, setTopologyState } from "../core/state.js";
@@ -470,13 +470,17 @@ function refreshTaskTopology(record) {
  * numbers stood still until a reload. */
 export var headerStats = null;
 
-/* The stream reports usage that the snapshot predates. Once a live event
- * carries cache counters — flagged or non-zero, the same rule Go's
- * TokenUsage.CacheHitRate applies — the card stops treating the totals as
- * unreported and paints a rate over the accumulated prompt tokens. */
-export function markLiveCacheReported() {
+/* The stream reports usage that the snapshot predates. Its cache_reported is
+ * the one Go projected (TokenUsage.CacheHitRate), and live events fold into the
+ * session's flag with the same AND Accumulate uses: the aggregate counts as
+ * reported only when the snapshot and every live response reported. */
+export function markLiveCacheReported(reported) {
   if (!headerStats) { return; }
-  headerStats.values.liveCacheReported = true;
+  var values = headerStats.values;
+  values.liveCacheReported = values.liveCacheSeen
+    ? (values.liveCacheReported && reported === true)
+    : reported === true;
+  values.liveCacheSeen = true;
   if (headerStats.refresh) { headerStats.refresh(); }
 }
 
@@ -1011,7 +1015,8 @@ export function paintRecord(sessionID, record, topology) {
       cacheMiss: facts.cache_miss_tokens || 0,
       cacheReported: Boolean(facts.cache_reported),
       cacheHitRate: facts.cache_hit_rate || 0,
-      liveCacheReported: false
+      liveCacheReported: false,
+      liveCacheSeen: false
     }
   };
   // Painted by CSS off body.turn-active: the stream owns that class, so the
@@ -1054,9 +1059,19 @@ export function paintRecord(sessionID, record, topology) {
     row("\u8f93\u51fa", tokenCount(values.output || 0));
     row("\u5de5\u5177", String(values.tools || 0));
     var cacheHit = Math.max(values.cacheHitPrompt || 0, values.cacheHitRead || 0);
-    var reported = values.liveCacheReported || values.cacheReported;
-    var rate = values.liveCacheReported
-      ? (values.input > 0 ? cacheHit / values.input * 100 : 0)
+    /* Snapshot and live fold with AND (Go Accumulate). Only once live events
+       arrived can the snapshot's rate go stale; the merged rate then uses the
+       Go CacheHitRate formula (hit over prompt tokens, clamped). */
+    /* An empty snapshot contributes nothing to the AND — the first live
+       response supplies the flag, the same way Go's Accumulate adopts the first
+       non-empty usage. */
+    var snapshotHasUsage = (values.input || 0) > 0 || (values.output || 0) > 0 ||
+      cacheHit > 0 || (values.cacheMiss || 0) > 0;
+    var reported = values.liveCacheSeen
+      ? ((snapshotHasUsage ? values.cacheReported : true) && values.liveCacheReported)
+      : values.cacheReported;
+    var rate = values.liveCacheSeen
+      ? cacheHitPercent(cacheHit, values.input)
       : values.cacheHitRate;
     row("\u7f13\u5b58\u547d\u4e2d", cacheRate(reported, rate) || "\u2014");
     row("\u547d\u4e2d / \u672a\u547d\u4e2d",

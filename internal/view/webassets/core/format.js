@@ -106,6 +106,16 @@ export function tokenCount(value) {
 // cacheRate 把一个 Go 侧投影好的命中率（cache_hit_rate，分母是完整 prompt
 // token、已封顶 100%）渲染成百分比。reported 为假说明 provider 根本没报缓存
 // 字段，此时返回空串让调用方显示 "—"，不要用 0% 冒充"没命中"。
+// cacheHitPercent 把命中的 token 与 prompt token 按 Go TokenUsage.CacheHitRate 的
+// 同一公式算成百分比（0..100 封顶）。只在客户端合并多条事件时才用它；单条或
+// 页面投影的命中率直接读 Go 给的 cache_hit_rate。
+export function cacheHitPercent(hit, prompt) {
+  var total = Number(prompt) || 0;
+  if (total <= 0) { return 0; }
+  var pct = (Number(hit) || 0) / total * 100;
+  return Math.max(0, Math.min(100, pct));
+}
+
 export function cacheRate(reported, rate) {
   if (!reported) { return ""; }
   var pct = Math.min(100, Math.max(0, Number(rate) || 0));

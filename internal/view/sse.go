@@ -84,7 +84,7 @@ func (s *SSEWriter) WriteSessionEvent(event storage.SessionEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	data, err := json.Marshal(event)
+	data, err := json.Marshal(withProjectedUsage(event))
 	if err != nil {
 		return err
 	}

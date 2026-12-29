@@ -1,7 +1,7 @@
 /* A turn drawn once it is on disk: messages, tools, folded processes, delivery
  * and recall, approvals, and the chat the record page paints. */
 import { clear, el, icon, tag, text } from "../core/dom.js";
-import { cacheRate, clock, elapsed, stamp, tokenCount } from "../core/format.js";
+import { cacheHitPercent, cacheRate, clock, elapsed, stamp, tokenCount } from "../core/format.js";
 import { copyText, messageCopyButton, paintCode, renderCode, renderMarkdown } from "../core/render.js";
 import { languageForPath, parseJsonText } from "../core/code.js";
 import { shell } from "../core/refs.js";
@@ -659,10 +659,9 @@ export function fillTurnUsage(turns, index) {
       turn.completionTokens = extra.usage.completion_tokens || 0;
       turn.cacheHitTokens = extra.usage.cache_hit_tokens || 0;
       turn.cacheMissTokens = extra.usage.cache_miss_tokens || 0;
-      turn.cacheReported = extra.usage.cache_reported === true ||
-        (extra.usage.cache_hit_tokens || 0) > 0 || (extra.usage.cache_miss_tokens || 0) > 0;
-      turn.cacheHitRate = extra.usage.cache_hit_rate ||
-        (extra.usage.prompt_tokens > 0 ? (extra.usage.cache_hit_tokens || 0) / extra.usage.prompt_tokens * 100 : 0);
+      turn.cacheReported = extra.usage.cache_reported === true;
+      turn.hasHitRate = Object.prototype.hasOwnProperty.call(extra.usage, "cache_hit_rate");
+      turn.cacheHitRate = extra.usage.cache_hit_rate || 0;
     }
     if (!turn.models.length && extra.models) { turn.models = extra.models; }
   });
@@ -718,9 +717,7 @@ export function groupByTurn(events) {
       // 否则命中率会翻倍。
       turn.cacheHitTokens += Math.max(usage.prompt_cache_hit_tokens || 0, usage.cache_read_input_tokens || 0);
       turn.cacheMissTokens += usage.prompt_cache_miss_tokens || 0;
-      var reported = usage.cache_reported === true ||
-        (usage.prompt_cache_hit_tokens || 0) > 0 || (usage.cache_read_input_tokens || 0) > 0 ||
-        (usage.cache_creation_input_tokens || 0) > 0;
+      var reported = usage.cache_reported === true;
       turn.cacheReported = turn.seenUsage ? (turn.cacheReported && reported) : reported;
       turn.seenUsage = true;
     }
@@ -2559,6 +2556,7 @@ export function turnFoot(turnSpan, turn) {
     prompt: turn.promptTokens || 0, completion: turn.completionTokens || 0,
     hit: turn.cacheHitTokens || 0, miss: turn.cacheMissTokens || 0,
     reported: turn.cacheReported === true,
+    hasHitRate: turn.hasHitRate === true,
     hitRate: turn.cacheHitRate || 0,
     models: (turn.models || []).slice()
   };
@@ -2571,7 +2569,9 @@ export function turnFoot(turnSpan, turn) {
   var title = "\u8f93\u5165 / \u8f93\u51fa token";
   var text = (usage.models.length ? usage.models.join(", ") + " \u00b7 " : "") +
     tokenCount(usage.prompt) + " / " + tokenCount(usage.completion);
-  var computedRate = usage.hitRate || (usage.prompt > 0 ? usage.hit / usage.prompt * 100 : 0);
+  /* A projected rate is authoritative even when it is 0 (reported, zero hits);
+     only turns summed from events recompute it from their own totals. */
+  var computedRate = usage.hasHitRate ? usage.hitRate : cacheHitPercent(usage.hit, usage.prompt);
   var rate = usage.reported ? cacheRate(true, computedRate) : "";
   if (rate) {
     title += "\uff0c\u5176\u4e2d\u7f13\u5b58\u547d\u4e2d " + tokenCount(usage.hit);

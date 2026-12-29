@@ -759,6 +759,7 @@ func truncateRunes(s string, limit int) string {
 }
 
 func projectEvent(event storage.SessionEvent) eventView {
+	payload := withProjectedUsage(event).Payload
 	view := eventView{
 		Seq:           event.Seq,
 		Type:          event.Type,
@@ -770,9 +771,9 @@ func projectEvent(event storage.SessionEvent) eventView {
 		CallID:        event.CallID,
 		CallType:      event.CallType,
 		CreatedAt:     event.CreatedAt,
-		Payload:       event.Payload,
+		Payload:       payload,
 	}
-	if encoded, err := json.Marshal(event.Payload); err == nil && len(encoded) > maxPayloadBytes {
+	if encoded, err := json.Marshal(payload); err == nil && len(encoded) > maxPayloadBytes {
 		view.Payload = map[string]any{
 			"truncated": true,
 			"bytes":     len(encoded),

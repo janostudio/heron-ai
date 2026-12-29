@@ -22,12 +22,27 @@ func TestUsageFromAnyCacheReported(t *testing.T) {
 		require.False(t, usage.CacheReported)
 	})
 
-	t.Run("camelCase flag and cache_read counter", func(t *testing.T) {
-		usage := usageFromAny(map[string]any{"CacheReported": true})
-		require.True(t, usage.CacheReported)
-		usage = usageFromAny(map[string]any{"cache_read_input_tokens": float64(3)})
+	t.Run("snake_case counters report the cache", func(t *testing.T) {
+		usage := usageFromAny(map[string]any{"cache_read_input_tokens": float64(3)})
 		require.True(t, usage.CacheReported)
 		usage = usageFromAny(map[string]any{"cache_creation_input_tokens": float64(2)})
 		require.True(t, usage.CacheReported)
+	})
+
+	t.Run("camelCase keys report the cache too", func(t *testing.T) {
+		usage := usageFromAny(map[string]any{"CacheReported": true})
+		require.True(t, usage.CacheReported)
+
+		usage = usageFromAny(map[string]any{"PromptCacheHitTokens": float64(4)})
+		require.True(t, usage.CacheReported)
+		require.Equal(t, 4, usage.PromptCacheHitTokens)
+
+		usage = usageFromAny(map[string]any{"CacheReadInputTokens": float64(3)})
+		require.True(t, usage.CacheReported)
+		require.Equal(t, 3, usage.CacheReadInputTokens)
+
+		usage = usageFromAny(map[string]any{"CacheCreationInputTokens": float64(2)})
+		require.True(t, usage.CacheReported)
+		require.Equal(t, 2, usage.CacheCreationInputTokens)
 	})
 }
