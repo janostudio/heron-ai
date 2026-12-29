@@ -51,6 +51,8 @@ Conflict and dedup rules:
 - When the same subject exists in both flow and a private layer, the private layer wins for readers of that layer; the flow entry still exists.
 - When two entries contradict, write the conflict in Notes naming the other entry id; never silently overwrite.
 - When the content is equivalent to an existing flow entry, do not copy it into the private layer: keep only the delta and link the flow entry in the body with [[<flow-id>]].
+- One fact, one entry: if a document restates an existing entry (same conclusion in different wording, even under a different title), update that entry (put its id in the updates list) instead of emitting a near-duplicate. Never emit several entries that say the same thing with different titles.
+- The private layer is for role-specific rules, procedures, preferences and decisions only. A goal-independent fact or lesson (about tools, flags, pipelines, engines) belongs in flow even when the source session came from one agent.
 
 ## Output format (STRICT)
 Emit one or more Markdown documents. Separate consecutive documents with a line containing exactly ---KNOWLEDGE---. Each document starts with a YAML frontmatter and has the sections below. No preamble, no extra text, no code fences.
@@ -93,10 +95,27 @@ updates: [ <existing entry id> ]
 // need those entries as input: asking the model to mark conflicts it cannot
 // see is an instruction it can only invent an answer to.
 const layeredSummarizerUserTemplate = `Distill the following candidate sources into one or more Knowledge entries. Each source is prefixed with its layer.
-%[1]s
+%[1]s%[2]s
 <candidate_sources>
-%[2]s
+%[3]s
 </candidate_sources>`
+
+// formatKnownTopics lists the topic slugs already in use so the summarizer can
+// reuse one instead of inventing a near-synonym. Empty when the workspace has
+// no topics yet, in which case the block is omitted entirely.
+func formatKnownTopics(topics []string) string {
+	if len(topics) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Existing topics (reuse one of these when it fits; no near-synonyms):\n")
+	for _, topic := range topics {
+		b.WriteString("- ")
+		b.WriteString(topic)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
 
 // layeredSeparator marks the boundary between consecutive Knowledge documents
 // in a layered summarizer response.
@@ -203,6 +222,13 @@ func orUndeclared(value string) string {
 // empty strings leave the request byte-for-byte identical to the plain call.
 // A custom system prompt never gets the goal or rule sections appended.
 func (s *KnowledgeSummarizer) SummarizeLayered(ctx context.Context, sources []LayeredSource, active []ActiveEntry, agentGoal, teamGoal, rule string) ([]string, error) {
+	return s.SummarizeLayeredWithTopics(ctx, sources, active, agentGoal, teamGoal, rule, nil)
+}
+
+// SummarizeLayeredWithTopics is SummarizeLayered plus the workspace's existing
+// topic slugs, shown to the model so it reuses a topic instead of creating a
+// near-synonym for the same subject.
+func (s *KnowledgeSummarizer) SummarizeLayeredWithTopics(ctx context.Context, sources []LayeredSource, active []ActiveEntry, agentGoal, teamGoal, rule string, topics []string) ([]string, error) {
 	if len(sources) == 0 {
 		return nil, errors.New("knowledge summarizer: no candidate sources")
 	}
@@ -226,7 +252,7 @@ func (s *KnowledgeSummarizer) SummarizeLayered(ctx context.Context, sources []La
 	}
 	messages := []types.Message{
 		{Role: "system", Content: systemPrompt},
-		{Role: "user", Content: fmt.Sprintf(layeredSummarizerUserTemplate, formatActiveEntries(active), material)},
+		{Role: "user", Content: fmt.Sprintf(layeredSummarizerUserTemplate, formatActiveEntries(active), formatKnownTopics(topics), material)},
 	}
 
 	resp, err := s.model.Chat(ctx, messages, nil, s.config)

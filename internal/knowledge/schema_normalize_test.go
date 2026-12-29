@@ -68,7 +68,7 @@ func TestParseKnowledgeMarkdownNormalizesEqualsAndAtTitle(t *testing.T) {
 
 func TestParseKnowledgeMarkdownNormalizeKeepsValidation(t *testing.T) {
 	cases := map[string]string{
-		"missing kind": "---\ntopic=t\ntitle=@x\nsummary: s\nconfidence: high\n---\n\nBody",
+		"unknown kind": "---\nkind: opinion\ntopic=t\ntitle=@x\nsummary: s\nconfidence: high\n---\n\nBody",
 		"empty body":   "---\nkind: fact\ntopic=t\ntitle=@x\nsummary: s\nconfidence: high\n---\n\n",
 	}
 	for name, md := range cases {

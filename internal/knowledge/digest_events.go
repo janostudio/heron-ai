@@ -233,6 +233,12 @@ func parseKnowledgeMarkdown(md, sessionID string) (knowledgeDraft, error) {
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(meta.Kind))
+	if kind == "" {
+		// A missing kind is a formatting slip, not a bad entry: the body is
+		// still usable knowledge. Default to fact rather than discarding the
+		// whole document (an unknown non-empty kind is still rejected).
+		kind = "fact"
+	}
 	if !ValidKnowledgeKind(kind) {
 		return knowledgeDraft{}, fmt.Errorf("invalid or missing kind %q; want one of %s", meta.Kind, strings.Join(KnowledgeKinds, ", "))
 	}
