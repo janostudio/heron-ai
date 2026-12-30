@@ -3,6 +3,49 @@
 Heron is a multi-agent orchestration engine with a three-layer orchestration
 model. `Call` is a Team execution item, not an additional orchestration layer.
 
+## Design stance
+
+The three-layer shape is not the only way to build this; these are the
+constraints the tree is built to keep.
+
+**Orchestration is the artifact and the loop stays small.** A Flow is a YAML
+file: which Team runs, what it receives, where its output goes. Changing the
+shape of a pipeline is a config edit, and a finished run can be re-read,
+diffed and replayed from plain files.
+
+**A conclusion carries its evidence.** Everything that crosses a Team or call
+boundary is a `SharedRecord` envelope (`pkg/types/record.go`): `kind` / `name` /
+`summary` / `data`, a `producer` ref resolved down to the call turn, a `basis`
+list of `BasisRef` (workspace path + revision + line range + excerpt, or the
+source turn and tool call), a `revision` and a `status`. The envelope is
+append-only: a retracted conclusion is republished as `invalidated`, a
+`superseded` version no longer counts as current, and a `pending` record marks a
+progress line rather than an answer — a consumer must not read it as one.
+Flow-scope records are additionally appended to `evidence.jsonl`
+(`internal/storage/evidence.go`), so the conclusions of a finished run stay
+auditable. The engine owns the envelope and the status machine; it does not
+police the content. A deployment that wants "no record, no claim" writes that as
+a contract — the schema-gate pattern is in
+`builtin/skills/heron-ai-config/references/roles.md`.
+
+**Collaboration is contracted, not negotiated.** An Agent reaches another Team
+only through the `Team` / `ListTeams` / `Spawn` tools and the Flow's
+`can_activate`; a dispatch names the records it carries (`records: [...]`), and
+the producing Team's `output.description` tells the consumer how to read them.
+There is no `handoffs` field and no runtime peer negotiation: who dispatches to
+whom stays in configuration, which is what keeps the delegation readable,
+diffable and replayable. A peer-to-peer swarm is not expressible in this model
+today — see ROADMAP.
+
+**The harness is itself configuration.** `Define` writes `.agents/` through a
+staged tree, loader validation, a commit and a reload, under a cross-process
+lock (see Configuration Lifecycle below), so an Agent can change its own
+definition without a human editing files. `heron eval` runs a workspace's
+configuration through `heron --json-rpc` and judges it with deterministic
+checks: the harness measuring itself. `heron knowledge` distills finished
+sessions into Markdown entries: the harness remembering. All three exist; the
+loop that would connect them (evaluate, rewrite, re-evaluate) is not built yet.
+
 ## Runtime Model
 
 ```

@@ -52,6 +52,27 @@ user message
   Skills and rules it references into one artifact with a manifest and a
   dependency closure — and never packs your `models.json`, and never packs
   knowledge (knowledge is where private data accumulates; there is no opt-in).
+- **Conclusions carry their evidence.** What crosses a layer boundary is a
+  `SharedRecord`, not a paraphrase: who produced it (down to the call turn), on
+  what grounds (`basis` points back to a file and line range, or to one turn's
+  tool call), and which revision. Records are append-only — a retracted
+  conclusion is republished as `invalidated`, a producer that is still running
+  only reaches `pending`, and no downstream reader may take that for an answer.
+  Flow-scope records are also appended to `evidence.jsonl`, so a finished run
+  can still be checked against where each conclusion came from.
+- **Collaboration is contracted.** Who dispatches to whom is configuration:
+  when to dispatch, which records to carry, which record comes back, what counts
+  as passing. An Agent reaches another Team only through the `Team` /
+  `ListTeams` / `Spawn` tools and the Flow's `can_activate` — there is no
+  `handoffs` field and no runtime-negotiated division of labour, because a
+  negotiated branch cannot be replayed.
+- **The harness can rewrite itself.** `Define` lets an Agent write `.agents/`
+  directly (validate first, commit second; a broken edit never touches the
+  tree), `heron eval` runs authored cases against that configuration and judges
+  them with deterministic checks (the `heron-eval` skill writes the cases), and
+  `heron knowledge` distills finished sessions back into knowledge. Rewrite,
+  measure, remember — all three parts exist; wiring them into one automatic loop
+  has not been done, see [ROADMAP](ROADMAP.md).
 
 ## Quick start
 
@@ -217,10 +238,10 @@ Package layout, the full data model, and where each fact lands on disk are in
 | **Tools** | 21 built-in tools, 5 conditional, 1 opt-in — inventory [below](#built-in-tools) — plus custom tools and MCP servers |
 | **Run modes** | HTTP server with SSE and a bundled Web UI (`--serve`) · TUI · one-shot `--prompt` · long-lived JSON-RPC over stdin/stdout · IM transport (`--im` for Feishu / WeCom) · `stream-json` client |
 | **Team packages** | `heron teams` lists installed packages; `add` / `remove` / `export` manage them, with manifest, dependency closure and script review |
-| **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt` |
+| **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt`. Retrieval is agentic search: the model finds entries with `Read` / `Grep` / `Glob`, and the engine injects no bodies |
 | **Built-in skills** | `heron skill` reads and runs the Skills compiled into the binary; nothing is installed into the workspace |
 | **Multimedia** | Image / file content blocks over HTTP and CLI |
-| **Storage** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`, plus `evidence.jsonl` once a Flow-scope record is published. An archived session keeps its logs gzipped and reads back transparently |
+| **Storage** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`, plus `evidence.jsonl` once a Flow-scope record is published (append-only, carries `kind` / `name` / `basis`). An archived session keeps its logs gzipped and reads back transparently |
 | **Observability** | `GET /metrics` (Prometheus text) reports turns started / finished / in flight and wake-ups fired / rescheduled / pending — process-local, reset on restart; `GET /api/health` reports readiness and sits behind the same bearer token as the rest of `/api/` |
 
 ### Built-in tools
@@ -299,8 +320,16 @@ workflow, and `web-e2e/` for the browser regression suite over the Web UI.
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md). The short version: the orchestration core is done.
-Open items are the extension runtime (Lua / WASM), a browsable docs site, and
-surfacing eval output in the CLI.
+Open items are the extension runtime (Lua / WASM), a browsable docs site,
+surfacing `internal/eval` fact derivation in CLI / TUI, and wiring
+"author cases → edit the config → re-run the same cases" into one automatic
+loop.
+
+Peer-to-peer swarm collaboration is not in the current model: scheduling is
+still the `Flow → Team → Call` hierarchy with dispatch written in configuration
+and no runtime self-organisation. Getting there starts with replacing the
+scheduling model rather than adding a field, so it sits under Future in the
+roadmap.
 
 ## License
 

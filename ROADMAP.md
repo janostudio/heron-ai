@@ -11,6 +11,9 @@
 - [x] 信号路由：`continue` / `wait_input` / `goal_achieved` / `goal_failed` / `goal_impossible`
 - [x] Team 内并行 call 与 `depends_on` 依赖
 - [x] 层间 `SharedRecord` 传递，含 `${records.*}` 模板与 flow 作用域副本
+- [x] record 带 `basis` 指回支撑证据（文件 + 版本 + 行区间，或来源轮次的工具调用）；
+      Flow 作用域副本 append-only 落在 `evidence.jsonl`，状态按
+      `active` / `pending` / `superseded` / `invalidated` 演进
 - [x] `isolated` 生命周期与嵌套深度限制
 - [x] 每轮结束保持会话可续，失败只作用于当轮
 
@@ -38,6 +41,8 @@
 - [x] MCP（stdio + http）
 - [x] 多媒体输入（图片 / 文件内容块）
 - [x] 知识：`heron knowledge` 增量学习与 `gc` 归档
+- [x] 评测：`heron eval` 拿用例跑一份配置并做确定性断言（仓库用例与用户工作区用例
+      两套；`check` 校验用例，`results` / `view` 汇总）
 - [x] Team 分享包：`heron teams` 安装 / 卸载 / 导出，含依赖闭包与脚本复核
 - [x] npm 分发（tag 触发，版本由 CI 注入）
 - [x] 文档链接检查接入 CI
@@ -49,10 +54,16 @@
 - [ ] **文档站点**：把 `docs/` 发布成可搜索的站点。当前入口是 [docs/INDEX.md](docs/INDEX.md)
 - [ ] **eval 能力对外化**：`internal/eval` 已有关联 ID 与事实派生，但还没有 CLI/TUI 入口
 - [ ] **Team 包版本与兼容性**：manifest 已声明 `version` 与 `apiVersion`，尚未做升级路径
+- [ ] **harness 自我改进闭环**：三个部件各自可用——`Define` 改 `.agents/`、`heron eval`
+      跑题判定、`heron knowledge` 沉淀——但把它们串起来的那一步今天由人（或一次对话）
+      完成：没有一条流程会拿 eval 的失败用例去改配置，再用同一批题复测
 
 ## 远期
 
 - [ ] 分布式执行：把 Team 调度扩展到多进程 / 多机
+- [ ] 蜂群式协作（swarm）：对等、无中心的多 agent 协作。现在的派发关系写在 Flow / Team
+      配置里，没有运行时发现，也没有自组织分工；这个方向要先换调度模型，不是在现有
+      结构上加字段
 - [ ] 更多 provider 协议适配
 
 ## 不打算做
