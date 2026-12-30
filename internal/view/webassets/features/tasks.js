@@ -73,6 +73,9 @@ var tasksBySession = {};
 var railOpen = readOpen();
 var railFilter = readFilter();
 var refreshTimer = 0;
+/* Expanded parents per task_key. A row only redraws when its data changes
+ * (the 600ms stream refresh), so the state lives here and not on the node. */
+var taskExpanded = new Map();
 
 /* syncTaskRail decides whether the rail is on screen. The reader's open state
  * is independent of the file preview's: both can be on, and the preview wins
@@ -114,6 +117,7 @@ export function renderTasks(sessionID) {
   if (railSession !== (sessionID || "")) {
     railFilter = "";
     writeFilter("");
+    taskExpanded = new Map();
   }
   railSession = sessionID || "";
   if (!railSession) {
@@ -235,19 +239,152 @@ function paintTasks() {
   panel.appendChild(chips);
 
   var list = el("div", { class: "task-list" });
-  var shown = tasks.filter(function (task) {
-    return !railFilter || task.state === railFilter;
+  var tree = taskTreeOf(tasks);
+  var hasShown = !railFilter || tasks.some(function (task) {
+    return task && task.state === railFilter;
   });
-  if (!shown.length) {
+  if (!hasShown) {
     list.appendChild(el("div", { class: "task-empty" }, "\u8fd9\u4e2a\u72b6\u6001\u4e0b\u6ca1\u6709\u4efb\u52a1"));
   }
-  shown.forEach(function (task) {
-    list.appendChild(taskRow(task));
+  tree.roots.forEach(function (task) {
+    var node = renderTaskNode(task, 0, tree, railFilter ? tree.keep : null, tree.forceOpen);
+    if (node) { list.appendChild(node); }
   });
   panel.appendChild(list);
 }
 
-function taskRow(task) {
+/* taskTreeOf turns the flat sidebar rows into parent/children links. A row
+ * whose parent is absent (older records, or a task not in this view) is a
+ * root; a cyclic record is broken by rendering the unreachable rows as roots. */
+function taskTreeOf(tasks) {
+  var byKey = {};
+  tasks.forEach(function (task) {
+    if (task && task.task_key) { byKey[task.task_key] = task; }
+  });
+  var childrenOf = {};
+  var roots = [];
+  tasks.forEach(function (task) {
+    if (!task || !task.task_key) { return; }
+    var parent = task.parent_task_key || "";
+    if (parent && parent !== task.task_key && byKey[parent]) {
+      if (!childrenOf[parent]) { childrenOf[parent] = []; }
+      childrenOf[parent].push(task);
+    } else {
+      roots.push(task);
+    }
+  });
+  var reachable = {};
+  function mark(key, seen) {
+    if (!key || reachable[key] || seen[key]) { return; }
+    seen[key] = true;
+    reachable[key] = true;
+    (childrenOf[key] || []).forEach(function (child) { mark(child.task_key, seen); });
+  }
+  roots.forEach(function (task) { mark(task.task_key, {}); });
+  tasks.forEach(function (task) {
+    if (task && task.task_key && !reachable[task.task_key]) {
+      roots.push(task);
+      mark(task.task_key, {});
+    }
+  });
+
+  /* A state filter keeps the matches and the chain of parents that leads to
+   * them; the parents are drawn muted so the match reads as the row. */
+  var keep = null;
+  var muted = {};
+  var forceOpen = {};
+  if (railFilter) {
+    keep = {};
+    tasks.forEach(function (task) {
+      if (!task || task.state !== railFilter) { return; }
+      var cur = task;
+      keep[cur.task_key] = true;
+      for (var guard = 0; cur && cur.parent_task_key && byKey[cur.parent_task_key] && guard < 1000; guard++) {
+        cur = byKey[cur.parent_task_key];
+        keep[cur.task_key] = true;
+      }
+    });
+    Object.keys(keep).forEach(function (key) {
+      forceOpen[key] = true;
+      if (byKey[key] && byKey[key].state !== railFilter) { muted[key] = true; }
+    });
+  }
+  /* The selected task's parents are opened so its row is on screen. */
+  var selected = taskByKey(byKey, activeTaskKey);
+  for (var guard = 0; selected && selected.parent_task_key && byKey[selected.parent_task_key] && guard < 1000; guard++) {
+    selected = byKey[selected.parent_task_key];
+    forceOpen[selected.task_key] = true;
+  }
+  return { byKey: byKey, childrenOf: childrenOf, roots: roots, keep: keep, muted: muted, forceOpen: forceOpen };
+}
+
+function taskByKey(byKey, key) {
+  return key && byKey[key] ? byKey[key] : null;
+}
+
+function renderTaskNode(task, depth, tree, keep, forceOpen) {
+  if (!task || !task.task_key) { return null; }
+  if (keep && !keep[task.task_key]) { return null; }
+  if (tree.rendered && tree.rendered[task.task_key]) { return null; }
+  if (!tree.rendered) { tree.rendered = {}; }
+  tree.rendered[task.task_key] = true;
+
+  var kids = (tree.childrenOf[task.task_key] || []).filter(function (child) {
+    return !keep || keep[child.task_key];
+  });
+  var expanded = kids.length ? taskExpandedOf(task, tree, forceOpen) : false;
+
+  var node = el("div", { class: "task-node", "data-depth": String(depth) });
+  var head = el("div", { class: "task-node-head" });
+  if (kids.length) {
+    var toggle = el("button", {
+      type: "button",
+      class: "task-toggle",
+      "aria-expanded": expanded ? "true" : "false",
+      "aria-label": expanded ? "\u6536\u8d77\u5b50\u4efb\u52a1" : "\u5c55\u5f00\u5b50\u4efb\u52a1",
+      title: expanded ? "\u6536\u8d77\u5b50\u4efb\u52a1" : "\u5c55\u5f00\u5b50\u4efb\u52a1"
+    }, icon("caret", true));
+    toggle.addEventListener("click", function () {
+      taskExpanded.set(task.task_key, !expanded);
+      paintTasks();
+    });
+    head.appendChild(toggle);
+  }
+  head.appendChild(taskRow(task, !!tree.muted[task.task_key]));
+  node.appendChild(head);
+
+  if (kids.length && expanded) {
+    var children = el("div", { class: "task-children" });
+    kids.forEach(function (child) {
+      var childNode = renderTaskNode(child, depth + 1, tree, keep, forceOpen);
+      if (childNode) { children.appendChild(childNode); }
+    });
+    node.appendChild(children);
+  }
+  return node;
+}
+
+/* A parent is open when the filter or the selection needs it, when the reader
+ * toggled it, or by default when a descendant is still running or waiting:
+ * a live task must not hide behind a collapsed row. */
+function taskExpandedOf(task, tree, forceOpen) {
+  if (forceOpen && forceOpen[task.task_key]) { return true; }
+  if (taskExpanded.has(task.task_key)) { return !!taskExpanded.get(task.task_key); }
+  return (tree.childrenOf[task.task_key] || []).some(function (child) {
+    return taskHasActiveDescendant(child, tree, {});
+  });
+}
+
+function taskHasActiveDescendant(task, tree, seen) {
+  if (!task || seen[task.task_key]) { return false; }
+  seen[task.task_key] = true;
+  if (task.state === "running" || task.state === "waiting") { return true; }
+  return (tree.childrenOf[task.task_key] || []).some(function (child) {
+    return taskHasActiveDescendant(child, tree, seen);
+  });
+}
+
+function taskRow(task, muted) {
   var selected = activeTaskKey === task.task_key;
   var metaParts = [];
   if (task.team) { metaParts.push(task.team); }
@@ -259,7 +396,7 @@ function taskRow(task) {
   var href = "/s/" + encodeURIComponent(railSession) +
     (selected ? "" : "?task=" + encodeURIComponent(task.task_key));
   var row = el("a", {
-    class: "task-row" + (selected ? " active" : ""),
+    class: "task-row" + (selected ? " active" : "") + (muted ? " muted" : ""),
     href: href,
     "data-link": "1",
     "aria-current": selected ? "true" : "",

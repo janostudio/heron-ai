@@ -395,7 +395,7 @@ Endpoints (registered in `cmd/server/main.go`):
 | GET | `/api/sessions/{id}/turns/{turn_id}/events` | All events of one turn (`?task_key=` keeps only the events that belong to that task's thread) |
 | GET | `/api/sessions/{id}/trace` | One session's span tree |
 | GET | `/api/sessions/{id}/topology` | The Flow's Teams and their execution state in this session |
-| GET | `/api/sessions/{id}/tasks` | Derived isolated task tree of this session (nodes, parent/children, awaiting, owner index); `?view=sidebar` answers the tasks folded by `task_key` with state counts and title/conclusion for the task rail |
+| GET | `/api/sessions/{id}/tasks` | Derived isolated task tree of this session (nodes, parent/children, awaiting, owner index); `?view=sidebar` answers the tasks folded by `task_key` with state counts and title/conclusion for the task rail; each task also carries an optional `parent_task_key`, the task that dispatched it when that parent is in this view (omitted for a shared-entry dispatcher, a missing parent, or a cycle) |
 | POST | `/api/sessions/{id}/tasks/{task_key}/close` | Close an isolated task instance: its transcript and records stay, and it stops counting toward the session's open-instance limit. Only an instance a person started (the session itself is the dispatcher) can be closed here; an instance a Team tool dispatched answers not found |
 | GET | `/api/sessions/{id}/status` | Session status |
 | GET | `/api/sessions/{id}/state` | Durable current session state |
