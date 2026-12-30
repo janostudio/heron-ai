@@ -44,7 +44,8 @@ func (t *RecordTool) Description() string {
 		"where it did\" before changing any configuration. For the session the caller is part of " +
 		"it returns the timeline; for another session id it returns only each turn's terminal " +
 		"facts, so a thread found in the logs can be followed without reading that session's " +
-		"raw output."
+		"raw output. Pass name to read one Flow-scope record in full JSON; combine offset with " +
+		"limit to page through a record larger than one page."
 }
 
 func (t *RecordTool) NeedsApproval() bool { return false }
@@ -67,7 +68,7 @@ func (t *RecordTool) Parameters() map[string]any {
 			"type": "integer",
 			"description": "How many of the most recent events to return. Default 40, maximum 200. " +
 				"When name is set, limit is instead the maximum number of characters of the record JSON " +
-				"returned in one page (default 65536); pass the returned next_offset to read the rest.",
+				"returned in one page (default and maximum 8192); pass the returned next_offset to read the rest.",
 		},
 		"session_id": map[string]any{
 			"type":        "string",
@@ -167,8 +168,16 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 }
 
 const (
-	recordFullLimitChars = 65536
-	recordNameListLimit  = 20
+	// recordPageChars bounds one page of record JSON, in runes, both as the
+	// default page size and as the ceiling a caller may request with limit.
+	// A tool message is cut by the context manager to its tool output limit
+	// (max_tool_output_chars, e.g. 24000, or 51200 at a 128k window) after
+	// toolResultContent appends the Metadata suffix. 8192 runes plus JSON
+	// escaping of the page and that envelope stay inside those limits, so a
+	// page is never silently truncated while next_offset has already moved
+	// past the lost text.
+	recordPageChars     = 8192
+	recordNameListLimit = 20
 )
 
 // recordFullView is the record as the model reads it through name: the full
@@ -248,12 +257,22 @@ func (t *RecordTool) fullRecord(ctx context.Context, sessionID, name string, par
 			}
 		}
 		if !found {
-			revs := make([]string, 0, len(matches))
+			seenRev := map[int]struct{}{}
+			revs := make([]int, 0, len(matches))
 			for _, record := range matches {
-				revs = append(revs, fmt.Sprintf("%d", record.Revision))
+				if _, ok := seenRev[record.Revision]; ok {
+					continue
+				}
+				seenRev[record.Revision] = struct{}{}
+				revs = append(revs, record.Revision)
+			}
+			sort.Ints(revs)
+			labels := make([]string, 0, len(revs))
+			for _, value := range revs {
+				labels = append(labels, fmt.Sprintf("%d", value))
 			}
 			return &types.ToolResult{Success: false, Error: fmt.Sprintf(
-				"record %q has no revision %d; available revisions: %s", name, rev, strings.Join(revs, ", "))}
+				"record %q has no revision %d; available revisions: %s", name, rev, strings.Join(labels, ", "))}
 		}
 	} else {
 		for _, record := range matches {
@@ -290,12 +309,12 @@ func (t *RecordTool) fullRecord(ctx context.Context, sessionID, name string, par
 		offset = len(runes)
 	}
 	limit := numberParam(params, "limit")
-	if limit <= 0 {
-		limit = recordFullLimitChars
+	if limit <= 0 || limit > recordPageChars {
+		limit = recordPageChars
 	}
-	end := offset + limit
-	if end > len(runes) {
-		end = len(runes)
+	end := len(runes)
+	if limit < len(runes)-offset {
+		end = offset + limit
 	}
 	page := string(runes[offset:end])
 	meta := map[string]any{

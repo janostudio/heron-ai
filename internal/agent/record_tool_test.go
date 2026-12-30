@@ -328,3 +328,92 @@ func TestRecordToolOldParamsStillWorkWithoutName(t *testing.T) {
 	require.Contains(t, result.Content, `"records"`)
 	require.Contains(t, result.Content, `"events"`)
 }
+
+// 默认页大小必须落在上下文层工具输出截断阈值之下，否则第一页会被截掉后半截，
+// 而 next_offset 已经跳过它，那段内容永远读不回来。
+func TestRecordPageLimitStaysBelowContextTruncation(t *testing.T) {
+	require.LessOrEqual(t, recordPageChars, 8192,
+		"a page must fit inside the worst-case tool output limit (max_tool_output_chars=24000 and the Metadata suffix)")
+	require.Greater(t, recordPageChars, 0)
+
+	// The default page (no limit passed) is bounded by the same ceiling.
+	tool, sessionID := publishRecordToolFixture(t, types.SharedRecord{
+		RecordID: "rec-big", Name: "BigReport", Revision: 1, Summary: "大 record",
+		Data: map[string]any{"detail": strings.Repeat("大", recordPageChars+100)},
+	})
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "BigReport"})
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+	var page recordPageView
+	require.NoError(t, json.Unmarshal([]byte(result.Content), &page))
+	require.LessOrEqual(t, len([]rune(page.Content)), recordPageChars)
+	require.NotNil(t, page.NextOffset)
+}
+
+// limit 超上限要被 clamp：模型传一个巨大的 limit 不能一次灌满上下文。
+func TestRecordToolLimitIsClampedToPageMax(t *testing.T) {
+	longText := strings.Repeat("限", recordPageChars+200)
+	tool, sessionID := publishRecordToolFixture(t, types.SharedRecord{
+		RecordID: "rec-1", Name: "AnalysisReport", Revision: 1, Summary: "长内容",
+		Data: map[string]any{"detail": longText},
+	})
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{
+		"name": "AnalysisReport", "limit": 1_000_000,
+	})
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+
+	var page recordPageView
+	require.NoError(t, json.Unmarshal([]byte(result.Content), &page))
+	require.LessOrEqual(t, len([]rune(page.Content)), recordPageChars,
+		"a requested limit above the page ceiling must be clamped")
+	require.NotNil(t, page.NextOffset, "large records still page out")
+	require.Equal(t, len([]rune(page.Content)), *page.NextOffset)
+}
+
+// offset 接近 len 且 limit 极大时不能溢出成负值越界 panic。
+func TestRecordToolOffsetAndHugeLimitDoesNotPanic(t *testing.T) {
+	tool, sessionID := publishRecordToolFixture(t, types.SharedRecord{
+		RecordID: "rec-1", Name: "AnalysisReport", Revision: 1, Summary: "内容",
+		Data: map[string]any{"detail": strings.Repeat("x", recordPageChars+100)},
+	})
+
+	probe, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport"})
+	require.NoError(t, err)
+	require.True(t, probe.Success, probe.Error)
+	var first recordPageView
+	require.NoError(t, json.Unmarshal([]byte(probe.Content), &first))
+	require.NotNil(t, first.NextOffset, "the record must be large enough to page")
+	require.Greater(t, first.TotalChars, 0)
+
+	offset := first.TotalChars - 1
+	require.NotPanics(t, func() {
+		result, execErr := tool.Execute(scopeContext(sessionID), map[string]any{
+			"name":   "AnalysisReport",
+			"offset": offset,
+			"limit":  int64(1<<62 - 1),
+		})
+		require.NoError(t, execErr)
+		require.True(t, result.Success, result.Error)
+		var page recordPageView
+		require.NoError(t, json.Unmarshal([]byte(result.Content), &page))
+		require.Equal(t, offset, page.Offset)
+		require.LessOrEqual(t, len([]rune(page.Content)), recordPageChars)
+		require.Nil(t, page.NextOffset, "the tail page ends the record")
+	})
+}
+
+// 缺 revision 报错里的可用版本要去重且按数字序排好。
+func TestRecordToolMissingRevisionListsSortedUniqueRevisions(t *testing.T) {
+	tool, sessionID := publishRecordToolFixture(t,
+		types.SharedRecord{RecordID: "rec-1", Name: "AnalysisReport", Revision: 3, Summary: "c"},
+		types.SharedRecord{RecordID: "rec-1", Name: "AnalysisReport", Revision: 1, Summary: "a"},
+		types.SharedRecord{RecordID: "rec-1", Name: "AnalysisReport", Revision: 3, Summary: "c2"},
+	)
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport", "revision": 9})
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "available revisions: 1, 3")
+}

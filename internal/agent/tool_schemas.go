@@ -288,7 +288,8 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"where it did\" before changing any configuration. For the session the caller is part of " +
 				"it returns the timeline; for another session id it returns only each turn's terminal " +
 				"facts, so a thread found in the logs can be followed without reading that session's " +
-				"raw output.",
+				"raw output. Pass name to read one Flow-scope record in full JSON; combine offset with " +
+				"limit to page through a record larger than one page.",
 			Properties: map[string]types.JSONProperty{
 				"layer": {Type: "string", Enum: []string{"all", "flow", "team", "agent", "trace"},
 					Description: "Which layer to report. flow = turn and team-turn events (where the work went); " +
@@ -298,7 +299,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"limit": {Type: "integer",
 					Description: "How many of the most recent events to return. Default 40, maximum 200. " +
 						"When name is set, limit is instead the maximum number of characters of the record JSON " +
-						"returned in one page (default 65536); pass the returned next_offset to read the rest."},
+						"returned in one page (default and maximum 8192); pass the returned next_offset to read the rest."},
 				"session_id": {Type: "string",
 					Description: "Optional. The current session returns its timeline. Another session id returns only its turns' terminal facts (turn_id, input, stop_reason, awaiting, reply) — enough to follow an id found with Logs(scope=all); its event timeline stays out of reach."},
 				"name": {Type: "string",
