@@ -64,7 +64,7 @@ builtin/skills/
 │   └── scripts/
 │       ├── build.sh          # 从源码构建二进制
 │       └── serve.sh          # 后台启停服务（PID 管理）
-├── heron-meta/               # 内置 meta Team 的工作流：搭 / 看 / 调 / 整理知识 / 建定时任务（评测见 heron-eval）
+├── heron-meta/               # 内置 meta Team 的工作流：搭 / 看 / 调 / 审 / 整理知识 / 建定时任务（评测见 heron-eval）
 │   ├── SKILL.md              # 入口：先选模式，再决定读哪份
 │   ├── references/
 │   │   ├── compose.md        # 从需求到最小可跑配置（结构决策 + 交付清单）
@@ -72,10 +72,12 @@ builtin/skills/
 │   │   ├── report.md         # 判定是引擎缺陷时的上报流程
 │   │   ├── knowledge.md      # Knowledge 工具各 action、页面写法、历史会话检索
 │   │   ├── cron.md           # 自然语言 → create_cron 参数
-│   │   └── tune.md           # 多轮优化（四个指标 + 假设排序 + 单键实验 + 持续巡检）
+│   │   ├── tune.md           # 多轮优化（四个指标 + 假设排序 + 单键实验 + 持续巡检）
+│   │   └── audit.md          # 审现有定义：分工重叠/缺口、描述一致、重复、会话化叙述
 │   └── scripts/
 │       ├── inspect.sh        # 只读 HTTP 取证：/api/config、/api/sessions/<id>/record
-│       └── report.sh         # 组织 issue 正文并打印预填链接
+│       ├── report.sh         # 组织 issue 正文并打印预填链接
+│       └── audit.sh          # 只读扫描 .agents 定义：会话化候选 + 跨文件重复句 + 文件清单
 ├── heron-eval/               # 给用户自己的配置出评测题并跑一次：层级 / 断言 / 结果
 │   ├── SKILL.md              # 入口：九条规则、四类通过标准、三档层级
 │   └── references/
