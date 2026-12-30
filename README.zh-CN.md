@@ -47,6 +47,19 @@
 - **天生可分享。** `heron teams` 把一个 Team 连同它引用的 Agent、Skill、规则打成一份
   带 manifest 和依赖闭包的包 —— 永远不打包你的 `models.json`，也永远不打包知识
   （知识是私有沉淀最容易积聚的地方，没有开关可开）。
+- **结论挂在证据上。** 层与层之间传的是 `SharedRecord`，不是转述：谁产的（一直追到
+  那次 call）、凭什么（`basis` 指回文件与行，或者某一轮的工具调用）、哪一版，都写在
+  信封里。记录只追加不删除——被推翻时发布一个 `invalidated` 版本，还在进行中的只能
+  是 `pending`，下游不许把它当答案读。Flow 作用域的记录另落一份 `evidence.jsonl`，
+  一次运行跑完还查得回每条结论的来源。
+- **协作靠契约。** 派发关系写在配置里：什么时候派、带哪些 record、产出哪个 record、
+  什么算通过。跨 agent 只走 `Team` / `ListTeams` / `Spawn` 三个工具和 Flow 的
+  `can_activate`——没有 `handoffs` 字段，也没有运行时协商出来的分工，因为协商出来的
+  分支没法回放。
+- **引擎可以被自己改。** `Define` 让 Agent 直接写 `.agents/`（先校验再落盘，改坏不碰
+  树），`heron eval` 拿用例去跑这份配置并做确定性判定（出题有内置的 `heron-eval`
+  skill），`heron knowledge` 把跑过的会话沉淀回知识。改自己、量自己、记住——三个部件
+  都在；把它们串成一条自动循环的那一步还没做，见 [ROADMAP](ROADMAP.md)。
 
 ## 快速开始
 
@@ -199,10 +212,10 @@ Agent call 产出的信号与作用：
 | **工具** | 21 个常规内置、5 个条件可见、1 个显式开启 —— 清单见[下文](#内置工具) —— 另支持自定义工具与 MCP server |
 | **运行方式** | 带 SSE 与内置 Web UI 的 HTTP server（`--serve`）· TUI · `--prompt` 单轮 · stdin/stdout 常驻 JSON-RPC · IM 接入（`--im`，飞书 / 企业微信）· `stream-json` 客户端 |
 | **Team 包** | `heron teams` 列出已安装的包；`add` / `remove` / `export` 负责安装、卸载、导出，带 manifest、依赖闭包与脚本复核 |
-| **知识** | `heron knowledge` 把已结束的会话提炼成 Markdown 条目，`gc` 按 `ExpiresAt` 归档 |
+| **知识** | `heron knowledge` 把已结束的会话提炼成 Markdown 条目，`gc` 按 `ExpiresAt` 归档。检索是 agentic search：模型用 `Read` / `Grep` / `Glob` 自己找，引擎不预置索引、不注入正文 |
 | **内置 Skill** | `heron skill` 读取并运行编译进二进制的 Skill；不往工作区里装任何东西 |
 | **多媒体** | HTTP 与 CLI 都接受图片 / 文件内容块 |
-| **存储** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`，Flow 作用域 record 发布后另有 `evidence.jsonl`。归档会话的日志保持 gzip 存放，读取时透明解压 |
+| **存储** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`，Flow 作用域 record 发布后另有 `evidence.jsonl`（append-only，含 `kind` / `name` / `basis`）。归档会话的日志保持 gzip 存放，读取时透明解压 |
 | **可观测** | `GET /metrics`（Prometheus 文本）报告回合开始 / 结束 / 进行中，以及唤醒触发 / 重排 / 待执行 —— 数值是本进程的，重启归零；`GET /api/health` 报告就绪状态，与 `/api/` 下其余路由一样需要 bearer token |
 
 ### 内置工具
@@ -272,7 +285,12 @@ CI 在每次 push 与 PR 上跑构建、文档链接检查、带 `-race` 的全�
 ## 路线图
 
 见 [ROADMAP.md](ROADMAP.md)。一句话版本：编排内核已完成，剩下的是扩展运行时
-（Lua / WASM）、可浏览的文档站点，以及把 eval 结果接到 CLI。
+（Lua / WASM）、可浏览的文档站点、把 `internal/eval` 的事实派生接到 CLI / TUI，以及把
+「出题 → 改配置 → 同题复测」接成一条自动循环。
+
+蜂群式的对等协作（swarm）不在当前模型里：调度仍然是 `Flow → Team → Call` 的层级结构，
+派给谁写在配置里，没有运行时自组织。要往那个方向走得先换调度模型，不是加一个字段，
+所以它在 ROADMAP 的「远期」。
 
 ## 许可证
 
