@@ -27,6 +27,7 @@ heron --check-config                # optional: validate before spending tokens
 ├── skills/             # Skill definitions
 ├── knowledge/          # Knowledge base
 ├── rules/              # Global rules
+├── crons/              # Scheduled turns (<id>.yml), see configuration/cron.md
 ├── _teams/             # Installed Team packages (managed by `heron teams`)
 └── data/               # Runtime data: sessions/ and logs/ (do not commit)
 ```
@@ -41,9 +42,10 @@ heron --check-config                # optional: validate before spending tokens
 | [Team](./configuration/team.md) | Yes | Agent scheduling (parallel/sequential, isolated) |
 | [Agent](./configuration/agent.md) | Yes | Persona, tools, loop, hooks |
 | [Skill](./configuration/skill.md) | No | Packaged tool + prompt combinations |
-| [Knowledge](./configuration/knowledge.md) | No | Markdown knowledge entries (agentic search, no index) |
+| [Knowledge](./configuration/knowledge.md) | No | Markdown knowledge entries (agentic search, no prompt injector) |
 | [Rules](./configuration/rules.md) | No | Prompt-level constraints (`type` is a label only; no guardrail config exists) |
 | [Workspace](./configuration/workspace.md) | No | Execution backend (local / remote SSH) |
+| [Cron](./configuration/cron.md) | No | Scheduled turns in `.agents/crons/<id>.yml` |
 
 ## How the pieces load
 

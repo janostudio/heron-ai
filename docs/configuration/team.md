@@ -1,11 +1,11 @@
 # Team Configuration
 
 `Flow` 负责调度 Team，Team 负责组织自己的 Call。
-Call 是 Team 内部的一次执行定义，目标可以是 Agent、Shell Command 或 Webhook。
+Call 是 Team 内部的一次执行定义，目标可以是 Agent、Shell Command、Webhook 或 Classify。
 Call 不是额外的编排层，用户需要理解的主层级仍然是：
 
 ```text
-Flow → Team → Call → Agent / Command / Webhook
+Flow → Team → Call → Agent / Command / Webhook / Classify
 ```
 
 ## Structure
@@ -53,6 +53,7 @@ output:
 agent → 调用本地 Agent，内部运行 Model / Tool Loop
 command  → 调用固定 Shell
 webhook  → 调用固定 URL
+classify → 让决策模型回答几个带类型的问题，判定写进 record 供 Flow 分支（见 flow.md）
 ```
 
 Command 脚本可以由 Skill 打包。推荐不要使用全局
@@ -132,6 +133,57 @@ build_target:
 > 以 `failed` 结束，**不会**替换成空字符串。这是有意为之：静默传空会让命令带着
 > 错误的值继续跑（正是这个议题要消灭的失败模式）。请确保 `inputs` 声明了需要的记录。
 
+### Webhook call
+
+`type: webhook` 把这一跳交给一个 HTTP 端点：不碰工作区、不启动模型，收到响应就结束。
+用于"走到这一步就通知/触发外部系统"，以及把外部服务的返回带回成下一条 call 的输入。
+
+```yaml
+calls:
+  notify:
+    type: webhook
+    webhook:
+      url: "https://example.com/hooks/review-done"   # 必填
+      method: POST                 # 缺省 POST
+      headers:
+        X-Source: heron
+      timeout: 15s                 # 未写 call 级 timeout 时生效
+      idempotency_key: "${flow_session_id}:${team_turn_id}"
+      replay_policy: idempotent    # never（缺省）| idempotent | allow
+    inputs:
+      flow_records: [DiagnosisReport]
+    output:
+      record: NotifyReceipt        # 响应写进这条记录
+
+  ping:                            # 只要一个 URL 时可以写成缩写形式
+    type: webhook
+    url: "https://example.com/hooks/ping"
+```
+
+**请求体固定为这份 JSON**，和 `inputs` 的写法无关：
+
+| 字段 | 内容 |
+|---|---|
+| `input` | 本次 call 收到的输入文本 |
+| `records` | 本次 call 声明的输入记录（完整的 `SharedRecord`） |
+| `flow_session_id` / `flow_turn_id` | 当前会话与轮次 |
+| `team_id` / `team_turn_id` | 当前 Team 与 TeamTurn |
+| `call_id` | 本次 call 的名称 |
+
+- 请求头总会带 `Content-Type: application/json`，`headers` 里的键值原样覆盖。
+  **只有 `idempotency_key` 会展开 `${...}` 占位符**（会话标识与 `${records.*}`，
+  同 command 的占位符表），`url` / `method` / `headers` 都按字面值发送。
+- 超时先看 call 级 `timeout`，再看 `webhook.timeout`；都没写时按 60 分钟兜底。
+- **2xx 才算完成**。响应体被整段读回作为本次 call 的 `reply`；非 2xx 判 `failed`，
+  错误是 `webhook returned status <N>`，网络错误与超时同样判 `failed`。
+- 配了 `output.record` 时，只要收到响应就写记录（不论状态码）：`kind` 是
+  `webhook_result`，`summary` 是去掉首尾空白的响应体，`data` 是 `{status_code, body}`。
+  连不上或超时没有响应，也就没有记录。
+- **重放策略**：恢复一轮（`recovery`）时默认不重发（`replay_policy` 缺省即 `never`）；
+  `allow` 允许重发；`idempotent` 要求同时写 `idempotency_key`，它作为请求头
+  `Idempotency-Key` 发出，重复请求由对端按这个键去重。校验在加载期，缺 key 报
+  `replay_policy idempotent requires idempotency_key`。
+
 ## Fields
 
 | Field | Type | Description |
@@ -158,7 +210,7 @@ build_target:
 
 | Field | Type | Description |
 |---|---|---|
-| `type` | string | `agent`、`command` 或 `webhook` |
+| `type` | string | `agent`、`command`、`webhook` 或 `classify` |
 | `agent` | string | `agent` 使用的 Agent 定义 |
 | `command` | string/object | `command` 类型使用的 Shell |
 | `webhook` / `url` | object/string | `webhook` 类型使用的 URL |
