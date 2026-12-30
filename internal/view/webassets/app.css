@@ -2035,6 +2035,16 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .task-row-meta { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-row-conclusion { grid-column: 2; font-size: var(--fs-xs); color: var(--text-3);
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.task-node { display: flex; flex-direction: column; gap: 2px; }
+.task-node-head { display: flex; align-items: flex-start; gap: 2px; }
+.task-node-head > .task-row { flex: 1 1 auto; min-width: 0; }
+.task-children { display: flex; flex-direction: column; gap: 2px; padding-left: 14px; }
+.task-toggle { flex: 0 0 auto; margin-top: 10px; border: 0; background: transparent; color: var(--text-3);
+  cursor: pointer; padding: 1px; border-radius: var(--r-ctl); display: inline-flex; }
+.task-toggle:hover { color: var(--text); background: var(--bg-subtle); }
+.task-toggle .i { transition: transform .12s var(--ease); }
+.task-toggle[aria-expanded="true"] .i { transform: rotate(180deg); }
+.task-row.muted .task-body { opacity: .55; }
 
 /* Where a message goes while the page is filtered to one task. */
 .composer-task { display: flex; align-items: center; gap: 6px; padding: 0 2px 6px;
