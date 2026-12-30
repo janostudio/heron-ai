@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -43,7 +44,8 @@ func (t *RecordTool) Description() string {
 		"where it did\" before changing any configuration. For the session the caller is part of " +
 		"it returns the timeline; for another session id it returns only each turn's terminal " +
 		"facts, so a thread found in the logs can be followed without reading that session's " +
-		"raw output."
+		"raw output. Pass record=<name> to return one flow record in full: the copy rendered " +
+		"into the conversation truncates long Data fields, this one does not."
 }
 
 func (t *RecordTool) NeedsApproval() bool { return false }
@@ -70,6 +72,14 @@ func (t *RecordTool) Parameters() map[string]any {
 			"type":        "string",
 			"description": "Optional. The current session returns its timeline. Another session id returns only its turns' terminal facts (turn_id, input, stop_reason, awaiting, reply) — enough to follow an id found with Logs(scope=all); its event timeline stays out of reach.",
 		},
+		"record": map[string]any{
+			"type":        "string",
+			"description": "Optional. Return this flow record's full Data instead of the event timeline (e.g. AnalysisReport). The copy rendered into the conversation truncates Data; this one does not.",
+		},
+		"revision": map[string]any{
+			"type":        "integer",
+			"description": "Optional, with record: pick this revision instead of the latest one.",
+		},
 	}
 }
 
@@ -80,6 +90,9 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 	scope, ok := types.ToolScopeFromContext(ctx)
 	if !ok || strings.TrimSpace(scope.FlowSessionID) == "" {
 		return &types.ToolResult{Success: false, Error: "record tool is only available inside an Agent execution context"}, nil
+	}
+	if name := strings.TrimSpace(stringParam(params, "record")); name != "" {
+		return t.recordByName(ctx, scope.FlowSessionID, name, numberParam(params, "revision")), nil
 	}
 	limit := numberParam(params, "limit")
 	if limit <= 0 {
@@ -146,6 +159,61 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 	return &types.ToolResult{Success: true, Content: string(data)}, nil
+}
+
+// recordByName returns one flow record in full: the copy rendered into the
+// conversation flattens and truncates Data, and the revision lets a reader see
+// superseded versions instead of guessing which one the prompt quoted.
+func (t *RecordTool) recordByName(ctx context.Context, sessionID, name string, revision int) *types.ToolResult {
+	records, err := t.source.Records(ctx, sessionID)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	names := make([]string, 0, len(records))
+	seen := make(map[string]struct{}, len(records))
+	var match *types.SharedRecord
+	for i := range records {
+		record := &records[i]
+		if record.Name != "" {
+			if _, ok := seen[record.Name]; !ok {
+				seen[record.Name] = struct{}{}
+				names = append(names, record.Name)
+			}
+		}
+		if record.Name != name {
+			continue
+		}
+		if revision > 0 && record.Revision != revision {
+			continue
+		}
+		if match == nil || record.Revision >= match.Revision {
+			match = record
+		}
+	}
+	if match == nil {
+		sort.Strings(names)
+		return &types.ToolResult{
+			Success: false,
+			Error:   fmt.Sprintf("record %q (revision %d) not found; available records: %s", name, revision, strings.Join(names, ", ")),
+		}
+	}
+	out := map[string]any{
+		"name":       match.Name,
+		"kind":       match.Kind,
+		"scope":      match.Scope,
+		"revision":   match.Revision,
+		"status":     match.Status,
+		"summary":    match.Summary,
+		"data":       match.Data,
+		"basis":      match.Basis,
+		"producer":   match.Producer,
+		"created_at": match.CreatedAt,
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	return &types.ToolResult{Success: true, Content: string(data)}
 }
 
 // traceResult reports the session as spans instead of as a flat event list: the

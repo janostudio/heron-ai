@@ -281,6 +281,9 @@ func recordsText(records []types.SharedRecord) string {
 				parts = append(parts, "basis="+strings.Join(paths, ","))
 			}
 		}
+		if record.Name != "" {
+			parts = append(parts, fmt.Sprintf("record=%s rev=%d (full data: Record(record=%q))", record.Name, record.Revision, record.Name))
+		}
 		if len(parts) == 0 {
 			continue
 		}
