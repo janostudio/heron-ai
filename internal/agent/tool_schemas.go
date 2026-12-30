@@ -296,9 +296,17 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 						"(what was tried); trace = the same events paired into spans with durations, which is how " +
 						"you answer where the time went; all = every layer. Default all."},
 				"limit": {Type: "integer",
-					Description: "How many of the most recent events to return. Default 40, maximum 200."},
+					Description: "How many of the most recent events to return. Default 40, maximum 200. " +
+						"When name is set, limit is instead the maximum number of characters of the record JSON " +
+						"returned in one page (default 65536); pass the returned next_offset to read the rest."},
 				"session_id": {Type: "string",
 					Description: "Optional. The current session returns its timeline. Another session id returns only its turns' terminal facts (turn_id, input, stop_reason, awaiting, reply) — enough to follow an id found with Logs(scope=all); its event timeline stays out of reach."},
+				"name": {Type: "string",
+					Description: "Optional. Name of one Flow-scope record to return in full (no summary truncation). Omit it to get the event timeline plus record summaries as before."},
+				"revision": {Type: "integer",
+					Description: "Optional with name. Which revision of that record to return. Default: the newest revision."},
+				"offset": {Type: "integer",
+					Description: "Optional with name. Character offset into the record JSON to start reading from. Default 0."},
 			},
 		},
 		"Logs": {

@@ -284,7 +284,31 @@ func recordsText(records []types.SharedRecord) string {
 		if len(parts) == 0 {
 			continue
 		}
+		if ref := recordRefLine(record); ref != "" {
+			parts = append(parts, ref)
+		}
 		lines = append(lines, strings.Join(parts, "\n"))
 	}
 	return strings.Join(lines, "\n\n")
+}
+
+// recordRefLine names the record so the model can fetch its full JSON through
+// the Record tool instead of guessing from the truncated summary line.
+func recordRefLine(record types.SharedRecord) string {
+	name := strings.TrimSpace(record.Name)
+	label := name
+	if label == "" {
+		label = strings.TrimSpace(record.Kind)
+	}
+	if label == "" {
+		return ""
+	}
+	ref := "record=" + label
+	if record.Revision > 0 {
+		ref += fmt.Sprintf(" rev %d", record.Revision)
+	}
+	if name != "" {
+		ref += fmt.Sprintf(" — 全文可用 Record(name=%q) 取", name)
+	}
+	return ref
 }

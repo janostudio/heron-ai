@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -63,12 +64,26 @@ func (t *RecordTool) Parameters() map[string]any {
 				"you answer where the time went; all = every layer. Default all.",
 		},
 		"limit": map[string]any{
-			"type":        "integer",
-			"description": "How many of the most recent events to return. Default 40, maximum 200.",
+			"type": "integer",
+			"description": "How many of the most recent events to return. Default 40, maximum 200. " +
+				"When name is set, limit is instead the maximum number of characters of the record JSON " +
+				"returned in one page (default 65536); pass the returned next_offset to read the rest.",
 		},
 		"session_id": map[string]any{
 			"type":        "string",
 			"description": "Optional. The current session returns its timeline. Another session id returns only its turns' terminal facts (turn_id, input, stop_reason, awaiting, reply) — enough to follow an id found with Logs(scope=all); its event timeline stays out of reach.",
+		},
+		"name": map[string]any{
+			"type":        "string",
+			"description": "Optional. Name of one Flow-scope record to return in full (no summary truncation). Omit it to get the event timeline plus record summaries as before.",
+		},
+		"revision": map[string]any{
+			"type":        "integer",
+			"description": "Optional with name. Which revision of that record to return. Default: the newest revision.",
+		},
+		"offset": map[string]any{
+			"type":        "integer",
+			"description": "Optional with name. Character offset into the record JSON to start reading from. Default 0.",
 		},
 	}
 }
@@ -80,6 +95,9 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 	scope, ok := types.ToolScopeFromContext(ctx)
 	if !ok || strings.TrimSpace(scope.FlowSessionID) == "" {
 		return &types.ToolResult{Success: false, Error: "record tool is only available inside an Agent execution context"}, nil
+	}
+	if asked := strings.TrimSpace(stringParam(params, "name")); asked != "" {
+		return t.fullRecord(ctx, scope.FlowSessionID, asked, params), nil
 	}
 	limit := numberParam(params, "limit")
 	if limit <= 0 {
@@ -146,6 +164,166 @@ func (t *RecordTool) Execute(ctx context.Context, params map[string]any) (*types
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 	return &types.ToolResult{Success: true, Content: string(data)}, nil
+}
+
+const (
+	recordFullLimitChars = 65536
+	recordNameListLimit  = 20
+)
+
+// recordFullView is the record as the model reads it through name: the full
+// envelope with the complete Data map, not the flattened summary line.
+type recordFullView struct {
+	RecordID  string             `json:"record_id"`
+	Name      string             `json:"name"`
+	Kind      string             `json:"kind"`
+	Revision  int                `json:"revision"`
+	Scope     types.RecordScope  `json:"scope"`
+	Producer  types.ProducerRef  `json:"producer"`
+	Data      map[string]any     `json:"data"`
+	Summary   string             `json:"summary"`
+	Basis     []types.BasisRef   `json:"basis,omitempty"`
+	Status    types.RecordStatus `json:"status"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
+// recordPageView wraps one page of a record JSON that did not fit in the
+// requested limit; next_offset is where the next page starts.
+type recordPageView struct {
+	Name       string `json:"name"`
+	Revision   int    `json:"revision"`
+	Offset     int    `json:"offset"`
+	TotalChars int    `json:"total_chars"`
+	NextOffset *int   `json:"next_offset,omitempty"`
+	Content    string `json:"content"`
+}
+
+// fullRecord answers Record(name=<record>) with the record's full JSON, paged by
+// rune offset/limit so a large record stays readable across calls.
+func (t *RecordTool) fullRecord(ctx context.Context, sessionID, name string, params map[string]any) *types.ToolResult {
+	records, err := t.source.Records(ctx, sessionID)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	var matches []types.SharedRecord
+	for _, record := range records {
+		if strings.TrimSpace(record.Name) == name {
+			matches = append(matches, record)
+		}
+	}
+	if len(matches) == 0 {
+		available := make([]string, 0, len(records))
+		seen := map[string]struct{}{}
+		for _, record := range records {
+			n := strings.TrimSpace(record.Name)
+			if n == "" {
+				continue
+			}
+			if _, ok := seen[n]; ok {
+				continue
+			}
+			seen[n] = struct{}{}
+			available = append(available, n)
+		}
+		sort.Strings(available)
+		list := strings.Join(available, ", ")
+		if len(available) > recordNameListLimit {
+			list = strings.Join(available[:recordNameListLimit], ", ") +
+				fmt.Sprintf(" …（共 %d 个，仅列前 %d 个）", len(available), recordNameListLimit)
+		}
+		if list == "" {
+			list = "（本 session 没有发布任何 flow record）"
+		}
+		return &types.ToolResult{Success: false, Error: fmt.Sprintf(
+			"no record named %q in session %s; available names: %s", name, sessionID, list)}
+	}
+	chosen := matches[0]
+	if rev := numberParam(params, "revision"); rev > 0 {
+		found := false
+		for _, record := range matches {
+			if record.Revision == rev {
+				chosen = record
+				found = true
+				break
+			}
+		}
+		if !found {
+			revs := make([]string, 0, len(matches))
+			for _, record := range matches {
+				revs = append(revs, fmt.Sprintf("%d", record.Revision))
+			}
+			return &types.ToolResult{Success: false, Error: fmt.Sprintf(
+				"record %q has no revision %d; available revisions: %s", name, rev, strings.Join(revs, ", "))}
+		}
+	} else {
+		for _, record := range matches {
+			if record.Revision >= chosen.Revision {
+				chosen = record
+			}
+		}
+	}
+
+	view := recordFullView{
+		RecordID:  chosen.RecordID,
+		Name:      chosen.Name,
+		Kind:      chosen.Kind,
+		Revision:  chosen.Revision,
+		Scope:     chosen.Scope,
+		Producer:  chosen.Producer,
+		Data:      chosen.Data,
+		Summary:   chosen.Summary,
+		Basis:     chosen.Basis,
+		Status:    chosen.Status,
+		CreatedAt: chosen.CreatedAt,
+	}
+	raw, err := json.MarshalIndent(view, "", "  ")
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	full := string(raw)
+	runes := []rune(full)
+	offset := numberParam(params, "offset")
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(runes) {
+		offset = len(runes)
+	}
+	limit := numberParam(params, "limit")
+	if limit <= 0 {
+		limit = recordFullLimitChars
+	}
+	end := offset + limit
+	if end > len(runes) {
+		end = len(runes)
+	}
+	page := string(runes[offset:end])
+	meta := map[string]any{
+		"name":        chosen.Name,
+		"revision":    chosen.Revision,
+		"offset":      offset,
+		"total_chars": len(runes),
+	}
+	if offset == 0 && end == len(runes) {
+		return &types.ToolResult{Success: true, Content: full, Metadata: meta}
+	}
+	out := recordPageView{
+		Name:       chosen.Name,
+		Revision:   chosen.Revision,
+		Offset:     offset,
+		TotalChars: len(runes),
+		Content:    page,
+	}
+	if end < len(runes) {
+		next := end
+		out.NextOffset = &next
+		meta["next_offset"] = next
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}
+	}
+	return &types.ToolResult{Success: true, Content: string(data), Metadata: meta}
 }
 
 // traceResult reports the session as spans instead of as a flat event list: the

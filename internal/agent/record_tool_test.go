@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,4 +200,131 @@ func TestRecordToolTraceLayerReturnsSpans(t *testing.T) {
 	require.Contains(t, result.Content, `"totals"`)
 	require.Contains(t, result.Content, `"wall_ms"`)
 	require.NotContains(t, result.Content, `"events"`, "the trace is the pairing, not the event list")
+}
+
+func publishRecordToolFixture(t *testing.T, records ...types.SharedRecord) (*RecordTool, string) {
+	t.Helper()
+	files := storage.NewFileStore(t.TempDir())
+	writer := storage.NewJSONLEvidenceStore(files)
+	sessionID := "fs_record_full"
+	for _, record := range records {
+		require.NoError(t, writer.Publish(context.Background(), sessionID, record))
+	}
+	return NewRecordTool(eval.NewFileFactSource(files)), sessionID
+}
+
+func TestRecordToolNameParamReturnsFullData(t *testing.T) {
+	longText := strings.Repeat("数", 400)
+	tool, sessionID := publishRecordToolFixture(t, types.SharedRecord{
+		RecordID: "rec-1",
+		Name:     "AnalysisReport",
+		Kind:     "analysis",
+		Revision: 1,
+		Summary:  "短摘要",
+		Data:     map[string]any{"detail": longText},
+	})
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport"})
+
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+	require.Contains(t, result.Content, longText, "the full data is returned, not a truncated summary")
+	require.Contains(t, result.Content, `"record_id": "rec-1"`)
+	require.Contains(t, result.Content, `"kind": "analysis"`)
+	require.Contains(t, result.Content, `"revision": 1`)
+	require.Contains(t, result.Content, `"summary": "短摘要"`)
+	require.Contains(t, result.Content, `"status": "active"`)
+	require.Contains(t, result.Content, `"created_at"`)
+}
+
+func TestRecordToolNameParamSelectsRevision(t *testing.T) {
+	tool, sessionID := publishRecordToolFixture(t,
+		types.SharedRecord{RecordID: "rec-1", Name: "AnalysisReport", Revision: 1, Summary: "rev1 摘要", Data: map[string]any{"v": "one"}},
+		types.SharedRecord{RecordID: "rec-1", Name: "AnalysisReport", Revision: 2, Summary: "rev2 摘要", Data: map[string]any{"v": "two"}},
+	)
+
+	latest, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport"})
+	require.NoError(t, err)
+	require.True(t, latest.Success, latest.Error)
+	require.Contains(t, latest.Content, `"revision": 2`)
+	require.Contains(t, latest.Content, "rev2 摘要")
+
+	older, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport", "revision": 1})
+	require.NoError(t, err)
+	require.True(t, older.Success, older.Error)
+	require.Contains(t, older.Content, `"revision": 1`)
+	require.Contains(t, older.Content, "rev1 摘要")
+
+	missing, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport", "revision": 9})
+	require.NoError(t, err)
+	require.False(t, missing.Success)
+	require.Contains(t, missing.Error, "no revision 9")
+	require.Contains(t, missing.Error, "1")
+	require.Contains(t, missing.Error, "2")
+}
+
+func TestRecordToolNameParamMissingListsAvailableNames(t *testing.T) {
+	tool, sessionID := publishRecordToolFixture(t,
+		types.SharedRecord{RecordID: "rec-1", Name: "AnalysisReport", Revision: 1, Summary: "a"},
+		types.SharedRecord{RecordID: "rec-2", Name: "TaskPlan", Revision: 1, Summary: "b"},
+		types.SharedRecord{RecordID: "rec-3", Name: "AnalysisReport", Revision: 2, Summary: "a2"},
+	)
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "MissingReport"})
+
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "MissingReport")
+	require.Contains(t, result.Error, "AnalysisReport")
+	require.Contains(t, result.Error, "TaskPlan")
+	require.Equal(t, 1, strings.Count(result.Error, "AnalysisReport"), "names are deduplicated")
+}
+
+func TestRecordToolNameParamPaginatesWithOffset(t *testing.T) {
+	longText := strings.Repeat("分页", 60)
+	tool, sessionID := publishRecordToolFixture(t, types.SharedRecord{
+		RecordID: "rec-1", Name: "AnalysisReport", Revision: 1, Summary: "长内容",
+		Data: map[string]any{"detail": longText},
+	})
+
+	first, err := tool.Execute(scopeContext(sessionID), map[string]any{"name": "AnalysisReport", "limit": 100})
+	require.NoError(t, err)
+	require.True(t, first.Success, first.Error)
+	require.Contains(t, first.Content, `"total_chars"`)
+	require.Contains(t, first.Content, `"next_offset"`)
+
+	var page recordPageView
+	require.NoError(t, json.Unmarshal([]byte(first.Content), &page))
+	require.Equal(t, 0, page.Offset)
+	require.NotNil(t, page.NextOffset)
+	require.Greater(t, page.TotalChars, len([]rune(page.Content)))
+
+	var full strings.Builder
+	full.WriteString(page.Content)
+	offset := *page.NextOffset
+	for page.NextOffset != nil {
+		next, err := tool.Execute(scopeContext(sessionID), map[string]any{
+			"name": "AnalysisReport", "limit": 100, "offset": offset,
+		})
+		require.NoError(t, err)
+		require.True(t, next.Success, next.Error)
+		page = recordPageView{}
+		require.NoError(t, json.Unmarshal([]byte(next.Content), &page))
+		require.Equal(t, offset, page.Offset)
+		full.WriteString(page.Content)
+		if page.NextOffset != nil {
+			offset = *page.NextOffset
+		}
+	}
+	require.Contains(t, full.String(), longText)
+}
+
+func TestRecordToolOldParamsStillWorkWithoutName(t *testing.T) {
+	tool, sessionID := recordToolFixture(t)
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"layer": "flow", "limit": 40})
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Contains(t, result.Content, `"records"`)
+	require.Contains(t, result.Content, `"events"`)
 }
