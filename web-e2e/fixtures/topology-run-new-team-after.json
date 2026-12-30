@@ -1,0 +1,70 @@
+{
+  "flow_id": "demo_flow",
+  "entry": "desk",
+  "teams": [
+    {
+      "name": "desk",
+      "team_id": "desk",
+      "goal": "answer the user and route the work",
+      "entry": true,
+      "lifecycle": "shared",
+      "can_activate": [
+        "planner"
+      ],
+      "calls": [
+        {
+          "name": "reception",
+          "type": "agent",
+          "agent": "receptionist"
+        }
+      ],
+      "status": "never",
+      "call_status": {
+        "reception": "never"
+      },
+      "instances": 0
+    },
+    {
+      "name": "planner",
+      "team_id": "planner",
+      "goal": "turn the request into a plan",
+      "entry": false,
+      "lifecycle": "isolated",
+      "can_activate": [
+        "fixer",
+        "checker"
+      ],
+      "calls": [
+        {
+          "name": "plan",
+          "type": "agent",
+          "agent": "planner"
+        }
+      ],
+      "status": "never",
+      "call_status": {
+        "plan": "never"
+      },
+      "instances": 0
+    },
+    {
+      "name": "runner",
+      "team_id": "runner",
+      "goal": "run the new stage",
+      "entry": false,
+      "lifecycle": "isolated",
+      "calls": [
+        {
+          "name": "run",
+          "type": "agent",
+          "agent": "runner"
+        }
+      ],
+      "status": "never",
+      "call_status": {
+        "run": "never"
+      },
+      "instances": 0
+    }
+  ]
+}
