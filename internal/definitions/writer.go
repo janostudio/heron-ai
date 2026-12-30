@@ -60,7 +60,13 @@ type ApplyResult struct {
 	CreatedAgents []string
 	UpdatedAgents []string
 	BoundToFlow   string
-	Reloaded      bool
+	// Deleted lists the config-root-relative files this apply removed.
+	Deleted []string
+	// Cascaded lists the definitions this apply rewrote or removed because
+	// they referenced the deleted one (for example "team:qa_team" or
+	// "cron:cron-1").
+	Cascaded []string
+	Reloaded bool
 }
 
 // Writer turns a definition spec into validated files on disk and publishes the

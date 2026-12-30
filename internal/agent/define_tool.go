@@ -57,6 +57,7 @@ type DefinitionWriter interface {
 	CreateSkill(ctx context.Context, req definitions.CreateSkillRequest) (*definitions.ApplyResult, error)
 	CreateRule(ctx context.Context, req definitions.CreateRuleRequest) (*definitions.ApplyResult, error)
 	UpdateSettings(ctx context.Context, req definitions.UpdateSettingsRequest) (*definitions.ApplyResult, error)
+	Delete(ctx context.Context, req definitions.DeleteRequest) (*definitions.ApplyResult, error)
 }
 
 // NewDefineTool creates the Define tool over a writer and the store the
@@ -95,7 +96,12 @@ func (t *DefineTool) Description() string {
 		"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 		"body is replaced wholesale; omitted fields are preserved). " +
 		"On mode=upsert, spec.body_edits ([{old_text, new_text}]) — or spec.body_edits on a rule's content — applies exact unique replacements to the existing body " +
-		"instead of resending it, and cannot be combined with spec.body."
+		"instead of resending it, and cannot be combined with spec.body. " +
+		"Delete actions: delete_agent, delete_team, delete_cron, delete_skill, delete_rule and unbind_team. " +
+		"Each takes spec.name (or spec.id) and no mode; unbind_team's spec.id is the flow binding key, and delete_rule may also pass spec.agent for an agent-private rule. " +
+		"Deletion cascades: references to the removed definition are cleaned up in the files that pointed at it (team calls referencing the agent, flow bindings for the team, " +
+		"agent skills/rules lists, crons on an unbound team, settings.json agent overrides) so the config tree stays loadable. " +
+		"Built-in definitions and the flow entry binding cannot be deleted."
 }
 
 // NeedsApproval is false by product decision: creation is routine and the gate
@@ -116,8 +122,8 @@ func (t *DefineTool) Parameters() map[string]any {
 	return map[string]any{
 		"action": map[string]any{
 			"type":        "string",
-			"enum":        []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"},
-			"description": "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition, create_skill writes one skill definition, create_rule writes one rule definition, update_settings patches the hot sections of .agents/settings.json",
+			"enum":        []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings", "delete_agent", "delete_team", "delete_cron", "delete_skill", "delete_rule", "unbind_team"},
+			"description": "What to do: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition, create_skill writes one skill definition, create_rule writes one rule definition, update_settings patches the hot sections of .agents/settings.json; delete_agent/delete_team/delete_cron/delete_skill/delete_rule delete one definition (cascading the references to it), unbind_team removes one flow binding (spec.id is the binding key) without deleting the team definition",
 			"required":    true,
 		},
 		"mode": map[string]any{
@@ -152,6 +158,9 @@ func (t *DefineTool) Parameters() map[string]any {
 				"update_settings: a patch object of hot sections only — runtime, knowledge, permissions, agents, tools.restricted_bash_phrases; " +
 				"objects merge by key, lists and scalars replace wholesale, unmentioned keys are kept; " +
 				"any other section needs a restart and is rejected with an error saying so. " +
+				"delete_agent/delete_team/delete_cron/delete_skill/delete_rule: name (or id) of the definition to delete; no other fields. " +
+				"unbind_team: id (or name) is the flow binding key to remove; the team definition itself is kept. " +
+				"Deletion cascades to references in other files and never touches built-in definitions or the flow entry binding. " +
 				"name and id are interchangeable.",
 			"required": true,
 		},
@@ -212,6 +221,18 @@ func (t *DefineTool) Execute(ctx context.Context, params map[string]any) (*types
 		result, err = t.writer.UpdateSettings(ctx, definitions.UpdateSettingsRequest{
 			Patch: spec,
 		})
+	case "delete_agent", "delete_team", "delete_cron", "delete_skill", "delete_rule", "unbind_team":
+		if rawMode := strings.TrimSpace(stringParam(params, "mode")); rawMode != "" {
+			return &types.ToolResult{
+				Success: false,
+				Error:   fmt.Sprintf("mode is not used by %s: omit mode", action),
+			}, nil
+		}
+		deleteReq, reqErr := deleteRequestForAction(action, spec)
+		if reqErr != nil {
+			return &types.ToolResult{Success: false, Error: reqErr.Error()}, nil
+		}
+		result, err = t.writer.Delete(ctx, deleteReq)
 	case "create_cron":
 		cronWriter, ok := t.writer.(interface {
 			CreateCron(ctx context.Context, spec types.CronSpec) (*types.CronSpec, error)
@@ -295,6 +316,12 @@ func (t *DefineTool) report(action string, mode definitions.Mode, result *defini
 		"effective":      "next_turn",
 		"hint":           defineHint(action, mode, result),
 	}
+	if len(result.Deleted) > 0 {
+		payload["deleted"] = result.Deleted
+	}
+	if len(result.Cascaded) > 0 {
+		payload["cascaded"] = result.Cascaded
+	}
 	if result.BoundToFlow != "" {
 		payload["bound_to_flow"] = result.BoundToFlow
 	}
@@ -352,9 +379,52 @@ func defineHint(action string, mode definitions.Mode, result *definitions.ApplyR
 	case "update_settings":
 		return "The hot settings sections are live on the next turn (runtime limits, knowledge, permissions, tools.restricted_bash_phrases, agents overrides). " +
 			"Sections that need a restart were rejected — tell the user to edit .agents/settings.json and restart."
+	case "delete_agent", "delete_team", "delete_cron", "delete_skill", "delete_rule", "unbind_team":
+		return "The deletion is live on the next turn; references to the removed definition in other files were cleaned up in the same apply " +
+			"(see deleted and cascaded when present). The flow binding for a deleted team, its crons, team calls naming the deleted agent, " +
+			"agent skills/rules lists and settings.json agent overrides are adjusted automatically."
 	default:
 		return "The definition change becomes effective on the next turn."
 	}
+}
+
+// deleteRequestForAction turns one delete action's spec into the writer's
+// DeleteRequest. name and id are interchangeable, matching the other actions.
+func deleteRequestForAction(action string, spec map[string]any) (definitions.DeleteRequest, error) {
+	name, err := deleteSpecName(spec)
+	if err != nil {
+		return definitions.DeleteRequest{}, err
+	}
+	req := definitions.DeleteRequest{Name: name}
+	switch action {
+	case "delete_agent":
+		req.Kind = definitions.DeleteKindAgent
+	case "delete_team":
+		req.Kind = definitions.DeleteKindTeam
+	case "delete_skill":
+		req.Kind = definitions.DeleteKindSkill
+	case "delete_cron":
+		req.Kind = definitions.DeleteKindCron
+	case "delete_rule":
+		req.Kind = definitions.DeleteKindRule
+		req.Agent = strings.TrimSpace(stringParam(spec, "agent"))
+	case "unbind_team":
+		req.Kind = definitions.DeleteKindFlowBinding
+	}
+	return req, nil
+}
+
+func deleteSpecName(spec map[string]any) (string, error) {
+	for _, key := range []string{"name", "id"} {
+		if raw, ok := spec[key]; ok && raw != nil {
+			name, ok := raw.(string)
+			if !ok || strings.TrimSpace(name) == "" {
+				return "", fmt.Errorf("spec.%s must be a non-empty string", key)
+			}
+			return strings.TrimSpace(name), nil
+		}
+	}
+	return "", errors.New("spec.name is required")
 }
 
 // cronSpecFromMap reads a create_cron spec. id and name are interchangeable,

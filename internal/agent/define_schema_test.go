@@ -37,7 +37,7 @@ func TestBuildToolSchemasIncludesDefine(t *testing.T) {
 	action, ok := schema.Properties["action"]
 	require.True(t, ok, "action must be declared")
 	assert.Equal(t, "string", action.Type)
-	assert.Equal(t, []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"}, action.Enum)
+	assert.Equal(t, []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings", "delete_agent", "delete_team", "delete_cron", "delete_skill", "delete_rule", "unbind_team"}, action.Enum)
 	assert.Contains(t, schema.Required, "action")
 
 	spec, ok := schema.Properties["spec"]

@@ -24,6 +24,7 @@ type fakeDefinitionWriter struct {
 	skillReq    *definitions.CreateSkillRequest
 	ruleReq     *definitions.CreateRuleRequest
 	settingsReq *definitions.UpdateSettingsRequest
+	deleteReq   *definitions.DeleteRequest
 	calls       int
 	result      *definitions.ApplyResult
 	err         error
@@ -64,6 +65,12 @@ func (f *fakeDefinitionWriter) CreateRule(_ context.Context, req definitions.Cre
 func (f *fakeDefinitionWriter) UpdateSettings(_ context.Context, req definitions.UpdateSettingsRequest) (*definitions.ApplyResult, error) {
 	f.calls++
 	f.settingsReq = &req
+	return f.result, f.err
+}
+
+func (f *fakeDefinitionWriter) Delete(_ context.Context, req definitions.DeleteRequest) (*definitions.ApplyResult, error) {
+	f.calls++
+	f.deleteReq = &req
 	return f.result, f.err
 }
 
@@ -384,7 +391,7 @@ func TestDefineToolParametersAreValid(t *testing.T) {
 	action, ok := params["action"].(map[string]any)
 	require.True(t, ok, "action must be declared")
 	assert.Equal(t, "string", action["type"])
-	assert.Equal(t, []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"}, action["enum"])
+	assert.Equal(t, []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings", "delete_agent", "delete_team", "delete_cron", "delete_skill", "delete_rule", "unbind_team"}, action["enum"])
 	assert.Equal(t, true, action["required"])
 	assert.NotEmpty(t, action["description"])
 

@@ -212,17 +212,17 @@ func configWriteGuardForPath(root, file string, resolveLinks bool) error {
 	case "data":
 		return nil
 	case "agents":
-		return errors.New("refusing to write .agents/agents with Write: use Define(action='create_agent') or Define(action='create_rule') so the change is validated and takes effect on the next turn")
+		return errors.New("refusing to write .agents/agents with Write: use Define(action='create_agent') or Define(action='create_rule') so the change is validated and takes effect on the next turn; to remove a definition use Define(action='delete_agent') or Define(action='delete_rule')")
 	case "teams":
-		return errors.New("refusing to write .agents/teams with Write: use Define(action='create_team') so the change is validated and takes effect on the next turn")
+		return errors.New("refusing to write .agents/teams with Write: use Define(action='create_team') so the change is validated and takes effect on the next turn; to remove a team use Define(action='delete_team')")
 	case "flows":
 		return errors.New("refusing to write .agents/flows with Write: the flow graph is bound by Define(action='create_team') (spec.bind); edit it by hand and restart")
 	case "skills":
-		return errors.New("refusing to write .agents/skills with Write: use Define(action='create_skill') so the change is validated and takes effect on the next turn")
+		return errors.New("refusing to write .agents/skills with Write: use Define(action='create_skill') so the change is validated and takes effect on the next turn; to remove a skill use Define(action='delete_skill')")
 	case "rules":
-		return errors.New("refusing to write .agents/rules with Write: use Define(action='create_rule') so the change is validated and takes effect on the next turn")
+		return errors.New("refusing to write .agents/rules with Write: use Define(action='create_rule') so the change is validated and takes effect on the next turn; to remove a rule use Define(action='delete_rule')")
 	case "crons":
-		return errors.New("refusing to write .agents/crons with Write: use Define(action='create_cron') so the change is validated and takes effect on the next turn")
+		return errors.New("refusing to write .agents/crons with Write: use Define(action='create_cron') so the change is validated and takes effect on the next turn; to remove a cron use Define(action='delete_cron')")
 	}
 	return nil
 }
