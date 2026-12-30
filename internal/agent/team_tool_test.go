@@ -294,3 +294,26 @@ func TestTeamToolFreshContextParamReachesDispatchParams(t *testing.T) {
 	require.Len(t, runner.specs, 1)
 	require.NotContains(t, runner.specs[0].DispatchParams, "fresh_context")
 }
+
+// Team always returns a durable task handle; run_in_background was declared
+// but never read, so the schema must not advertise a knob that does nothing.
+func TestTeamSchemaAndParametersDropRunInBackground(t *testing.T) {
+	params := NewTeamTool(&stubTeamRunner{}).Parameters()
+	_, inParams := params["run_in_background"]
+	require.False(t, inParams, "TeamTool.Parameters() must not declare run_in_background")
+
+	schemas := (&TurnLoop{}).buildToolSchemas(types.AgentConfig{
+		Tools: types.ToolConfig{Builtin: []string{TeamToolName}},
+	})
+	teamSchema := findTeamSchema(t, schemas)
+	_, inSchema := teamSchema.Properties["run_in_background"]
+	require.False(t, inSchema, "builtinSchemas Team must not declare run_in_background")
+
+	for _, required := range []string{"description", "prompt", "subagent_type", "task_key", "continue_of", "params", "records", "todo_refs", "dedupe_key"} {
+		_, ok := teamSchema.Properties[required]
+		require.True(t, ok, "Team parameter %q must also be declared in the schema", required)
+		require.Contains(t, params, required)
+	}
+	require.Contains(t, teamSchema.Properties, "prompt")
+	require.Contains(t, teamSchema.Properties, "description")
+}

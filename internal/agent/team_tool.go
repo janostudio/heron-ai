@@ -107,10 +107,6 @@ func (t *TeamTool) Parameters() map[string]any {
 			"description": "Continue an existing isolated task instead of starting a new one: its task_key, or \"last\" for the most recent task this instance dispatched to the target Team. " +
 				"The engine resolves it to the task_key and reopens the instance if it was closed; alternatives to task_key, not combined with a different one.",
 		},
-		"run_in_background": map[string]any{
-			"type":        "boolean",
-			"description": "Run the Team without blocking this turn (default true)",
-		},
 		"fresh_context": map[string]any{
 			"type":        "boolean",
 			"description": "Start the target Team's instance from a fresh conversation (default false): it keeps its task_key and records, but the earlier turns are not sent to the model again. Use it when the same task moves to a new phase whose earlier work is already summarised by records.",

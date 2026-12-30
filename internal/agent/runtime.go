@@ -1294,7 +1294,12 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}
 		if asyncCall, ok := t.selectAsyncTool(agent, resp.ToolCalls); ok {
 			if len(resp.ToolCalls) != 1 {
-				err := errors.New("an asynchronous Tool call must be the only Tool call in a model response")
+				// A response may carry at most one async tool call: async_tools
+				// run as a durable task and the checkpoint holds a single
+				// pending TaskID, so a second call in the same response would
+				// be dropped. Say the limit so the model retries one call at
+				// a time instead of repeating the same batch.
+				err := errors.New("at most 1 async tool call per response is allowed: async_tools run as a durable task with a single pending TaskID, so send the async tool call alone in this response and issue the other calls in the next turn")
 				return t.resultWithCheckpoint(ctx, agent, req, contextManager, budget, totalUsage,
 					round, resp.Text, workspaceOps, toolCalls, types.TurnFailed, err, nil), nil
 			}
