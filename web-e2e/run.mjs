@@ -5311,12 +5311,23 @@ await run("raw: filter by type and copy a payload", async () => {
   checkEqual("重绘后过滤词仍在", await page.inputValue(".raw-filter"), "tool_call");
   checkEqual("重绘后过滤结果仍在", await visibleRows(), 2);
 
-  await page.fill(".raw-filter", "no-such-type");
-  await waitVisibleRows(0);
+  // A record repaint rebuilds the raw view with a fresh input: text typed into
+  // the replaced input is lost with the old node, and the row count read from
+  // it is stale. Keep filling until the current input holds the text and the
+  // visible rows match it.
+  const filterTo = async (text, want) => {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await page.fill(".raw-filter", text);
+      await waitVisibleRows(want);
+      if (await page.inputValue(".raw-filter") === text && await visibleRows() === want) { return; }
+      await page.waitForTimeout(50);
+    }
+  };
+
+  await filterTo("no-such-type", 0);
   checkEqual("无匹配时没有行", await visibleRows(), 0);
 
-  await page.fill(".raw-filter", "");
-  await waitVisibleRows(total);
+  await filterTo("", total);
   checkEqual("清空过滤后恢复全部", await visibleRows(), total);
   checkEqual("每行都有复制按钮", await page.locator(".raw-view .copy-payload").count(), total);
 
