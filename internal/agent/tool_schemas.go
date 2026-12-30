@@ -393,9 +393,14 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"(nested objects merge by key; lists such as tools.builtin, skills, knowledge and rules are replaced wholesale; " +
 				"body is replaced wholesale; omitted fields are preserved). " +
 				"On mode=upsert, spec.body_edits ([{old_text, new_text}]) — or spec.body_edits on a rule's content — applies exact unique replacements to the existing body " +
-				"instead of resending it, and cannot be combined with spec.body.",
+				"instead of resending it, and cannot be combined with spec.body. " +
+				"Delete actions: delete_agent, delete_team, delete_cron, delete_skill, delete_rule and unbind_team. " +
+				"Each takes spec.name (or spec.id) and no mode; unbind_team's spec.id is the flow binding key, and delete_rule may also pass spec.agent for an agent-private rule. " +
+				"Deletion cascades: references to the removed definition are cleaned up in the files that pointed at it (team calls referencing the agent, flow bindings for the team, " +
+				"agent skills/rules lists, crons on an unbound team, settings.json agent overrides) so the config tree stays loadable. " +
+				"Built-in definitions and the flow entry binding cannot be deleted.",
 			Properties: map[string]types.JSONProperty{
-				"action": {Type: "string", Enum: []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings"}, Description: "What to define: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition, create_skill writes one skill definition, create_rule writes one rule definition, update_settings patches the hot sections of .agents/settings.json"},
+				"action": {Type: "string", Enum: []string{"create_agent", "create_team", "create_cron", "create_skill", "create_rule", "update_settings", "delete_agent", "delete_team", "delete_cron", "delete_skill", "delete_rule", "unbind_team"}, Description: "What to do: create_agent writes one agent definition, create_team writes one team definition (plus the agents its calls need, plus its flow binding), create_cron writes one cron schedule definition, create_skill writes one skill definition, create_rule writes one rule definition, update_settings patches the hot sections of .agents/settings.json; delete_agent/delete_team/delete_cron/delete_skill/delete_rule delete one definition (cascading the references to it), unbind_team removes one flow binding (spec.id is the binding key) without deleting the team definition"},
 				"mode":   {Type: "string", Enum: []string{"create", "upsert"}, Description: "create (default) fails if the name already exists; upsert merges the spec into the existing definition, preserving omitted fields"},
 				"template": {Type: "string", Description: "Optional built-in template to start from. Valid names: " +
 					strings.Join(definitions.TemplateNames(), ", ") +
@@ -419,6 +424,9 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					"update_settings: a patch object of hot sections only — runtime, knowledge, permissions, agents, tools.restricted_bash_phrases; " +
 					"objects merge by key, lists and scalars replace wholesale, unmentioned keys are kept; " +
 					"any other section needs a restart and is rejected with an error saying so. " +
+					"delete_agent/delete_team/delete_cron/delete_skill/delete_rule: name (or id) of the definition to delete; no other fields. " +
+					"unbind_team: id (or name) is the flow binding key to remove; the team definition itself is kept. " +
+					"Deletion cascades to references in other files and never touches built-in definitions or the flow entry binding. " +
 					"name and id are interchangeable."},
 			},
 			Required: []string{"action", "spec"},

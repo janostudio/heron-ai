@@ -21,6 +21,10 @@ const (
 	WriteCreate WriteMode = "create"
 	// WriteReplace overwrites an existing file with merged content.
 	WriteReplace WriteMode = "replace"
+	// WriteDelete removes an existing file. Its Original (captured at plan time)
+	// is the rollback image and the compare-and-swap baseline, the same way it is
+	// for a replace.
+	WriteDelete WriteMode = "delete"
 )
 
 // WriteOp is one file in a plan.
@@ -86,6 +90,14 @@ func (p *WritePlan) Add(op WriteOp) error {
 func (p WritePlan) InCommitOrder() []WriteOp {
 	ordered := append([]WriteOp(nil), p.Ops...)
 	sort.SliceStable(ordered, func(i, j int) bool {
+		// Deletes go last: a delete removes a definition other files may still
+		// reference, so every rewriting op (flow, team, agent) has to land
+		// first. Any prefix of this order therefore still loads.
+		iDelete := ordered[i].Mode == WriteDelete
+		jDelete := ordered[j].Mode == WriteDelete
+		if iDelete != jDelete {
+			return !iDelete
+		}
 		return commitRank(ordered[i].Path) < commitRank(ordered[j].Path)
 	})
 	return ordered
@@ -187,6 +199,13 @@ func (p WritePlan) applyPlanTo(treeRoot string, before func() error) error {
 		target, err := safeJoin(treeRoot, op.Path)
 		if err != nil {
 			return err
+		}
+
+		if op.Mode == WriteDelete {
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("delete %s: %w", op.Path, err)
+			}
+			continue
 		}
 
 		if op.CreatesDir {
@@ -304,6 +323,17 @@ func rollback(treeRoot string, ops []WriteOp) rollbackResult {
 				result.Surviving = append(result.Surviving, op.Path)
 			}
 			continue
+		}
+
+		if op.Mode == WriteDelete {
+			// A deleted definition may have taken its directory with it, so put
+			// the parent back before the rollback image is written into it.
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				result.Failed = append(result.Failed, op.Path)
+				result.Errors = append(result.Errors, err.Error())
+				result.Surviving = append(result.Surviving, op.Path)
+				continue
+			}
 		}
 
 		if err := writeFileAtomic(target, op.Original); err != nil {

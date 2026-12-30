@@ -777,12 +777,45 @@ func commitPlan(root string, plan *WritePlan) ([]WriteOp, error) {
 				return committed, fmt.Errorf("create directory for %s: %w", op.Path, err)
 			}
 		}
+		if op.Mode == WriteDelete {
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return committed, fmt.Errorf("delete %s: %w", op.Path, err)
+			}
+			committed = append(committed, op)
+			continue
+		}
 		if err := writeFileAtomic(target, op.Data); err != nil {
 			return committed, fmt.Errorf("write %s: %w", op.Path, err)
 		}
 		committed = append(committed, op)
 	}
+	for _, op := range committed {
+		if op.Mode == WriteDelete {
+			pruneEmptyParents(root, op.Path)
+		}
+	}
 	return committed, nil
+}
+
+// pruneEmptyParents removes directories an apply emptied (a deleted agent or
+// skill directory, say), stopping at the config root. A non-empty directory or
+// any failure is ignored: leftovers are only noise in the tree, never invalid.
+func pruneEmptyParents(root, rel string) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(filepath.Join(rootAbs, filepath.Clean(rel)))
+	for dir != rootAbs && strings.HasPrefix(dir, rootAbs+string(filepath.Separator)) {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) > 0 {
+			return
+		}
+		if err := os.Remove(dir); err != nil {
+			return
+		}
+		dir = filepath.Dir(dir)
+	}
 }
 
 // captureOriginals reads the current bytes of every planned file.
@@ -818,6 +851,12 @@ func (p *WritePlan) captureOriginals(root string) error {
 				op.Path,
 			)
 		}
+		if op.Mode == WriteDelete && !op.Existed {
+			return fmt.Errorf(
+				"write plan expects %s to exist but it is missing: the config tree changed since the definitions were loaded",
+				op.Path,
+			)
+		}
 	}
 	return nil
 }
@@ -832,6 +871,12 @@ func (p *WritePlan) applyTo(treeRoot string) error {
 		target, err := safeJoin(treeRoot, op.Path)
 		if err != nil {
 			return err
+		}
+		if op.Mode == WriteDelete {
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("delete %s: %w", op.Path, err)
+			}
+			continue
 		}
 		if op.CreatesDir {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {

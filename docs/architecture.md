@@ -147,7 +147,9 @@ outside the publish lock.
 
 The only hot-reload entry point is the `Define` tool: its actions
 (`create_agent`, `create_team`, `create_cron`, `create_skill`,
-`create_rule`, `update_settings`) write through `internal/definitions`
+`create_rule`, `update_settings`, and the removals `delete_agent`,
+`delete_team`, `delete_cron`, `delete_skill`, `delete_rule`, `unbind_team`)
+write through `internal/definitions`
 (staging tree → real loader validation → commit → reload) under a cross-process
 write lock, so a failed change never touches the tree and two processes on one
 workspace cannot overwrite each other. `update_settings` accepts only the hot
