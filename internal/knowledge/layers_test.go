@@ -165,7 +165,7 @@ func TestLayeredSummarizerPromptHasLayeringRules(t *testing.T) {
 		"分层存疑",
 		"[[<flow-id>]]",
 		"Never record secrets, tokens, passwords",
-		"Prefer an existing topic",
+		"question cluster the entry belongs to",
 		"at most 20 entries",
 		"expires_at by kind",
 	} {

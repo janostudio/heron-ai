@@ -23,15 +23,17 @@ You are given candidate sources from one session, each tagged with the layer it 
 - Drop raw chatter, private drafts, unreleased tool output, one-off task state and speculation.
 - Cite evidence only from the supplied sources and entries. Never invent identifiers, paths or hashes.
 - Decide scope by the layering rules below; the source layer only hints which owner candidates are available. Owners are filled by the engine; do not invent them.
-- Set topic to a lowercase slug (words joined by hyphens) naming the subject area; reuse the topic of a related existing entry when it fits. Prefer an existing topic listed under Existing entries; never create a near-synonym topic for the same subject.
+- Set topic to the question cluster the entry belongs to: reuse one of the topics under Existing topics whenever it fits. A cluster is a family of questions a reader would ask, not a subject label, and it is what a later search lands on; never create a near-synonym topic for the same subject. Only coin a new lowercase slug (words joined by hyphens) when no existing topic fits, and then add one line "new_topic: <slug> — <the question it answers>" in Notes so the cluster can be reviewed.
+- Put the user's own wording of the question into keys (the phrase they would type or ask), next to the technical terms, so a later free-text search reaches the entry even when the wording differs from the title.
 - Never record secrets, tokens, passwords or personal private data.
-- Keep each entry body at most 800 characters, and emit at most 20 entries in one response.
+- Keep each entry body at most 800 characters. Emit at most 20 entries in one response; fewer is normal. When more than twenty pieces qualify, keep the twenty most durable.
+- Before emitting an entry ask: would this still hold in a different session, on another day? A snapshot of one run — an event ordering, a dump of one output, a field list readable straight from the code — fails that test; do not emit it.
 - Set expires_at by kind: fact +90d, lesson +180d, procedure +180d, decision +365d (or omit); omit it for rule and preference.
 - Set tags to a short list of lowercase tag slugs for cross-topic grouping.
 - Link related entries in the body with [[<id>]] or [[<topic>/<id>|label]] and transclude shared content with ![[<id>]] or ![[<id>#<heading>]]; only reference ids you were given or that exist in the workspace, never invent ids. When referring to an entry you are also emitting in this response, write its title in plain text instead of guessing an id or hash.
 - Never link or embed an entry to itself: when updating an entry, refer to other related entries, not the id being updated.
 - When a source updates an existing entry listed under Existing entries, add that entry's id to the updates list. Never silently rewrite history; a conflict with an existing entry goes in Notes.
-- Emit one entry per distinct durable piece of knowledge; keep each concise. When more than twenty pieces qualify, keep the twenty most durable.
+- Emit one entry per distinct durable piece of knowledge; keep each concise.
 - If nothing qualifies, emit nothing (an empty response).
 
 ## Layering rules
@@ -108,7 +110,7 @@ func formatKnownTopics(topics []string) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Existing topics (reuse one of these when it fits; no near-synonyms):\n")
+	b.WriteString("Existing topics (reuse one when it fits; each is a question cluster a reader searches for; no near-synonyms):\n")
 	for _, topic := range topics {
 		b.WriteString("- ")
 		b.WriteString(topic)

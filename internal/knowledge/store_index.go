@@ -22,6 +22,10 @@ const (
 	topicIndexEntryLimit = 30
 	topicIndexWarnBytes  = 8 * 1024
 	rootIndexTopicLimit  = 200
+	// generatedTopicIndexPrefix marks topic pages this store generated, so
+	// cleanupStaleGeneratedIndexes can delete abandoned ones without touching
+	// a page a person wrote.
+	generatedTopicIndexPrefix = "<!-- generated-topic-index: "
 )
 
 func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
@@ -60,10 +64,15 @@ func (s *MarkdownStore) RebuildIndex(ctx context.Context) error {
 	var rootIndex strings.Builder
 	rootIndex.WriteString("# Knowledge Index\n\n")
 	rootIndex.WriteString("> Generated index. Topics live under <topic>/index.md; entries are Markdown files beside the topic index.\n\n")
+	defs := loadClusterDefs(s.files, s.root)
 	for _, topic := range topics {
 		group := byTopic[topic]
 		sort.SliceStable(group, func(i, j int) bool { return group[i].ID < group[j].ID })
-		if err := s.rebuildTopicIndex(topic, group); err != nil {
+		var def *ClusterDef
+		if d, ok := defs[topic]; ok {
+			def = &d
+		}
+		if err := s.rebuildTopicIndex(topic, group, def); err != nil {
 			return err
 		}
 	}
@@ -203,7 +212,8 @@ func (s *MarkdownStore) cleanupStaleGeneratedIndexes(activeTopics, activeTags ma
 		if readErr != nil {
 			continue
 		}
-		if strings.HasPrefix(string(data), "# Knowledge Index · ") {
+		if strings.HasPrefix(string(data), generatedTopicIndexPrefix) ||
+			strings.HasPrefix(string(data), "# Knowledge Index · ") {
 			if err := s.files.Delete(path); err != nil {
 				return err
 			}
@@ -212,9 +222,24 @@ func (s *MarkdownStore) cleanupStaleGeneratedIndexes(activeTopics, activeTags ma
 	return nil
 }
 
-func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.KnowledgeEntry) error {
+func (s *MarkdownStore) rebuildTopicIndex(topic string, entries []types.KnowledgeEntry, def *ClusterDef) error {
 	var builder strings.Builder
-	_, _ = fmt.Fprintf(&builder, "# Knowledge Index · %s\n\n", topic)
+	_, _ = fmt.Fprintf(&builder, "%s%s -->\n", generatedTopicIndexPrefix, topic)
+	if def != nil && def.Question != "" {
+		_, _ = fmt.Fprintf(&builder, "# %s\n\n", def.Question)
+	} else {
+		_, _ = fmt.Fprintf(&builder, "# Knowledge Index · %s\n\n", topic)
+	}
+	_, _ = fmt.Fprintf(&builder, "> topic: %s\n", topic)
+	if def != nil {
+		if len(def.Aliases) > 0 {
+			_, _ = fmt.Fprintf(&builder, "> ask as: %s\n", strings.Join(def.Aliases, " / "))
+		}
+		if len(def.Covers) > 0 {
+			_, _ = fmt.Fprintf(&builder, "> covers: %s\n", strings.Join(def.Covers, " ; "))
+		}
+	}
+	_, _ = fmt.Fprintf(&builder, "> entries: %d\n", len(entries))
 	listed := entries
 	if len(listed) > topicIndexEntryLimit {
 		// Newest first, then keep only the head: a topic index is a way in,
