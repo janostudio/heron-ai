@@ -10,6 +10,8 @@ heron --check-config --flow .agents/flows/<flow>.yml
 
 stderr 里每条 `warning: <file>: unknown field "<path>"`（可能带 `did you mean ...`）就是一个当前加载器不认识的键：flow / team / agent 的 YAML 与 frontmatter 都会被报。它是候选清单，不阻断启动。已移除但仍声明进结构体的旧键不在这条告警里——加载会直接失败并指出替代（第 2 节第四类），以错误文案为准。旧版本没有这条告警时，逐文件读 flow / team / agent 的 YAML 与 frontmatter，对照 `references/fields.md` 逐键核。
 
+这条告警不覆盖 rule frontmatter、skill frontmatter 与 `models.json` 的未知键：先跑 `heron skill heron-meta scripts/keys_audit.py .` 拿这几处的候选清单，再逐条定性。
+
 再读 `references/fields.md`（字段清单唯一定义处），必要时补 `references/settings.md`（settings 各段与「写了也不生效」的键）、`references/models.md`（models.json）。
 
 ## 2. 四类「对不上」的处置

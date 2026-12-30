@@ -17,6 +17,7 @@ scripts:
   - scripts/inspect.sh
   - scripts/report.sh
   - scripts/audit.sh
+  - scripts/keys_audit.py
 ---
 
 # 三件事：搭、看、调
@@ -58,3 +59,5 @@ HERON_BASE_URL=http://127.0.0.1:8080 heron skill heron-meta scripts/inspect.sh r
 `heron skill heron-meta scripts/report.sh` 在 `references/report.md` 的场景里生成 issue 正文。
 
 `heron skill heron-meta scripts/audit.sh [workspace_root]` 只读扫描 `.agents/` 下的定义文本：文件清单与行数、会话化候选行、跨文件重复句（见 `references/audit.md`）。
+
+`heron skill heron-meta scripts/keys_audit.py [workspace_root]` 只读扫描 `.agents/` 的配置键与引用：`--check-config` 不报的那部分——rule frontmatter 的未知键与 `scope` 枚举、未被引用的 rule/skill、孤儿目录、`models.json` 的未知键与 `base_url` 末尾段（见 `references/align.md` 与 `references/audit.md`）。
