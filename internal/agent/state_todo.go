@@ -78,7 +78,7 @@ func todoLedgerText(items []types.StateItem) string {
 		}
 		fmt.Fprintf(&b, "\n- [%s] %s  %s", status, item.ID, truncateTodoText(item.Text, stateTodoItemRunes))
 	}
-	b.WriteString("\n派发对应任务时可在 Team(todo_refs=[...]) 里传本清单条目的编号（B<n> 或条目 id）；完成一项后立即用 State(action=\"update\", id=<条目id>, status=\"completed\") 关闭；需要全文用 State(action=\"list\", field=\"next_steps\")。")
+	b.WriteString("\n派发对应任务时可在 Team(todo_refs=[...]) 里传本清单条目的编号（B<n> 或条目 id）；完成一项后立即用 State(action=\"update\", field=\"next_steps\", id=<条目id>, status=\"completed\") 关闭；需要全文用 State(action=\"list\", field=\"next_steps\")。")
 	return b.String()
 }
 
