@@ -139,6 +139,10 @@ const files = {
   runIsolated: JSON.parse(await readFile(path.join(fixtures, "record-run-isolated.json"), "utf8")),
   streamRunIsolated: await readFile(path.join(fixtures, "stream-run-isolated.txt"), "utf8"),
   topologyRunIsolated: JSON.parse(await readFile(path.join(fixtures, "topology-run-isolated.json"), "utf8")),
+  runNewTeam: JSON.parse(await readFile(path.join(fixtures, "record-run-new-team.json"), "utf8")),
+  streamRunNewTeam: await readFile(path.join(fixtures, "stream-run-new-team.txt"), "utf8"),
+  topologyRunNewTeam: JSON.parse(await readFile(path.join(fixtures, "topology-run-new-team.json"), "utf8")),
+  topologyRunNewTeamAfter: JSON.parse(await readFile(path.join(fixtures, "topology-run-new-team-after.json"), "utf8")),
   // Workspace state stream: a snapshot of the list, then one row that moved.
   stateStream: await readFile(path.join(fixtures, "state-stream.txt"), "utf8"),
 };
@@ -272,6 +276,7 @@ const server = createServer(async (req, res) => {
       : subscribedID === "fs_live_refresh" ? files.streamLiveRefresh
       : subscribedID === "fs_run_live" ? files.streamRunLive
       : subscribedID === "fs_run_isolated" ? files.streamRunIsolated
+      : subscribedID === "fs_run_new_team" ? files.streamRunNewTeam
       : subscribedID === "fs_task_live" ? files.streamTaskLive
       : subscribedID === "fs_task_focus" ? files.streamTaskFocus
       : subscribedID === "fs_task_run" ? files.streamTaskRun
@@ -588,6 +593,7 @@ function apiRouter(options = {}) {
               : id === "fs_at_instances" ? files.topologyAtInstances
               : id === "fs_at_continuable" ? files.topologyAtContinuable
               : id === "fs_run_isolated" ? files.topologyRunIsolated
+              : id === "fs_run_new_team" ? files.topologyRunNewTeam
               : files.topology;
           }
           decoded.topology = topology;
@@ -854,6 +860,7 @@ function apiRouter(options = {}) {
         : graphID === "fs_at_instances" ? files.topologyAtInstances
         : graphID === "fs_at_continuable" ? files.topologyAtContinuable
         : graphID === "fs_run_isolated" ? files.topologyRunIsolated
+        : graphID === "fs_run_new_team" ? files.topologyRunNewTeamAfter
         : files.topology;
       return route.fulfill({
         status: 200,
@@ -1162,6 +1169,7 @@ function apiRouter(options = {}) {
         : id === "fs_at_continuable" ? emptyRecord(id)
         : id === "fs_run_live" ? files.runLive
         : id === "fs_run_isolated" ? files.runIsolated
+        : id === "fs_run_new_team" ? files.runNewTeam
         : id === "fs_created_from_ui" ? emptyRecord(id)
         : id === "fs_stale_status" ? files.staleStatus
         : id === "fs_live_turn" ? files.liveTurn
@@ -3048,6 +3056,68 @@ await run("run board: an isolated instance lights its Team's Call", async () => 
     check("无 console error", errors.length === 0, errors.join(" | "));
   } finally {
     await context.close();
+  }
+});
+
+/* ---------- run board: a new team arrives on the stream of a session ---------- */
+await run("run board: a new team appears live on the session run tab", async () => {
+  // The whole-session run tab draws the topology snapshot the first screen
+  // carried. A Team that starts after the page opened is absent from it, and
+  // the board used to keep only the Teams that snapshot named until a reload.
+  // Structure events on the stream now re-read the graph and repaint the
+  // board in place: a new node appears, and the next refresh patches it.
+  streamStartDelayMs = 900;
+  const { context, page, state, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_run_new_team`);
+    await page.waitForSelector(".composer", { timeout: 5000 });
+    await page.click('.seg button[data-mode="run"]');
+    await page.waitForSelector(".runboard", { timeout: 5000 });
+    await page.waitForSelector('.run-node[data-team="planner"]', { timeout: 5000 });
+    checkEqual("快照里的 team 先画出来", await page.locator(".run-node").count(), 2);
+    checkEqual("新 team 一开始不在板上", await page.locator('.run-node[data-team="runner"]').count(), 0);
+
+    // No reload: the stream alone has to bring the new Team onto the board.
+    await page.waitForSelector('.run-node[data-team="runner"].running', { timeout: 8000 });
+    checkEqual("新 team 只能凭流事件出现", await page.locator('.run-node[data-team="runner"]').count(), 1);
+    check("新节点按 topology 的 team 名画",
+      await page.locator('.run-node[data-run-key="cfg:runner"]').count() === 1);
+
+    const toolbar = await page.locator(".run-toolbar").innerText();
+    check("工具条报出新的在跑数量", toolbar.includes("运行中 1 个 team"), toolbar);
+
+    // A burst of structure events inside one debounce window asks for the graph
+    // once, not once per event.
+    const before = state.topologyPaths.filter((item) => item.startsWith("/api/sessions/fs_run_new_team/topology")).length;
+    checkEqual("一段结构事件只触发一次 topology 刷新", before, 1);
+
+    // Later structure events that do not change the Team set patch the nodes in
+    // place: the same DOM elements stay on the board.
+    await page.evaluate(() => {
+      window.__runNodes = [...document.querySelectorAll(".run-canvas .run-node")];
+      window.__runCanvas = document.querySelector(".run-canvas");
+    });
+    for (let i = 0; i < 120; i += 1) {
+      const count = state.topologyPaths.filter((item) => item.startsWith("/api/sessions/fs_run_new_team/topology")).length;
+      if (count >= 2) { break; }
+      await page.waitForTimeout(100);
+    }
+    const after = state.topologyPaths.filter((item) => item.startsWith("/api/sessions/fs_run_new_team/topology")).length;
+    check("后续结构事件再刷新一次 topology", after === 2, String(after));
+    await page.waitForTimeout(400);
+    const kept = await page.evaluate(() => {
+      const nodes = [...document.querySelectorAll(".run-canvas .run-node")];
+      return {
+        sameNodes: nodes.length === window.__runNodes.length &&
+          nodes.every((node, index) => node === window.__runNodes[index]),
+        sameCanvas: document.querySelector(".run-canvas") === window.__runCanvas,
+      };
+    });
+    check("节点是同一批元素，没有整块重建", kept.sameNodes && kept.sameCanvas, JSON.stringify(kept));
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
   }
 });
 
