@@ -198,7 +198,14 @@ func (r *Runtime) runTurnWithOrigin(
 		startingTeam = initial[0].teamID
 	}
 	ctx, clearRunning := r.markTurnRunningFor(ctx, session.ID, startingTeam, origin)
-	defer clearRunning()
+	// Clear the running mark before draining: a drain that starts while this
+	// turn is still registered sees its own Team as busy, skips the queued
+	// message and assumes this turn will drain again when it ends. Nothing does
+	// after the mark is gone, so the queued message would never start.
+	defer func() {
+		clearRunning()
+		go r.drainQueuedInput(context.Background(), session.ID)
+	}()
 	r.closeInterruptedTurns(ctx, session.ID)
 	if err := r.validateDependencies(session.FlowID); err != nil {
 		return types.FlowTurnResult{}, err

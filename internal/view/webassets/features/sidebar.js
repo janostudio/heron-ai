@@ -7,7 +7,6 @@ import { activeSessionID } from "../core/state.js";
 import { onSessionRuntimeChange, sessionRuntime, setSessionRuntime } from "../core/runtime.js";
 import { setRecordView } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
-import { focusComposer } from "./composer.js";
 import { subscribeSSE } from "./live.js";
 import { startTitleEdit } from "./record.js";
 import { currentSessionID, navigate } from "../core/router.js";
@@ -58,23 +57,6 @@ export function isMetaSession(sessionID) {
   var known = sessionIndex[sessionID];
   if (known && known.source === "meta") { return true; }
   return markedMetaSession(sessionID);
-}
-
-/* existingMetaSession answers "which one is it" for the one-conversation rule:
- * a workspace has at most one, and the button opens it instead of making a
- * second. Archived ones are skipped — an archived conversation is one the
- * reader put away, not the one they are asking to reopen. A session marked in
- * this browser before the runtime recorded source="meta" is the fallback. */
-export function existingMetaSession() {
-  var ids = Object.keys(sessionIndex);
-  var legacy = null;
-  for (var i = 0; i < ids.length; i += 1) {
-    var session = sessionIndex[ids[i]];
-    if (!session || session.archived) { continue; }
-    if (session.source === "meta") { return session; }
-    if (!legacy && markedMetaSession(session.id)) { legacy = session; }
-  }
-  return legacy;
 }
 
 export function markMetaSession(sessionID) {
@@ -152,27 +134,6 @@ export function renderNewSession() {
 
   function create(meta) {
     if (busy) { return; }
-    // Already sitting in an empty session: another one would render the same
-    // page with a different id in 8pt grey, which reads as "the click did
-    // nothing". Reuse it and move the caret where the next action is.
-    //
-    // The test is the page's own marker, not a remembered record: the badge is
-    // drawn from the record that is on screen right now, so the two cannot
-    // disagree about whether this conversation is still empty.
-    /* Reusing an empty session is right for "new conversation, same kind". A
-     * meta conversation is a different kind: turning this button into a notice
-     * would make it impossible to start one from an empty session. */
-    /* "Already in a blank session" is judged by the transcript, not by the
-     * badge: the badge is drawn when the page is rendered and stays there
-     * after the first message arrives over the stream, so trusting it made
-     * this button answer "you are already in a new session" from a
-     * conversation that had messages in it. */
-    var blank = app.querySelector(".badge-new") && !app.querySelector(".chat .msg");
-    if (!meta && currentSessionID() && blank) {
-      say("\u5df2\u5728\u65b0\u4f1a\u8bdd\u91cc");
-      focusComposer();
-      return;
-    }
     say("");
     busy = true;
     toggle.disabled = true;
@@ -225,48 +186,8 @@ export function renderNewSession() {
       });
   }
 
-  var metaLookupPending = false;
-
-  function openMetaFrom(list) {
-    rememberSessions(list);
-    var existing = existingMetaSession();
-    if (existing) {
-      navigate("/s/" + encodeURIComponent(existing.id));
-      return;
-    }
-    create(true);
-  }
-
   function openMeta() {
-    if (metaLookupPending || busy) { return; }
-    var existing = existingMetaSession();
-    if (existing) {
-      navigate("/s/" + encodeURIComponent(existing.id));
-      return;
-    }
-    /* No meta conversation in the list this page holds. The list may still be
-     * loading (the button is drawn before /api/sessions answers) or stale
-     * (another tab created one since), and creating blindly is how a workspace
-     * ended up with several meta conversations: ask the server — the
-     * authority on which one it is — before creating. */
-    metaLookupPending = true;
-    metaToggle.disabled = true;
-    apiFetch("/api/sessions")
-      .then(function (response) {
-        if (!response.ok) { throw new Error("HTTP " + response.status); }
-        return response.json();
-      })
-      .then(function (payload) {
-        metaLookupPending = false;
-        metaToggle.disabled = false;
-        openMetaFrom((payload && payload.sessions) || []);
-      })
-      .catch(function (error) {
-        metaLookupPending = false;
-        metaToggle.disabled = false;
-        if (error && error.unauthorized) { return; }
-        create(true);
-      });
+    create(true);
   }
 
   toggle.addEventListener("click", function () { create(false); });

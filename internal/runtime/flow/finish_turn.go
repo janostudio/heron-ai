@@ -236,10 +236,6 @@ func (r *Runtime) finishTurn(
 		"error":           result.Error,
 		"duration_ms":     now.Sub(result.Turn.StartedAt).Milliseconds(),
 	})
-	// A message that arrived while this turn was running is waiting in the
-	// mailbox. Start it now, in its own goroutine: this turn still holds the
-	// caller's lock, and running it inline would either recurse or deadlock.
-	go r.drainQueuedInput(context.Background(), result.Session.ID)
 	return result, runErr
 }
 
