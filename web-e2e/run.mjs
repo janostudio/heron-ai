@@ -1528,11 +1528,19 @@ await run("new session", async () => {
   checkEqual("还没输入时列表显示未命名",
     (await page.locator('.row[data-id="fs_created_from_ui"] .title').innerText()).trim(), "(未命名)");
 
-  // 已经在空会话里再点新建：复用当前页，不再造一个空会话。
+  // 已经在空会话里再点新建：仍然发一次 POST 创建新会话并进入它。
+  const createdBefore = state.createdCount;
   await page.click(".new-toggle");
-  await page.waitForTimeout(300);
-  checkEqual("重复点新建不再创建", state.createdCount, 1);
-  check("提示已在空会话里", await page.locator(".new-notice").isVisible());
+  const waitStart = Date.now();
+  while (state.createdCount === createdBefore && Date.now() - waitStart < 5000) {
+    await page.waitForTimeout(50);
+  }
+  await page.waitForURL(/\/s\/fs_created_from_ui$/, { timeout: 5000 });
+  checkEqual("已在空会话时再点新建仍创建新会话", state.createdCount, createdBefore + 1);
+  check("再次新建仍请求 /api/sessions", state.createdUrl.endsWith("/api/sessions"));
+  checkEqual("再次新建仍不带第一句", JSON.stringify(state.created), "{}");
+  check("再次新建后进入新会话页", page.url().endsWith("/s/fs_created_from_ui"));
+  check("不再提示已在空会话里", await page.locator(".new-notice").isHidden());
 
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
@@ -1624,28 +1632,32 @@ await run("new session: a stale list answer keeps the optimistic row and server 
   await context.close();
 });
 
-/* ---------- meta: asking meta reuses the workspace's one meta conversation ---------- */
-await run("meta: 问 meta 打开已有的 meta 会话", async () => {
+/* ---------- meta: asking meta always creates a fresh meta conversation ---------- */
+await run("meta: 问 meta 总是新建 meta 会话", async () => {
   const { context, page, state, errors } = await newPage(browser, { metaSession: true });
   await page.goto(`${base}/`);
   await page.waitForSelector(".row", { timeout: 5000 });
   await page.locator(".new-toggle", { hasText: "问 meta" }).click();
-  await page.waitForURL(/\/s\/fs_meta_session$/, { timeout: 5000 });
-  check("点问 meta 进入已有会话", page.url().endsWith("/s/fs_meta_session"));
-  checkEqual("没有再创建 meta 会话", state.createdCount, 0);
+  await page.waitForURL(/\/s\/fs_created_from_ui$/, { timeout: 5000 });
+  check("已有 meta 会话时点问 meta 仍新建", state.createdCount >= 1);
+  checkEqual("问 meta 新建仍带 source=meta", JSON.stringify(state.created), JSON.stringify({ source: "meta" }));
+  check("点问 meta 进入新建的会话", page.url().endsWith("/s/fs_created_from_ui"));
+  check("新建的 meta 会话被标记", await page.evaluate(() =>
+    localStorage.getItem("heron.meta.session:fs_created_from_ui") === "1"));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
 
-/* ---------- meta: a list still loading must not produce a second meta conversation ---------- */
-await run("meta: 列表未返回时点问 meta 不重复创建", async () => {
+/* ---------- meta: a list still loading must not stop the button from creating ---------- */
+await run("meta: 列表未返回时点问 meta 仍创建新会话", async () => {
   const { context, page, state, errors } = await newPage(browser, { metaSession: true, listDelayMs: 600 });
   await page.goto(`${base}/`);
   await page.waitForSelector(".new-toggle", { timeout: 5000 });
   await page.locator(".new-toggle", { hasText: "问 meta" }).click();
-  await page.waitForURL(/\/s\/fs_meta_session$/, { timeout: 5000 });
-  check("列表未返回时仍打开已有会话", page.url().endsWith("/s/fs_meta_session"));
-  checkEqual("没有创建第二个 meta 会话", state.createdCount, 0);
+  await page.waitForURL(/\/s\/fs_created_from_ui$/, { timeout: 5000 });
+  check("列表未返回时点问 meta 仍创建新会话", state.createdCount >= 1);
+  checkEqual("列表未返回时新建仍带 source=meta", JSON.stringify(state.created), JSON.stringify({ source: "meta" }));
+  check("列表未返回时进入新建的会话", page.url().endsWith("/s/fs_created_from_ui"));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
