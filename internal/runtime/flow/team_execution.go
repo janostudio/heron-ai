@@ -24,6 +24,12 @@ func (r *Runtime) executeTeamTurn(
 	blocks []types.ContextBlock,
 ) (teamExecution, error) {
 	execution := teamExecution{activation: current}
+	// The slot reserved by the ceiling check is held until the instance's
+	// created event is written (or this function returns early), so
+	// active + pending never exceeds the ceiling.
+	if current.taskSlot != nil {
+		defer current.taskSlot.Release()
+	}
 
 	binding, ok := defs.Flow.Teams[current.teamID]
 	if !ok {
@@ -85,6 +91,10 @@ func (r *Runtime) executeTeamTurn(
 	if err := r.appendTeamStartedEvents(ctx, session.ID, flowTurn, teamSession, teamTurn, team); err != nil {
 		return execution, err
 	}
+	// The instance is active in the event stream now: release the reservation
+	// so the next dispatch counts this instance through activeTaskCount
+	// instead of through the pending slot.
+	current.taskSlot.Release()
 	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
 			Type:          types.EventTeamTurnStarted,

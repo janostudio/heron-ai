@@ -59,6 +59,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 	lifecycle := binding.EffectiveLifecycle()
 	seq := 0
 	plan := taskDispatch{}
+	var taskSlot *taskSlotReservation
 	if lifecycle.IsIsolated() {
 		if strings.TrimSpace(spec.TaskKey) == "" {
 			return types.TeamCallOutcome{
@@ -95,14 +96,19 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		plan = resolved
 		seq = plan.sessionSeq
 		if plan.created {
-			if limitErr := r.checkTaskLimits(ctx, session.ID, plan, defs.Limits.WithDefaults(),
-				"close finished tasks with TeamSession(action=close) before dispatching more", spec.DurableTask); limitErr != nil {
+			slot, limitErr := r.checkTaskLimits(ctx, session.ID, plan, defs.Limits.WithDefaults(),
+				"close finished tasks with TeamSession(action=close) before dispatching more", spec.DurableTask)
+			if limitErr != nil {
 				return types.TeamCallOutcome{
 					Status:  "failed",
 					Error:   limitErr.Error(),
 					TaskKey: spec.TaskKey,
 				}, nil
 			}
+			// Held until executeTeamTurn writes the instance's created event;
+			// released on every early return as well.
+			taskSlot = slot
+			defer taskSlot.Release()
 		}
 	}
 	// A dispatched Team reads the records its binding declares, selected from
@@ -210,6 +216,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 			resumeCheckpointID: spec.ResumeCheckpointID,
 			dispatchParams:     spec.DispatchParams,
 			carriedRecords:     carriedRecords,
+			taskSlot:           taskSlot,
 		},
 		teamCallInput(input, spec.DispatchParams), records, recordSince, nil)
 	releaseSlot()

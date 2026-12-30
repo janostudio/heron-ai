@@ -34,9 +34,13 @@ var (
 		"max_active_team_sessions", "task_session_overflow",
 		"task_session_overflow_timeout_ms", "max_task_context_depth",
 	}
-	loggingConfigFields = []string{"level", "dir", "max_file_size", "max_backups", "retention_days"}
-	permissionFields    = []string{"bash", "write", "websearch", "webfetch"}
-	replConfigFields    = []string{"enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"}
+	// taskSessionOverflowFields are the runtime keys whose value is a string
+	// enum, not a positive integer: they are written by mergeRuntimeStringField
+	// and never by the integer path in mergeFields.
+	taskSessionOverflowFields = []string{"task_session_overflow"}
+	loggingConfigFields       = []string{"level", "dir", "max_file_size", "max_backups", "retention_days"}
+	permissionFields          = []string{"bash", "write", "websearch", "webfetch"}
+	replConfigFields          = []string{"enabled", "timeout_ms", "max_steps", "max_output_bytes", "catalog_budget"}
 )
 
 // Definition assets: the files that make up this workspace's Flow, teams,
@@ -409,8 +413,7 @@ func (h *Handler) HandleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if applyErr == nil && len(update.Runtime) > 0 {
-		applyErr = mergeFields(ensureObject(current, "runtime"), "runtime", update.Runtime,
-			stringSet(runtimeConfigFields), nil)
+		applyErr = mergeRuntimeFields(ensureObject(current, "runtime"), update.Runtime)
 	}
 	if applyErr == nil && len(update.Logging) > 0 {
 		applyErr = mergeFields(ensureObject(current, "logging"), "logging", update.Logging,
@@ -477,6 +480,58 @@ func ensureObject(source map[string]any, key string) map[string]any {
 	object := map[string]any{}
 	source[key] = object
 	return object
+}
+
+// runtimeIntegerFields is runtimeConfigFields without the string-enum keys, so
+// the integer whitelist never claims task_session_overflow.
+func runtimeIntegerFields() []string {
+	fields := make([]string, 0, len(runtimeConfigFields))
+	for _, field := range runtimeConfigFields {
+		if containsString(taskSessionOverflowFields, field) {
+			continue
+		}
+		fields = append(fields, field)
+	}
+	return fields
+}
+
+// mergeRuntimeFields applies the runtime section: the string-enum keys go
+// through their own validation, the rest through the positive-integer path.
+// Keeping the two apart is what lets PATCH accept task_session_overflow="queue"
+// instead of demanding a positive integer for it.
+func mergeRuntimeFields(target map[string]any, updates map[string]json.RawMessage) error {
+	integerUpdates := make(map[string]json.RawMessage, len(updates))
+	for _, key := range sortedRawKeys(updates) {
+		if containsString(taskSessionOverflowFields, key) {
+			if err := mergeRuntimeStringField(target, key, updates[key]); err != nil {
+				return err
+			}
+			continue
+		}
+		integerUpdates[key] = updates[key]
+	}
+	if len(integerUpdates) == 0 {
+		return nil
+	}
+	return mergeFields(target, "runtime", integerUpdates, stringSet(runtimeIntegerFields()), nil)
+}
+
+// mergeRuntimeStringField writes one string-enum runtime key. task_session_overflow
+// accepts only the values the loader accepts, with a readable error otherwise.
+func mergeRuntimeStringField(target map[string]any, key string, raw json.RawMessage) error {
+	value, err := decodeString(raw)
+	if err != nil {
+		return fmt.Errorf("runtime.%s must be %s or %s", key,
+			types.TaskSessionOverflowQueue, types.TaskSessionOverflowFail)
+	}
+	switch strings.TrimSpace(value) {
+	case types.TaskSessionOverflowQueue, types.TaskSessionOverflowFail:
+		target[key] = strings.TrimSpace(value)
+		return nil
+	default:
+		return fmt.Errorf("runtime.%s must be %s or %s (got %q)", key,
+			types.TaskSessionOverflowQueue, types.TaskSessionOverflowFail, value)
+	}
 }
 
 // mergeFields applies one section against two whitelists: integer keys and

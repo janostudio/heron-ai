@@ -151,3 +151,68 @@ func TestUserStartedDispatchAlwaysFailsAtCeiling(t *testing.T) {
 	require.Less(t, time.Since(started), 500*time.Millisecond,
 		"a person's turn must fail at the ceiling instead of queueing")
 }
+
+// check 与预留必须是同一把锁内的一个步骤：满额释放后 N 个 waiter 同时被唤醒
+// 时只能有 1 个通过上限（active + pending <= limit），其余继续排队直至超时。
+func TestTaskSlotReservationAdmitsOnlyOneConcurrentWaiter(t *testing.T) {
+	rt, _ := newIsolatedRuntimeWithLimits(t, types.RuntimeLimits{
+		MaxActiveTeamSessions:        1,
+		TaskSessionOverflow:          types.TaskSessionOverflowQueue,
+		TaskSessionOverflowTimeoutMs: 200,
+	})
+	session, _ := mailboxTestSession(t)
+	writeFlowSession(t, rt, session)
+	ctx := context.Background()
+
+	// Active = 0: the ceiling is free, and N goroutines ask at once. With an
+	// atomic check+reserve exactly one takes the slot and the rest time out.
+	const waiters = 4
+	type admitted struct {
+		slot *taskSlotReservation
+		err  error
+	}
+	results := make(chan admitted, waiters)
+	start := make(chan struct{})
+	limits := types.RuntimeLimits{
+		MaxActiveTeamSessions:        1,
+		TaskSessionOverflow:          types.TaskSessionOverflowQueue,
+		TaskSessionOverflowTimeoutMs: 200,
+		MaxTaskContextDepth:          10,
+	}
+	plan := taskDispatch{sessionSeq: 1, created: true, depth: 1}
+	for i := 0; i < waiters; i++ {
+		go func() {
+			<-start
+			slot, err := rt.checkTaskLimits(ctx, session.ID, plan, limits, "close a task", true)
+			results <- admitted{slot: slot, err: err}
+		}()
+	}
+	close(start)
+
+	var held *taskSlotReservation
+	succeeded := 0
+	for i := 0; i < waiters; i++ {
+		got := <-results
+		if got.err == nil {
+			succeeded++
+			held = got.slot
+		}
+	}
+	require.Equal(t, 1, succeeded,
+		"the check and the slot reservation must be one locked step: only one waiter may pass")
+	require.NotNil(t, held)
+
+	// Releasing the reservation lets the next dispatch take the slot again.
+	held.Release()
+	next, err := rt.checkTaskLimits(ctx, session.ID, plan, limits, "close a task", true)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	next.Release()
+
+	// A released slot returns to zero pending, so the counter cannot go negative.
+	held.Release()
+	rt.taskSlotMu.Lock()
+	pending := rt.taskSlotsPending[session.ID]
+	rt.taskSlotMu.Unlock()
+	require.Equal(t, 0, pending)
+}
