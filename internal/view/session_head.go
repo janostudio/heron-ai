@@ -108,7 +108,7 @@ func (h *Handler) HandleSessionHead(w http.ResponseWriter, r *http.Request) {
 	if interrupted == nil {
 		interrupted = []types.InterruptedExecution{}
 	}
-	tasks := sidebarTasksViewOf(facts)
+	tasks := sidebarTasksViewWithInterrupted(facts, interrupted)
 	topology, hasTopology := h.headTopology(r, sessionID, facts, thread)
 	liveStatus := ""
 	if h.runtime != nil {
