@@ -297,6 +297,18 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 			"file": ".agents/settings.json",
 		})
 	}
+	// Same report for flow / team / agent definition files: the YAML decoder
+	// drops unknown keys silently, so a typo looks like a field that is simply
+	// not applied. Never fatal, for the same forward-compatibility reason.
+	if store != nil {
+		if flowPath := store.FlowPath(); flowPath != "" {
+			for _, unknown := range config.NewConfigLoader(workspaceRoot).UnknownDefinitionFields(flowPath) {
+				execLogger.Warn(unknown.String(), map[string]any{
+					"file": unknown.File,
+				})
+			}
+		}
+	}
 	// One agent is one agent: the Spawn tool's inline children, durable
 	// SpawnChild tasks, and the Team scheduler's synthetic calls (batch C)
 	// share one agent-state lock set so the same dynamic agent never runs two

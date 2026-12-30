@@ -1,6 +1,6 @@
 ---
 name: heron-ai-config
-description: "写、改 heron 的 .agents 配置（Flow / Team / Call / Agent / models / settings / rules）并排查运行结果不符合预期。默认优先：先不配，出现具体症状才改一个键。当需要新建或修改 agent、team、flow、模型列表，或某次运行失败、卡住、答非所问时使用"
+description: "写、改 heron 的 .agents 配置（Flow / Team / Call / Agent / models / settings / rules）并排查运行结果不符合预期。默认优先：先不配，出现具体症状才改一个键。当需要新建或修改 agent、team、flow、模型列表，或某次运行失败、卡住、答非所问、旧配置字段与当前版本对不上时使用"
 tools:
   - Read
   - Write
@@ -199,3 +199,4 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 | 某个症状该调哪个旋钮、代价是什么 | `references/tuning.md` |
 | 找聊天记录、事件、每轮 token 与工具次数、三层产出、调用链 | `references/observe.md` |
 | 启停服务、CLI 参数、校验 | `references/operations.md` |
+| 旧配置字段对不上当前版本（unknown field、废弃键、冗余写法） | `references/migrate.md` |

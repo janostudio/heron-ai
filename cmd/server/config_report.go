@@ -32,8 +32,9 @@ func printBuiltinSkillWarnings(defs *types.Definitions) {
 
 func checkConfigOnly(flowPath string) int {
 	loader := config.NewConfigLoader(".")
+	resolvedFlow := resolveFlowPath(flowPath)
 	defs, err := loader.LoadDefinitions(context.Background(), config.DefinitionsLoadRequest{
-		FlowPath: resolveFlowPath(flowPath),
+		FlowPath: resolvedFlow,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config invalid: %v\n", err)
@@ -65,6 +66,7 @@ func checkConfigOnly(flowPath string) int {
 	printToolSurfaceWarnings(defs)
 	printBuiltinSkillWarnings(defs)
 	printUnknownSettingsWarnings()
+	printUnknownDefinitionWarnings(loader, resolvedFlow)
 	printDispatchRecordWarnings(defs)
 	printEventSubscriptions(defs)
 	printCronSpecs(defs)
@@ -246,6 +248,19 @@ func modelPoolCheck() int {
 func printUnknownSettingsWarnings() {
 	for _, unknown := range config.NewConfigLoader(".").UnknownSettingsFields() {
 		fmt.Fprintf(os.Stderr, "warning: .agents/settings.json: %s\n", unknown)
+	}
+}
+
+// printUnknownDefinitionWarnings reports keys in flow / team / agent definition
+// files that the loader never reads. The YAML decoder drops them silently, so
+// without this line a typo in a definition behaves like a setting that is not
+// applied: the workspace still starts and the key does nothing.
+func printUnknownDefinitionWarnings(loader *config.ConfigLoader, flowPath string) {
+	if loader == nil || flowPath == "" {
+		return
+	}
+	for _, unknown := range loader.UnknownDefinitionFields(flowPath) {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", unknown)
 	}
 }
 

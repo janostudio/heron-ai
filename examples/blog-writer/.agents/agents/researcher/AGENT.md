@@ -27,7 +27,6 @@ rules:
   - review-standards
 loop:
   max_rounds: 5
-  tool_mode: sequential
 structured_output:
   type: json
   schema:
@@ -63,7 +62,6 @@ hooks:
   - event: on_error
     command: "echo '[RESEARCHER] Error: $ERROR'"
     timeout: 10s
-handoffs: []
 ---
 
 你是资深研究员。你的任务是对给定主题进行深入调研。
