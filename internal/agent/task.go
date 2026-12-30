@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/slotyield"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -314,6 +316,9 @@ type AsyncToolExecutor struct {
 	// still run concurrently.
 	instanceBusy  map[string]string
 	instanceQueue map[string][]types.ToolTask
+	// queuedAt records when each queued task entered the instance queue, so
+	// the wait it spent there can be measured once it starts running.
+	queuedAt map[string]time.Time
 }
 
 // instanceKeyOf names the execution slot a task occupies. Empty means "no
@@ -483,6 +488,8 @@ func (e *AsyncToolExecutor) start(ctx context.Context, task types.ToolTask, forc
 		task.CreatedAt = now
 	}
 	task.UpdatedAt = now
+	task.OwnerPID = os.Getpid()
+	task.OwnerHost, _ = os.Hostname()
 	if err := e.tasks.Save(ctx, task); err != nil {
 		return err
 	}
@@ -491,6 +498,10 @@ func (e *AsyncToolExecutor) start(ctx context.Context, task types.ToolTask, forc
 	acquired := e.acquireInstanceLocked(key, task.ID)
 	if !acquired {
 		e.instanceQueue[key] = append(e.instanceQueue[key], task)
+		if e.queuedAt == nil {
+			e.queuedAt = make(map[string]time.Time)
+		}
+		e.queuedAt[task.ID] = time.Now()
 	}
 	e.mu.Unlock()
 	if !acquired {
@@ -609,6 +620,21 @@ func (e *AsyncToolExecutor) releaseInstance(key, taskID string) (types.ToolTask,
 	return next, true
 }
 
+// takeQueueWait reports when taskID entered the instance queue and forgets
+// that entry. A task that never queued has no entry and reports false.
+func (e *AsyncToolExecutor) takeQueueWait(taskID string) (time.Time, bool) {
+	if taskID == "" {
+		return time.Time{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	queuedSince, ok := e.queuedAt[taskID]
+	if ok {
+		delete(e.queuedAt, taskID)
+	}
+	return queuedSince, ok
+}
+
 func (e *AsyncToolExecutor) Load(ctx context.Context, id string) (*types.ToolTask, error) {
 	if e == nil || e.tasks == nil {
 		return nil, errors.New("async tool executor is not configured")
@@ -633,6 +659,9 @@ func (e *AsyncToolExecutor) run(task types.ToolTask) {
 	ctx = WithInstanceSlotYielder(ctx, func() bool {
 		return e.yieldInstance(key, task.ID)
 	})
+	if queuedSince, ok := e.takeQueueWait(task.ID); ok {
+		metrics.Add(metricTaskSessionQueueWaitMS, time.Since(queuedSince).Milliseconds())
+	}
 	e.mu.Lock()
 	delete(e.starting, task.ID)
 	e.running[task.ID] = cancel
@@ -782,6 +811,13 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 		if task.Status != types.ToolTaskQueued && task.Status != types.ToolTaskRunning {
 			continue
 		}
+		// Another live process owns this task: its work is in flight there, not
+		// an interruption this process may settle. Failing it here is how a
+		// second process sharing the workspace kills a running server's Team
+		// calls and triggers spurious retries.
+		if taskOwnerAlive(task) {
+			continue
+		}
 		if task.Status == types.ToolTaskRunning && !task.RestartSafe {
 			now := time.Now().UTC()
 			task.Status = types.ToolTaskFailed
@@ -799,6 +835,22 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// taskOwnerAlive reports whether the process recorded on a task is still
+// running on this host. A task without an owner (written before the fields
+// existed) or from another host is treated as not alive, keeping the original
+// "fail on recovery" behavior for those paths.
+func taskOwnerAlive(task types.ToolTask) bool {
+	if task.OwnerPID <= 0 {
+		return false
+	}
+	if task.OwnerHost != "" {
+		if host, err := os.Hostname(); err != nil || host != task.OwnerHost {
+			return false
+		}
+	}
+	return processAlive(task.OwnerPID)
 }
 
 // DeleteSession deletes every durable task stored under one session tree.

@@ -706,7 +706,6 @@ body { overflow: hidden; }
 /* A shape per kind: the outline has to distinguish a judge from an agent without
  * spelling it out on every node. */
 .run-kind { width: 8px; height: 8px; display: inline-block; border-radius: 2px; }
-.run-kind.k-team { border-radius: 50%; background: var(--text-2); }
 .run-kind.k-agent, .run-kind-tag.k-agent { background: var(--accent); }
 .run-kind.k-judge, .run-kind-tag.k-judge { background: var(--warn); }
 .run-kind.k-tool, .run-kind-tag.k-tool { background: var(--ok); }
@@ -777,7 +776,6 @@ body { overflow: hidden; }
   border: 1px solid var(--border); border-radius: var(--r-surface); }
 .run-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .run-detail-name { font-weight: 600; font-size: var(--fs-sm); }
-.run-detail-count { font-size: var(--fs-xs); color: var(--text-3); }
 .run-detail-close { margin-left: auto; appearance: none; cursor: pointer; border: 0;
   background: transparent; color: var(--text-3); font-size: var(--fs-lg); line-height: 1; padding: 2px 6px; }
 .run-detail-close:hover { color: var(--text); }
@@ -2035,6 +2033,16 @@ body:not(.turn-active) .composer:not(.busy) .composer-stop { display: none; }
 .task-row-meta { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-row-conclusion { grid-column: 2; font-size: var(--fs-xs); color: var(--text-3);
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.task-node { display: flex; flex-direction: column; gap: 2px; }
+.task-node-head { display: flex; align-items: flex-start; gap: 2px; }
+.task-node-head > .task-row { flex: 1 1 auto; min-width: 0; }
+.task-children { display: flex; flex-direction: column; gap: 2px; padding-left: 14px; }
+.task-toggle { flex: 0 0 auto; margin-top: 10px; border: 0; background: transparent; color: var(--text-3);
+  cursor: pointer; padding: 1px; border-radius: var(--r-ctl); display: inline-flex; }
+.task-toggle:hover { color: var(--text); background: var(--bg-subtle); }
+.task-toggle .i { transition: transform .12s var(--ease); }
+.task-toggle[aria-expanded="true"] .i { transform: rotate(180deg); }
+.task-row.muted .task-body { opacity: .55; }
 
 /* Where a message goes while the page is filtered to one task. */
 .composer-task { display: flex; align-items: center; gap: 6px; padding: 0 2px 6px;

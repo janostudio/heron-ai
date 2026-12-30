@@ -337,6 +337,65 @@ func TestTaskClosedFollowsACloseStamp(t *testing.T) {
 	assert.Equal(t, 1, view.Summary.Done)
 }
 
+func dispatchedTaskSession(seq int64, id, team, taskKey, dispatchedBy string, at time.Time) storage.SessionEvent {
+	session := map[string]any{
+		"id":              id,
+		"flow_session_id": "fs_test_session",
+		"team_id":         team,
+		"lifecycle":       "isolated",
+		"task_key":        taskKey,
+		"session_seq":     1,
+		"dispatch_count":  1,
+		"status":          "completed",
+	}
+	if dispatchedBy != "" {
+		session["dispatched_by"] = map[string]any{"team_session_id": dispatchedBy, "call_id": dispatchedBy}
+	}
+	return teamEvent(seq, types.EventTeamSessionCreated, id, "", "", team, at, map[string]any{"team_session": session})
+}
+
+// A task's parent is the task of the first instance that another task
+// dispatched. An instance dispatched by the shared entry, and a later instance
+// of a task whose first instance came from the entry, both do not change that.
+func TestSidebarTasksParentKeyFollowsTheFirstTaskDispatcher(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	events := []storage.SessionEvent{
+		teamEvent(1, types.EventTeamSessionCreated, "fs_test_session:entry", "", "", "entry", at, map[string]any{
+			"team_session": map[string]any{
+				"id": "fs_test_session:entry", "team_id": "entry", "lifecycle": "shared", "task_key": "",
+			},
+		}),
+		dispatchedTaskSession(2, "fs_test_session:worker:1", "worker", "task-a", "fs_test_session:entry", at),
+		dispatchedTaskSession(3, "fs_test_session:worker:2", "worker", "task-b", "fs_test_session:worker:1", at.Add(time.Second)),
+		dispatchedTaskSession(4, "fs_test_session:worker:3", "worker", "task-c", "fs_test_session:entry", at),
+		dispatchedTaskSession(5, "fs_test_session:worker:4", "worker", "task-c", "fs_test_session:worker:1", at.Add(2*time.Second)),
+		dispatchedTaskSession(6, "fs_test_session:worker:5", "worker", "task-d", "fs_test_session:ghost", at),
+	}
+	view := sidebarTasksViewOf(&eval.SessionFacts{FlowSessionID: "fs_test_session", Events: events})
+	byKey := map[string]taskView{}
+	for _, task := range view.Tasks {
+		byKey[task.TaskKey] = task
+	}
+	assert.Equal(t, "", byKey["task-a"].ParentTaskKey, "dispatched by the shared entry means a root")
+	assert.Equal(t, "task-a", byKey["task-b"].ParentTaskKey)
+	assert.Equal(t, "task-a", byKey["task-c"].ParentTaskKey, "the first instance of task-c has no task dispatcher; the next one names the parent")
+	assert.Equal(t, "", byKey["task-d"].ParentTaskKey, "a dispatcher outside this view leaves the task at the root")
+}
+
+// A dispatch cycle cannot be drawn as a tree: every task on it becomes a root.
+func TestSidebarTasksParentCycleFallsBackToRoot(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	events := []storage.SessionEvent{
+		dispatchedTaskSession(1, "fs_test_session:worker:1", "worker", "task-p", "fs_test_session:worker:2", at),
+		dispatchedTaskSession(2, "fs_test_session:worker:2", "worker", "task-q", "fs_test_session:worker:1", at.Add(time.Second)),
+	}
+	view := sidebarTasksViewOf(&eval.SessionFacts{FlowSessionID: "fs_test_session", Events: events})
+	require.Len(t, view.Tasks, 2)
+	for _, task := range view.Tasks {
+		assert.Equal(t, "", task.ParentTaskKey, task.TaskKey)
+	}
+}
+
 func TestConclusionLineSkipsControlMarkers(t *testing.T) {
 	assert.Equal(t, "结论是配置缺失", conclusionLine("@decision 结论是配置缺失\n详情如下"))
 	assert.Equal(t, "首行就是结论", conclusionLine("首行就是结论\n第二行"))
@@ -365,4 +424,41 @@ func TestTaskTitlePrefersTheUsersQuestion(t *testing.T) {
 		}})
 	require.Len(t, view.Tasks, 1)
 	assert.Equal(t, "帮我查一下发布失败的原因", view.Tasks[0].Title)
+}
+
+// A task whose latest turn never ended only looks running from the events. When
+// recovery names that execution as interrupted, the task row has to read
+// interrupted too, or the rail says 进行中 under a session row that says 已中断.
+func TestSidebarTasksMarkRecoveredInterruptionAsInterrupted(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	events := []storage.SessionEvent{
+		taskSession(1, "fs_test_session:worker:1", "worker", "task-a", "running", 1, at),
+		teamEvent(2, types.EventTeamTurnStarted, "fs_test_session:worker:1", "ft_task", "tt_1", "worker", at.Add(time.Second), map[string]any{
+			"input": "跑一下测试",
+		}),
+	}
+	facts := &eval.SessionFacts{
+		FlowSessionID: "fs_test_session",
+		Events:        events,
+		FlowTurns:     []eval.FlowTurnFact{{FlowTurnID: "ft_task", Origin: "tool"}},
+	}
+
+	live := sidebarTasksViewOf(facts)
+	require.Len(t, live.Tasks, 1)
+	require.Equal(t, taskStateRunning, live.Tasks[0].State)
+	require.Equal(t, 1, live.Summary.Running)
+
+	interrupted := []types.InterruptedExecution{{
+		Kind:          "team_turn",
+		FlowTurnID:    "ft_task",
+		TeamID:        "worker",
+		TeamSessionID: "fs_test_session:worker:1",
+		TeamTurnID:    "tt_1",
+		StartedSeq:    2,
+	}}
+	stalled := sidebarTasksViewWithInterrupted(facts, interrupted)
+	require.Len(t, stalled.Tasks, 1)
+	require.Equal(t, taskStateInterrupted, stalled.Tasks[0].State)
+	require.Equal(t, 0, stalled.Summary.Running)
+	require.Equal(t, 1, stalled.Summary.Interrupted)
 }

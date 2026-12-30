@@ -2,7 +2,7 @@
  * DOM, and the page chrome the stream keeps in step. */
 import { el } from "../core/dom.js";
 
-import { activeSessionID, activeTaskKey, activeTurns, askSlot, currentRecord, recallEpoch, setActiveTurns, setAskSlot, setRecallEpoch } from "../core/state.js";
+import { activeSessionID, activeTaskKey, activeTurns, askSlot, currentRecord, recallEpoch, setActiveTurns, setAskSlot, setRecallEpoch, setTopologyState } from "../core/state.js";
 import { followChat } from "../core/shell.js";
 import { apiFetch } from "../core/api.js";
 import { applyRunEvent, refreshRunView } from "./board.js";
@@ -364,10 +364,13 @@ export function attachSessionStream(body) {
   setActiveTurns(0);
   // A turn that was already running when the page loaded will not emit
   // another started event — its started is in the record — so the counter is
-  // primed from the record. Only terminal statuses mean the session is over:
-  // idle is also written while a dispatched Team still runs in the background.
+  // primed from the record. Terminal statuses mean the session is over, and so
+  // does an interrupted session whose recovery answer says nothing is running:
+  // its open events are leftovers, not work in flight. idle is not over: it is
+  // also written while a dispatched Team still runs in the background.
+  var interrupted = sessionRuntime(sessionID) === "interrupted";
   var sessionOver = sessionStatus === "completed" || sessionStatus === "failed" ||
-    sessionStatus === "cancelled";
+    sessionStatus === "cancelled" || interrupted;
   var openIds = Object.keys(openTurnIds(currentRecord.events || []));
   openTeamTurns = sessionOver ? {} : openTeamTurnIds(currentRecord.events || []);
   if (!sessionOver) {
@@ -389,6 +392,42 @@ export function attachSessionStream(body) {
   var parked = false;
 
   var settled = {};
+  /* A Team that appears after the page opened is absent from the topology
+   * snapshot the first screen carried, and the run board draws only what that
+   * snapshot names. Structure events are what can add one; they re-read the
+   * graph once the burst settles, without touching the transcript. */
+  var topologyRefreshTimer = 0;
+  var topologyRefreshInFlight = false;
+  var topologyRefreshPending = false;
+  function refreshSessionTopology() {
+    if (topologyRefreshInFlight) { topologyRefreshPending = true; return; }
+    var capturedRecord = currentRecord;
+    if (!capturedRecord) { return; }
+    topologyRefreshInFlight = true;
+    apiFetch("/api/sessions/" + encodeURIComponent(sessionID) + "/topology")
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (topology) {
+        if (!topology || activeSessionID !== sessionID || currentRecord !== capturedRecord) { return; }
+        setTopologyState(topology);
+        capturedRecord.topology = topology;
+        refreshRunView();
+      })
+      .catch(function () { /* the board keeps the snapshot it has */ })
+      .then(function () {
+        topologyRefreshInFlight = false;
+        if (!topologyRefreshPending) { return; }
+        topologyRefreshPending = false;
+        refreshSessionTopology();
+      });
+  }
+  function scheduleTopologyRefresh() {
+    if (topologyRefreshTimer) { return; }
+    topologyRefreshTimer = setTimeout(function () {
+      topologyRefreshTimer = 0;
+      if (activeSessionID !== sessionID || activeTaskKey) { return; }
+      refreshSessionTopology();
+    }, 700);
+  }
   /* A task view refreshes from the server rather than guessing which streamed
    * events belong to the task; a stream writes many events per second, so the
    * re-read waits for a quiet gap. */
@@ -490,6 +529,13 @@ export function attachSessionStream(body) {
         scheduleTaskRefresh(sessionID);
       }
       return;
+    }
+    /* On the whole conversation the graph is the only source of Team nodes the
+     * snapshot predates: a Team starting a turn or a session is created may
+     * not be in it yet, so the next repaint has to consult a fresh snapshot. */
+    if (event.type === "session.team_turn.started" || event.type === "session.team_turn.ended" ||
+        event.type === "session.team_session.created") {
+      scheduleTopologyRefresh();
     }
     /* The header totals are frozen at the record snapshot; fold in what the
      * stream adds from here on, same sources the snapshot is computed from. */
@@ -671,6 +717,7 @@ export function attachSessionStream(body) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (hiddenTimer) { clearTimeout(hiddenTimer); hiddenTimer = 0; }
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+      if (topologyRefreshTimer) { clearTimeout(topologyRefreshTimer); topologyRefreshTimer = 0; }
       if (stopFn) { stopFn(); }
     }
   };

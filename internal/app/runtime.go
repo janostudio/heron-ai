@@ -765,6 +765,10 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// only place the answer belongs.
 	flowRuntime.SetTranscriptStore(transcriptStore)
 	flowRuntime.SetTaskStore(taskStore)
+	// The flow closes the caller's todo items a finished Team result reports as
+	// done. Same shared store the State tool and the Spawn/Team paths write
+	// through, so both sides read the same instance directory.
+	flowRuntime.SetStateStore(stateStore)
 	// A recall deletes the checkpoints its turn left behind; a checkpoint holds
 	// that turn's messages, and leaving it would let a resume bring the recalled
 	// turn back to the model.

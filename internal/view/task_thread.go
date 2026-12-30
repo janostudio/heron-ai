@@ -42,6 +42,7 @@ type taskSummaryView struct {
 // into one row.
 type taskView struct {
 	TaskKey       string     `json:"task_key"`
+	ParentTaskKey string     `json:"parent_task_key,omitempty"`
 	Title         string     `json:"title,omitempty"`
 	State         string     `json:"state"`
 	Closed        bool       `json:"closed,omitempty"`
@@ -104,6 +105,7 @@ type taskThread struct {
 	states         map[string]*instanceThreadState
 
 	state         string
+	parent        string
 	closed        bool
 	team          string
 	title         string
@@ -209,8 +211,9 @@ func buildTaskThreads(facts *eval.SessionFacts) map[string]*taskThread {
 
 	roots := turnRoots(facts)
 	for _, thread := range threads {
-		thread.fold(sessions, roots)
+		thread.fold(sessions, roots, threads)
 	}
+	clearTaskParentCycles(threads)
 	/* Record which flow turns belong to another task, so a shared question's
 	 * sibling tasks do not leak their own ask/answer into this thread. */
 	turnOwners := make(map[string]*taskThread)
@@ -264,7 +267,7 @@ func buildTaskThreads(facts *eval.SessionFacts) map[string]*taskThread {
 }
 
 // fold turns the per-instance facts into the task-level row.
-func (t *taskThread) fold(sessions map[string]*teamSessionInfo, roots map[string]string) {
+func (t *taskThread) fold(sessions map[string]*teamSessionInfo, roots map[string]string, threads map[string]*taskThread) {
 	sort.SliceStable(t.instances, func(i, j int) bool {
 		left, right := sessions[t.instances[i]], sessions[t.instances[j]]
 		if left == nil || right == nil {
@@ -275,6 +278,22 @@ func (t *taskThread) fold(sessions map[string]*teamSessionInfo, roots map[string
 		}
 		return t.instances[i] < t.instances[j]
 	})
+
+	// The first instance dispatched by another task names the parent. An
+	// instance dispatched by the shared entry (no task_key) or by a session
+	// outside this view does not; later instances are still read.
+	for _, id := range t.instances {
+		info := sessions[id]
+		if info == nil || info.DispatchedBy == "" {
+			continue
+		}
+		parent := sessions[info.DispatchedBy]
+		if parent == nil || parent.TaskKey == "" || parent.TaskKey == t.key || threads[parent.TaskKey] == nil {
+			continue
+		}
+		t.parent = parent.TaskKey
+		break
+	}
 
 	seenTeam := make(map[string]bool)
 	allClosed := true
@@ -366,6 +385,32 @@ func (t *taskThread) fold(sessions map[string]*teamSessionInfo, roots map[string
 	}
 }
 
+// clearTaskParentCycles drops the parent link of every task on a dispatch
+// cycle, so a cyclic record still renders every task as a root.
+func clearTaskParentCycles(threads map[string]*taskThread) {
+	var onCycle []string
+	for _, thread := range threads {
+		seen := make(map[string]bool)
+		for key := thread.key; ; {
+			if seen[key] {
+				if key == thread.key {
+					onCycle = append(onCycle, thread.key)
+				}
+				break
+			}
+			seen[key] = true
+			current := threads[key]
+			if current == nil || current.parent == "" {
+				break
+			}
+			key = current.parent
+		}
+	}
+	for _, key := range onCycle {
+		threads[key].parent = ""
+	}
+}
+
 // instanceTaskState answers how one instance's latest turn ended. A turn that
 // is still open is running; awaiting=user is waiting; the rest is the stop
 // reason, with the session status as the fallback for records that carry no
@@ -416,6 +461,7 @@ func taskStateRank(state string) int {
 func (t *taskThread) view() taskView {
 	view := taskView{
 		TaskKey:       t.key,
+		ParentTaskKey: t.parent,
 		Title:         t.title,
 		State:         t.state,
 		Closed:        t.closed,
@@ -436,7 +482,16 @@ func (t *taskThread) view() taskView {
 // sidebarTasksViewOf is the sidebar list: tasks ordered by urgency first and
 // recency second, with the state counts beside them.
 func sidebarTasksViewOf(facts *eval.SessionFacts) sidebarTasksView {
+	return sidebarTasksViewWithInterrupted(facts, nil)
+}
+
+// sidebarTasksViewWithInterrupted folds the recovery answer into the task rows:
+// a task whose open turn was left unfinished by an interrupted process is not
+// running, so the rail must not read "running" while the session row says
+// interrupted.
+func sidebarTasksViewWithInterrupted(facts *eval.SessionFacts, interrupted []types.InterruptedExecution) sidebarTasksView {
 	threads := buildTaskThreads(facts)
+	markInterruptedThreads(threads, interrupted)
 	views := make([]taskView, 0, len(threads))
 	for _, thread := range threads {
 		views = append(views, thread.view())
@@ -469,6 +524,45 @@ func sidebarTasksViewOf(facts *eval.SessionFacts) sidebarTasksView {
 		}
 	}
 	return sidebarTasksView{SessionID: facts.FlowSessionID, Summary: summary, Tasks: views}
+}
+
+func markInterruptedThreads(threads map[string]*taskThread, interrupted []types.InterruptedExecution) {
+	if len(interrupted) == 0 {
+		return
+	}
+	instances := make(map[string]bool, len(interrupted))
+	flowTurns := make(map[string]bool, len(interrupted))
+	for _, item := range interrupted {
+		if item.TeamSessionID != "" {
+			instances[item.TeamSessionID] = true
+		}
+		if item.FlowTurnID != "" {
+			flowTurns[item.FlowTurnID] = true
+		}
+	}
+	for _, thread := range threads {
+		if thread.state != taskStateRunning {
+			continue
+		}
+		hit := false
+		for _, id := range thread.instances {
+			if instances[id] {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			for turnID := range thread.flowTurns {
+				if flowTurns[turnID] {
+					hit = true
+					break
+				}
+			}
+		}
+		if hit {
+			thread.state = taskStateInterrupted
+		}
+	}
 }
 
 // recordTaskViewOf builds the header of a task-scoped record page.
@@ -727,5 +821,6 @@ func (h *Handler) writeSidebarTasks(w http.ResponseWriter, r *http.Request, sess
 		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
 		return
 	}
-	writeJSON(w, sidebarTasksViewOf(facts))
+	_, interrupted := h.headRecovery(r, sessionID)
+	writeJSON(w, sidebarTasksViewWithInterrupted(facts, interrupted))
 }

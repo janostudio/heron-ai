@@ -555,6 +555,12 @@ func teamOutcomeResult(teamID string, outcome types.TeamCallOutcome) *types.Tool
 	if outcome.Quiet {
 		metadata["quiet"] = true
 	}
+	// The record names travel as structured metadata as well as the footer:
+	// the footer is bounded by the truncation above and is not a contract,
+	// while durable result callbacks read the names to settle caller state.
+	if len(outcome.Records) > 0 {
+		metadata["records"] = outcome.Records
+	}
 	return &types.ToolResult{
 		Success:  outcome.Error == "",
 		Content:  content,

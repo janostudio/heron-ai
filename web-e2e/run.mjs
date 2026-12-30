@@ -11,6 +11,9 @@
  *
  *   npm install            # once, in this directory
  *   node run.mjs           # prints a report; failures write a screenshot
+ *   node run.mjs --list    # print case names without launching a browser
+ *   node run.mjs --only sidebar
+ *                          # run cases whose name contains the substring
  *
  * Set CHROMIUM_PATH to reuse a browser playwright did not download itself.
  */
@@ -24,6 +27,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const assets = path.join(here, "..", "internal", "view", "webassets");
 const fixtures = path.join(here, "fixtures");
 const resultsDir = path.join(here, "results");
+
+// --only takes a substring of the case name (repeatable, any match runs) and
+// --list prints the names without starting a browser. ONLY=<substring> stays
+// supported for callers that already pass it through the environment.
+const argv = process.argv.slice(2);
+const listOnly = argv.includes("--list");
+const onlyFilters = [];
+for (let i = 0; i < argv.length; i += 1) {
+  if (argv[i] === "--only" && argv[i + 1] !== undefined) {
+    onlyFilters.push(argv[i + 1]);
+    i += 1;
+  } else if (argv[i].startsWith("--only=")) {
+    onlyFilters.push(argv[i].slice("--only=".length));
+  }
+}
+if (process.env.ONLY) { onlyFilters.push(process.env.ONLY); }
 
 const TOKEN = "e2e-token";
 
@@ -120,6 +139,10 @@ const files = {
   runIsolated: JSON.parse(await readFile(path.join(fixtures, "record-run-isolated.json"), "utf8")),
   streamRunIsolated: await readFile(path.join(fixtures, "stream-run-isolated.txt"), "utf8"),
   topologyRunIsolated: JSON.parse(await readFile(path.join(fixtures, "topology-run-isolated.json"), "utf8")),
+  runNewTeam: JSON.parse(await readFile(path.join(fixtures, "record-run-new-team.json"), "utf8")),
+  streamRunNewTeam: await readFile(path.join(fixtures, "stream-run-new-team.txt"), "utf8"),
+  topologyRunNewTeam: JSON.parse(await readFile(path.join(fixtures, "topology-run-new-team.json"), "utf8")),
+  topologyRunNewTeamAfter: JSON.parse(await readFile(path.join(fixtures, "topology-run-new-team-after.json"), "utf8")),
   // Workspace state stream: a snapshot of the list, then one row that moved.
   stateStream: await readFile(path.join(fixtures, "state-stream.txt"), "utf8"),
 };
@@ -253,6 +276,7 @@ const server = createServer(async (req, res) => {
       : subscribedID === "fs_live_refresh" ? files.streamLiveRefresh
       : subscribedID === "fs_run_live" ? files.streamRunLive
       : subscribedID === "fs_run_isolated" ? files.streamRunIsolated
+      : subscribedID === "fs_run_new_team" ? files.streamRunNewTeam
       : subscribedID === "fs_task_live" ? files.streamTaskLive
       : subscribedID === "fs_task_focus" ? files.streamTaskFocus
       : subscribedID === "fs_task_run" ? files.streamTaskRun
@@ -569,6 +593,7 @@ function apiRouter(options = {}) {
               : id === "fs_at_instances" ? files.topologyAtInstances
               : id === "fs_at_continuable" ? files.topologyAtContinuable
               : id === "fs_run_isolated" ? files.topologyRunIsolated
+              : id === "fs_run_new_team" ? files.topologyRunNewTeam
               : files.topology;
           }
           decoded.topology = topology;
@@ -835,6 +860,7 @@ function apiRouter(options = {}) {
         : graphID === "fs_at_instances" ? files.topologyAtInstances
         : graphID === "fs_at_continuable" ? files.topologyAtContinuable
         : graphID === "fs_run_isolated" ? files.topologyRunIsolated
+        : graphID === "fs_run_new_team" ? files.topologyRunNewTeamAfter
         : files.topology;
       return route.fulfill({
         status: 200,
@@ -1143,6 +1169,7 @@ function apiRouter(options = {}) {
         : id === "fs_at_continuable" ? emptyRecord(id)
         : id === "fs_run_live" ? files.runLive
         : id === "fs_run_isolated" ? files.runIsolated
+        : id === "fs_run_new_team" ? files.runNewTeam
         : id === "fs_created_from_ui" ? emptyRecord(id)
         : id === "fs_stale_status" ? files.staleStatus
         : id === "fs_live_turn" ? files.liveTurn
@@ -1443,15 +1470,19 @@ async function newPage(browser, options = {}) {
   return { context, page, state: router.state, errors };
 }
 
-const browser = await chromium.launch(
+const browser = listOnly ? null : await chromium.launch(
   process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
 );
 await mkdir(resultsDir, { recursive: true });
 
+let matchedCases = 0;
+
 async function run(name, fn) {
+  if (listOnly) { console.log(name); return; }
   // ONLY=<substring> runs one case: the runner otherwise takes a minute, and a
   // single failing assertion is easier to chase on its own.
-  if (process.env.ONLY && !name.includes(process.env.ONLY)) { return; }
+  if (onlyFilters.length > 0 && !onlyFilters.some((needle) => name.includes(needle))) { return; }
+  matchedCases += 1;
   const started = Date.now();
   try {
     await fn();
@@ -2661,8 +2692,11 @@ await run("record: multiple agents", async () => {
   // read as a history list.
   const quiet = await page.locator(".run-node:not(.running) .run-node-calls").allInnerTexts();
   check("非运行节点不带运行中字样", quiet.every((t) => !t.includes("运行中")), quiet.join(" | "));
-  check("运行中的 team 标出在跑的 call",
-    (await page.locator(".run-node.running .run-node-calls").first().innerText()).includes("运行中"));
+  const runningNode = page.locator(".run-node.running").first();
+  const runningTitle = await runningNode.getAttribute("title");
+  const runningCalls = await runningNode.locator(".run-node-calls").innerText();
+  check("运行中的 team 在 title 标运行中", runningTitle.includes("运行中"), runningTitle);
+  check("运行节点正文只写 call 名", runningCalls.length > 0 && !runningCalls.includes("运行中"), runningCalls);
 
   // Two isolated instances of analyze run at once: the node says ×2 and the
   // summary counts instances, not Teams.
@@ -2675,8 +2709,11 @@ await run("record: multiple agents", async () => {
   const animated = await page.locator(".run-edge.active").first()
     .evaluate((node) => getComputedStyle(node).animationName);
   checkEqual("高亮连线带流动动画", animated, "run-flow");
-  check("team 节点标注生命周期", await page.locator(".run-node .run-badge").count() >= 1,
-    await page.locator(".run-node .run-badge").count());
+  const lifecycleTitles = await page.locator(".run-node")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title") || ""));
+  check("team 节点在 title 标注生命周期",
+    lifecycleTitles.some((t) => t.includes("共享")) && lifecycleTitles.some((t) => t.includes("独立")),
+    lifecycleTitles.join(" | "));
 
   await page.click('.seg button[data-mode="waterfall"]');
   await page.waitForSelector(".wf-row", { timeout: 3000 });
@@ -2884,8 +2921,8 @@ await run("run board: configured graph", async () => {
   checkEqual("每个 team 一个节点", await page.locator(".run-node").count(), 3);
   check("未跑过的 team 也在板上", await page.locator('.run-node[data-run-key="cfg:fixer"]').count() === 1);
 
-  const planner = await page.locator('.run-node[data-team="planner"]').innerText();
-  check("在跑的 team 标运行中", planner.includes("运行中"), planner);
+  const plannerTitle = await page.locator('.run-node[data-team="planner"]').getAttribute("title");
+  check("在跑的 team 在 title 标运行中", plannerTitle.includes("运行中"), plannerTitle);
   const idleTexts = await page.locator(".run-node:not(.running) .run-node-calls").allInnerTexts();
   check("非运行节点不带运行中字样", idleTexts.every((t) => !t.includes("运行中")),
     idleTexts.join(" | "));
@@ -2987,12 +3024,14 @@ await run("run board: a streamed event patches the board in place", async () => 
         sameCanvas: document.querySelector(".run-canvas") === window.__runCanvas,
         toolbar: document.querySelector(".run-toolbar").innerText,
         calls: document.querySelector('.run-node[data-team="planner"] .run-node-calls').textContent,
+        title: document.querySelector('.run-node[data-team="planner"]').getAttribute("title"),
         activeEdges: document.querySelectorAll(".run-edge.active").length,
       };
     });
     check("节点是同一批元素，没有整块重建", kept.sameNodes && kept.sameCanvas, JSON.stringify(kept));
     check("已结束的 team 不再标运行中", !kept.toolbar.includes("运行中 1 个 team"), kept.toolbar);
     check("节点正文改回组成说明", !kept.calls.includes("运行中"), kept.calls);
+    check("已结束的 team title 不再标运行中", !kept.title.includes("运行中"), kept.title);
     checkEqual("高亮连线随之熄灭", kept.activeEdges, 0);
     check("无 console error", errors.length === 0, errors.join(" | "));
   } finally {
@@ -3014,10 +3053,14 @@ await run("run board: an isolated instance lights its Team's Call", async () => 
     await page.waitForFunction(() => {
       const node = document.querySelector('.run-node[data-team="planner"]');
       return Boolean(node) && node.classList.contains("running") &&
-        node.textContent.includes("运行中：plan");
+        (node.getAttribute("title") || "").includes("运行中");
     }, null, { timeout: 8000 });
-    const running = await page.locator('.run-node[data-team="planner"]').innerText();
-    check("isolated 实例点亮所属 team 的 call", running.includes("运行中：plan"), running);
+    const runningNode = page.locator('.run-node[data-team="planner"]');
+    const runningTitle = await runningNode.getAttribute("title");
+    const runningCalls = await runningNode.locator(".run-node-calls").innerText();
+    check("isolated 实例点亮所属 team 的 call",
+      runningTitle.includes("运行中 plan") && runningCalls === "plan",
+      runningTitle + " | " + runningCalls);
     await page.locator('.run-node[data-team="planner"]').click();
     await page.waitForSelector(".run-detail", { timeout: 5000 });
     const detailRunning = await page.locator(".run-detail .team-node.running").count();
@@ -3025,6 +3068,68 @@ await run("run board: an isolated instance lights its Team's Call", async () => 
     check("无 console error", errors.length === 0, errors.join(" | "));
   } finally {
     await context.close();
+  }
+});
+
+/* ---------- run board: a new team arrives on the stream of a session ---------- */
+await run("run board: a new team appears live on the session run tab", async () => {
+  // The whole-session run tab draws the topology snapshot the first screen
+  // carried. A Team that starts after the page opened is absent from it, and
+  // the board used to keep only the Teams that snapshot named until a reload.
+  // Structure events on the stream now re-read the graph and repaint the
+  // board in place: a new node appears, and the next refresh patches it.
+  streamStartDelayMs = 900;
+  const { context, page, state, errors } = await newPage(browser, { stream: true });
+  try {
+    await page.goto(`${base}/s/fs_run_new_team`);
+    await page.waitForSelector(".composer", { timeout: 5000 });
+    await page.click('.seg button[data-mode="run"]');
+    await page.waitForSelector(".runboard", { timeout: 5000 });
+    await page.waitForSelector('.run-node[data-team="planner"]', { timeout: 5000 });
+    checkEqual("快照里的 team 先画出来", await page.locator(".run-node").count(), 2);
+    checkEqual("新 team 一开始不在板上", await page.locator('.run-node[data-team="runner"]').count(), 0);
+
+    // No reload: the stream alone has to bring the new Team onto the board.
+    await page.waitForSelector('.run-node[data-team="runner"].running', { timeout: 8000 });
+    checkEqual("新 team 只能凭流事件出现", await page.locator('.run-node[data-team="runner"]').count(), 1);
+    check("新节点按 topology 的 team 名画",
+      await page.locator('.run-node[data-run-key="cfg:runner"]').count() === 1);
+
+    const toolbar = await page.locator(".run-toolbar").innerText();
+    check("工具条报出新的在跑数量", toolbar.includes("运行中 1 个 team"), toolbar);
+
+    // A burst of structure events inside one debounce window asks for the graph
+    // once, not once per event.
+    const before = state.topologyPaths.filter((item) => item.startsWith("/api/sessions/fs_run_new_team/topology")).length;
+    checkEqual("一段结构事件只触发一次 topology 刷新", before, 1);
+
+    // Later structure events that do not change the Team set patch the nodes in
+    // place: the same DOM elements stay on the board.
+    await page.evaluate(() => {
+      window.__runNodes = [...document.querySelectorAll(".run-canvas .run-node")];
+      window.__runCanvas = document.querySelector(".run-canvas");
+    });
+    for (let i = 0; i < 120; i += 1) {
+      const count = state.topologyPaths.filter((item) => item.startsWith("/api/sessions/fs_run_new_team/topology")).length;
+      if (count >= 2) { break; }
+      await page.waitForTimeout(100);
+    }
+    const after = state.topologyPaths.filter((item) => item.startsWith("/api/sessions/fs_run_new_team/topology")).length;
+    check("后续结构事件再刷新一次 topology", after === 2, String(after));
+    await page.waitForTimeout(400);
+    const kept = await page.evaluate(() => {
+      const nodes = [...document.querySelectorAll(".run-canvas .run-node")];
+      return {
+        sameNodes: nodes.length === window.__runNodes.length &&
+          nodes.every((node, index) => node === window.__runNodes[index]),
+        sameCanvas: document.querySelector(".run-canvas") === window.__runCanvas,
+      };
+    });
+    check("节点是同一批元素，没有整块重建", kept.sameNodes && kept.sameCanvas, JSON.stringify(kept));
+    check("无 console error", errors.length === 0, errors.join(" | "));
+  } finally {
+    await context.close();
+    streamStartDelayMs = 0;
   }
 });
 
@@ -3513,7 +3618,8 @@ await run("run: the board is an outline, a team opens its own detail", async () 
 
   const toolbar = await page.locator(".run-toolbar").innerText();
   check("不再复述配置总量", !toolbar.includes("配置") && !toolbar.includes("个 agent"), toolbar);
-  check("给出状态与图例", toolbar.includes("空闲") || toolbar.includes("运行中"), toolbar);
+  check("给出状态与图例",
+    !toolbar.includes("空闲") && toolbar.includes("运行中"), toolbar);
   check("图例区分成员类型", await page.locator(".run-legend .run-kind.k-agent").count() === 1);
 
   // Composition, not a call list: the node says what the team is made of.
@@ -3532,13 +3638,14 @@ await run("run: the board is an outline, a team opens its own detail", async () 
   const patchY = await page.locator('.team-node[data-call="patch"]').evaluate((n) => n.getBoundingClientRect().y);
   const slotY = await page.locator('.team-node[data-call="slot"]').evaluate((n) => n.getBoundingClientRect().y);
   check("被依赖的 call 在上方", patchY < slotY, patchY + " vs " + slotY);
-  check("依赖关系写清楚",
-    (await page.locator(".team-caption").innerText()).includes("→"),
-    await page.locator(".team-caption").innerText());
+  checkEqual("有依赖时不再复述依赖文字", await page.locator(".team-caption").count(), 0);
 
+  const callKind = page.locator('.team-node[data-call="patch"] .run-kind');
   check("节点标出 call 类型",
-    (await page.locator('.team-node[data-call="patch"]').innerText()).includes("agent"),
-    await page.locator('.team-node[data-call="patch"]').innerText());
+    (await callKind.getAttribute("title")) === "agent" &&
+    (await callKind.getAttribute("aria-label")) === "agent" &&
+    !(await page.locator('.team-node[data-call="patch"]').innerText()).includes("agent"),
+    await callKind.evaluate((node) => node.outerHTML));
 
   // A team with one call is a single box; none of its calls declare depends_on.
   await page.locator('.run-node[data-team="desk"]').click();
@@ -4369,6 +4476,28 @@ await run("sidebar: opening a session asks /recovery for that session only", asy
     return row ? row.getAttribute("data-state") : "";
   }, id);
   checkEqual("非当前行状态来自行字段", await stateOf("fs_single_agent"), "interrupted");
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
+/* ---------- interrupted session: the page and rail agree with the row ---------- */
+await run("interrupted: the detail page reads interrupted instead of running", async () => {
+  // The row says 已中断. The page must not repaint the leftover open turn as
+  // running: neither the status pill nor the call row may read 进行中.
+  const { context, page, state, errors } = await newPage(browser, {});
+  state.recoveryInterrupted = {
+    fs_open_turn: [{ kind: "call_turn", call_turn_id: "tt_open:runner", team_turn_id: "tt_open", team_session_id: "fs_open_turn:runner:1" }],
+  };
+  await page.goto(`${base}/s/fs_open_turn`);
+  await page.waitForSelector(".chat .cs-row", { timeout: 8000 });
+  await page.waitForFunction(() => document.body.classList.contains("turn-interrupted"), null, { timeout: 5000 });
+
+  const pill = await page.locator(".live-pill").innerText();
+  check("页面状态条标成已中断", pill.includes("已中断"), pill);
+  checkEqual("页面没有进入执行中", await page.locator("body.turn-active").count(), 0);
+  const rows = await page.locator(".chat .cs-row").allInnerTexts();
+  check("调用行不标成进行中", !rows.some((text) => text.includes("进行中")), rows.join(" | "));
+  check("调用行标成已中断", rows.some((text) => text.includes("已中断")), rows.join(" | "));
   check("无 console error", errors.length === 0, errors.join(" | "));
   await context.close();
 });
@@ -6077,6 +6206,16 @@ await run("tasks: the run board follows the stream without a reload", async () =
   }
 });
 
+if (listOnly) {
+  server.close();
+  process.exit(0);
+}
+if (onlyFilters.length > 0 && matchedCases === 0) {
+  console.error(`没有匹配 --only ${onlyFilters.join(" / ")} 的用例（先用 node run.mjs --list 看用例名）`);
+  await browser.close();
+  server.close();
+  process.exit(2);
+}
 await browser.close();
 server.close();
 

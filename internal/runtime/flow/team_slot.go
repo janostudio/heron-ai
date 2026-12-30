@@ -5,6 +5,7 @@ import (
 
 	"fmt"
 	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/slotyield"
 	"sort"
 	"strings"
@@ -17,14 +18,21 @@ func (r *Runtime) acquireTeamSlot(ctx context.Context, sessionID, teamID string,
 	if r.tryMarkTeamBusySeq(sessionID, teamID, seq) {
 		return nil
 	}
+	waitStarted := time.Now()
+	recordWait := func() {
+		metrics.Add(metricTeamSlotWaitMS, time.Since(waitStarted).Milliseconds())
+		metrics.Inc(metricTeamSlotWaitCount)
+	}
 	poll := time.NewTicker(teamSlotPollInterval)
 	defer poll.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			recordWait()
 			return ctx.Err()
 		case <-poll.C:
 			if r.tryMarkTeamBusySeq(sessionID, teamID, seq) {
+				recordWait()
 				return nil
 			}
 		}

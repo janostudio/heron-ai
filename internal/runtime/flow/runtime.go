@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/state"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
@@ -49,6 +50,10 @@ type Runtime struct {
 	// checkpoints holds unfinished agent turns. A recall deletes the ones its
 	// turn left behind; optional, and a runtime without it simply leaves them.
 	checkpoints types.AgentCheckpointStore
+	// states closes the caller's todo items a finished Team call reports as
+	// done. Optional, and nil-safe: without it the flow leaves caller State
+	// alone.
+	states *state.Store
 	// resumeLocks serialises the resume entry points of one session. It is
 	// keyed by session rather than held once for the runtime: a runtime serves
 	// every conversation in the process, and one conversation's slow resume

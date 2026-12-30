@@ -358,6 +358,7 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 	lastToolSignature := ""
 	sameToolCalls := 0
 	noProgressRounds := 0
+	progressNoticeSent := false
 	lastModelText := ""
 	sameModelTexts := 0
 	structuredRetries := 0
@@ -1565,8 +1566,24 @@ func (t *TurnLoop) Run(ctx context.Context, agent types.AgentConfig, req types.A
 		}
 		if progress {
 			noProgressRounds = 0
+			progressNoticeSent = false
 		} else {
 			noProgressRounds++
+		}
+		if !progressNoticeSent && noProgressRounds >= progressStallNoticeRounds {
+			progressNoticeSent = true
+			if addErr := appendPendingToolNotices(ctx, contextManager, []string{progressStallNotice(noProgressRounds)}); addErr != nil {
+				t.emitErrorHook(ctx, agent, req, round, addErr)
+				return nil, addErr
+			}
+			logging.Info("agent progress stalled", map[string]any{
+				"flow_session_id":    req.FlowSessionID,
+				"flow_turn_id":       req.FlowTurnID,
+				"team_id":            req.TeamID,
+				"call_id":            req.CallID,
+				"round":              round,
+				"no_progress_rounds": noProgressRounds,
+			})
 		}
 		for _, toolResult := range results {
 			if toolResult == nil {

@@ -183,6 +183,10 @@ func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {
 		if quiet, ok := task.Result.Metadata["quiet"].(bool); ok && quiet {
 			signal.Quiet = true
 		}
+		// The Team tool's result carries record names as metadata; it is the
+		// shape the caller's State settlement reads. Older results only had
+		// the JSON envelope or the footer, read below.
+		signal.Records = stringListFromAny(task.Result.Metadata["records"])
 	}
 	if task.Result != nil {
 		var payload struct {
@@ -194,7 +198,9 @@ func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {
 		if err := json.Unmarshal([]byte(task.Result.Content), &payload); err == nil {
 			signal.Status = payload.Status
 			signal.Reply = payload.Reply
-			signal.Records = payload.Records
+			if len(signal.Records) == 0 {
+				signal.Records = payload.Records
+			}
 			if payload.Error != "" {
 				signal.Error = payload.Error
 			}
@@ -202,6 +208,9 @@ func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {
 			// A result the caller cannot parse still has to reach the model:
 			// hand the raw text over rather than an empty answer.
 			signal.Reply = task.Result.Content
+			if len(signal.Records) == 0 {
+				signal.Records = recordsFromOutcomeFooter(task.Result.Content)
+			}
 		}
 	}
 	if signal.Status == "" {
@@ -212,6 +221,58 @@ func teamResultSignal(task types.ToolTask) flow.TeamResultSignal {
 		}
 	}
 	return signal
+}
+
+// stringListFromAny reads a list of strings from a metadata or JSON-decoded
+// value, accepting both the in-process []string and a generic []any.
+func stringListFromAny(value any) []string {
+	switch list := value.(type) {
+	case []string:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, raw := range list {
+			text, ok := raw.(string)
+			if !ok {
+				continue
+			}
+			if trimmed := strings.TrimSpace(text); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// recordsFromOutcomeFooter reads the record names out of the "(records: A, B)"
+// footer of a Team tool result, the shape written before records travelled as
+// metadata. The last footer wins: a failure message may quote an earlier one.
+func recordsFromOutcomeFooter(content string) []string {
+	const prefix = "(records: "
+	start := strings.LastIndex(content, prefix)
+	if start < 0 {
+		return nil
+	}
+	rest := content[start+len(prefix):]
+	end := strings.Index(rest, ")")
+	if end < 0 {
+		return nil
+	}
+	var out []string
+	for _, name := range strings.Split(rest[:end], ",") {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func stringFromAny(value any) string {

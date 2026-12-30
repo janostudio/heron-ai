@@ -12,7 +12,7 @@ import { humanSize, writeDraft } from "./composer.js";
 import { HISTORY_PAGE_TURNS, dropEmptyHint, oldestSeqOf } from "./live.js";
 import { answerBar, syncAnswerBar } from "./answer-bar.js";
 import { openPreview, previewBaseName } from "./preview.js";
-import { fetchRecordPage, loadTurnEvents, mergeRecordEvents, recordSessionID, reloadRecord, rememberHistory, syncRefreshNotice } from "./record.js";
+import { currentInterrupted, fetchRecordPage, loadTurnEvents, mergeRecordEvents, recordSessionID, reloadRecord, rememberHistory, syncRefreshNotice } from "./record.js";
 import { groupStats, indexSessions, markRedelivered, progressAndAnswer, questionGroups, sessionOfEvent, teamTurnIndex, verdictOf } from "./session-tree.js";
 import { isMetaSession } from "./sidebar.js";
 
@@ -1704,6 +1704,20 @@ function mergeCall(base, live) {
   return base;
 }
 
+// A call with no end event is "running" only while the session is not known to
+// be interrupted: an interrupted session's open call turns are leftovers the
+// recovery answer already named, so they read as stopped, matching the row.
+function callInterrupted(call) {
+  var items = currentInterrupted();
+  if (!items || !call || !call.id) { return false; }
+  for (var i = 0; i < items.length; i += 1) {
+    var item = items[i] || {};
+    if (item.call_turn_id && item.call_turn_id === call.id) { return true; }
+    if (item.team_turn_id && call.id.indexOf(item.team_turn_id + ":") === 0) { return true; }
+  }
+  return false;
+}
+
 function callState(call) {
   if (call.status === "cancelled") {
     return { text: "\u2715 \u5df2\u4e2d\u65ad", cls: "warn" };
@@ -1712,6 +1726,9 @@ function callState(call) {
     return { text: "\u2717 " + (call.error ? firstLine(call.error) : "\u5931\u8d25"), cls: "bad" };
   }
   if (call.status === "running" || !call.status) {
+    if (callInterrupted(call)) {
+      return { text: "\u2715 \u5df2\u4e2d\u65ad", cls: "warn" };
+    }
     return { text: "\u25cf \u8fdb\u884c\u4e2d", cls: "run" };
   }
   return { text: "\u2713 \u5b8c\u6210", cls: "ok" };

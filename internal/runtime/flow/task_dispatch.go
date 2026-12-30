@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -304,6 +305,7 @@ func (r *Runtime) reserveTaskSlot(ctx context.Context, sessionID string, limits 
 		}
 		r.taskSlotMu.Unlock()
 		if !mayQueue || limits.TaskSessionOverflow != types.TaskSessionOverflowQueue {
+			metrics.Inc(metricTaskSessionRejected)
 			return nil, fmt.Errorf("session already has %d active task instances (limit %d); %s",
 				active, limits.MaxActiveTeamSessions, hint)
 		}
