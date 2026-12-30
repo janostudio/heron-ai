@@ -377,6 +377,10 @@ Endpoints (registered in `cmd/server/main.go`):
 |--------|------|---------|
 | GET | `/` | Web UI (static assets, served from the same process) |
 | GET | `/api/health` | Readiness plus `pending_wakeups` and `sessions_loaded` |
+| GET | `/api/crons` | Scheduled turns: each definition plus the last run state from `.agents/data/cron/state.json` |
+| POST | `/api/crons` | Create a cron: validates and writes `.agents/crons/<id>.yml`, picked up on the next reload |
+| POST | `/api/crons/preview` | Validate one `expr` / `tz` and return the next few fire times (default 3, max 5); writes nothing |
+| PATCH | `/api/crons/{id}` | Merge the given fields into an existing cron definition |
 | GET | `/metrics` | Process counters in Prometheus text (turns, wake-ups); needs the same bearer token as the rest of the API |
 | GET | `/api/sessions` | Session index: active conversations plus `archived_count` (`?archived=1` lists only the archived ones, `?include_archived=1` returns both; served from the derived SQLite session index) |
 | GET | `/api/sessions/search` | Full-text search across indexed chat events (`?q=`, `?session_id=`, `?limit=`) |

@@ -1,6 +1,7 @@
 # Workspace Configuration
 
-Workspace 决定 agent 操作"项目文件/命令"的执行后端。默认本地（local），可配置远程 SSH 执行。
+Workspace 决定 agent 操作"项目文件/命令"的执行后端。默认本地（local），可配置远程 SSH 执行——
+做法是把执行面放到另一台机器上（构建机、测试机、沙箱容器），模型调用与编排仍在本机。
 
 核心边界（远程 workspace 的完整设计尚未单独成文，边界以代码为准）：
 

@@ -80,7 +80,7 @@ heron-ai/
 
 | Package | Responsibility |
 |---|---|
-| `runtime/flow` | FlowSession / FlowTurn lifecycle, routing, mailbox dispatch, task ledger, record selection, recovery |
+| `runtime/flow` | FlowSession / FlowTurn lifecycle, routing, mailbox dispatch, task ledger, record selection, recovery, cron scheduling (leader lock, claim, per-cron session) |
 | `runtime/team` | TeamTurn scheduling, call batching, per-call record inputs, spawn insertion |
 | `runtime/call` | Agent / Command / Webhook / Classify executors, durable tool tasks |
 | `agent` | One AgentTurn: LLM/tool loop, tool schemas, prompt assembly hooks, guardrail, signal parser, HITL, structured output, spawn handling |

@@ -10,7 +10,7 @@
 | [getting-started.md](./getting-started.md)（中） | 安装 → 最小可运行配置 → 跑通第一轮 → 确认数据落点 |
 | [../examples/README.md](../examples/README.md)（中） | 四个完整示例怎么补 `models.json` 并跑起来 |
 | [configuration/flow.md](./configuration/flow.md)（EN） | Flow 配置：团队绑定、结果路由（routing / on_proceed / Classify） |
-| [configuration/team.md](./configuration/team.md)（中） | Team 配置：并行/串行、isolated、策略 |
+| [configuration/team.md](./configuration/team.md)（中） | Team 配置：并行/串行、isolated、策略，以及 Call 四种类型（agent / command / webhook / classify） |
 | [configuration/models.md](./configuration/models.md)（中） | `models.json`：模型注册表、协议、key 与环境变量展开 |
 | [configuration/settings.md](./configuration/settings.md)（EN） | `settings.json`：server、日志、runtime 上限、web、mcp、tools、permissions、agents、env、im |
 
@@ -19,6 +19,7 @@
 | 文档 | 内容 |
 |---|---|
 | [CLI.md](./CLI.md)（EN） | 全部 flag、TUI、slash 命令、HTTP server、IM 接入（`--im`）、JSON-RPC、`stream-json`、`heron teams`、`heron knowledge` |
+| [../eval/README.md](../eval/README.md)（EN） | 评测器 `heron eval`：给 agent / team / flow 三档出题、逐条断言清单、`repl-on/off` A/B、结果聚合与 run 产物 |
 | [HTTP-API-PROTOCOL.md](./HTTP-API-PROTOCOL.md)（中） | `--serve` 的 HTTP/SSE 现状、重连可靠性、A/B/C 形态对比、命名规范与待定决策 |
 | [CONNECT-CLI-JSONRPC.md](./CONNECT-CLI-JSONRPC.md)（中） | `heron-connect` 以子进程方式接入的 JSON-RPC 协议设计与边界 |
 | [MULTIMEDIA-INPUT.md](./MULTIMEDIA-INPUT.md)（EN） | 图片/文件等多媒体输入的传输格式（HTTP 与 CLI） |
@@ -49,7 +50,8 @@
 | [configuration/skill.md](./configuration/skill.md)（EN） | `SKILL.md`：frontmatter、scripts、references |
 | [configuration/knowledge.md](./configuration/knowledge.md)（EN） | `knowledge/`：条目格式、检索、`heron knowledge` 的产出 |
 | [configuration/rules.md](./configuration/rules.md)（EN） | `rules/`：软/硬约束的写法与优先级 |
-| [configuration/workspace.md](./configuration/workspace.md)（中） | 执行后端：本地或远程 SSH |
+| [configuration/workspace.md](./configuration/workspace.md)（中） | 执行后端：本地或远程 SSH（把执行面放到另一台机器或沙箱上，引擎状态仍留本地） |
+| [configuration/cron.md](./configuration/cron.md)（中） | 定时任务：`.agents/crons/<id>.yml` 字段、触发语义（leader / claim / 跳过与补跑边界）与接口 |
 
 ## 我要排查一次运行
 
