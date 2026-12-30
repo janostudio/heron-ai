@@ -465,6 +465,14 @@ type FlowTurnResult struct {
 	Error          string `json:"error"`
 }
 
+// TaskSessionOverflow values for RuntimeLimits.TaskSessionOverflow.
+const (
+	// TaskSessionOverflowQueue waits for an active-instance slot to free up.
+	TaskSessionOverflowQueue = "queue"
+	// TaskSessionOverflowFail refuses the dispatch immediately (old behaviour).
+	TaskSessionOverflowFail = "fail"
+)
+
 // RuntimeLimits bounds one FlowSession. These are safety defaults, not a new
 // orchestration concept: the flow may still choose any valid static or dynamic
 // route within these bounds.
@@ -538,6 +546,18 @@ type RuntimeLimits struct {
 	// that finishes its tasks never hits the ceiling.
 	MaxActiveTeamSessions int `json:"max_active_team_sessions"`
 
+	// TaskSessionOverflow decides what a Team dispatch does when the session is
+	// already at MaxActiveTeamSessions: "queue" waits (up to
+	// TaskSessionOverflowTimeoutMs) for an instance to be closed and then
+	// proceeds, "fail" returns the ceiling error at once (the old behaviour).
+	// The user-started path always fails; only the durable async Team dispatch
+	// queues, so a person's turn is never blocked by this ceiling.
+	TaskSessionOverflow string `json:"task_session_overflow"`
+
+	// TaskSessionOverflowTimeoutMs bounds how long a queued dispatch waits for
+	// an active-instance slot to free up. Default 60000 (60s).
+	TaskSessionOverflowTimeoutMs int `json:"task_session_overflow_timeout_ms"`
+
 	// MaxTaskContextDepth bounds how deeply isolated instances may nest: a
 	// dispatched task may hand work to another task, but only this far.
 	MaxTaskContextDepth int `json:"max_task_context_depth"`
@@ -567,6 +587,12 @@ func (l RuntimeLimits) WithDefaults() RuntimeLimits {
 	}
 	if l.MaxActiveTeamSessions <= 0 {
 		l.MaxActiveTeamSessions = 100
+	}
+	if l.TaskSessionOverflow == "" {
+		l.TaskSessionOverflow = TaskSessionOverflowQueue
+	}
+	if l.TaskSessionOverflowTimeoutMs <= 0 {
+		l.TaskSessionOverflowTimeoutMs = 60000
 	}
 	if l.MaxTaskContextDepth <= 0 {
 		l.MaxTaskContextDepth = 10

@@ -376,6 +376,21 @@ func TestUpdateSettingsRejectsUnknownSubkeysAndInvalidValues(t *testing.T) {
 			want:  "positive integer",
 		},
 		{
+			name:  "invalid task_session_overflow value",
+			patch: map[string]any{"runtime": map[string]any{"task_session_overflow": "wait"}},
+			want:  "task_session_overflow must be one of",
+		},
+		{
+			name:  "non-string task_session_overflow value",
+			patch: map[string]any{"runtime": map[string]any{"task_session_overflow": 1}},
+			want:  "task_session_overflow must be one of",
+		},
+		{
+			name:  "zero task_session_overflow_timeout_ms",
+			patch: map[string]any{"runtime": map[string]any{"task_session_overflow_timeout_ms": 0}},
+			want:  "positive integer",
+		},
+		{
 			name:  "invalid permission decision",
 			patch: map[string]any{"permissions": map[string]any{"bash": "maybe"}},
 			want:  "permissions.bash",
@@ -507,4 +522,29 @@ func TestWriterConcurrentAppliesBothLand(t *testing.T) {
 	require.Contains(t, agents, "agent-two")
 	_, statErr := os.Stat(filepath.Join(f.root, "data", ".write.lock"))
 	require.NoError(t, statErr, "the cross-process write lock lives under .agents/data")
+}
+
+// queue|fail 是 runtime.task_session_overflow 的合法枚举，写入后立刻生效。
+func TestUpdateSettingsAcceptsTaskSessionOverflow(t *testing.T) {
+	f, _ := settingsFixture(t)
+
+	result, err := f.writer(t).UpdateSettings(ctx(), UpdateSettingsRequest{
+		Patch: map[string]any{"runtime": map[string]any{
+			"task_session_overflow":            "fail",
+			"task_session_overflow_timeout_ms": 1500,
+		}},
+	})
+	require.NoError(t, err)
+	require.True(t, result.Reloaded)
+	snapshot := f.store.Snapshot()
+	require.Equal(t, types.TaskSessionOverflowFail, snapshot.Limits.TaskSessionOverflow)
+	require.Equal(t, 1500, snapshot.Limits.TaskSessionOverflowTimeoutMs)
+	require.Equal(t, 7, snapshot.Limits.MaxTeamTurns, "other runtime limits are preserved")
+
+	// 回到默认值 queue 也必须被接受。
+	_, err = f.writer(t).UpdateSettings(ctx(), UpdateSettingsRequest{
+		Patch: map[string]any{"runtime": map[string]any{"task_session_overflow": "queue"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, types.TaskSessionOverflowQueue, f.store.Snapshot().Limits.TaskSessionOverflow)
 }

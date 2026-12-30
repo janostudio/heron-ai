@@ -488,6 +488,9 @@ func (t *TeamTool) executeRunTask(ctx context.Context, args map[string]any) (*ty
 		Records:        stringListParam(args, "records"),
 		TodoRefs:       stringListParam(args, "todo_refs"),
 		DedupeKey:      stringParam(args, "dedupe_key"),
+		// This executor is the durable TeamRun task: unlike the inline path in
+		// TeamTool.Execute, it may wait for an active-instance slot.
+		DurableTask: true,
 	}
 	if spec.TeamID == "" {
 		return teamError("Team call is missing team_id"), nil

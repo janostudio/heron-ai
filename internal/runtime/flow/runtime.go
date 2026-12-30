@@ -307,6 +307,12 @@ func (r *Runtime) effectiveLimits(defs *types.Definitions) types.RuntimeLimits {
 	if overrides.MaxActiveTeamSessions > 0 {
 		limits.MaxActiveTeamSessions = overrides.MaxActiveTeamSessions
 	}
+	if overrides.TaskSessionOverflow != "" {
+		limits.TaskSessionOverflow = overrides.TaskSessionOverflow
+	}
+	if overrides.TaskSessionOverflowTimeoutMs > 0 {
+		limits.TaskSessionOverflowTimeoutMs = overrides.TaskSessionOverflowTimeoutMs
+	}
 	if overrides.MaxTaskContextDepth > 0 {
 		limits.MaxTaskContextDepth = overrides.MaxTaskContextDepth
 	}

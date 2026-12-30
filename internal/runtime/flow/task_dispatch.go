@@ -5,8 +5,18 @@ import (
 
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+const (
+	// taskSessionOverflowDefaultWait is the fallback wait when the configured
+	// timeout is unset.
+	taskSessionOverflowDefaultWait = 60 * time.Second
+	// taskSessionOverflowPollInterval is how often a queued dispatch re-reads
+	// the active-instance count. The wait is a timer loop, not a busy spin.
+	taskSessionOverflowPollInterval = 25 * time.Millisecond
 )
 
 type taskDispatch struct {
@@ -187,7 +197,7 @@ func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey
 	if plan.created {
 		defs := r.definitions.Snapshot()
 		if limitErr := r.checkTaskLimits(ctx, sessionID, plan, defs.Limits.WithDefaults(),
-			"close a finished task before starting another"); limitErr != nil {
+			"close a finished task before starting another", false); limitErr != nil {
 			return activation{}, limitErr
 		}
 	}
@@ -214,14 +224,49 @@ func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey
 // checkTaskLimits enforces the per-session ceilings on a new instance. hint says
 // what to do about the active-instance ceiling: the Team tool closes tasks with
 // TeamSession(action=close), which a person cannot call.
-func (r *Runtime) checkTaskLimits(ctx context.Context, sessionID string, plan taskDispatch, limits types.RuntimeLimits, hint string) error {
+//
+// mayQueue says this dispatch is allowed to wait for an active-instance slot
+// when limits.TaskSessionOverflow is "queue". Only the durable async Team
+// dispatch may queue; a person's turn always fails at once, so a full ceiling
+// never blocks a user.
+func (r *Runtime) checkTaskLimits(ctx context.Context, sessionID string, plan taskDispatch, limits types.RuntimeLimits, hint string, mayQueue bool) error {
 	active, err := r.activeTaskCount(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("count active task instances: %v", err)
 	}
 	if active >= limits.MaxActiveTeamSessions {
-		return fmt.Errorf("session already has %d active task instances (limit %d); %s",
-			active, limits.MaxActiveTeamSessions, hint)
+		if !mayQueue || limits.TaskSessionOverflow != types.TaskSessionOverflowQueue {
+			return fmt.Errorf("session already has %d active task instances (limit %d); %s",
+				active, limits.MaxActiveTeamSessions, hint)
+		}
+		timeout := time.Duration(limits.TaskSessionOverflowTimeoutMs) * time.Millisecond
+		if timeout <= 0 {
+			timeout = taskSessionOverflowDefaultWait
+		}
+		deadline := time.Now().Add(timeout)
+		for active >= limits.MaxActiveTeamSessions {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return fmt.Errorf("session still has %d active task instances (limit %d) after waiting %s; %s",
+					active, limits.MaxActiveTeamSessions, timeout, hint)
+			}
+			wait := taskSessionOverflowPollInterval
+			if remaining < wait {
+				wait = remaining
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return fmt.Errorf("waiting for an active task instance slot (limit %d) was cancelled: %w",
+					limits.MaxActiveTeamSessions, ctx.Err())
+			case <-timer.C:
+			}
+			active, err = r.activeTaskCount(ctx, sessionID)
+			if err != nil {
+				return fmt.Errorf("count active task instances: %v", err)
+			}
+		}
 	}
 	if plan.depth > limits.MaxTaskContextDepth {
 		return fmt.Errorf("task nesting depth %d exceeds the limit %d; hand the work back to the parent task instead of nesting further",

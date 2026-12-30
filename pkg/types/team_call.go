@@ -81,6 +81,12 @@ type TeamCallSpec struct {
 	// sets them; a normal dispatch leaves both empty.
 	ResumeCallID       string
 	ResumeCheckpointID string
+	// DurableTask marks a dispatch running inside the durable Team task
+	// executor rather than inline in a caller's turn. Only such a dispatch
+	// waits for an active-instance slot under
+	// RuntimeLimits.TaskSessionOverflow=queue: an inline call would block the
+	// caller's turn.
+	DurableTask bool
 }
 
 // TeamCallOutcome is what the caller receives as the tool result.

@@ -233,6 +233,7 @@ func checkRuntimeLimits(runtime map[string]any) error {
 	names := []string{
 		"max_team_turns", "max_calls_per_team_turn", "max_agent_rounds",
 		"max_parallel", "max_coordinate_retries", "max_active_team_sessions",
+		"task_session_overflow_timeout_ms",
 		"max_task_context_depth",
 	}
 	for _, name := range names {
@@ -250,6 +251,19 @@ func checkRuntimeLimits(runtime map[string]any) error {
 		}
 		if value <= 0 || value != float64(int(value)) {
 			return fmt.Errorf("settings.runtime.%s must be a positive integer (got %v)", name, value)
+		}
+	}
+	if raw, ok := runtime["task_session_overflow"]; ok && raw != nil {
+		text, isText := raw.(string)
+		if !isText || strings.TrimSpace(text) == "" {
+			return fmt.Errorf("settings.runtime.task_session_overflow must be one of %q or %q",
+				types.TaskSessionOverflowQueue, types.TaskSessionOverflowFail)
+		}
+		switch strings.TrimSpace(text) {
+		case types.TaskSessionOverflowQueue, types.TaskSessionOverflowFail:
+		default:
+			return fmt.Errorf("settings.runtime.task_session_overflow must be one of %q or %q (got %q)",
+				types.TaskSessionOverflowQueue, types.TaskSessionOverflowFail, text)
 		}
 	}
 	return nil

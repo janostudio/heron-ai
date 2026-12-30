@@ -31,7 +31,8 @@ var (
 	runtimeConfigFields = []string{
 		"max_team_turns", "max_calls_per_team_turn", "max_agent_rounds",
 		"max_parallel", "max_coordinate_retries",
-		"max_active_team_sessions", "max_task_context_depth",
+		"max_active_team_sessions", "task_session_overflow",
+		"task_session_overflow_timeout_ms", "max_task_context_depth",
 	}
 	loggingConfigFields = []string{"level", "dir", "max_file_size", "max_backups", "retention_days"}
 	permissionFields    = []string{"bash", "write", "websearch", "webfetch"}
@@ -132,6 +133,9 @@ func runtimeSnapshot(settings map[string]any) map[string]any {
 			}
 			if number, ok := toInt(value); ok {
 				values[field] = number
+			}
+			if text, ok := value.(string); ok {
+				values[field] = text
 			}
 			explicit = append(explicit, field)
 		}

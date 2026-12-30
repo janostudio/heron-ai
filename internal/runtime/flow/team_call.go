@@ -96,7 +96,7 @@ func (r *Runtime) RunTeam(ctx context.Context, spec types.TeamCallSpec) (types.T
 		seq = plan.sessionSeq
 		if plan.created {
 			if limitErr := r.checkTaskLimits(ctx, session.ID, plan, defs.Limits.WithDefaults(),
-				"close finished tasks with TeamSession(action=close) before dispatching more"); limitErr != nil {
+				"close finished tasks with TeamSession(action=close) before dispatching more", spec.DurableTask); limitErr != nil {
 				return types.TeamCallOutcome{
 					Status:  "failed",
 					Error:   limitErr.Error(),
