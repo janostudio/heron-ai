@@ -5,9 +5,19 @@ import (
 
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/pkg/types"
+)
+
+const (
+	// taskSessionOverflowDefaultWait is the fallback wait when the configured
+	// timeout is unset.
+	taskSessionOverflowDefaultWait = 60 * time.Second
+	// taskSessionOverflowPollInterval is how often a queued dispatch re-reads
+	// the active-instance count. The wait is a timer loop, not a busy spin.
+	taskSessionOverflowPollInterval = 25 * time.Millisecond
 )
 
 type taskDispatch struct {
@@ -185,10 +195,13 @@ func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey
 	if err != nil {
 		return activation{}, err
 	}
+	var slot *taskSlotReservation
 	if plan.created {
 		defs := r.definitions.Snapshot()
-		if limitErr := r.checkTaskLimits(ctx, sessionID, plan, defs.Limits.WithDefaults(),
-			"close a finished task before starting another"); limitErr != nil {
+		var limitErr error
+		slot, limitErr = r.checkTaskLimits(ctx, sessionID, plan, defs.Limits.WithDefaults(),
+			"close a finished task before starting another", false)
+		if limitErr != nil {
 			return activation{}, limitErr
 		}
 	}
@@ -209,27 +222,111 @@ func (r *Runtime) userActivation(ctx context.Context, sessionID, target, taskKey
 		dispatchCount: plan.dispatchCount,
 		reopenCount:   plan.reopenCount,
 		reopened:      plan.reopened,
+		taskSlot:      slot,
 	}, nil
 }
 
 // checkTaskLimits enforces the per-session ceilings on a new instance. hint says
 // what to do about the active-instance ceiling: the Team tool closes tasks with
 // TeamSession(action=close), which a person cannot call.
-func (r *Runtime) checkTaskLimits(ctx context.Context, sessionID string, plan taskDispatch, limits types.RuntimeLimits, hint string) error {
-	active, err := r.activeTaskCount(ctx, sessionID)
-	if err != nil {
-		return fmt.Errorf("count active task instances: %v", err)
-	}
-	if active >= limits.MaxActiveTeamSessions {
-		metrics.Inc(metricTaskSessionRejected)
-		return fmt.Errorf("session already has %d active task instances (limit %d); %s",
-			active, limits.MaxActiveTeamSessions, hint)
-	}
+//
+// mayQueue says this dispatch is allowed to wait for an active-instance slot
+// when limits.TaskSessionOverflow is "queue". Only the durable async Team
+// dispatch may queue; a person's turn always fails at once, so a full ceiling
+// never blocks a user.
+//
+// On success it returns a reservation that holds one active-instance slot until
+// the instance's created event is written (or the dispatch fails): the check
+// and the reservation happen under one lock, so concurrent waiters that wake on
+// the same freed slot cannot all pass the ceiling.
+func (r *Runtime) checkTaskLimits(ctx context.Context, sessionID string, plan taskDispatch, limits types.RuntimeLimits, hint string, mayQueue bool) (*taskSlotReservation, error) {
 	if plan.depth > limits.MaxTaskContextDepth {
-		return fmt.Errorf("task nesting depth %d exceeds the limit %d; hand the work back to the parent task instead of nesting further",
+		return nil, fmt.Errorf("task nesting depth %d exceeds the limit %d; hand the work back to the parent task instead of nesting further",
 			plan.depth, limits.MaxTaskContextDepth)
 	}
-	return nil
+	return r.reserveTaskSlot(ctx, sessionID, limits, hint, mayQueue)
+}
+
+// taskSlotReservation holds one active-instance slot from the moment a dispatch
+// passes the ceiling check until the instance is active in the event stream.
+type taskSlotReservation struct {
+	runtime   *Runtime
+	sessionID string
+	// released is guarded by runtime.taskSlotMu.
+	released bool
+}
+
+// Release gives the slot back. It is idempotent and nil-safe: the paths that
+// write the active event and the failure paths both call it.
+func (t *taskSlotReservation) Release() {
+	if t == nil || t.runtime == nil {
+		return
+	}
+	r := t.runtime
+	r.taskSlotMu.Lock()
+	defer r.taskSlotMu.Unlock()
+	if t.released {
+		return
+	}
+	t.released = true
+	if r.taskSlotsPending[t.sessionID] > 0 {
+		r.taskSlotsPending[t.sessionID]--
+	}
+}
+
+// reserveTaskSlot checks the ceiling and takes one pending slot atomically.
+//
+// Reading the active count and deciding to proceed are one locked step: with
+// N waiters polling the same freed slot, a lock-free check lets all of them
+// see active = limit-1 and pass. pending counts the dispatches that passed the
+// check but whose created event is not written yet, so active + pending <= limit
+// holds at every moment.
+func (r *Runtime) reserveTaskSlot(ctx context.Context, sessionID string, limits types.RuntimeLimits, hint string, mayQueue bool) (*taskSlotReservation, error) {
+	timeout := time.Duration(limits.TaskSessionOverflowTimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = taskSessionOverflowDefaultWait
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		r.taskSlotMu.Lock()
+		active, err := r.activeTaskCount(ctx, sessionID)
+		if err != nil {
+			r.taskSlotMu.Unlock()
+			return nil, fmt.Errorf("count active task instances: %v", err)
+		}
+		pending := r.taskSlotsPending[sessionID]
+		if active+pending < limits.MaxActiveTeamSessions {
+			if r.taskSlotsPending == nil {
+				r.taskSlotsPending = make(map[string]int)
+			}
+			r.taskSlotsPending[sessionID] = pending + 1
+			r.taskSlotMu.Unlock()
+			return &taskSlotReservation{runtime: r, sessionID: sessionID}, nil
+		}
+		r.taskSlotMu.Unlock()
+		if !mayQueue || limits.TaskSessionOverflow != types.TaskSessionOverflowQueue {
+			metrics.Inc(metricTaskSessionRejected)
+			return nil, fmt.Errorf("session already has %d active task instances (limit %d); %s",
+				active, limits.MaxActiveTeamSessions, hint)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, fmt.Errorf("session still has %d active task instances (limit %d) after waiting %s; %s",
+				active, limits.MaxActiveTeamSessions, timeout, hint)
+		}
+		wait := taskSessionOverflowPollInterval
+		if remaining < wait {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("waiting for an active task instance slot (limit %d) was cancelled: %w",
+				limits.MaxActiveTeamSessions, ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
 // no-tool-call failure rule must not treat the same way.

@@ -206,6 +206,13 @@ func (r *Runtime) runTurnWithOrigin(
 		clearRunning()
 		go r.drainQueuedInput(context.Background(), session.ID)
 	}()
+	// A turn that returns before its initial activation ever runs (a refused
+	// dependency, a nil team runtime) must give its reserved active-instance
+	// slot back; Release is idempotent, so the normal path is unaffected.
+	for _, initialActivation := range initial {
+		slot := initialActivation.taskSlot
+		defer slot.Release()
+	}
 	r.closeInterruptedTurns(ctx, session.ID)
 	if err := r.validateDependencies(session.FlowID); err != nil {
 		return types.FlowTurnResult{}, err
@@ -823,6 +830,10 @@ type activation struct {
 	resumeApproval     *types.HITLResponse
 	resumeResults      map[string]types.CallResult
 	resumeCalls        map[string]types.TeamCallResume
+	// taskSlot is the active-instance reservation taken by the ceiling check.
+	// It is released when executeTeamTurn writes the instance's created event
+	// (or on failure), keeping active + pending <= max_active_team_sessions.
+	taskSlot *taskSlotReservation
 }
 
 type teamExecution struct {

@@ -86,13 +86,15 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 	t.Run("all zero falls back to defaults", func(t *testing.T) {
 		got := (RuntimeLimits{}).WithDefaults()
 		require.Equal(t, RuntimeLimits{
-			MaxTeamTurns:          100,
-			MaxCallsPerTeamTurn:   100,
-			MaxAgentRounds:        200,
-			MaxParallel:           20,
-			MaxCoordinateRetries:  20,
-			MaxActiveTeamSessions: 100,
-			MaxTaskContextDepth:   10,
+			MaxTeamTurns:                 100,
+			MaxCallsPerTeamTurn:          100,
+			MaxAgentRounds:               200,
+			MaxParallel:                  20,
+			MaxCoordinateRetries:         20,
+			MaxActiveTeamSessions:        100,
+			TaskSessionOverflow:          TaskSessionOverflowQueue,
+			TaskSessionOverflowTimeoutMs: 60000,
+			MaxTaskContextDepth:          10,
 		}, got)
 	})
 
@@ -108,25 +110,29 @@ func TestRuntimeLimitsWithDefaults(t *testing.T) {
 		}
 		got := in.WithDefaults()
 		require.Equal(t, RuntimeLimits{
-			MaxTeamTurns:          100,
-			MaxCallsPerTeamTurn:   100,
-			MaxAgentRounds:        200,
-			MaxParallel:           20,
-			MaxCoordinateRetries:  20,
-			MaxActiveTeamSessions: 100,
-			MaxTaskContextDepth:   10,
+			MaxTeamTurns:                 100,
+			MaxCallsPerTeamTurn:          100,
+			MaxAgentRounds:               200,
+			MaxParallel:                  20,
+			MaxCoordinateRetries:         20,
+			MaxActiveTeamSessions:        100,
+			TaskSessionOverflow:          TaskSessionOverflowQueue,
+			TaskSessionOverflowTimeoutMs: 60000,
+			MaxTaskContextDepth:          10,
 		}, got)
 	})
 
 	t.Run("positive values preserved", func(t *testing.T) {
 		in := RuntimeLimits{
-			MaxTeamTurns:          5,
-			MaxCallsPerTeamTurn:   6,
-			MaxAgentRounds:        7,
-			MaxParallel:           9,
-			MaxCoordinateRetries:  10,
-			MaxActiveTeamSessions: 4,
-			MaxTaskContextDepth:   2,
+			MaxTeamTurns:                 5,
+			MaxCallsPerTeamTurn:          6,
+			MaxAgentRounds:               7,
+			MaxParallel:                  9,
+			MaxCoordinateRetries:         10,
+			MaxActiveTeamSessions:        4,
+			TaskSessionOverflow:          TaskSessionOverflowFail,
+			TaskSessionOverflowTimeoutMs: 1234,
+			MaxTaskContextDepth:          2,
 		}
 		got := in.WithDefaults()
 		require.Equal(t, in, got)

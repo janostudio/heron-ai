@@ -89,6 +89,12 @@ type Runtime struct {
 	// in this process, so an instance whose created-event has not been written
 	// yet still reserves its number.
 	allocatedSeq map[string]int
+	// taskSlotMu guards taskSlotsPending: the per-session count of dispatches
+	// that passed the active-instance ceiling check but whose created event is
+	// not written yet. The check and the reservation are one locked step, so
+	// active + pending never exceeds the ceiling.
+	taskSlotMu       sync.Mutex
+	taskSlotsPending map[string]int
 	// turnCancels holds the cancel functions of the turns running in each
 	// session, so Cancel can stop the work instead of only labelling the
 	// session. A status written while the turn keeps going is a lie the user
@@ -311,6 +317,12 @@ func (r *Runtime) effectiveLimits(defs *types.Definitions) types.RuntimeLimits {
 	}
 	if overrides.MaxActiveTeamSessions > 0 {
 		limits.MaxActiveTeamSessions = overrides.MaxActiveTeamSessions
+	}
+	if overrides.TaskSessionOverflow != "" {
+		limits.TaskSessionOverflow = overrides.TaskSessionOverflow
+	}
+	if overrides.TaskSessionOverflowTimeoutMs > 0 {
+		limits.TaskSessionOverflowTimeoutMs = overrides.TaskSessionOverflowTimeoutMs
 	}
 	if overrides.MaxTaskContextDepth > 0 {
 		limits.MaxTaskContextDepth = overrides.MaxTaskContextDepth

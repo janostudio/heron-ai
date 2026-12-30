@@ -466,3 +466,48 @@ func TestAlignedEffortFollowsTheModel(t *testing.T) {
 }
 
 func boolPtr(value bool) *bool { return &value }
+
+// runtime.task_session_overflow is a string enum, not a positive integer: the
+// page sends "queue" or "fail" and the patch must accept exactly those, while
+// the timeout beside it stays a positive integer.
+func TestHandleConfigUpdateWritesTaskSessionOverflowEnum(t *testing.T) {
+	handler := newConfigFixture(t)
+	recorder := patchConfig(t, handler, `{
+  "runtime": {"task_session_overflow": "queue", "task_session_overflow_timeout_ms": 30000}
+}`)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	raw, err := handler.files.Read(settingsConfigPath)
+	require.NoError(t, err)
+	saved := map[string]any{}
+	require.NoError(t, json.Unmarshal(raw, &saved))
+
+	runtime := saved["runtime"].(map[string]any)
+	require.Equal(t, "queue", runtime["task_session_overflow"])
+	require.EqualValues(t, 30000, runtime["task_session_overflow_timeout_ms"])
+
+	recorder = patchConfig(t, handler, `{"runtime": {"task_session_overflow": "fail"}}`)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	raw, err = handler.files.Read(settingsConfigPath)
+	require.NoError(t, err)
+	saved = map[string]any{}
+	require.NoError(t, json.Unmarshal(raw, &saved))
+	require.Equal(t, "fail", saved["runtime"].(map[string]any)["task_session_overflow"])
+
+	for _, tt := range []struct {
+		name string
+		body string
+	}{
+		{"unknown enum value", `{"runtime": {"task_session_overflow": "drop"}}`},
+		{"enum sent as a number", `{"runtime": {"task_session_overflow": 1}}`},
+		{"timeout not a positive integer", `{"runtime": {"task_session_overflow_timeout_ms": 0}}`},
+		{"timeout not a number", `{"runtime": {"task_session_overflow_timeout_ms": "30s"}}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := newConfigFixture(t)
+			recorder := patchConfig(t, handler, tt.body)
+			require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+			require.Contains(t, recorder.Body.String(), "task_session_overflow")
+		})
+	}
+}
