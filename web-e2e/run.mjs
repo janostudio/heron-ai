@@ -11,6 +11,9 @@
  *
  *   npm install            # once, in this directory
  *   node run.mjs           # prints a report; failures write a screenshot
+ *   node run.mjs --list    # print case names without launching a browser
+ *   node run.mjs --only sidebar
+ *                          # run cases whose name contains the substring
  *
  * Set CHROMIUM_PATH to reuse a browser playwright did not download itself.
  */
@@ -24,6 +27,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const assets = path.join(here, "..", "internal", "view", "webassets");
 const fixtures = path.join(here, "fixtures");
 const resultsDir = path.join(here, "results");
+
+// --only takes a substring of the case name (repeatable, any match runs) and
+// --list prints the names without starting a browser. ONLY=<substring> stays
+// supported for callers that already pass it through the environment.
+const argv = process.argv.slice(2);
+const listOnly = argv.includes("--list");
+const onlyFilters = [];
+for (let i = 0; i < argv.length; i += 1) {
+  if (argv[i] === "--only" && argv[i + 1] !== undefined) {
+    onlyFilters.push(argv[i + 1]);
+    i += 1;
+  } else if (argv[i].startsWith("--only=")) {
+    onlyFilters.push(argv[i].slice("--only=".length));
+  }
+}
+if (process.env.ONLY) { onlyFilters.push(process.env.ONLY); }
 
 const TOKEN = "e2e-token";
 
@@ -1443,15 +1462,19 @@ async function newPage(browser, options = {}) {
   return { context, page, state: router.state, errors };
 }
 
-const browser = await chromium.launch(
+const browser = listOnly ? null : await chromium.launch(
   process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
 );
 await mkdir(resultsDir, { recursive: true });
 
+let matchedCases = 0;
+
 async function run(name, fn) {
+  if (listOnly) { console.log(name); return; }
   // ONLY=<substring> runs one case: the runner otherwise takes a minute, and a
   // single failing assertion is easier to chase on its own.
-  if (process.env.ONLY && !name.includes(process.env.ONLY)) { return; }
+  if (onlyFilters.length > 0 && !onlyFilters.some((needle) => name.includes(needle))) { return; }
+  matchedCases += 1;
   const started = Date.now();
   try {
     await fn();
@@ -6077,6 +6100,16 @@ await run("tasks: the run board follows the stream without a reload", async () =
   }
 });
 
+if (listOnly) {
+  server.close();
+  process.exit(0);
+}
+if (onlyFilters.length > 0 && matchedCases === 0) {
+  console.error(`没有匹配 --only ${onlyFilters.join(" / ")} 的用例（先用 node run.mjs --list 看用例名）`);
+  await browser.close();
+  server.close();
+  process.exit(2);
+}
 await browser.close();
 server.close();
 
