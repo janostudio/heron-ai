@@ -425,6 +425,23 @@ export function kindLabel(kind) {
   return RUN_KINDS[kind] || kind;
 }
 
+function lifecycleLabel(lifecycle) {
+  if (lifecycle === "shared") { return "共享"; }
+  if (lifecycle === "isolated") { return "独立"; }
+  return lifecycle;
+}
+
+/* The node's accessible name carries what the badge-less body no longer spells
+ * out: which Calls are executing and whether the Team is shared or isolated. */
+function runNodeTitle(team, runningCalls) {
+  var calls = (team.calls || []).map(function (call) { return call.name; }).join(" · ");
+  var body = team.status === "running" && runningCalls && runningCalls.length
+    ? "运行中 " + runningCalls.join(" · ")
+    : calls;
+  var lifecycle = team.lifecycle ? lifecycleLabel(team.lifecycle) : "";
+  return team.name + (lifecycle ? " · " + lifecycle : "") + (body ? "：" + body : "");
+}
+
 /* "2 agent · 1 judge" — the outline's answer to "who does this team dispatch
  * to", without drawing every member on the board. */
 export function compositionLabel(calls) {
@@ -445,22 +462,24 @@ export function runToolbar(items, runningTeams, runningInstances, sessionState) 
   var busy = runningTeams.length > 0;
   // With no Team executing, the session may still be waiting on a person or
   // finishing work outside a Team turn; say what the rest of the page says.
-  var idleText = sessionState === "waiting" ? "等待确认"
-    : sessionState === "running" ? "执行中" : "空闲";
   var live = busy || sessionState === "running";
-  bar.appendChild(el("span", { class: "run-status" + (live ? " live" : "") },
-    busy
-      ? "运行中 " + runningTeams.length + " 个 team" + (runningInstances > runningTeams.length
-          ? " · " + runningInstances + " 个实例" : "")
-      : idleText));
+  var statusText = busy
+    ? "运行中 " + runningTeams.length + " 个 team" + (runningInstances > runningTeams.length
+        ? " · " + runningInstances + " 个实例" : "")
+    : sessionState === "waiting" ? "等待确认"
+    : sessionState === "running" ? "执行中" : "";
+  if (statusText) {
+    bar.appendChild(el("span", { class: "run-status" + (live ? " live" : "") }, statusText));
+  }
 
   var kinds = {};
   (items.teams || []).forEach(function (team) {
     (team.calls || []).forEach(function (call) { kinds[callKind(call)] = true; });
   });
-  var legend = el("span", { class: "run-legend" },
-    el("span", null, el("b", { class: "run-kind k-team" }), "team"));
-  Object.keys(kinds).sort().forEach(function (kind) {
+  var kindList = Object.keys(kinds).sort();
+  if (!kindList.length) { return bar; }
+  var legend = el("span", { class: "run-legend" });
+  kindList.forEach(function (kind) {
     legend.appendChild(el("span", null, el("b", { class: "run-kind k-" + kind }), kindLabel(kind)));
   });
   bar.appendChild(legend);
@@ -574,6 +593,7 @@ export function teamGraph(team, slot) {
     var spot = layout.position[call.name];
     if (!spot) { return; }
     var detail = call.agent ? call.agent : (call.responsibility || "");
+    var kind = kindLabel(callKind(call));
     canvas.appendChild(el("div", {
       class: "run-node team-node" + (call.status === "running" ? " running" : ""),
       "data-call": call.name,
@@ -582,9 +602,8 @@ export function teamGraph(team, slot) {
         "px;height:" + TEAM_NODE_H + "px"
     },
       el("div", { class: "run-node-head" },
-        el("span", { class: "run-kind k-" + callKind(call) }),
+        el("span", { class: "run-kind k-" + callKind(call), title: kind, "aria-label": kind }),
         el("span", { class: "run-name" }, call.name),
-        el("span", { class: "run-badge" }, kindLabel(callKind(call))),
         call.status === "running" ? el("span", { class: "run-badge run-parallel" }, "\u8fd0\u884c\u4e2d") : null),
       el("div", { class: "run-node-calls" }, detail)));
   });
@@ -592,13 +611,12 @@ export function teamGraph(team, slot) {
 
   // Saying it out loud is the point: no edges means the engine schedules these
   // Calls together, and a picture with two unconnected boxes does not say why.
+  // Edges already draw the dependencies, so only the parallel case is named.
   var waiting = calls.filter(function (call) { return (call.dependsOn || []).length; });
-  slot.appendChild(el("div", { class: "team-caption" },
-    waiting.length
-      ? "\u4f9d\u8d56\uff1a" + waiting.map(function (call) {
-          return (call.dependsOn || []).join("\u3001") + " \u2192 " + call.name;
-        }).join("\u00b7")
-      : "\u5e76\u884c\uff1a\u8fd9 " + calls.length + " \u4e2a call \u4e92\u4e0d\u7b49\u5f85\uff0c\u5f15\u64ce\u540c\u65f6\u8c03\u5ea6"));
+  if (!waiting.length) {
+    slot.appendChild(el("div", { class: "team-caption" },
+      "\u5e76\u884c\uff1a\u8fd9 " + calls.length + " \u4e2a call \u4e92\u4e0d\u7b49\u5f85\uff0c\u5f15\u64ce\u540c\u65f6\u8c03\u5ea6"));
+  }
 }
 
 export function showTeamDetail(slot, team) {
@@ -608,9 +626,8 @@ export function showTeamDetail(slot, team) {
   var detail = el("div", { class: "run-detail" },
     el("div", { class: "run-detail-head" },
       el("span", { class: "run-detail-name" }, team.name),
-      team.lifecycle ? el("span", { class: "run-badge" }, team.lifecycle) : null,
+      team.lifecycle ? el("span", { class: "run-badge" }, lifecycleLabel(team.lifecycle)) : null,
       team.entry ? el("span", { class: "run-badge run-entry-badge" }, "\u5165\u53e3") : null,
-      el("span", { class: "run-detail-count" }, compositionLabel(team.calls)),
       close),
     team.goal ? el("div", { class: "run-detail-goal" }, team.goal) : null);
   teamGraph(team, detail);
@@ -658,18 +675,18 @@ export function renderRunners() {
   var enterIndex = 0;
   items.teams.forEach(function (team) {
     var spot = layout.position[team.name];
-    var calls = (team.calls || []).map(function (call) { return call.name; }).join(" · ");
     var running = team.status === "running";
     // The name is the label that matters; entry is drawn as a thicker rail on
     // the left of the node instead of eating the row's width.
-    var meta = team.lifecycle ? [team.lifecycle] : [];
+    var title = runNodeTitle(team, team.runningCalls);
 
     var node = el("div", {
       class: "run-node " + team.status + (team.entry ? " entry" : ""),
       "data-run-key": "cfg:" + team.name,
       "data-team": team.name,
       "data-entry": team.entry ? "1" : "0",
-      title: team.name + (team.entry ? "（入口）" : "") + (calls ? "：" + calls : ""),
+      title: title,
+      "aria-label": title,
       style: "left:" + spot.x + "px;top:" + spot.y + "px;width:" + layout.nodeW +
         "px;height:" + layout.nodeH + "px;animation-delay:" +
         Math.min(enterIndex++ * 25, 200) + "ms"
@@ -677,14 +694,13 @@ export function renderRunners() {
       el("div", { class: "run-node-head" },
         runDot(team.status),
         el("span", { class: "run-name" }, team.name),
-        meta.length ? el("span", { class: "run-badge" }, meta.join(" · ")) : null,
         running && team.runningInstances > 1
           ? el("span", { class: "run-badge run-parallel", title: "并发的 isolated 实例数" },
               "×" + team.runningInstances)
           : null),
       el("div", { class: "run-node-calls" },
         running && team.runningCalls && team.runningCalls.length
-          ? "运行中：" + team.runningCalls.join(" · ")
+          ? team.runningCalls.join(" · ")
           : compositionLabel(team.calls)));
 
     // The outline is teams; what a team is made of is one click away. A team
@@ -717,7 +733,6 @@ export function renderRunners() {
  * reset the detail slot on every streamed event. */
 function paintRunNode(node, team, layout) {
   var spot = layout.position[team.name];
-  var calls = (team.calls || []).map(function (call) { return call.name; }).join(" · ");
   var running = team.status === "running";
   node.runTeam = team;
   if (spot) {
@@ -728,8 +743,9 @@ function paintRunNode(node, team, layout) {
   }
   var nextClass = "run-node " + team.status + (team.entry ? " entry" : "");
   if (node.className !== nextClass) { node.className = nextClass; }
-  node.setAttribute("title", team.name + (team.entry ? "（入口）" : "") +
-    (calls ? "：" + calls : ""));
+  var title = runNodeTitle(team, team.runningCalls);
+  node.setAttribute("title", title);
+  node.setAttribute("aria-label", title);
 
   var dot = node.querySelector(".run-dot");
   if (dot) {
@@ -739,7 +755,7 @@ function paintRunNode(node, team, layout) {
   var body = node.querySelector(".run-node-calls");
   if (body) {
     body.textContent = running && team.runningCalls && team.runningCalls.length
-      ? "运行中：" + team.runningCalls.join(" · ")
+      ? team.runningCalls.join(" · ")
       : compositionLabel(team.calls);
   }
   var badge = node.querySelector(".run-parallel");
