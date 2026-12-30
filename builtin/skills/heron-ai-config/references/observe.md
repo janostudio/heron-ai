@@ -34,7 +34,7 @@
 |---|---|
 | `flow.jsonl` | `session.*`（会话与 turn）、`session.team_session.*`、`session.team_turn.*`、`session.record.*`、`session.recovery.*`、`session.mailbox.*`、`session.wakeup.*` |
 | `team.jsonl` | `session.agent_session.*`、`session.agent_turn.*`、`session.command_turn.*`、`session.webhook_turn.*`、`session.approval.*` |
-| `agent.jsonl` | `session.agent.model_response`、`session.tool_call.*`、`session.agent.feedback`、`session.context.compacted` |
+| `agent.jsonl` | `session.agent.model_response`、`session.agent.model_retry`、`session.tool_call.*`、`session.agent.feedback`、`session.context.compacted`、`session.rule.injected` |
 
 两个高频误判：
 
@@ -76,13 +76,15 @@
 | `session.tool_call.started` / `.completed` / `.failed` | `tool_name`、`arguments`、`content`、`exit_code` |
 | `session.agent.feedback` | `content`（引擎追加的内部提示）、`round`、`raw_text`（结构化重试丢弃的原文） |
 | `session.context.compacted` | `summary`、`dropped_count` |
+| `session.agent.model_retry` | `round`、`attempt`、`delay_ms`、`reason`（`provider_error` / `empty_response`）、`error` / `error_class` |
+| `session.rule.injected` | 条件规则按路径命中注入：`round`、`rule_id`、`trigger_path`、`trigger_kind` |
 
 ## 4. 关键 payload
 
 | 事件 | 字段 | 含义 |
 |---|---|---|
 | `session.turn.started` | `payload.turn.input` | 本轮输入原文 |
-| `session.turn.started` | `payload.turn.origin` | `user`（用户提问）/ `mailbox` / `wakeup` / `resume` / `tool`。**只有 `user` 是用户提问** |
+| `session.turn.started` | `payload.turn.origin` | `user`（用户提问）/ `mailbox` / `wakeup` / `resume` / `tool` / `event`（外部事件）/ `schedule`（定时任务）。**只有 `user` 是用户提问** |
 | `session.turn.ended` | `payload.stop_reason` | `end_turn` / `max_rounds` / `max_tool_calls` / `max_tokens` / `cancelled` / `refusal` / `failed` |
 | `session.turn.ended` | `payload.awaiting` | `user` / `tool` / `approval` / 空（不再等任何人）。等工具、等审批**不是失败** |
 | `session.turn.ended` | `payload.reply` | 给用户的答复；`intermediate=true` 时为空（那是进度） |
@@ -116,7 +118,7 @@
 ```bash
 S=.agents/data/sessions/<fs_id>
 
-# 人真正问的（排除 mailbox / wakeup / resume / tool 唤醒）
+# 人真正问的（排除 mailbox / wakeup / resume / tool / event / schedule 等非 user 来源）
 jq -r 'select(.type=="session.turn.started" and .payload.turn.origin=="user") | .payload.turn.input' $S/flow.jsonl
 
 # 每轮答复（intermediate 的进度行没有 reply）

@@ -47,7 +47,10 @@
 | `reasoning` / `onlyReasoning` / `reasoning_efforts` | 否 | 推理档位；`reasoning_efforts` 空 = 未声明，选择器给一档通用值；不写 `reasoning.effort` 时用顶层 `default_reasoning_effort`（默认 `medium`） |
 | `fallback` | 否 | 可重试错误（限流 / 5xx / 超时 / 网络）时按顺序换下一个模型。日志里对应 `model fallback triggered` 与 `all fallback models exhausted`；没配 fallback（链上只有一个模型）时只记 `model call failed`，没有「fallback 耗尽」这一行 |
 | `cooldown_seconds` | 否 | 失败模型被当作被动 fallback 跳过多久，默认 600 |
-| `headers` / `models_url` | 否 | 网关自定义请求头 / 发现端点（见下一节） |
+| `prompt_cache` | 否 | Anthropic 形状请求上显式加 `cache_control` 断点（system prompt 与最后一个工具定义）；默认 false，不写时请求体与旧线格式逐字节相同 |
+| `headers` | 否 | 网关自定义请求头（见下一节） |
+
+`models[]` 上的 `models_url` **没有读取方**（写了不生效）：目录发现写在 `providers[].discovery.models_url`。
 
 两条容易误判的：
 

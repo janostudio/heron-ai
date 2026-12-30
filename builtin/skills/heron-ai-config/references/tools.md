@@ -19,7 +19,7 @@
 | 没有这一行 | `tools.<name>.enabled` 没开（默认就是没开） |
 | `image tool: disabled (…)` | 开了，但目录里没有对应 `type` 的模型 |
 | `image tool: enabled (model X)` | 注册就绪；agent 的 `tools.builtin` 里还要列 `Image` / `Judge` |
-| `speech tool: disabled (…model is empty)` | 少了 `model`（它没有默认值）或 `base_url` |
+| `speech tool: disabled (…model is empty)` | 少了 `model`（`openai` 形状它没有默认值；`elevenlabs` 默认 `eleven_v4`）或 `base_url` |
 
 派活类工具（`Team` / `Spawn` / `Collect` / `ListTeams` / `TeamSession`）不在这里，
 见 `handoff.md`。

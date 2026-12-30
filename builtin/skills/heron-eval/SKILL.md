@@ -72,6 +72,7 @@ heron eval results .agents/data/evals/runs --detail
 ## 4. 读结果与收口
 
 - `heron eval results <run-dir> --detail`：每条 run 的 checks、invalid 原因、工具调用统计、回复摘要；加 `--json` 给机器读。
+- `heron eval view <run-dir>`：只打汇总表（不含 detail），快速看通过/失败分布。
 - 通过判据：`execution_valid=true` **且** checks 全部通过。先是 `invalid` 就修环境（模型端点、超时、workspace 缺文件），不算 agent 失败。
 - 确认是 agent 的问题后，按 `heron-meta` 的 `references/tune.md`：一次只改一个键，写清“预期哪个字段会变、怎么验证、怎么回滚”。
 - 收口时交：题目路径 + `heron eval results` 的结论（通过 / 未通过 + 失败断言原文）+ 若要改配置的一个键。

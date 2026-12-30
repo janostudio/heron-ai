@@ -48,7 +48,7 @@ tools:
 | 必写 | 不写跑不起来或跑错对象 |
 | 有目标才写 | 默认够用；出现对应症状、且你明确要那个效果时才写 |
 | 别写 | 默认即设计；写了会缩小能力或制造新的失败面 |
-| 不能写 | 引擎没有的键；YAML 非严格解码，**静默丢弃** |
+| 不能写 | 引擎没有的键；YAML 非严格解码，**静默丢弃**（`--check-config` 与启动日志会打 unknown field 告警） |
 
 ### 必须写
 
@@ -108,7 +108,7 @@ tools:
 | 模型说"没有某工具" | `tools.builtin` 名字拼写 | 改名字（写错不报错） |
 | 模型说"不能判定" | `tools.judge` 是否启用 | 看 `--check-config` 的 `judge tool`：**无此行**=没开；`disabled (…)`=开了但目录里没有 `type: decision` 的模型；`enabled (model X)`=还要在 `tools.builtin` 里列 `Judge` |
 | 判定永远走 `default` 分支 | record 里有没有 `verdict` | 检查产出 verdict 的 call 是否真的执行、`output.record` 与 `from_record` 是否同名 |
-| 模型说"不能发声 / 不能生成语音" | `tools.speech` 是否启用、`model` 是否填了 | 看 `--check-config` 的 `speech tool`：**无此行**=没开；`disabled (…model is empty)`=缺 model（它没有默认值）；`enabled`=还要在 `tools.builtin` 里列 `Speech` |
+| 模型说"不能发声 / 不能生成语音" | `tools.speech` 是否启用、`model` 是否填了 | 看 `--check-config` 的 `speech tool`：**无此行**=没开；`disabled (…model is empty)`=缺 model（`elevenlabs` 有默认 `eleven_v4`，`openai` 没有默认值）；`enabled`=还要在 `tools.builtin` 里列 `Speech` |
 | 配了 `speed` / `instructions` 但没变化 | provider 是不是 `elevenlabs` | 这两个字段只有 openai 形状有；换 `provider: openai` 或接受忽略（加载时会提示） |
 | 子 agent 返回 `needs_input` / 找不到文件 | 路径是否相对**进程 cwd** | 改路径，或补 `read_roots` |
 | 模型反复声称完成但不收口 | prompt 是否已写清完成判据 | 才考虑 `completion.require_*` |
@@ -139,7 +139,7 @@ heron --check-config      # 退出码 0 才算合法
 
 | 能拦 | 拦不住 |
 |---|---|
-| `entry` / `agent` / `skill` / `rule` / `record` 引用缺失 | 未知键（静默丢弃） |
+| `entry` / `agent` / `skill` / `rule` / `record` 引用缺失 | 未知键只打 warning、不阻断（`unknown field ...`）；旧的已移除键会报错 |
 | `isolated` 缺 `inputs.user_message`、entry 用 `isolated` | 数值语义（窗口写小、预算写紧） |
 | 比率顺序（`target < threshold`） | 字段缺失带来的默认行为 |
 | `can_activate` / `routes` 指向 `user_only` 的 team | MCP 的连接参数（`transport` / `command` / `url` 在建连时才校验） |
