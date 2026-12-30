@@ -335,8 +335,10 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"into structured Markdown pages under .agents/knowledge/<topic>/, overwriting an existing page when a matching one exists. " +
 				"action=gc archives active pages whose expires_at has passed. " +
 				"action=list returns page metadata filtered by scope, kind, topic, tag, status and a result limit. " +
-				"action=find full-text searches pages via the derived index (id, title, summary, keys, tags, body) for query. " +
-				"action=read returns one page (id or topic/id) with transclusions ![[...]] expanded plus its links and backlinks. " +
+				"action=find ranks question clusters (topics) for a free-text query by how many of the query's terms each cluster covers, " +
+				"returning the best few clusters with their top entries. " +
+				"action=read returns one page (id or topic/id) with transclusions ![[...]] expanded plus its links and backlinks; " +
+				"pass a bare topic slug as id to read that topic's cluster page (question, phrasings, covered sub-questions, entries). " +
 				"action=links returns a page's outbound links and backlinks. action=graph returns the link graph induced by the filters. " +
 				"action=tags lists tags with counts. action=reindex rebuilds the derived search/link index from files. " +
 				"action=curate asks the summary model to review page metadata and propose archive/merge operations; it only " +
@@ -344,7 +346,7 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 			Properties: map[string]types.JSONProperty{
 				"action": {Type: "string", Enum: []string{"learn", "gc", "list", "find", "read", "links", "graph", "tags", "reindex", "curate"},
 					Description: "learn = distill new events into knowledge pages; gc = archive pages whose expires_at has passed; " +
-						"list = return page metadata; find = full-text search; read = read one page with transclusions expanded and links; " +
+						"list = return page metadata; find = rank question clusters for a query; read = read one page (or a topic's cluster page) with transclusions expanded and links; " +
 						"links = outbound links and backlinks; graph = link graph; tags = tag counts; reindex = rebuild the derived index; curate = propose archive/merge operations."},
 				"session_id": {Type: "string",
 					Description: "Optional for learn: one session id to distill. Omit to distill every session in this workspace."},
@@ -359,13 +361,13 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 				"tag": {Type: "string",
 					Description: "Optional tag slug filter for list, find, graph and curate."},
 				"id": {Type: "string",
-					Description: "Page id or topic/id, required for read and links."},
+					Description: "Page id or topic/id, or a bare topic slug to read that topic's cluster page. Required for read and links."},
 				"query": {Type: "string",
-					Description: "Required for find: words matched against metadata and body text. Optional for list."},
+					Description: "Required for find: free-text question, matched against entry content and cluster phrasings. Optional for list."},
 				"status": {Type: "string", Enum: []string{"active", "archived", "all"},
 					Description: "Optional status filter for list; default active."},
 				"limit": {Type: "integer",
-					Description: "Optional maximum number of entries returned by list, find or graph (default 50/200, maximum 200/1000)."},
+					Description: "Optional maximum returned by list or find (default 50 entries / 5 clusters) or graph (maximum 200 entries / 1000 nodes)."},
 				"apply": {Type: "boolean",
 					Description: "For curate: apply the validated operations. Default false returns the plan only."},
 			},

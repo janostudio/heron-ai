@@ -230,7 +230,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 派活 | `Spawn` / `Collect` | 同一 Team 内开动态实例 / 收结果，见 `handoff.md` |
 | 派活 | `TeamSession` | 查/关自己派出去的任务（`status` / `list` / `tree` / `close`） |
 | 改配置 | `Define` | 改 flow / team / agent 定义，或用 `action=create_cron` 建 / 改定时任务，受 `hitl` 约束 |
-| 知识 | `Knowledge` | 知识 wiki：`learn` 增量蒸馏、`gc` 归档过期、`list`/`find` 元数据与全文检索、`read` 展开 transclusion 的页面、`links` 反向链接、`graph` 链接图、`tags` 标签、`reindex` 重建派生索引、`curate` 提出/应用整理计划（默认只出计划） |
+| 知识 | `Knowledge` | 知识 wiki：`learn` 增量蒸馏、`gc` 归档过期、`list` 元数据、`find` 按问题簇打分、`read` 展开 transclusion 的页面（传 topic 读簇页）、`links` 反向链接、`graph` 链接图、`tags` 标签、`reindex` 重建派生索引、`curate` 提出/应用整理计划（默认只出计划） |
 | 状态 | `State` | agent 自己的结构化 todo（`goal` / `confirmed` / `open_questions` / `decisions` / `next_steps`），**按 agent 实例落在会话目录的 `agent-state/<instance>/<agent>/`，重启不丢**；未完成的 `next_steps` 每轮以 `[待办清单]` 注入 prompt（最多 12 条，已完成的不显示），其余 block 按需 `State(list)` 读；派发下游可用 `Team(todo_refs=[...])` 引用未完成条目（`B<n>` 前缀或条目 id） |
 | 状态 | `TodoWrite` / `TodoRead` | **进程内存**的简单待办，重启即丢；要活过重启用 `State` |
 | 时间 | `ScheduleWakeup` / `CancelWakeup` | 一次性自唤醒，**只在 `--serve` 下可用**（见上）；长期周期任务用 `Define(action="create_cron")` |
@@ -306,7 +306,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 
 - **`skills`**：system prompt 只多一行索引（名字 + description + `SKILL.md` 路径），正文按需 `Read`；但 `tools`/`allowed-tools` 是**声明即授予**，只声明真正需要的。
 - **`hitl.require`**：按**工具名**匹配，不是按副作用。声明 `REPL` 或用 `Bash` 写文件时，那一脚的工具名是 `Bash`，`require: [Write]` 拦不住它；要拦只能 `require: [Bash]`，代价是读也一起拦。`--check-config` 对"声明了程序工具又只 require 写工具"这种组合给 warning。
-- **`knowledge`**：注入的是"可读哪些知识目录"的**固定指路块**，不是条目内容；读法是 `Glob` + `Read`，或用 `Knowledge(action="list"|"find")` 先查元数据（按 `scope` / `kind` / `topic` 过滤）再 `Read` 正文。可读目录由 agent / team 归属决定，**列表本身不参与注入**——它只用于 `Define` 写 spec 时校验条目 ID 是否存在（手写 `AGENT.md` 不走这条校验）。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`，条目在各自 `<topic>/<id>.md`。**私有目录里一旦有可加载条目，这个 agent 就拿不到 `Bash`**（`REPL` 也不行），见 knowledge 节。
+- **`knowledge`**：注入的是"可读哪些知识目录"的**固定指路块**，不是条目内容；读法是先 `Knowledge(action="find", query="<问题>")` 定位问题簇，再 `Knowledge(action="read", id="<topic>")` 读簇页（或 `read` 具体条目）；`find` 无命中时用 `Glob` + `Read` 翻目录。可读目录由 agent / team 归属决定，**列表本身不参与注入**——它只用于 `Define` 写 spec 时校验条目 ID 是否存在（手写 `AGENT.md` 不走这条校验）。目录三处：`.agents/knowledge/`（Flow 共享）、`.agents/teams/<team>/knowledge/`、`.agents/agents/<agent>/knowledge/`，条目在各自 `<topic>/<id>.md`。**私有目录里一旦有可加载条目，这个 agent 就拿不到 `Bash`**（`REPL` 也不行），见 knowledge 节。
 
 ### ScheduleWakeup / CancelWakeup（自唤醒）
 

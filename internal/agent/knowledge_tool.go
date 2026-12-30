@@ -34,8 +34,10 @@ func (t *KnowledgeTool) Description() string {
 		"learn stops at a per-call time budget and returns remaining_sessions; call learn again to continue. " +
 		"action=gc archives active pages whose expires_at has passed. " +
 		"action=list returns page metadata filtered by scope, kind, topic, tag, status and a result limit. " +
-		"action=find full-text searches pages via the derived index (id, title, summary, keys, tags, body) for query. " +
-		"action=read returns one page (id or topic/id) with transclusions ![[...]] expanded plus its links and backlinks. " +
+		"action=find ranks question clusters (topics) for a free-text query by how many of the query's terms each cluster covers, " +
+		"returning the best few clusters with their top entries. " +
+		"action=read returns one page (id or topic/id) with transclusions ![[...]] expanded plus its links and backlinks; " +
+		"pass a bare topic slug as id to read that topic's cluster page (question, phrasings, covered sub-questions, entries). " +
 		"action=links returns a page's outbound links and backlinks. action=graph returns the link graph induced by the filters. " +
 		"action=tags lists tags with counts. action=reindex rebuilds the derived search/link index from files. " +
 		"action=curate asks the summary model to review page metadata and propose archive/merge operations; it only " +
@@ -54,7 +56,7 @@ func (t *KnowledgeTool) Parameters() map[string]any {
 			"type": "string",
 			"enum": []string{"learn", "gc", "list", "find", "read", "links", "graph", "tags", "reindex", "curate"},
 			"description": "learn = distill new events into knowledge entries; gc = archive entries whose expires_at " +
-				"has passed; list = return entry metadata; find = search entry metadata; curate = propose archive/merge operations.",
+				"has passed; list = return entry metadata; find = rank question clusters for a query; curate = propose archive/merge operations.",
 		},
 		"session_id": map[string]any{
 			"type":        "string",
@@ -84,11 +86,11 @@ func (t *KnowledgeTool) Parameters() map[string]any {
 		},
 		"id": map[string]any{
 			"type":        "string",
-			"description": "Page id or topic/id, required for read and links.",
+			"description": "Page id or topic/id, or a bare topic slug to read that topic's cluster page. Required for read and links.",
 		},
 		"query": map[string]any{
 			"type":        "string",
-			"description": "Required for find: words matched against id, title, summary and keys. Optional for list.",
+			"description": "Required for find: free-text question, matched against entry content and cluster phrasings. Optional for list.",
 		},
 		"status": map[string]any{
 			"type":        "string",
@@ -97,7 +99,7 @@ func (t *KnowledgeTool) Parameters() map[string]any {
 		},
 		"limit": map[string]any{
 			"type":        "integer",
-			"description": "Optional maximum number of entries returned by list or find (default 50, maximum 200).",
+			"description": "For list: maximum entries (default 50, maximum 200). For find: maximum clusters (default 5, maximum 20).",
 		},
 		"apply": map[string]any{
 			"type":        "boolean",
@@ -146,7 +148,7 @@ func (t *KnowledgeTool) Execute(ctx context.Context, params map[string]any) (*ty
 		if query == "" {
 			return &types.ToolResult{Success: false, Error: "find requires a non-empty query"}, nil
 		}
-		result, err := t.digest.List(ctx, knowledge.ListRequest{
+		result, err := t.digest.Find(ctx, knowledge.ListRequest{
 			Scope:  strings.TrimSpace(stringParam(params, "scope")),
 			Kind:   strings.TrimSpace(stringParam(params, "kind")),
 			Topic:  strings.TrimSpace(stringParam(params, "topic")),

@@ -115,9 +115,11 @@ func TestKnowledgeToolLearnReturnsReport(t *testing.T) {
 	findResult, err := tool.Execute(context.Background(), map[string]any{"action": "find", "query": "digest"})
 	require.NoError(t, err)
 	require.True(t, findResult.Success, findResult.Error)
-	var found knowledge.ListResult
+	var found knowledge.FindResult
 	require.NoError(t, json.Unmarshal([]byte(findResult.Content), &found))
-	require.Equal(t, 1, found.Total)
+	require.Equal(t, 1, found.TotalClusters)
+	require.Equal(t, "digest", found.Clusters[0].Topic)
+	require.Equal(t, 1, found.Clusters[0].Matched)
 
 	emptyFind, err := tool.Execute(context.Background(), map[string]any{"action": "find"})
 	require.NoError(t, err)

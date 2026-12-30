@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
 	"github.com/heron-ai/heron-engine/internal/storage"
@@ -23,6 +24,10 @@ const (
 	defaultMaxSourceChars = 4000
 	defaultMaxBatchChars  = 48000
 	maxRelatedEntries     = 8
+	// duplicateTitleJaccard is the character-bigram overlap above which two
+	// entries of the same topic and kind with the same title subject count as
+	// the same entry.
+	duplicateTitleJaccard = 0.9
 	// maxKnownTopics caps the topic slug list shown to the summarizer: enough
 	// to cover the live topics, bounded so a large workspace cannot grow the
 	// prompt without limit.
@@ -574,15 +579,14 @@ func (s *DigestService) learnSession(ctx context.Context, sessionID, modelOverri
 }
 
 // strictDuplicate finds an active entry in the same store that describes the
-// same subject: same topic, same kind, and overlapping keys (Jaccard >= 0.6, or
-// one key set is a subset of the other). The caller reuses the existing id and
-// overwrites that entry rather than creating a second file. Only the target
-// store is searched, so one owner's entries never collide with another's.
+// same subject: same topic and kind, and either overlapping keys (Jaccard >=
+// 0.6, or one key set is a subset of the other) or a near-identical title. The
+// caller reuses the existing id and overwrites that entry rather than creating
+// a second file. Only the target store is searched, so one owner's entries
+// never collide with another's.
 func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.KnowledgeEntry) (*types.KnowledgeEntry, error) {
 	candidateKeys := normalizeKeySet(candidate.Keys)
-	if len(candidateKeys) == 0 {
-		return nil, nil
-	}
+	candidateTitle := normalizeTitleForDup(candidate.Title)
 	entries, err := store.Load(ctx)
 	if err != nil {
 		return nil, err
@@ -599,11 +603,73 @@ func strictDuplicate(ctx context.Context, store *MarkdownStore, candidate types.
 		if normalizeTopic(entry.Topic) != candidateTopic {
 			continue
 		}
-		if keySetsOverlap(normalizeKeySet(entry.Keys), candidateKeys) {
+		if len(candidateKeys) > 0 && keySetsOverlap(normalizeKeySet(entry.Keys), candidateKeys) {
+			return &entry, nil
+		}
+		if titlesOverlap(candidateTitle, normalizeTitleForDup(entry.Title)) {
 			return &entry, nil
 		}
 	}
 	return nil, nil
+}
+
+// normalizeTitleForDup lowercases a title and keeps only letters and digits,
+// so punctuation and spacing differ but the same subject does not.
+func normalizeTitleForDup(title string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(title) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// titlesOverlap reports whether two normalized titles name the same subject:
+// equal, one contained in the other when both are at least 4 characters, or
+// character-bigram Jaccard >= duplicateTitleJaccard.
+func titlesOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	ra, rb := []rune(a), []rune(b)
+	// Containment only counts when the shorter title is a substantial part of
+	// the longer one: "Auth" inside "Auth flow" names a different scope, while
+	// "trigger the rebuild" inside "trigger the rebuild steps" does not.
+	shorter, longer := len(ra), len(rb)
+	if shorter > longer {
+		shorter, longer = longer, shorter
+	}
+	if shorter >= 4 && float64(shorter)/float64(longer) >= 0.6 &&
+		(strings.Contains(a, b) || strings.Contains(b, a)) {
+		return true
+	}
+	ga, gb := titleBigrams(ra), titleBigrams(rb)
+	if len(ga) < 2 || len(gb) < 2 {
+		return false
+	}
+	intersection := 0
+	for gram := range ga {
+		if _, ok := gb[gram]; ok {
+			intersection++
+		}
+	}
+	if intersection == 0 {
+		return false
+	}
+	union := len(ga) + len(gb) - intersection
+	return float64(intersection)/float64(union) >= duplicateTitleJaccard
+}
+
+func titleBigrams(runes []rune) map[string]struct{} {
+	out := make(map[string]struct{}, len(runes))
+	for i := 0; i+1 < len(runes); i++ {
+		out[string(runes[i:i+2])] = struct{}{}
+	}
+	return out
 }
 
 // keySetsOverlap reports whether two key sets are the same subject: one is a
@@ -902,9 +968,11 @@ func (s *DigestService) relatedEntries(ctx context.Context, sources []LayeredSou
 }
 
 // knownTopics collects the distinct topic slugs in the visible knowledge roots
-// (sorted, capped) so the summarizer can reuse an existing topic.
+// so the summarizer can reuse one. Larger topics come first: an alphabetical
+// cap hides exactly the topics that hold most entries, which is where a
+// near-synonym split does the most damage.
 func (s *DigestService) knownTopics(ctx context.Context, roots []string) []string {
-	seen := map[string]struct{}{}
+	counts := map[string]int{}
 	for _, root := range roots {
 		entries, err := NewMarkdownStore(s.files, root).Load(ctx)
 		if err != nil {
@@ -918,14 +986,19 @@ func (s *DigestService) knownTopics(ctx context.Context, roots []string) []strin
 			if topic == "" {
 				continue
 			}
-			seen[topic] = struct{}{}
+			counts[topic]++
 		}
 	}
-	topics := make([]string, 0, len(seen))
-	for topic := range seen {
+	topics := make([]string, 0, len(counts))
+	for topic := range counts {
 		topics = append(topics, topic)
 	}
-	sort.Strings(topics)
+	sort.Slice(topics, func(i, j int) bool {
+		if counts[topics[i]] != counts[topics[j]] {
+			return counts[topics[i]] > counts[topics[j]]
+		}
+		return topics[i] < topics[j]
+	})
 	if len(topics) > maxKnownTopics {
 		topics = topics[:maxKnownTopics]
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -66,6 +67,12 @@ func (s *DigestService) ReadPage(ctx context.Context, spec string) (PageReadResu
 	err := s.withIndex(ctx, func(idx *knowledgeIndex) error {
 		visible := s.visibleRoots(ctx)
 		page, err := idx.findVisiblePage(ctx, visible, spec)
+		if errors.Is(err, ErrPageNotFound) {
+			if clusterPage, ok := s.readClusterPage(visible, spec); ok {
+				result = clusterPage
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -91,6 +98,45 @@ func (s *DigestService) ReadPage(ctx context.Context, spec string) (PageReadResu
 		return nil
 	})
 	return result, err
+}
+
+// readClusterPage serves a bare topic slug as that topic's cluster page
+// (<root>/<topic>/index.md): the question the cluster answers, its phrasings,
+// the sub-questions it covers, and its entries. Only a slug with no path
+// separators or extension qualifies, so a missing entry id keeps returning
+// ErrPageNotFound rather than being mistaken for a topic.
+func (s *DigestService) readClusterPage(visible []string, spec string) (PageReadResult, bool) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" || strings.ContainsAny(spec, "/\\.") {
+		return PageReadResult{}, false
+	}
+	topic := normalizeTopic(spec)
+	if topic == "" {
+		return PageReadResult{}, false
+	}
+	for _, root := range visible {
+		path := filepath.Join(root, topic, "index.md")
+		if !s.files.Exists(path) {
+			continue
+		}
+		data, err := s.files.Read(path)
+		if err != nil {
+			continue
+		}
+		return PageReadResult{
+			Entry: EntrySummary{
+				ID:     topic,
+				Topic:  topic,
+				Title:  topic,
+				Status: "active",
+				Path:   path,
+			},
+			Body:      string(data),
+			Links:     []PageLink{},
+			Backlinks: []Backlink{},
+		}, true
+	}
+	return PageReadResult{}, false
 }
 
 func (idx *knowledgeIndex) expandEmbeds(ctx context.Context, body, fromRoot string, visible []string, depth int, visited map[string]bool) string {

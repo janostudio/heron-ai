@@ -223,6 +223,32 @@ full-text token search, backlinks, link graph and tag counts:
 - visibility is enforced at query time: every query restricts `pages.root` to
   the caller's visible knowledge trees.
 
+## Question clusters
+
+A topic directory is a question cluster: a family of questions a reader would
+ask that one `<topic>/index.md` page answers. The cluster page carries the
+question, the phrasings a reader might type, the sub-questions it covers, and
+its entries.
+
+- `.clusters.json` in a knowledge root optionally records each cluster:
+  `{"clusters":[{"topic":"...","question":"...","aliases":["..."],"covers":["..."]}]}`.
+  It is a dot file, not an entry; a missing or malformed file leaves ranking to
+  entry content.
+- `Knowledge(action="find", query=...)` ranks clusters instead of listing
+  entries: a query token counts for a cluster when any entry of that cluster
+  holds it, so wording that spreads across entries still lands on the topic;
+  metadata (title/summary/keys) and the cluster's question/aliases weigh above
+  body-only matches. The answer carries the best clusters with their question
+  and top matching entries.
+- `Knowledge(action="read", id="<topic>")` returns the cluster page itself, so
+  one call answers the question.
+- Generated topic pages start with `<!-- generated-topic-index: <topic> -->`;
+  cleanup removes generated pages whose topic no longer has entries and leaves
+  pages written by hand untouched.
+- The learn summarizer receives existing topics ordered by entry count, so the
+  cap on that list does not hide the largest clusters, and it records the
+  user's own phrasing of a question in `keys`.
+
 ## Authoring for agentic search
 
 Because the agent greps rather than reading summaries:
