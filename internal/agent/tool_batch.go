@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -48,6 +49,7 @@ func (e *ToolBatchExecutor) Execute(ctx context.Context, calls []types.ToolCall)
 
 	for i := 0; i < len(calls); {
 		if e.executor.ExecutionSpec(calls[i].Name).Class != types.ToolReadOnly {
+			metrics.Inc(metricToolBatchSerialBarriers)
 			results[i] = e.executeOne(ctx, calls[i])
 			i++
 			continue
@@ -60,6 +62,7 @@ func (e *ToolBatchExecutor) Execute(ctx context.Context, calls []types.ToolCall)
 		for i < len(calls) && e.executor.ExecutionSpec(calls[i].Name).Class == types.ToolReadOnly {
 			i++
 		}
+		metrics.Inc(metricToolBatchParallelSegments)
 		e.executeReadOnlySegment(ctx, calls, results, start, i)
 	}
 	return results

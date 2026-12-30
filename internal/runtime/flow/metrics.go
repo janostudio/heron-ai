@@ -26,6 +26,21 @@ const (
 	metricCronNextFire = "cron_next_fire_timestamp_seconds"
 	// 1 while this process holds the cron leader lock, 0 otherwise.
 	metricCronLeaderHeld = "cron_leader_held"
+	// Waiting for a Team instance execution slot (acquireTeamSlot), in
+	// milliseconds, and how many waits were counted. Only a dispatch that
+	// actually waited contributes: an uncontended acquisition adds neither.
+	metricTeamSlotWaitMS    = "team_slot_wait_ms_total"
+	metricTeamSlotWaitCount = "team_slot_wait_count_total"
+	// Task dispatches refused because the session held
+	// max_active_team_sessions active instances.
+	metricTaskSessionRejected = "task_session_rejected_total"
+	// Cost attribution folded per TeamTurn: wall-clock milliseconds, model
+	// rounds, tool calls and tokens. Observation only — no limit reads them.
+	metricTeamTurnDurationMS = "team_turn_duration_ms_total"
+	metricModelRounds        = "model_rounds_total"
+	metricToolCalls          = "tool_calls_total"
+	metricTokensInput        = "tokens_input_total"
+	metricTokensOutput       = "tokens_output_total"
 )
 
 // trackTurn counts a turn from entry to return.

@@ -328,6 +328,8 @@ func (r *Runtime) executeTeamTurn(
 	ctx = writeEvenIfCancelled(ctx)
 
 	eventType := types.EventTeamTurnEnded
+	turnCost := teamTurnCost(teamResult.Turn, teamSession.TaskKey, teamResult)
+	recordTeamTurnCost(turnCost)
 	if err := r.appendSessionEvent(ctx, session.ID, storage.SessionEvent{
 		EventHeader: types.EventHeader{
 			Type:          eventType,
@@ -345,6 +347,10 @@ func (r *Runtime) executeTeamTurn(
 			// have to dig into the nested turn to learn how it ended.
 			"stop_reason": string(teamResult.Turn.StopReason),
 			"awaiting":    string(teamResult.Turn.Awaiting),
+			// Cost attribution for this TeamTurn: task_key, duration_ms,
+			// model_rounds, tool_calls and tokens, so a reader can aggregate
+			// by task_key without re-deriving from team_result.
+			"cost": teamTurnCostPayload(turnCost),
 		},
 	}); err != nil {
 		return execution, err
