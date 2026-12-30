@@ -22,13 +22,13 @@ type AgentRequest struct {
 	// TeamSessionID is the Team instance this turn belongs to. Transcripts are
 	// keyed by it, so two isolated instances of the same Team get separate
 	// conversations while a shared instance keeps the historical key.
-	TeamSessionID      string
-	TeamTurnID         string
-	CallID             string
-	CallTurnID         string
-	AgentID            string
-	AgentTurnID        string
-	Attempt            int
+	TeamSessionID string
+	TeamTurnID    string
+	CallID        string
+	CallTurnID    string
+	AgentID       string
+	AgentTurnID   string
+	Attempt       int
 	// FreshContext starts this turn from its rendered prompt alone: the Team
 	// instance keeps its task identity and records, but the transcript of its
 	// earlier turns is not carried back into the conversation. A Team dispatch
