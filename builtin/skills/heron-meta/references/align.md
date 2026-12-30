@@ -11,6 +11,14 @@
 heron --check-config --flow .agents/flows/<flow>.yml
 ```
 
+- `--check-config` 只报 flow / team / agent 的 YAML 与 frontmatter 以及 `settings.json` 的未知键。**rule frontmatter、skill frontmatter 与 `models.json` 的未知键它不报**——这几处先跑脚本拿候选（只给候选，判不判由你）：
+
+```bash
+heron skill heron-meta scripts/keys_audit.py .
+```
+
+输出按组列出：rule frontmatter 的未知键与写错的 `scope.type`、未被任何 agent 列出的 rule/skill、孤儿目录、`models.json` 的未知键与以 `/chat/completions` 结尾的 `base_url`。
+
 - 字段语义与三档判据查 `heron-ai-config` skill 的 `references/fields.md`（settings / models 分别看 `settings.md`、`models.md`）；审计判据表与处置规则见 `heron-ai-config` 的 `references/migrate.md`。
 
 ## 2. 逐条定性

@@ -11,9 +11,12 @@
 
 ```bash
 heron skill heron-meta scripts/audit.sh .
+heron skill heron-meta scripts/keys_audit.py .
 ```
 
-输出三段：文件清单与行数、会话化候选行（高精度词：本次会话 / 当前会话 / 刚才 / 按要求 / 上一版 / 今天 / 昨天 等；漏的靠读正文时人工判）、跨文件重复句（归一化后 ≥ 24 字符、出现在 ≥ 2 个文件的行）。
+`audit.sh` 输出三段：文件清单与行数、会话化候选行（高精度词：本次会话 / 当前会话 / 刚才 / 按要求 / 上一版 / 今天 / 昨天 等；漏的靠读正文时人工判）、跨文件重复句（归一化后 ≥ 24 字符、出现在 ≥ 2 个文件的行）。
+
+`keys_audit.py` 输出分组候选：rule frontmatter 的未知键与写错的 `scope.type`（写错则 `ruleVisible` 恒 false，规则永不注入）、没有任何 agent `rules:` 列出的 rule、没被任何 agent `skills:` 列出的 skill 与没有 `AGENT.md` / 同名 yml 的目录、`models.json` 的未知键与以 `/chat/completions` 结尾的 `base_url`（字段语义是 API root）、以及各 agent 的空值写法。它只列候选——分工重叠/缺口、描述一致与否仍按下面五类检查逐条判。
 
 ## 2. 五类检查
 

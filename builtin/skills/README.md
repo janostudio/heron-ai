@@ -79,7 +79,8 @@ builtin/skills/
 │   └── scripts/
 │       ├── inspect.sh        # 只读 HTTP 取证：/api/config、/api/sessions/<id>/record
 │       ├── report.sh         # 组织 issue 正文并打印预填链接
-│       └── audit.sh          # 只读扫描 .agents 定义：会话化候选 + 跨文件重复句 + 文件清单
+│       ├── audit.sh          # 只读扫描 .agents 定义：会话化候选 + 跨文件重复句 + 文件清单
+│       └── keys_audit.py     # 只读扫 --check-config 不报的定义键：rule frontmatter/scope、引用、孤儿目录、models.json 键
 ├── heron-eval/               # 给用户自己的配置出评测题并跑一次：层级 / 断言 / 结果
 │   ├── SKILL.md              # 入口：九条规则、四类通过标准、三档层级
 │   └── references/
