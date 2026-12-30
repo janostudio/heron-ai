@@ -425,3 +425,40 @@ func TestTaskTitlePrefersTheUsersQuestion(t *testing.T) {
 	require.Len(t, view.Tasks, 1)
 	assert.Equal(t, "帮我查一下发布失败的原因", view.Tasks[0].Title)
 }
+
+// A task whose latest turn never ended only looks running from the events. When
+// recovery names that execution as interrupted, the task row has to read
+// interrupted too, or the rail says 进行中 under a session row that says 已中断.
+func TestSidebarTasksMarkRecoveredInterruptionAsInterrupted(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	events := []storage.SessionEvent{
+		taskSession(1, "fs_test_session:worker:1", "worker", "task-a", "running", 1, at),
+		teamEvent(2, types.EventTeamTurnStarted, "fs_test_session:worker:1", "ft_task", "tt_1", "worker", at.Add(time.Second), map[string]any{
+			"input": "跑一下测试",
+		}),
+	}
+	facts := &eval.SessionFacts{
+		FlowSessionID: "fs_test_session",
+		Events:        events,
+		FlowTurns:     []eval.FlowTurnFact{{FlowTurnID: "ft_task", Origin: "tool"}},
+	}
+
+	live := sidebarTasksViewOf(facts)
+	require.Len(t, live.Tasks, 1)
+	require.Equal(t, taskStateRunning, live.Tasks[0].State)
+	require.Equal(t, 1, live.Summary.Running)
+
+	interrupted := []types.InterruptedExecution{{
+		Kind:          "team_turn",
+		FlowTurnID:    "ft_task",
+		TeamID:        "worker",
+		TeamSessionID: "fs_test_session:worker:1",
+		TeamTurnID:    "tt_1",
+		StartedSeq:    2,
+	}}
+	stalled := sidebarTasksViewWithInterrupted(facts, interrupted)
+	require.Len(t, stalled.Tasks, 1)
+	require.Equal(t, taskStateInterrupted, stalled.Tasks[0].State)
+	require.Equal(t, 0, stalled.Summary.Running)
+	require.Equal(t, 1, stalled.Summary.Interrupted)
+}

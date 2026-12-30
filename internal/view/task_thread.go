@@ -482,7 +482,16 @@ func (t *taskThread) view() taskView {
 // sidebarTasksViewOf is the sidebar list: tasks ordered by urgency first and
 // recency second, with the state counts beside them.
 func sidebarTasksViewOf(facts *eval.SessionFacts) sidebarTasksView {
+	return sidebarTasksViewWithInterrupted(facts, nil)
+}
+
+// sidebarTasksViewWithInterrupted folds the recovery answer into the task rows:
+// a task whose open turn was left unfinished by an interrupted process is not
+// running, so the rail must not read "running" while the session row says
+// interrupted.
+func sidebarTasksViewWithInterrupted(facts *eval.SessionFacts, interrupted []types.InterruptedExecution) sidebarTasksView {
 	threads := buildTaskThreads(facts)
+	markInterruptedThreads(threads, interrupted)
 	views := make([]taskView, 0, len(threads))
 	for _, thread := range threads {
 		views = append(views, thread.view())
@@ -515,6 +524,45 @@ func sidebarTasksViewOf(facts *eval.SessionFacts) sidebarTasksView {
 		}
 	}
 	return sidebarTasksView{SessionID: facts.FlowSessionID, Summary: summary, Tasks: views}
+}
+
+func markInterruptedThreads(threads map[string]*taskThread, interrupted []types.InterruptedExecution) {
+	if len(interrupted) == 0 {
+		return
+	}
+	instances := make(map[string]bool, len(interrupted))
+	flowTurns := make(map[string]bool, len(interrupted))
+	for _, item := range interrupted {
+		if item.TeamSessionID != "" {
+			instances[item.TeamSessionID] = true
+		}
+		if item.FlowTurnID != "" {
+			flowTurns[item.FlowTurnID] = true
+		}
+	}
+	for _, thread := range threads {
+		if thread.state != taskStateRunning {
+			continue
+		}
+		hit := false
+		for _, id := range thread.instances {
+			if instances[id] {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			for turnID := range thread.flowTurns {
+				if flowTurns[turnID] {
+					hit = true
+					break
+				}
+			}
+		}
+		if hit {
+			thread.state = taskStateInterrupted
+		}
+	}
 }
 
 // recordTaskViewOf builds the header of a task-scoped record page.
@@ -773,5 +821,6 @@ func (h *Handler) writeSidebarTasks(w http.ResponseWriter, r *http.Request, sess
 		http.Error(w, "session "+strconv.Quote(sessionID)+" not found", http.StatusNotFound)
 		return
 	}
-	writeJSON(w, sidebarTasksViewOf(facts))
+	_, interrupted := h.headRecovery(r, sessionID)
+	writeJSON(w, sidebarTasksViewWithInterrupted(facts, interrupted))
 }

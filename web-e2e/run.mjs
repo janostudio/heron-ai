@@ -4466,6 +4466,28 @@ await run("sidebar: opening a session asks /recovery for that session only", asy
   await context.close();
 });
 
+/* ---------- interrupted session: the page and rail agree with the row ---------- */
+await run("interrupted: the detail page reads interrupted instead of running", async () => {
+  // The row says 已中断. The page must not repaint the leftover open turn as
+  // running: neither the status pill nor the call row may read 进行中.
+  const { context, page, state, errors } = await newPage(browser, {});
+  state.recoveryInterrupted = {
+    fs_open_turn: [{ kind: "call_turn", call_turn_id: "tt_open:runner", team_turn_id: "tt_open", team_session_id: "fs_open_turn:runner:1" }],
+  };
+  await page.goto(`${base}/s/fs_open_turn`);
+  await page.waitForSelector(".chat .cs-row", { timeout: 8000 });
+  await page.waitForFunction(() => document.body.classList.contains("turn-interrupted"), null, { timeout: 5000 });
+
+  const pill = await page.locator(".live-pill").innerText();
+  check("页面状态条标成已中断", pill.includes("已中断"), pill);
+  checkEqual("页面没有进入执行中", await page.locator("body.turn-active").count(), 0);
+  const rows = await page.locator(".chat .cs-row").allInnerTexts();
+  check("调用行不标成进行中", !rows.some((text) => text.includes("进行中")), rows.join(" | "));
+  check("调用行标成已中断", rows.some((text) => text.includes("已中断")), rows.join(" | "));
+  check("无 console error", errors.length === 0, errors.join(" | "));
+  await context.close();
+});
+
 /* ---------- sidebar: a hidden tab stops asking ---------- */
 await run("sidebar: a hidden tab stops polling and asks again when visible", async () => {
   const { context, page, state, errors } = await newPage(browser, {});

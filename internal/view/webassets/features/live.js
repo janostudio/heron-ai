@@ -364,10 +364,13 @@ export function attachSessionStream(body) {
   setActiveTurns(0);
   // A turn that was already running when the page loaded will not emit
   // another started event — its started is in the record — so the counter is
-  // primed from the record. Only terminal statuses mean the session is over:
-  // idle is also written while a dispatched Team still runs in the background.
+  // primed from the record. Terminal statuses mean the session is over, and so
+  // does an interrupted session whose recovery answer says nothing is running:
+  // its open events are leftovers, not work in flight. idle is not over: it is
+  // also written while a dispatched Team still runs in the background.
+  var interrupted = sessionRuntime(sessionID) === "interrupted";
   var sessionOver = sessionStatus === "completed" || sessionStatus === "failed" ||
-    sessionStatus === "cancelled";
+    sessionStatus === "cancelled" || interrupted;
   var openIds = Object.keys(openTurnIds(currentRecord.events || []));
   openTeamTurns = sessionOver ? {} : openTeamTurnIds(currentRecord.events || []);
   if (!sessionOver) {
