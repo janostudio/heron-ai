@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -483,6 +484,8 @@ func (e *AsyncToolExecutor) start(ctx context.Context, task types.ToolTask, forc
 		task.CreatedAt = now
 	}
 	task.UpdatedAt = now
+	task.OwnerPID = os.Getpid()
+	task.OwnerHost, _ = os.Hostname()
 	if err := e.tasks.Save(ctx, task); err != nil {
 		return err
 	}
@@ -782,6 +785,13 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 		if task.Status != types.ToolTaskQueued && task.Status != types.ToolTaskRunning {
 			continue
 		}
+		// Another live process owns this task: its work is in flight there, not
+		// an interruption this process may settle. Failing it here is how a
+		// second process sharing the workspace kills a running server's Team
+		// calls and triggers spurious retries.
+		if taskOwnerAlive(task) {
+			continue
+		}
 		if task.Status == types.ToolTaskRunning && !task.RestartSafe {
 			now := time.Now().UTC()
 			task.Status = types.ToolTaskFailed
@@ -799,6 +809,22 @@ func (e *AsyncToolExecutor) Recover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// taskOwnerAlive reports whether the process recorded on a task is still
+// running on this host. A task without an owner (written before the fields
+// existed) or from another host is treated as not alive, keeping the original
+// "fail on recovery" behavior for those paths.
+func taskOwnerAlive(task types.ToolTask) bool {
+	if task.OwnerPID <= 0 {
+		return false
+	}
+	if task.OwnerHost != "" {
+		if host, err := os.Hostname(); err != nil || host != task.OwnerHost {
+			return false
+		}
+	}
+	return processAlive(task.OwnerPID)
 }
 
 // DeleteSession deletes every durable task stored under one session tree.

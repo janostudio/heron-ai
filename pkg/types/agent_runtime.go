@@ -193,6 +193,13 @@ type ToolTask struct {
 	Result        *ToolResult    `json:"result,omitempty"`
 	Error         string         `json:"error,omitempty"`
 	RestartSafe   bool           `json:"restart_safe,omitempty"`
+	// OwnerPID/OwnerHost identify the process that started the task. Startup
+	// recovery runs in every process that opens the workspace, so it must not
+	// mark a running task failed while its owner is still alive: a second
+	// process sharing the workspace would otherwise fail work the server is
+	// still doing. Empty on tasks written before these fields existed.
+	OwnerPID  int    `json:"owner_pid,omitempty"`
+	OwnerHost string `json:"owner_host,omitempty"`
 	// Acknowledged records that the caller has summarised this task's result.
 	// It is written by the runtime after the summary turn finishes, not by the
 	// model: a finished task that is never retired keeps reappearing in the
