@@ -380,3 +380,40 @@ func publishTodoRecordRevision(t *testing.T, rt *Runtime, sessionID, name string
 		Data:     data,
 	}))
 }
+
+// ChangeSet 产出 status=done + closed_refs，这是 D2 的主路径：done 必须在通过
+// 白名单里，否则 ChangeSet.closed_refs 无法关闭 todo。
+func TestResumeChangeSetDoneClosesCallerTodo(t *testing.T) {
+	rt, _, states, session := todoCloseFixture(t, "fs-changeset-done", "default", "coordinator", "dev-lead", types.SessionIdle)
+	todo := seedCallerTodo(t, states, session.ID, "default", "dev-lead", "B1 ChangeSet 关闭的条目")
+	publishTodoRecord(t, rt, session.ID, "ChangeSet", map[string]any{
+		"closed_refs": []string{"B1"},
+		"status":      "done",
+	})
+	require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+		TaskID: "task-changeset", TeamID: "check", CallerTeam: "default", CallID: "coordinator",
+		Status: "done", Reply: "已交付", Records: []string{"ChangeSet"},
+	}))
+	items := callerTodoItems(t, states, session.ID, "default", "dev-lead")
+	require.Len(t, items, 1)
+	require.Equal(t, todo.ID, items[0].ID)
+	require.Equal(t, types.StateStatusCompleted, items[0].Status)
+	require.NotContains(t, items[0].Text, "未过：")
+}
+
+// completed 同属通过白名单。
+func TestResumeCompletedStatusClosesCallerTodo(t *testing.T) {
+	rt, _, states, session := todoCloseFixture(t, "fs-completed-status", "default", "coordinator", "dev-lead", types.SessionIdle)
+	seedCallerTodo(t, states, session.ID, "default", "dev-lead", "B1 completed 条目")
+	publishTodoRecord(t, rt, session.ID, "ChangeSet", map[string]any{
+		"closed_refs": []string{"B1"},
+		"status":      "completed",
+	})
+	require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+		TaskID: "task-completed", TeamID: "check", CallerTeam: "default", CallID: "coordinator",
+		Status: "done", Reply: "已交付", Records: []string{"ChangeSet"},
+	}))
+	items := callerTodoItems(t, states, session.ID, "default", "dev-lead")
+	require.Len(t, items, 1)
+	require.Equal(t, types.StateStatusCompleted, items[0].Status)
+}

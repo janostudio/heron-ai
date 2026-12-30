@@ -188,14 +188,16 @@ func recordTodoRefs(record types.SharedRecord) []string {
 
 // recordAcceptanceVerdict classifies a record's verdict from its status field.
 //
-// Only an explicit pass verdict closes a todo. A known non-pass verdict keeps
-// the item open and adds the one-time "未过：" note. A record with no status,
-// an empty one, or an unknown value is not a verdict at all: it is skipped
-// without closing or annotating, so an unrecognised status never settles work.
+// Only an explicit pass verdict closes a todo — the form an acceptance record
+// (pass/approved) and a ChangeSet-style completion record (done/completed)
+// both use. A known non-pass verdict keeps the item open and adds the
+// one-time "未过：" note. A record with no status, an empty one, or an unknown
+// value is not a verdict at all: it is skipped without closing or annotating,
+// so an unrecognised status never settles work.
 func recordAcceptanceVerdict(record types.SharedRecord) (passed bool, failed bool) {
 	status, _ := record.Data["status"].(string)
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "pass", "passed", "ok", "approved":
+	case "pass", "passed", "ok", "approved", "done", "completed":
 		return true, false
 	case "fail", "failed", "blocked", "refuted", "weakened", "skipped", "no_code_changes":
 		return false, true
