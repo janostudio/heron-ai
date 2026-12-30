@@ -394,6 +394,18 @@ func TestRecoveryContinuesInterruptedDispatchedTeamFromDurableTask(t *testing.T)
 	// let it finish before t.TempDir()'s RemoveAll runs, or the cleanup races
 	// those writes and fails with "directory not empty" on Linux.
 	waitForDispatchersDone(t, rt, sessionID)
+	require.Eventually(t, func() bool {
+		current, statusErr := rt.RecoveryStatus(ctx, sessionID)
+		if statusErr != nil || current.Running {
+			return false
+		}
+		for _, ev := range current.RecoveryHistory {
+			if ev.Status == "completed" {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "the recovery goroutine must finish writing before TempDir cleanup")
 }
 
 // A durable resume runs the Team's calls around the checkpoint, so a command
