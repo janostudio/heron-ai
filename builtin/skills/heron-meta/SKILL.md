@@ -1,6 +1,6 @@
 ---
 name: heron-meta
-description: "搭、看、调、审这套引擎的编排：从需求写出最小可跑配置，按证据定位一轮为什么这样走，持续给出可验证的优化建议，审现有定义的分工、描述一致与重复；也覆盖整理知识、建定时任务、上报引擎缺陷。当需要新建或改造 agent/team/flow、解释某次运行的结果、对多轮运行做优化评估、检查现有配置有没有重复或分工问题，或要沉淀知识、建周期任务时使用"
+description: "搭、看、调、审这套引擎的编排：从需求写出最小可跑配置，按证据定位一轮为什么这样走，持续给出可验证的优化建议，审现有定义的分工、描述一致与重复；也覆盖整理知识、建定时任务、上报引擎缺陷。当需要新建或改造 agent/team/flow、解释某次运行的结果、对多轮运行做优化评估、检查现有配置有没有重复或分工问题、旧配置字段与当前版本对齐，或要沉淀知识、建周期任务时使用"
 # The Agent's own tool list is what grants tools; this one says which of them the
 # workflow depends on, so a deployment that trims an Agent notices what breaks.
 tools:
@@ -34,6 +34,7 @@ scripts:
 | 看一轮为什么这样走 | `references/analyze.md` | 定位到一层 + 一个键的建议 |
 | 调多轮之后的稳定/成本 | `references/tune.md` | 指标 + 假设排序 + 单键实验 |
 | 审现有定义的分工、描述一致、重复、会话化叙述 | `references/audit.md` | 五类发现（含「未发现」）+ 按 blocking / suggest 分 |
+| 旧配置的字段与当前版本对齐（unknown field 清理、取值更新） | `references/align.md` | 逐条处置清单 + `--check-config` 前后告警对照 |
 | 定位到引擎 / 内置技能自身有缺陷（不是配置、用法、环境） | `references/report.md` | 先问用户要不要反馈；同意后给四段报告 + issue 表单链接 |
 | 沉淀 / 归档 / 检索知识，或搜历史会话 | `references/knowledge.md` | `Knowledge` 调用与返回状态 |
 | 用户要每天 / 每周 / 每隔 N 分钟长期做某事 | `references/cron.md` | 一条 `create_cron` 与下一次触发时间 |

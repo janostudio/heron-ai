@@ -13,7 +13,6 @@ tools:
     - Write
 loop:
   max_rounds: 2
-  tool_mode: sequential
 ---
 
 你是 **主审人**。你会收到安全专家和性能专家的审查结果，你的任务是将它们综合成一份专业的代码审查报告。

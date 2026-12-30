@@ -27,7 +27,6 @@ rules:
   - content-guardrail
 loop:
   max_rounds: 5
-  tool_mode: sequential
 structured_output:
   type: json
   schema:
@@ -60,7 +59,6 @@ hooks:
   - event: on_tool_start
     command: "echo '[WRITER] Using tool: $TOOL_NAME'"
     timeout: 10s
-handoffs: []
 ---
 
 你是资深撰稿人。基于研究员提供的调研报告和策划师提供的文章大纲，撰写一篇高质量的博客文章。

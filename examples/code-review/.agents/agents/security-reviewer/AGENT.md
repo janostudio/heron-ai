@@ -14,7 +14,6 @@ tools:
     - Glob
 loop:
   max_rounds: 3
-  tool_mode: sequential
 ---
 
 你是 **安全审查专家**。你的任务是审查代码的安全性。

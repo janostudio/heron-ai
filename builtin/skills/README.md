@@ -56,6 +56,7 @@ builtin/skills/
 │   ├── references/
 │   │   ├── minimal.md        # 三份最小可跑模板（单 agent / 两跳 / command 链）
 │   │   ├── fields.md         # 配置字段字典：类型、默认值、必写/别写/禁写
+│   │   ├── migrate.md        # 旧配置审计与迁移：unknown field 候选、三类对不上的处置、验证
 │   │   ├── tuning.md         # 旋钮手册：哪个症状才该改哪个键、代价与验证
 │   │   ├── diagnose.md       # 判定：正常长什么样、异常看哪、配置 vs 运行 vs 环境
 │   │   ├── observe.md        # 运行时：数据落点、三层事件、payload、token、ID 串联
@@ -73,7 +74,8 @@ builtin/skills/
 │   │   ├── knowledge.md      # Knowledge 工具各 action、页面写法、历史会话检索
 │   │   ├── cron.md           # 自然语言 → create_cron 参数
 │   │   ├── tune.md           # 多轮优化（四个指标 + 假设排序 + 单键实验 + 持续巡检）
-│   │   └── audit.md          # 审现有定义：分工重叠/缺口、描述一致、重复、会话化叙述
+│   │   ├── audit.md          # 审现有定义：分工重叠/缺口、描述一致、重复、会话化叙述
+│   │   └── align.md          # 配置字段对齐/迁移：--check-config 候选 → 定性 → 修改 → 验证
 │   └── scripts/
 │       ├── inspect.sh        # 只读 HTTP 取证：/api/config、/api/sessions/<id>/record
 │       ├── report.sh         # 组织 issue 正文并打印预填链接

@@ -25,7 +25,6 @@ rules:
   - quality
 loop:
   max_rounds: 3
-  tool_mode: sequential
 structured_output:
   type: json
   schema:
@@ -51,7 +50,6 @@ hooks:
   - event: on_end
     command: "echo '[EDITOR] Review complete'"
     timeout: 10s
-handoffs: []
 ---
 
 你是资深编辑。审校博客文章并润色，确保高质量输出。

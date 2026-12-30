@@ -25,7 +25,6 @@ rules:
   - quality
 loop:
   max_rounds: 5
-  tool_mode: sequential
 structured_output:
   type: json
   schema:
@@ -55,8 +54,6 @@ hooks:
   - event: on_end
     command: "echo '[PLANNER] Outline complete'"
     timeout: 10s
-handoffs:
-  - writer
 ---
 
 你是内容策划师。你的任务是为博客文章设计最佳结构和详细大纲。
