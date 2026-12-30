@@ -83,6 +83,11 @@ heron skill heron-ai-config scripts/serve.sh stop
 | `teams remove <name> [--keep-agents]` | 卸包；`--keep-agents` 保留 agents/skills/rules |
 | `teams export <team> [-o dir] [--format tar.gz\|dir]` | 导出分享包 |
 | `knowledge [<sid>]` / `knowledge gc` | 学知识 / 归档过期知识 |
+| `sessions search <query> [--session <id>] [--limit N]` | 全文搜历史会话（索引在 `.agents/data/session-index/sessions.db`） |
+| `sessions reindex` / `sessions delete <id> --yes` | 重建会话索引 / 删除会话 |
+| `gc [--apply]` | 清理 `.agents/data` 的派生产物（checkpoint、tool-tasks、tmp 等），默认 dry-run |
+| `eval check <cases>` / `eval run <cases>` / `eval results <dir>` / `eval view` | 评测题校验、运行、读结果、打开结果页（见 `heron-eval` skill） |
+| `skill` / `skill <name> [script]` | 列出内置 skill / 列出其文件或运行随包脚本 |
 
 | flag | 作用 |
 |---|---|
@@ -91,6 +96,7 @@ heron skill heron-ai-config scripts/serve.sh stop
 | `--max-rounds <n>` | 覆盖 `loop.max_rounds`（0 = 用配置） |
 | `--host` / `--auth-token` | 绑定地址 / Bearer token |
 | `--exit-with-parent` | 父进程退出时自己也退出 |
+| `--pprof` | 在 loopback 监听上暴露 `/debug/pprof/`（默认关） |
 | `--input-format` / `--output-format stream-json` + `--server <url>` | stream-json 客户端模式连远端服务，需同时给 `--flow` |
 
 三个坑：

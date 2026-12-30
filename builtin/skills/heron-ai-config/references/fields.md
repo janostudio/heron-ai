@@ -8,7 +8,7 @@
 | 必 | 不写跑不起来或跑错对象 |
 | 选 | 默认够用；有明确目标才写 |
 | 别 | 默认即设计；写了会缩小能力 |
-| 禁 | 引擎没有的键；YAML 非严格解码，静默丢弃 |
+| 禁 | 引擎没有的键；YAML 非严格解码，静默丢弃（`--check-config` 会给 unknown field warning） |
 
 本文件是字段清单的唯一定义处。与代码冲突时以代码为准，并把冲突回报出来。
 
@@ -188,13 +188,13 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 必 | `name` | 空 → `agent definition name is required`；Team/Spawn 按它引用 |
 | 选 | `persona` | `{role, goal, backstory}`，进 system prompt |
-| 必 | `model.model` | models.json 里 profile 的 **`name`**（不是 `id`）；**不支持 `${ENV}`** |
+| 选 | `model.model` | models.json 里 profile 的 **`name`**（不是 `id`）；**不支持 `${ENV}`**。不写跟随 `models.json` 顶层 `model` |
 | 选 | `tools.builtin` | 见 tools 节 |
 | 选 | `skills` / `rules` | 引用不存在的 → 加载报错 |
 | 选 | `knowledge` | 条目 ID 列表；**只做引用校验**，不决定注入了什么（见下） |
 | 选 | `loop` / `context` / `budget` / `completion` | 默认够用，见 `tuning.md` |
 | 选 | `structured_output` / `hitl` / `hooks` / `workspace` | 有明确目标才写 |
-| 禁 | 任何自造键（`handoffs` 等） | 静默丢弃 |
+| 禁 | 任何自造键（`handoffs` 等） | 静默丢弃（`--check-config` 与启动日志会打 unknown field 告警） |
 
 ### model（未写的字段从 models.json 继承）
 
@@ -372,7 +372,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `model` | 默认模型，按 **`name`** 匹配；空则用第一条 |
 | 必 | `name` | 匹配键、显示名，也是 Agent `model.model` 要写的值 |
 | 选 | `id` | 发给 API 的 wire model；空则用 `name` |
-| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages`；不认识按 openai |
+| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` / `openai_responses`；不认识按 openai |
 | 必 | `base_url` | Provider 地址；写 `provider_ref` 时可从模板继承 |
 | 选 | `provider_ref` | 引用 `providers[].name`，继承其 `base_url`/`api_key`/`protocol`；条目显式值优先 |
 | 禁 | `models_url` | 模型条目上的这个字段**无读取方**；目录发现写在 `providers[].discovery.models_url` |
@@ -381,7 +381,8 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 | 选 | `maxOutputTokens` | 单次输出上限 |
 | 选 | `stream` | 需要把 SSE 聚合成一个响应时 |
 | 选 | `temperature` / `top_p` / `top_k` / `repetition_penalty` | 缺省**不发送** |
-| 选 | `reasoning` / `onlyReasoning` | 推理配置 |
+| 选 | `reasoning` / `onlyReasoning` / `reasoning_efforts` | 推理配置；`reasoning_efforts` 是该模型接受的档位清单 |
+| 选 | `prompt_cache` | Anthropic 形状请求上显式加 `cache_control` 断点（system prompt 与最后一个工具定义）；默认 false |
 | 选 | `supports*` | 能力声明（`supportsImages` / `supportsToolCall` 等） |
 | 选 | `fallback` | 可重试错误时按序尝试的备用模型名 |
 | 选 | `cooldown_seconds` | 失败模型被跳过的时长，默认 600 |
@@ -397,7 +398,7 @@ frontmatter 之后是正文：**原样拼进 system prompt**，不做模板渲�
 |---|---|---|
 | 必 | `name` | 引用键 |
 | 必 | `base_url` | 请求发往 `base_url + /chat/completions` |
-| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` |
+| 选 | `protocol` | `openai_chat`（默认）/ `anthropic_messages` / `openai_responses` |
 | 选 | `api_key` | 支持 `${ENV_VAR}`；空则按协议回落 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
 | 选 | `discovery.enabled` | 默认 false |
 | 选 | `discovery.models_url` | 缺省 `base_url + "/models"`；**host 必须与 `base_url` 相同**，否则请求被拒（key 不能发往别的域名） |
@@ -441,7 +442,7 @@ paths:              # 可选：命中这些路径才注入；不写=常驻
 
 ## skills（`.agents/skills/<name>/SKILL.md`）
 
-引擎自带五个 skill：`heron-ai-config`、`heron-meta`、`heron-prompt` 三个自研，
+引擎自带六个 skill：`heron-ai-config`、`heron-meta`、`heron-prompt`、`heron-eval` 四个自研，
 `find-skills`、`skill-creator` 两份上游副本。它们编译在二进制里，路径是虚拟的
 `heron://skills/<name>/SKILL.md`，由文件工具直接解析，工作区不需要安装也不存在同步。工作区同名目录优先，
 这是覆盖内置 skill 的唯一方式。

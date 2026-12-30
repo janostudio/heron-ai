@@ -128,13 +128,14 @@
 |---|---|---|
 | `restricted_bash_phrases` | 数组 | 额外需要审批的命令片段。按 shell 命令分词匹配：`grep "rm -rf"`、引号内或 heredoc 里的数据不算命中；`bash -c "rm -rf …"`、命令替换、续行会命中。`permission_mode: "bypass"` 时整条跳过 |
 | `bash` | `timeout_ms`(1800000) / `yield_time_ms`(120000) / `poll_timeout_ms`(60000) | Bash 的三项默认预算。默认给得宽松：引擎不知道业务的合理时长；已知业务耗时更短就自己写小值 |
-| `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(100KB) / `catalog_budget`(8000) | REPL 程序编排；`enabled` 为 `false` 时只关掉 `REPL` 工具本身，直连的内置工具不受影响 |
+| `repl` | `enabled` / `timeout_ms`(300000，上限 1800000) / `max_steps`(200) / `max_output_bytes`(16384) / `catalog_budget`(8000) | REPL 程序编排；`enabled` 为 `false` 时只关掉 `REPL` 工具本身，直连的内置工具不受影响 |
 | `image` / `judge` | `enabled` / `model` / `size` / `noul_threshold` 等 | 需要模型目录里有对应 `type` 的条目，见 `tools.md` |
 | `speech` | `enabled` / `provider` / `base_url` / `api_key` / `model` / `voice` / `format` / `speed` / `instructions` / `timeout_ms` | 自带 endpoint，不依赖模型目录 |
 
-`speech` 的两个默认值值得单记：`provider` 默认 `openai`（`base_url` 随之默认
-`https://api.openai.com/v1`，`elevenlabs` 则是 `https://api.elevenlabs.io/v1`）；
-`model` **没有默认值**，各网关命名不同，猜一个会在首次调用 404。
+`speech` 的默认值按 provider 分：`provider` 默认 `openai`，`base_url` 随之默认
+`https://api.openai.com/v1`，`voice` 默认 `alloy`，`model` **没有默认值**（各网关命名不同，
+猜一个会在首次调用 404）；`elevenlabs` 的 `base_url` 默认 `https://api.elevenlabs.io/v1`，
+`model` 默认 `eleven_v4`。两者都是 `format` 默认 `mp3`、`timeout_ms` 默认 60000。
 
 ## web
 
@@ -181,6 +182,9 @@ wait_ms=...)` 取结果；让出窗口内完成的调用直接返回结果。声
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `summary_model` | 空 | 知识自动学习用的摘要模型（`models.json` 里的 profile `name`）；空 = 默认模型 |
+| `prompt` | 空 | 内联的 learn 总结提示词；非空时优先于 `prompt_file` 与内置默认 |
+| `prompt_file` | 空 | 工作区相对路径，文件内容作为 learn 总结提示词；每次 learn 读取，缺失或空白令 learn 失败 |
+| `extraction_rules` | `auto` | per-scope 提取规则：`auto`（默认，空值同 `auto`）自动编译并生效；`off` 不读不编译 |
 
 ## env
 
@@ -234,7 +238,7 @@ HTTP 与 IM 看到的是同一批会话。
 | `platform` | 是 | `wecom` / `feishu`。写未编入本二进制的平台 → 启动期报错并列出可用值 |
 | `credentials` | 是 | 凭证按平台取：`wecom` 要 `bot_id` + `bot_secret`，`feishu` 要 `app_id` + `app_secret`。值支持 `${ENV_VAR}`，在加载时展开 |
 | `allow` | 是 | 白名单：**用户 id 或会话 id 任一命中即放行**，`*` 全放行。空数组会被**拒绝加载**，不是"谁都不放行" |
-| `show_thinking` | 否 | 语义是"过程中是否展示动作轨迹"，`null` 按 `true`。**当前没有消费点**，写它不改变行为 |
+| `show_thinking` | 否 | 语义是"过程中是否展示动作轨迹"，`null` 按 `true`。`false` 时受理后开的占位消息不再随工具步骤与模型轮次刷新，只在回合结束时写入终态结果 |
 
 加载期校验（都由 `LoadIMSettings` + `ValidateIMSettings` 报出，错误带下标）：
 
@@ -284,4 +288,3 @@ HTTP 与 IM 看到的是同一批会话。
 | `paths.data` | 数据目录固定 `.agents/data/` |
 | `agent`（单数） | 没有这个段；覆盖 agent 定义用 `agents`，默认轮次上限在 `runtime.max_agent_rounds` |
 | `observability` | 没有这个段 |
-| `im[].show_thinking` | 解析了但没有消费点 |
