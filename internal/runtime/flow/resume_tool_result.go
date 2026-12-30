@@ -138,6 +138,11 @@ func (r *Runtime) ResumeForToolResult(ctx context.Context, sessionID string, sig
 	if taskRecord != nil {
 		r.publishInterruptedFailureSummary(ctx, session, taskRecord)
 	}
+	// The result names the todo items it settles (closed_refs / covered_refs on
+	// the records it published). Close them in the caller's own State instance
+	// before the wake-up turn renders its todo block, so the next turn reads the
+	// list the callee just updated instead of the stale one it dispatched from.
+	r.closeCallerTodos(ctx, sessionID, transcript, signal)
 	if taskCallID == "" {
 		taskCallID = signal.CallID
 	}
