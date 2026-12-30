@@ -179,9 +179,10 @@ calls:
 - 配了 `output.record` 时，只要收到响应就写记录（不论状态码）：`kind` 是
   `webhook_result`，`summary` 是去掉首尾空白的响应体，`data` 是 `{status_code, body}`。
   连不上或超时没有响应，也就没有记录。
-- **重放策略**：恢复一轮（`recovery`）时默认不重发（`replay_policy` 缺省即 `never`）；
-  `allow` 允许重发；`idempotent` 要求同时写 `idempotency_key`，它作为请求头
-  `Idempotency-Key` 发出，重复请求由对端按这个键去重。校验在加载期，缺 key 报
+- **重放策略**：恢复一轮（`recovery`）时默认拒绝重发 —— `replay_policy` 缺省即 `never`，
+  该 call 直接判 `failed`（`webhook replay is not allowed by replay_policy`）；`allow`
+  允许重发；`idempotent` 要求同时写 `idempotency_key`，它作为请求头 `Idempotency-Key`
+  发出，重复请求由对端按这个键去重。校验在加载期，缺 key 报
   `replay_policy idempotent requires idempotency_key`。
 
 ## Fields
