@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/pkg/types"
 )
 
@@ -220,6 +221,7 @@ func (r *Runtime) checkTaskLimits(ctx context.Context, sessionID string, plan ta
 		return fmt.Errorf("count active task instances: %v", err)
 	}
 	if active >= limits.MaxActiveTeamSessions {
+		metrics.Inc(metricTaskSessionRejected)
 		return fmt.Errorf("session already has %d active task instances (limit %d); %s",
 			active, limits.MaxActiveTeamSessions, hint)
 	}

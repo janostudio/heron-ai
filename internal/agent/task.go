@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/heron-ai/heron-engine/internal/logging"
+	"github.com/heron-ai/heron-engine/internal/metrics"
 	"github.com/heron-ai/heron-engine/internal/slotyield"
 	"github.com/heron-ai/heron-engine/internal/storage"
 	"github.com/heron-ai/heron-engine/pkg/types"
@@ -315,6 +316,9 @@ type AsyncToolExecutor struct {
 	// still run concurrently.
 	instanceBusy  map[string]string
 	instanceQueue map[string][]types.ToolTask
+	// queuedAt records when each queued task entered the instance queue, so
+	// the wait it spent there can be measured once it starts running.
+	queuedAt map[string]time.Time
 }
 
 // instanceKeyOf names the execution slot a task occupies. Empty means "no
@@ -494,6 +498,10 @@ func (e *AsyncToolExecutor) start(ctx context.Context, task types.ToolTask, forc
 	acquired := e.acquireInstanceLocked(key, task.ID)
 	if !acquired {
 		e.instanceQueue[key] = append(e.instanceQueue[key], task)
+		if e.queuedAt == nil {
+			e.queuedAt = make(map[string]time.Time)
+		}
+		e.queuedAt[task.ID] = time.Now()
 	}
 	e.mu.Unlock()
 	if !acquired {
@@ -612,6 +620,21 @@ func (e *AsyncToolExecutor) releaseInstance(key, taskID string) (types.ToolTask,
 	return next, true
 }
 
+// takeQueueWait reports when taskID entered the instance queue and forgets
+// that entry. A task that never queued has no entry and reports false.
+func (e *AsyncToolExecutor) takeQueueWait(taskID string) (time.Time, bool) {
+	if taskID == "" {
+		return time.Time{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	queuedSince, ok := e.queuedAt[taskID]
+	if ok {
+		delete(e.queuedAt, taskID)
+	}
+	return queuedSince, ok
+}
+
 func (e *AsyncToolExecutor) Load(ctx context.Context, id string) (*types.ToolTask, error) {
 	if e == nil || e.tasks == nil {
 		return nil, errors.New("async tool executor is not configured")
@@ -636,6 +659,9 @@ func (e *AsyncToolExecutor) run(task types.ToolTask) {
 	ctx = WithInstanceSlotYielder(ctx, func() bool {
 		return e.yieldInstance(key, task.ID)
 	})
+	if queuedSince, ok := e.takeQueueWait(task.ID); ok {
+		metrics.Add(metricTaskSessionQueueWaitMS, time.Since(queuedSince).Milliseconds())
+	}
 	e.mu.Lock()
 	delete(e.starting, task.ID)
 	e.running[task.ID] = cancel
