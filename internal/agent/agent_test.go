@@ -1615,3 +1615,32 @@ func TestTurnLoop_Run_SignalInResponse(t *testing.T) {
 	assert.Equal(t, types.NextProceed, result.Next.Action)
 	assert.Equal(t, "Task completed successfully", result.Reply)
 }
+
+func TestTurnLoop_Run_RejectsMoreThanOneAsyncToolPerResponse(t *testing.T) {
+	model := &mockModelProvider{
+		responses: []types.ChatResponse{
+			{Text: "two async calls", ToolCalls: []types.ToolCall{
+				{ID: "a1", Name: "Bash", Arguments: map[string]any{"command": "echo one"}},
+				{ID: "a2", Name: "Bash", Arguments: map[string]any{"command": "echo two"}},
+			}},
+		},
+	}
+	files := storage.NewFileStore(t.TempDir())
+	loop := NewTurnLoop(
+		model, &recordingToolExecutor{}, nil, NewRouteParser(), nil,
+		NewHookExecutor(), &mockPromptRenderer{messages: []types.Message{{Role: "user", Content: "run"}}},
+	)
+	loop.SetCheckpointStore(NewFileCheckpointStore(files))
+	loop.SetTaskRunner(NewAsyncToolExecutor(NewFileToolTaskStore(files), &recordingToolExecutor{}))
+
+	agentConfig := types.AgentConfig{
+		Tools: types.ToolConfig{Builtin: []string{"Bash"}},
+		Loop:  types.LoopConfig{MaxRounds: 3, AsyncTools: []string{"Bash"}},
+	}
+	result, err := loop.Run(context.Background(), agentConfig, types.AgentRequest{
+		AgentID: "assistant", AgentTurnID: "turn-async-two",
+	})
+	require.NoError(t, err)
+	require.Equal(t, types.TurnFailed, result.Status)
+	require.Contains(t, result.Error, "at most 1 async tool call per response")
+}
