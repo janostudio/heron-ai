@@ -706,7 +706,6 @@ body { overflow: hidden; }
 /* A shape per kind: the outline has to distinguish a judge from an agent without
  * spelling it out on every node. */
 .run-kind { width: 8px; height: 8px; display: inline-block; border-radius: 2px; }
-.run-kind.k-team { border-radius: 50%; background: var(--text-2); }
 .run-kind.k-agent, .run-kind-tag.k-agent { background: var(--accent); }
 .run-kind.k-judge, .run-kind-tag.k-judge { background: var(--warn); }
 .run-kind.k-tool, .run-kind-tag.k-tool { background: var(--ok); }
@@ -777,7 +776,6 @@ body { overflow: hidden; }
   border: 1px solid var(--border); border-radius: var(--r-surface); }
 .run-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .run-detail-name { font-weight: 600; font-size: var(--fs-sm); }
-.run-detail-count { font-size: var(--fs-xs); color: var(--text-3); }
 .run-detail-close { margin-left: auto; appearance: none; cursor: pointer; border: 0;
   background: transparent; color: var(--text-3); font-size: var(--fs-lg); line-height: 1; padding: 2px 6px; }
 .run-detail-close:hover { color: var(--text); }

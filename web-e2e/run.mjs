@@ -2692,8 +2692,11 @@ await run("record: multiple agents", async () => {
   // read as a history list.
   const quiet = await page.locator(".run-node:not(.running) .run-node-calls").allInnerTexts();
   check("非运行节点不带运行中字样", quiet.every((t) => !t.includes("运行中")), quiet.join(" | "));
-  check("运行中的 team 标出在跑的 call",
-    (await page.locator(".run-node.running .run-node-calls").first().innerText()).includes("运行中"));
+  const runningNode = page.locator(".run-node.running").first();
+  const runningTitle = await runningNode.getAttribute("title");
+  const runningCalls = await runningNode.locator(".run-node-calls").innerText();
+  check("运行中的 team 在 title 标运行中", runningTitle.includes("运行中"), runningTitle);
+  check("运行节点正文只写 call 名", runningCalls.length > 0 && !runningCalls.includes("运行中"), runningCalls);
 
   // Two isolated instances of analyze run at once: the node says ×2 and the
   // summary counts instances, not Teams.
@@ -2706,8 +2709,11 @@ await run("record: multiple agents", async () => {
   const animated = await page.locator(".run-edge.active").first()
     .evaluate((node) => getComputedStyle(node).animationName);
   checkEqual("高亮连线带流动动画", animated, "run-flow");
-  check("team 节点标注生命周期", await page.locator(".run-node .run-badge").count() >= 1,
-    await page.locator(".run-node .run-badge").count());
+  const lifecycleTitles = await page.locator(".run-node")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title") || ""));
+  check("team 节点在 title 标注生命周期",
+    lifecycleTitles.some((t) => t.includes("共享")) && lifecycleTitles.some((t) => t.includes("独立")),
+    lifecycleTitles.join(" | "));
 
   await page.click('.seg button[data-mode="waterfall"]');
   await page.waitForSelector(".wf-row", { timeout: 3000 });
@@ -2915,8 +2921,8 @@ await run("run board: configured graph", async () => {
   checkEqual("每个 team 一个节点", await page.locator(".run-node").count(), 3);
   check("未跑过的 team 也在板上", await page.locator('.run-node[data-run-key="cfg:fixer"]').count() === 1);
 
-  const planner = await page.locator('.run-node[data-team="planner"]').innerText();
-  check("在跑的 team 标运行中", planner.includes("运行中"), planner);
+  const plannerTitle = await page.locator('.run-node[data-team="planner"]').getAttribute("title");
+  check("在跑的 team 在 title 标运行中", plannerTitle.includes("运行中"), plannerTitle);
   const idleTexts = await page.locator(".run-node:not(.running) .run-node-calls").allInnerTexts();
   check("非运行节点不带运行中字样", idleTexts.every((t) => !t.includes("运行中")),
     idleTexts.join(" | "));
@@ -3018,12 +3024,14 @@ await run("run board: a streamed event patches the board in place", async () => 
         sameCanvas: document.querySelector(".run-canvas") === window.__runCanvas,
         toolbar: document.querySelector(".run-toolbar").innerText,
         calls: document.querySelector('.run-node[data-team="planner"] .run-node-calls').textContent,
+        title: document.querySelector('.run-node[data-team="planner"]').getAttribute("title"),
         activeEdges: document.querySelectorAll(".run-edge.active").length,
       };
     });
     check("节点是同一批元素，没有整块重建", kept.sameNodes && kept.sameCanvas, JSON.stringify(kept));
     check("已结束的 team 不再标运行中", !kept.toolbar.includes("运行中 1 个 team"), kept.toolbar);
     check("节点正文改回组成说明", !kept.calls.includes("运行中"), kept.calls);
+    check("已结束的 team title 不再标运行中", !kept.title.includes("运行中"), kept.title);
     checkEqual("高亮连线随之熄灭", kept.activeEdges, 0);
     check("无 console error", errors.length === 0, errors.join(" | "));
   } finally {
@@ -3045,10 +3053,14 @@ await run("run board: an isolated instance lights its Team's Call", async () => 
     await page.waitForFunction(() => {
       const node = document.querySelector('.run-node[data-team="planner"]');
       return Boolean(node) && node.classList.contains("running") &&
-        node.textContent.includes("运行中：plan");
+        (node.getAttribute("title") || "").includes("运行中");
     }, null, { timeout: 8000 });
-    const running = await page.locator('.run-node[data-team="planner"]').innerText();
-    check("isolated 实例点亮所属 team 的 call", running.includes("运行中：plan"), running);
+    const runningNode = page.locator('.run-node[data-team="planner"]');
+    const runningTitle = await runningNode.getAttribute("title");
+    const runningCalls = await runningNode.locator(".run-node-calls").innerText();
+    check("isolated 实例点亮所属 team 的 call",
+      runningTitle.includes("运行中 plan") && runningCalls === "plan",
+      runningTitle + " | " + runningCalls);
     await page.locator('.run-node[data-team="planner"]').click();
     await page.waitForSelector(".run-detail", { timeout: 5000 });
     const detailRunning = await page.locator(".run-detail .team-node.running").count();
@@ -3606,7 +3618,8 @@ await run("run: the board is an outline, a team opens its own detail", async () 
 
   const toolbar = await page.locator(".run-toolbar").innerText();
   check("不再复述配置总量", !toolbar.includes("配置") && !toolbar.includes("个 agent"), toolbar);
-  check("给出状态与图例", toolbar.includes("空闲") || toolbar.includes("运行中"), toolbar);
+  check("给出状态与图例",
+    !toolbar.includes("空闲") && toolbar.includes("运行中"), toolbar);
   check("图例区分成员类型", await page.locator(".run-legend .run-kind.k-agent").count() === 1);
 
   // Composition, not a call list: the node says what the team is made of.
@@ -3625,13 +3638,14 @@ await run("run: the board is an outline, a team opens its own detail", async () 
   const patchY = await page.locator('.team-node[data-call="patch"]').evaluate((n) => n.getBoundingClientRect().y);
   const slotY = await page.locator('.team-node[data-call="slot"]').evaluate((n) => n.getBoundingClientRect().y);
   check("被依赖的 call 在上方", patchY < slotY, patchY + " vs " + slotY);
-  check("依赖关系写清楚",
-    (await page.locator(".team-caption").innerText()).includes("→"),
-    await page.locator(".team-caption").innerText());
+  checkEqual("有依赖时不再复述依赖文字", await page.locator(".team-caption").count(), 0);
 
+  const callKind = page.locator('.team-node[data-call="patch"] .run-kind');
   check("节点标出 call 类型",
-    (await page.locator('.team-node[data-call="patch"]').innerText()).includes("agent"),
-    await page.locator('.team-node[data-call="patch"]').innerText());
+    (await callKind.getAttribute("title")) === "agent" &&
+    (await callKind.getAttribute("aria-label")) === "agent" &&
+    !(await page.locator('.team-node[data-call="patch"]').innerText()).includes("agent"),
+    await callKind.evaluate((node) => node.outerHTML));
 
   // A team with one call is a single box; none of its calls declare depends_on.
   await page.locator('.run-node[data-team="desk"]').click();
