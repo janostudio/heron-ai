@@ -70,7 +70,10 @@ func (r *Runtime) closeCallerTodos(ctx context.Context, sessionID string, transc
 	}
 	actor := "todo_closed_by:" + signal.TeamID
 	for _, record := range records {
-		failed := recordFailedAcceptance(record)
+		passed, failed := recordAcceptanceVerdict(record)
+		if !passed && !failed {
+			continue // no recognisable verdict: leave the item alone
+		}
 		reason := recordFailureReason(record)
 		for _, ref := range recordTodoRefs(record) {
 			item, ok := refs[strings.ToUpper(ref)]
@@ -115,25 +118,44 @@ func (r *Runtime) callerTodoRecords(ctx context.Context, sessionID string, signa
 			wanted[trimmed] = struct{}{}
 		}
 	}
-	out := make([]types.SharedRecord, 0, len(signal.Records))
-	for _, record := range all {
+	// Evidence is append-only: one record name may appear once per revision.
+	// Apply only the latest revision per name (the last one in the file, which
+	// is the newest publish), so an earlier pass verdict can never settle an
+	// item that a later revision failed, or vice versa.
+	latest := make(map[string]int)
+	for index, record := range all {
 		if _, ok := wanted[strings.TrimSpace(record.Name)]; ok {
-			out = append(out, record)
+			latest[strings.TrimSpace(record.Name)] = index
 		}
+	}
+	out := make([]types.SharedRecord, 0, len(latest))
+	for _, name := range signal.Records {
+		trimmed := strings.TrimSpace(name)
+		index, ok := latest[trimmed]
+		if !ok {
+			continue
+		}
+		record := all[index]
+		// Only an active record is a conclusion; a pending or invalidated one
+		// must not settle caller state.
+		if record.Status != "" && record.Status != types.RecordActive {
+			continue
+		}
+		delete(latest, trimmed)
+		out = append(out, record)
 	}
 	return out
 }
 
 // callerStateAgentID resolves the agent whose State holds the caller's todos.
-// The transcript records the agent that ran the turn; the call/team id are the
-// fallback for transcripts written before AgentID was stamped.
+// Only the transcript's AgentID names a State directory: the call id and the
+// team id are not agent names, and reading State under them silently misses
+// every item.
 func callerStateAgentID(transcript *types.AgentTranscript, signal TeamResultSignal) string {
-	for _, candidate := range []string{transcript.AgentID, transcript.CallID, signal.CallID, signal.CallerTeam} {
-		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-			return trimmed
-		}
+	if transcript == nil {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(transcript.AgentID)
 }
 
 // recordTodoRefs collects the todo refs a record data map carries under
@@ -164,15 +186,22 @@ func recordTodoRefs(record types.SharedRecord) []string {
 	return out
 }
 
-// recordFailedAcceptance reports whether a record's verdict says the work did
-// not pass: a "fail" or "blocked" status, the form a TestDecision record uses.
-func recordFailedAcceptance(record types.SharedRecord) bool {
+// recordAcceptanceVerdict classifies a record's verdict from its status field.
+//
+// Only an explicit pass verdict closes a todo. A known non-pass verdict keeps
+// the item open and adds the one-time "未过：" note. A record with no status,
+// an empty one, or an unknown value is not a verdict at all: it is skipped
+// without closing or annotating, so an unrecognised status never settles work.
+func recordAcceptanceVerdict(record types.SharedRecord) (passed bool, failed bool) {
 	status, _ := record.Data["status"].(string)
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "fail", "failed", "blocked":
-		return true
+	case "pass", "passed", "ok", "approved":
+		return true, false
+	case "fail", "failed", "blocked", "refuted", "weakened", "skipped", "no_code_changes":
+		return false, true
+	default:
+		return false, false
 	}
-	return false
 }
 
 // recordFailureReason reads the short reason copied into the todo note.

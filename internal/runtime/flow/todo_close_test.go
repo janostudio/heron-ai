@@ -115,6 +115,7 @@ func TestResumeClosesCallerTodoByItemIDFromCoveredRefs(t *testing.T) {
 
 	publishTodoRecord(t, rt, session.ID, "AcceptanceReport", map[string]any{
 		"covered_refs": []string{todo.ID},
+		"status":       "pass",
 	})
 
 	require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
@@ -247,7 +248,7 @@ func TestResumeClosesCallerTodoOnIsolatedInstanceOnly(t *testing.T) {
 	sibling, err := siblingStore.AddEntry(context.Background(), "dev-lead", state.FieldNextSteps, "B1 兄弟实例条目", "", "dev-lead")
 	require.NoError(t, err)
 
-	publishTodoRecord(t, rt, session.ID, "AcceptanceReport", map[string]any{"closed_refs": []string{"B1"}})
+	publishTodoRecord(t, rt, session.ID, "AcceptanceReport", map[string]any{"closed_refs": []string{"B1"}, "status": "pass"})
 
 	require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
 		TaskID: "task-iso", TeamID: "check", CallerTeam: "default", CallID: "coordinator",
@@ -266,4 +267,116 @@ func TestResumeClosesCallerTodoOnIsolatedInstanceOnly(t *testing.T) {
 	require.Equal(t, sibling.ID, siblingItems[0].ID)
 	require.NotEqual(t, types.StateStatusCompleted, siblingItems[0].Status,
 		"另一个隔离实例的 State 不能被一起关闭")
+}
+
+// 只有显式 pass 类 verdict 才关 todo；skipped / no_code_changes 等非通过状态
+// 不关闭，只追加一次「未过：」；没有 status 的 record 既不关也不加注记。
+func TestResumeVerdictWhitelistKeepsTodoOpenUnlessExplicitPass(t *testing.T) {
+	for _, status := range []string{"skipped", "no_code_changes", "refuted", "weakened", "blocked", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			rt, _, states, session := todoCloseFixture(t, "fs-verdict-"+status, "default", "coordinator", "dev-lead", types.SessionIdle)
+			seedCallerTodo(t, states, session.ID, "default", "dev-lead", "B1 待验收条目")
+			publishTodoRecord(t, rt, session.ID, "TestDecision", map[string]any{
+				"closed_refs": []string{"B1"},
+				"status":      status,
+				"reason":      "未过原因",
+			})
+			require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+				TaskID: "task-" + status, TeamID: "check", CallerTeam: "default", CallID: "coordinator",
+				Status: "done", Reply: "回流", Records: []string{"TestDecision"},
+			}))
+			items := callerTodoItems(t, states, session.ID, "default", "dev-lead")
+			require.Len(t, items, 1)
+			require.NotEqual(t, types.StateStatusCompleted, items[0].Status,
+				"%s is not a pass verdict and must not close the item", status)
+			require.Contains(t, items[0].Text, "未过：")
+		})
+	}
+}
+
+// A record without a status field (or with an unknown status) is not a
+// verdict: the item is neither closed nor annotated.
+func TestResumeRecordWithoutKnownStatusIsIgnored(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		slug string
+		data map[string]any
+	}{
+		{"no status", "none", map[string]any{"closed_refs": []string{"B1"}}},
+		{"empty status", "empty", map[string]any{"closed_refs": []string{"B1"}, "status": ""}},
+		{"unknown status", "unknown", map[string]any{"closed_refs": []string{"B1"}, "status": "maybe"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rt, _, states, session := todoCloseFixture(t, "fs-nostatus-"+tt.slug, "default", "coordinator", "dev-lead", types.SessionIdle)
+			seedCallerTodo(t, states, session.ID, "default", "dev-lead", "B1 原样条目")
+			publishTodoRecord(t, rt, session.ID, "Report", tt.data)
+			require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+				TaskID: "task-nostatus", TeamID: "check", CallerTeam: "default", CallID: "coordinator",
+				Status: "done", Reply: "回流", Records: []string{"Report"},
+			}))
+			items := callerTodoItems(t, states, session.ID, "default", "dev-lead")
+			require.Len(t, items, 1)
+			require.Equal(t, types.StateStatusPending, items[0].Status)
+			require.Equal(t, "B1 原样条目", items[0].Text, "no note is added for a record that is not a verdict")
+		})
+	}
+}
+
+// Same record name, two revisions: only the latest revision settles the todo.
+// rev1 pass + rev2 fail -> stays open with 未过; rev1 fail + rev2 pass -> completed.
+func TestResumeSameNameFoldsToLatestRevision(t *testing.T) {
+	t.Run("pass then fail", func(t *testing.T) {
+		rt, _, states, session := todoCloseFixture(t, "fs-rev-pass-fail", "default", "coordinator", "dev-lead", types.SessionIdle)
+		seedCallerTodo(t, states, session.ID, "default", "dev-lead", "B1 先过后挂")
+		publishTodoRecordRevision(t, rt, session.ID, "TestDecision", 1, map[string]any{
+			"closed_refs": []string{"B1"}, "status": "pass",
+		})
+		publishTodoRecordRevision(t, rt, session.ID, "TestDecision", 2, map[string]any{
+			"closed_refs": []string{"B1"}, "status": "fail", "reason": "回归失败",
+		})
+		require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+			TaskID: "task-rev", TeamID: "check", CallerTeam: "default", CallID: "coordinator",
+			Status: "done", Reply: "回流", Records: []string{"TestDecision"},
+		}))
+		items := callerTodoItems(t, states, session.ID, "default", "dev-lead")
+		require.Len(t, items, 1)
+		require.NotEqual(t, types.StateStatusCompleted, items[0].Status,
+			"the latest revision failed; the earlier pass must not close the item")
+		require.Contains(t, items[0].Text, "未过：回归失败")
+	})
+
+	t.Run("fail then pass", func(t *testing.T) {
+		rt, _, states, session := todoCloseFixture(t, "fs-rev-fail-pass", "default", "coordinator", "dev-lead", types.SessionIdle)
+		seedCallerTodo(t, states, session.ID, "default", "dev-lead", "B1 先挂后过")
+		publishTodoRecordRevision(t, rt, session.ID, "TestDecision", 1, map[string]any{
+			"closed_refs": []string{"B1"}, "status": "fail", "reason": "第一次未过",
+		})
+		publishTodoRecordRevision(t, rt, session.ID, "TestDecision", 2, map[string]any{
+			"closed_refs": []string{"B1"}, "status": "pass",
+		})
+		require.NoError(t, rt.ResumeForToolResult(context.Background(), session.ID, TeamResultSignal{
+			TaskID: "task-rev2", TeamID: "check", CallerTeam: "default", CallID: "coordinator",
+			Status: "done", Reply: "回流", Records: []string{"TestDecision"},
+		}))
+		items := callerTodoItems(t, states, session.ID, "default", "dev-lead")
+		require.Len(t, items, 1)
+		require.Equal(t, types.StateStatusCompleted, items[0].Status,
+			"the latest revision passed; the earlier failure must not pin the item open")
+	})
+}
+
+// publishTodoRecordRevision publishes one revision of a named record sharing
+// the same record id, the way evidence.jsonl accumulates them.
+func publishTodoRecordRevision(t *testing.T, rt *Runtime, sessionID, name string, revision int, data map[string]any) {
+	t.Helper()
+	require.NoError(t, rt.evidence.Publish(context.Background(), sessionID, types.SharedRecord{
+		RecordID: name + "-1",
+		Name:     name,
+		Kind:     "analysis",
+		Scope:    types.RecordScopeFlow,
+		Revision: revision,
+		Status:   types.RecordActive,
+		Summary:  "验收结论",
+		Data:     data,
+	}))
 }
