@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -50,7 +51,7 @@ func TestUnfinishedNextStepsHidesCompleted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 2)
 
-	text := todoLedgerText(items)
+	text := todoLedgerText("", items)
 	require.Contains(t, text, "[待办清单]")
 	require.Contains(t, text, "共 2 条")
 	require.Contains(t, text, "B1 staging anchor")
@@ -64,7 +65,7 @@ func TestTodoLedgerTextCapsRows(t *testing.T) {
 	for i := 0; i < 15; i++ {
 		items = append(items, types.StateItem{ID: "i-x", Text: "B1 item", Status: types.StateStatusPending})
 	}
-	text := todoLedgerText(items)
+	text := todoLedgerText("", items)
 	require.Contains(t, text, "共 15 条")
 	require.Contains(t, text, "另有 3 条未列出")
 }
@@ -239,4 +240,70 @@ func TestTeamToolTodoRefsAcceptItemID(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.Success)
 	require.Equal(t, []string{added.ID}, runner.specs[0].TodoRefs)
+}
+
+func TestStateTodoBlockGoalLineLeadsTodoBlock(t *testing.T) {
+	ctx, agent, states := newTodoTestContext(t)
+	store, err := states.ForInstance("fs-todo", "fs-todo:dev-lead")
+	require.NoError(t, err)
+	require.NoError(t, store.SetGoal(ctx, "dev-lead", "把 H5 goal 行放进 reminder"))
+	_, err = store.AddEntry(ctx, "dev-lead", state.FieldNextSteps, "B1 staging anchor", "", "dev-lead")
+	require.NoError(t, err)
+
+	loop := &TurnLoop{states: states}
+	block := loop.stateTodoBlock(ctx, agent)
+	require.Contains(t, block, "[目标] 把 H5 goal 行放进 reminder")
+	require.Contains(t, block, "[待办清单]")
+	require.True(t, strings.HasPrefix(block, "[目标] 把 H5 goal 行放进 reminder\n[待办清单]"))
+	require.Contains(t, block, "B1 staging anchor")
+}
+
+func TestStateTodoBlockGoalOnlyStillRenders(t *testing.T) {
+	ctx, agent, states := newTodoTestContext(t)
+	store, err := states.ForInstance("fs-todo", "fs-todo:dev-lead")
+	require.NoError(t, err)
+	require.NoError(t, store.SetGoal(ctx, "dev-lead", "只有目标"))
+
+	loop := &TurnLoop{states: states}
+	block := loop.stateTodoBlock(ctx, agent)
+	require.Equal(t, "[目标] 只有目标", block)
+}
+
+func TestStateTodoBlockEmptyGoalKeepsLegacyOutput(t *testing.T) {
+	ctx, agent, states := newTodoTestContext(t)
+	store, err := states.ForInstance("fs-todo", "fs-todo:dev-lead")
+	require.NoError(t, err)
+	added, err := store.AddEntry(ctx, "dev-lead", state.FieldNextSteps, "B1 staging anchor", "", "dev-lead")
+	require.NoError(t, err)
+
+	loop := &TurnLoop{states: states}
+	block := loop.stateTodoBlock(ctx, agent)
+	expected := "[待办清单] 你 State 里尚未完成的 next_steps（共 1 条；已完成的不显示）\n- [pending] " + added.ID + "  B1 staging anchor\n派发对应任务时可在 Team(todo_refs=[...]) 里传本清单条目的编号（B<n> 或条目 id）；完成一项后立即用 State(action=\"update\", id=<条目id>, status=\"completed\") 关闭；需要全文用 State(action=\"list\", field=\"next_steps\")。"
+	require.Equal(t, expected, block)
+	require.NotContains(t, block, "[目标]")
+	require.NotContains(t, block, "\n\n")
+
+	// A whitespace-only goal is treated as no goal.
+	require.NoError(t, store.SetGoal(ctx, "dev-lead", "   "))
+	require.Equal(t, expected, loop.stateTodoBlock(ctx, agent))
+}
+
+func TestStateTodoBlockEmptyGoalAndTodosReturnsEmpty(t *testing.T) {
+	ctx, agent, states := newTodoTestContext(t)
+	store, err := states.ForInstance("fs-todo", "fs-todo:dev-lead")
+	require.NoError(t, err)
+	require.NoError(t, store.SetGoal(ctx, "dev-lead", ""))
+
+	loop := &TurnLoop{states: states}
+	require.Empty(t, loop.stateTodoBlock(ctx, agent))
+}
+
+func TestTodoLedgerTextTruncatesLongGoal(t *testing.T) {
+	long := strings.Repeat("目", 250)
+	text := todoLedgerText(long, nil)
+	require.True(t, strings.HasPrefix(text, "[目标] "))
+	goal := strings.TrimPrefix(text, "[目标] ")
+	require.Equal(t, 201, len([]rune(goal)))
+	require.True(t, strings.HasSuffix(goal, "…"))
+	require.Equal(t, strings.Repeat("目", 200)+"…", goal)
 }

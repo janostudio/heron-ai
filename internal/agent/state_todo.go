@@ -48,6 +48,7 @@ func unfinishedNextSteps(ctx context.Context, store *state.Store, agentID string
 const (
 	stateTodoLedgerLimit = 12
 	stateTodoItemRunes   = 120
+	stateGoalRunes       = 200
 )
 
 func truncateTodoText(text string, limit int) string {
@@ -60,12 +61,22 @@ func truncateTodoText(text string, limit int) string {
 
 // todoLedgerText renders the todo block. The completed items are already
 // filtered out: the prompt lists what is left to do, so the list shrinks as
-// items close.
-func todoLedgerText(items []types.StateItem) string {
-	if len(items) == 0 {
+// items close. The goal line leads the block when a goal is set.
+func todoLedgerText(goal string, items []types.StateItem) string {
+	goal = truncateTodoText(goal, stateGoalRunes)
+	if goal == "" && len(items) == 0 {
 		return ""
 	}
 	var b strings.Builder
+	if goal != "" {
+		fmt.Fprintf(&b, "[目标] %s", goal)
+	}
+	if len(items) == 0 {
+		return b.String()
+	}
+	if b.Len() > 0 {
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(&b, "[待办清单] 你 State 里尚未完成的 next_steps（共 %d 条；已完成的不显示）", len(items))
 	for index, item := range items {
 		if index >= stateTodoLedgerLimit {
@@ -82,9 +93,9 @@ func todoLedgerText(items []types.StateItem) string {
 	return b.String()
 }
 
-// stateTodoBlock builds the per-turn todo block for one agent, or "" when the
-// agent has no state, no State tool, or nothing open. Failures are swallowed:
-// a prompt convenience must never break the turn.
+// stateTodoBlock builds the per-turn goal/todo block for one agent, or "" when
+// the agent has no state, no State tool, or neither a goal nor open todos.
+// Failures are swallowed: a prompt convenience must never break the turn.
 func (t *TurnLoop) stateTodoBlock(ctx context.Context, agent types.AgentConfig) string {
 	if t == nil || t.states == nil || !agent.Tools.HasBuiltin("State") {
 		return ""
@@ -97,11 +108,15 @@ func (t *TurnLoop) stateTodoBlock(ctx context.Context, agent types.AgentConfig) 
 	if err != nil {
 		return ""
 	}
-	items, err := unfinishedNextSteps(ctx, store, agentID)
-	if err != nil || len(items) == 0 {
-		return ""
+	goal := ""
+	if list, goalErr := store.ListWithMeta(ctx, agentID, state.FieldGoal); goalErr == nil {
+		goal = list.Goal
 	}
-	return todoLedgerText(items)
+	items, err := unfinishedNextSteps(ctx, store, agentID)
+	if err != nil {
+		items = nil
+	}
+	return todoLedgerText(goal, items)
 }
 
 // todoRefOf reads the todo reference an item text starts with ("B1 ...",
