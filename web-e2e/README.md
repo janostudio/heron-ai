@@ -21,6 +21,19 @@ CHROMIUM_PATH=~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome node ru
 
 输出：逐条 `PASS` / `FAIL`，末尾给通过数；报告写到 `results/report.json`（`ran_at` + 每条断言的实际值与期望值）。退出码 0/1，可直接用于门禁。
 
+### 只跑一小部分
+
+用例名就是 `run("<名字>", …)` 的第一个参数，按子串筛：
+
+```bash
+node run.mjs --list                              # 只列用例名，不启动浏览器
+node run.mjs --only sidebar                      # 名字含 sidebar 的用例
+node run.mjs --only "record:" --only "sidebar:"  # 多个 --only 命中任一即跑
+ONLY="new session" node run.mjs                  # 环境变量写法（等价）
+```
+
+`--only` 也接受 `--only=<子串>`；没有任何用例命中时打印提示并退出码 2。
+
 ## 覆盖
 
 | 用例 | 断言的东西 |
