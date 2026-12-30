@@ -56,6 +56,7 @@ func TestUnfinishedNextStepsHidesCompleted(t *testing.T) {
 	require.Contains(t, text, "B1 staging anchor")
 	require.Contains(t, text, "B2 cron flock")
 	require.NotContains(t, text, "B0 already done")
+	require.Contains(t, text, `State(action="update", field="next_steps"`)
 }
 
 func TestTodoLedgerTextCapsRows(t *testing.T) {
