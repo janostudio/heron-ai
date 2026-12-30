@@ -297,6 +297,22 @@ func resetSoftenedFailures(softened map[string]bool, tool string) {
 	}
 }
 
+// progressStallNoticeRounds is the streak length at which the model gets the
+// stall reminder. It sits well below the stuck guard's default cap (10) so the
+// reminder lands while the turn can still narrow its scope and finish.
+const progressStallNoticeRounds = 2
+
+// progressStallNotice is the one-time reminder handed to the model when rounds
+// keep running without new evidence, long before the stuck guard ends the turn.
+// The stuck guard fires on a hard cap; this one asks the model to shrink its
+// open items itself while the turn can still be closed cleanly.
+func progressStallNotice(rounds int) string {
+	return fmt.Sprintf(
+		"[system] no new evidence in the last %d rounds and the open-item list has not shrunk. "+
+			"Do not widen the search: narrow it to what is still unresolved, answer with what you have, "+
+			"or state the gap and stop.", rounds)
+}
+
 // failureStreakNotice is the one-time nudge handed to the model when a tool
 // keeps failing with the same error class. It names the pattern and the way
 // out, mirroring the repeated-read guard.

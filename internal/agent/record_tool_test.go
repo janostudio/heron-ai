@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,4 +199,37 @@ func TestRecordToolTraceLayerReturnsSpans(t *testing.T) {
 	require.Contains(t, result.Content, `"totals"`)
 	require.Contains(t, result.Content, `"wall_ms"`)
 	require.NotContains(t, result.Content, `"events"`, "the trace is the pairing, not the event list")
+}
+
+// The copy of a record rendered into the conversation flattens Data and cuts
+// long values; record=<name> returns the full body so "the value is truncated"
+// is never the end of the investigation.
+func TestRecordToolReturnsFullRecordByName(t *testing.T) {
+	files := storage.NewFileStore(t.TempDir())
+	evidence := storage.NewJSONLEvidenceStore(files)
+	sessionID := "fs_test_session"
+	long := strings.Repeat("x", 600)
+	require.NoError(t, evidence.Publish(context.Background(), sessionID, types.SharedRecord{
+		RecordID: "rec-1",
+		Kind:     "agent_result",
+		Name:     "AnalysisReport",
+		Scope:    types.RecordScopeFlow,
+		Summary:  "root cause is in the sidebar",
+		Revision: 2,
+		Data:     map[string]any{"facts": []any{"a", "b", "c", "d", "e", "f"}, "note": long},
+	}))
+	tool := NewRecordTool(eval.NewFileFactSource(files))
+
+	result, err := tool.Execute(scopeContext(sessionID), map[string]any{"record": "AnalysisReport"})
+
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Contains(t, result.Content, `"name": "AnalysisReport"`)
+	require.Contains(t, result.Content, `"revision": 2`)
+	require.Contains(t, result.Content, long, "the full body must not be truncated")
+
+	missing, err := tool.Execute(scopeContext(sessionID), map[string]any{"record": "NoSuchRecord"})
+	require.NoError(t, err)
+	require.False(t, missing.Success)
+	require.Contains(t, missing.Error, "AnalysisReport", "a miss lists what can be read")
 }
