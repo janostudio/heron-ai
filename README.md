@@ -238,7 +238,7 @@ Package layout, the full data model, and where each fact lands on disk are in
 | **Tools** | 21 built-in tools, 5 conditional, 1 opt-in — inventory [below](#built-in-tools) — plus custom tools and MCP servers |
 | **Run modes** | HTTP server with SSE and a bundled Web UI (`--serve`) · TUI · one-shot `--prompt` · long-lived JSON-RPC over stdin/stdout · IM transport (`--im` for Feishu / WeCom) · `stream-json` client |
 | **Team packages** | `heron teams` lists installed packages; `add` / `remove` / `export` manage them, with manifest, dependency closure and script review |
-| **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt`. Retrieval is agentic search: the model finds entries with `Read` / `Grep` / `Glob`, and the engine ships no index and injects no bodies |
+| **Knowledge** | `heron knowledge` distills finished sessions into Markdown entries; `gc` archives by `ExpiresAt`. Retrieval is agentic search: the model finds entries with `Read` / `Grep` / `Glob`, and the engine injects no bodies |
 | **Built-in skills** | `heron skill` reads and runs the Skills compiled into the binary; nothing is installed into the workspace |
 | **Multimedia** | Image / file content blocks over HTTP and CLI |
 | **Storage** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`, plus `evidence.jsonl` once a Flow-scope record is published (append-only, carries `kind` / `name` / `basis`). An archived session keeps its logs gzipped and reads back transparently |

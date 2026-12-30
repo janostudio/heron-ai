@@ -212,7 +212,7 @@ Agent call 产出的信号与作用：
 | **工具** | 21 个常规内置、5 个条件可见、1 个显式开启 —— 清单见[下文](#内置工具) —— 另支持自定义工具与 MCP server |
 | **运行方式** | 带 SSE 与内置 Web UI 的 HTTP server（`--serve`）· TUI · `--prompt` 单轮 · stdin/stdout 常驻 JSON-RPC · IM 接入（`--im`，飞书 / 企业微信）· `stream-json` 客户端 |
 | **Team 包** | `heron teams` 列出已安装的包；`add` / `remove` / `export` 负责安装、卸载、导出，带 manifest、依赖闭包与脚本复核 |
-| **知识** | `heron knowledge` 把已结束的会话提炼成 Markdown 条目，`gc` 按 `ExpiresAt` 归档。检索是 agentic search：模型用 `Read` / `Grep` / `Glob` 自己找，引擎不预置索引、不注入正文 |
+| **知识** | `heron knowledge` 把已结束的会话提炼成 Markdown 条目，`gc` 按 `ExpiresAt` 归档。检索是 agentic search：模型用 `Read` / `Grep` / `Glob` 自己找，引擎不注入正文 |
 | **内置 Skill** | `heron skill` 读取并运行编译进二进制的 Skill；不往工作区里装任何东西 |
 | **多媒体** | HTTP 与 CLI 都接受图片 / 文件内容块 |
 | **存储** | `.agents/data/sessions/<id>/{flow,team,agent}.jsonl`，Flow 作用域 record 发布后另有 `evidence.jsonl`（append-only，含 `kind` / `name` / `basis`）。归档会话的日志保持 gzip 存放，读取时透明解压 |
