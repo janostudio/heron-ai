@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS terms (
 	PRIMARY KEY (term, path)
 );
 CREATE INDEX IF NOT EXISTS idx_terms_term ON terms(term);
+CREATE INDEX IF NOT EXISTS idx_terms_path ON terms(path);
 CREATE TABLE IF NOT EXISTS links (
 	from_path TEXT NOT NULL,
 	target TEXT NOT NULL,
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS tags (
 	PRIMARY KEY (tag, path)
 );
 CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag);
+CREATE INDEX IF NOT EXISTS idx_tags_path ON tags(path);
 `
 	_, err := idx.db.ExecContext(ctx, schema)
 	return err
@@ -227,8 +229,72 @@ func (idx *knowledgeIndex) sync(ctx context.Context, roots []string, scoped bool
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var stmts []*sql.Stmt
+	closeStmts := func() {
+		for _, st := range stmts {
+			_ = st.Close()
+		}
+		stmts = nil
+	}
+	defer closeStmts()
+	prepare := func(query string) (*sql.Stmt, error) {
+		st, err := tx.PrepareContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, st)
+		return st, nil
+	}
+	delTerms, err := prepare(`DELETE FROM terms WHERE path = ?`)
+	if err != nil {
+		return err
+	}
+	delLinks, err := prepare(`DELETE FROM links WHERE from_path = ?`)
+	if err != nil {
+		return err
+	}
+	delTags, err := prepare(`DELETE FROM tags WHERE path = ?`)
+	if err != nil {
+		return err
+	}
+	delPages, err := prepare(`DELETE FROM pages WHERE path = ?`)
+	if err != nil {
+		return err
+	}
+	insPage, err := prepare(`INSERT INTO pages
+		(path, root, id, kind, topic, title, summary, scope_type, owner, confidence, status,
+		 keys_json, tags_json, created_at, updated_at, expires_at, source, size, mtime_ns)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	insTerm, err := prepare(`INSERT INTO terms (term, path) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	insLink, err := prepare(`INSERT INTO links (from_path, target, anchor, relation) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	insTag, err := prepare(`INSERT OR IGNORE INTO tags (tag, path) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	deletePage := func(path string) error {
+		if _, err := delTerms.ExecContext(ctx, path); err != nil {
+			return err
+		}
+		if _, err := delLinks.ExecContext(ctx, path); err != nil {
+			return err
+		}
+		if _, err := delTags.ExecContext(ctx, path); err != nil {
+			return err
+		}
+		_, err := delPages.ExecContext(ctx, path)
+		return err
+	}
 	for _, path := range removed {
-		if err := deleteIndexedPage(ctx, tx, path); err != nil {
+		if err := deletePage(path); err != nil {
 			return err
 		}
 	}
@@ -236,7 +302,7 @@ func (idx *knowledgeIndex) sync(ctx context.Context, roots []string, scoped bool
 		root := disk[path]
 		data, err := idx.files.Read(path)
 		if err != nil {
-			if err := deleteIndexedPage(ctx, tx, path); err != nil {
+			if err := deletePage(path); err != nil {
 				return err
 			}
 			continue
@@ -247,45 +313,41 @@ func (idx *knowledgeIndex) sync(ctx context.Context, roots []string, scoped bool
 				"path":  path,
 				"error": err.Error(),
 			})
-			if err := deleteIndexedPage(ctx, tx, path); err != nil {
+			if err := deletePage(path); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := deleteIndexedPage(ctx, tx, path); err != nil {
+		if err := deletePage(path); err != nil {
 			return err
 		}
 		keysJSON, _ := json.Marshal(page.entry.Keys)
 		tagsJSON, _ := json.Marshal(page.entry.Tags)
 		scopeType, owner := scopeTypeAndOwner(page.entry)
-		_, err = tx.ExecContext(ctx, `INSERT INTO pages
-			(path, root, id, kind, topic, title, summary, scope_type, owner, confidence, status,
-			 keys_json, tags_json, created_at, updated_at, expires_at, source, size, mtime_ns)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		if _, err := insPage.ExecContext(ctx,
 			page.entry.Path, root, page.entry.ID, strings.ToLower(page.entry.Kind), page.entry.Topic,
 			page.entry.Title, page.entry.Summary, scopeType, owner, page.entry.Confidence, page.entry.Status,
 			string(keysJSON), string(tagsJSON), page.entry.CreatedAt, page.entry.UpdatedAt, page.entry.ExpiresAt,
-			page.entry.Source, stamp.size, stamp.mtime)
-		if err != nil {
+			page.entry.Source, stamp.size, stamp.mtime); err != nil {
 			return err
 		}
 		for _, term := range page.terms {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO terms (term, path) VALUES (?, ?)`, term, page.entry.Path); err != nil {
+			if _, err := insTerm.ExecContext(ctx, term, page.entry.Path); err != nil {
 				return err
 			}
 		}
 		for _, link := range page.links {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO links (from_path, target, anchor, relation) VALUES (?, ?, ?, ?)`,
-				page.entry.Path, link.Target, link.Anchor, link.Relation); err != nil {
+			if _, err := insLink.ExecContext(ctx, page.entry.Path, link.Target, link.Anchor, link.Relation); err != nil {
 				return err
 			}
 		}
 		for _, tag := range page.entry.Tags {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tags (tag, path) VALUES (?, ?)`, tag, page.entry.Path); err != nil {
+			if _, err := insTag.ExecContext(ctx, tag, page.entry.Path); err != nil {
 				return err
 			}
 		}
 	}
+	closeStmts()
 	return tx.Commit()
 }
 
@@ -300,19 +362,6 @@ func (idx *knowledgeIndex) fileStamp(path string) (fileStamp, bool) {
 	return fileStamp{size: info.Size(), mtime: info.ModTime().UnixNano()}, true
 }
 
-func deleteIndexedPage(ctx context.Context, tx *sql.Tx, path string) error {
-	for _, statement := range []string{
-		`DELETE FROM terms WHERE path = ?`,
-		`DELETE FROM links WHERE from_path = ?`,
-		`DELETE FROM tags WHERE path = ?`,
-		`DELETE FROM pages WHERE path = ?`,
-	} {
-		if _, err := tx.ExecContext(ctx, statement, path); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 type indexedPageFile struct {
 	entry types.KnowledgeEntry
