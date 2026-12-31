@@ -88,6 +88,9 @@ heron skill heron-ai-config scripts/serve.sh stop
 | `gc [--apply]` | 清理 `.agents/data` 的派生产物（checkpoint、tool-tasks、tmp 等），默认 dry-run |
 | `eval check <cases>` / `eval run <cases>` / `eval results <dir>` / `eval view` | 评测题校验、运行、读结果、打开结果页（见 `heron-eval` skill） |
 | `skill` / `skill <name> [script]` | 列出内置 skill / 列出其文件或运行随包脚本 |
+| `notify send --platform <p> --to <chat> (--text <t> \| --stdin)` | 用 `settings.json` 的 `im[]` 凭证主动发一条 IM；`--to` 必须在该实例的 `allow` 里，`--chat-type`（`group` 默认 / `single`）与 `--instance` 可选；别与 `--im` 共用同一 bot |
+| `config show [--section flow\|teams\|agents\|models\|all] [--name <n>]` | 打印本工作区生效配置快照的 JSON，与内置 `Config` 工具同构；不需要 API key |
+| `cron ls [--json]` / `cron add --id <id> --expr <cron> --prompt <t> [--team] [--tz] [--disabled]` / `cron rm <id>` | 查看 / 新增 / 删除 `.agents/crons/<id>.yml`；写走 `definitions.Writer`，校验失败会回滚 |
 
 | flag | 作用 |
 |---|---|
@@ -99,7 +102,7 @@ heron skill heron-ai-config scripts/serve.sh stop
 | `--pprof` | 在 loopback 监听上暴露 `/debug/pprof/`（默认关） |
 | `--input-format` / `--output-format stream-json` + `--server <url>` | stream-json 客户端模式连远端服务，需同时给 `--flow` |
 
-三个坑：
+几个坑：
 - **`heron teams list` 不合法**：列表就是 `heron teams`。`teams add` 的 source 支持本地目录、
   本地归档、`https://github.com/<owner>/<repo>[#ref]`、`https://…/<pkg>.tgz`（远程只收 https，
   归档必须是 `.tgz`）；`--as` 改作用域，`--refresh` 忽略缓存，`--yes` 跳过脚本复核（等于跑别人的 shell）。
@@ -107,6 +110,12 @@ heron skill heron-ai-config scripts/serve.sh stop
   `heron knowledge <sid> --flow x.yml` 会把 `--flow` 当第二个位置参数静默忽略。
 - `--list` 与 `--check-config` 不依赖 flow 能跑通：前者在没有会话时打印「暂无会话」，
   后者不需要模型可用。
+- **`notify` / `config` / `cron` 的 flag 也走 Go flag 语义**：flag 要写在子命令之后
+  （`heron notify send --platform ...`），写到子命令前面不会被该子命令解析。
+  `heron notify send` 与常驻的 `heron --im <platform>` 共用同一个 bot 会抢同一条长连接
+  （wecom 尤其），换一个 bot 或先停 `--im`。
+
+三个子命令的完整 flag 说明见仓库 `docs/CLI.md` 的 Notify / Config Show / Cron Commands 三节。
 
 ## 配置优先级
 

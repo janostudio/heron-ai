@@ -188,6 +188,7 @@ skills / knowledge）、**运行时参数**（`settings.json`）、**模型**（
 | 把一个 Team 的活交给另一个 Team，并拿回结果 | `references/handoff.md` |
 | 让 agent 生图、做判定，或把文本变成语音 | `references/tools.md` |
 | 让 agent 在对话里自建 agent / team / cron / skill / rule，或改 settings 热段 | `references/define.md` |
+| 主动发 IM、看生效配置、查改 cron | `heron notify send` / `heron config show` / `heron cron ls\|add\|rm`（或内置 `Notify` 工具，须在 `tools.builtin` 声明）；flag 时查 `references/operations.md` |
 | 跑内置 skill 带的脚本 | `heron skill <name> <script>`，包内有什么用 `heron skill <name>` 看 |
 | 改 agent / rule / skill 的正文 | `heron-prompt` skill |
 
