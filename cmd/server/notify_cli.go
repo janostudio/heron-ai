@@ -82,9 +82,15 @@ func runNotify(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	body := *text
 	if *useStdin {
-		data, err := io.ReadAll(stdin)
+		// 读 stdin 时按两平台里较大的文本上限截断，超限提前报错，不等平台 Send。
+		// 150 KiB 是 feishu 的 Limits().MaxTextBytes；wecom 更小（20480）。
+		const maxNotifyTextBytes = 150 * 1024
+		data, err := io.ReadAll(io.LimitReader(stdin, maxNotifyTextBytes+1))
 		if err != nil {
 			return fmt.Errorf("read stdin: %w", err)
+		}
+		if len(data) > maxNotifyTextBytes {
+			return fmt.Errorf("stdin message exceeds limit of %d bytes", maxNotifyTextBytes)
 		}
 		body = string(data)
 	}

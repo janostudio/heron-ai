@@ -28,11 +28,40 @@ func TestSendRejectsTargetNotInAllow(t *testing.T) {
 	require.Equal(t, `target "oc_other" is not in im[2].allow; add it to .agents/settings.json im[].allow`, err.Error())
 }
 
+// The allow list is matched after trimming the chat id, and the rejection has
+// to be the allowlist one (not a text check that happens to run first).
 func TestSendAllowMatchesTrimmedExact(t *testing.T) {
-	cfg := feishuCfg("  oc_allowed  ")
-	// 空 text 在 allow 通过后仍被拒绝，说明 allow 校验已通过。
-	_, err := Send(context.Background(), cfg, "oc_allowed", "group", "   ")
-	require.ErrorContains(t, err, "empty message")
+	cfg := types.IMConfig{Platform: "slack", Credentials: map[string]string{"x": "y"}, Allow: []string{"c1"}}
+	// A non-empty text passes the empty-text check, so getting to the platform
+	// dispatch means the allow check accepted the trimmed chat id.
+	_, err := Send(context.Background(), cfg, "  c1  ", "group", "hi")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `unsupported platform "slack"`, "must pass allow and reach platform dispatch")
+
+	_, err = Send(context.Background(), cfg, "c2", "group", "hi")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `target "c2" is not in im[].allow`)
+}
+
+func TestTargetAllowedTrimmedExact(t *testing.T) {
+	cfg := types.IMConfig{Allow: []string{"  c1  ", "oc_2"}}
+	cases := []struct {
+		name   string
+		chatID string
+		want   bool
+	}{
+		{"exact match after trim", "c1", true},
+		{"second entry", "oc_2", true},
+		{"substring is not a match", "c", false},
+		{"prefix is not a match", "c1x", false},
+		{"suffix is not a match", "xc1", false},
+		{"empty is not a match", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, targetAllowed(cfg, tc.chatID))
+		})
+	}
 }
 
 func TestSendRejectsEmptyText(t *testing.T) {

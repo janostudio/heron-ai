@@ -107,6 +107,17 @@ func TestRunNotifyReadsStdin(t *testing.T) {
 	require.Contains(t, err.Error(), "message text is empty")
 }
 
+func TestRunNotifyRejectsOversizedStdin(t *testing.T) {
+	writeNotifySettings(t, `{"im": [
+		{"platform": "wecom", "credentials": {"bot_id": "b1", "bot_secret": "s1"}, "allow": ["chat-1"]}
+	]}`)
+	var stdout, stderr bytes.Buffer
+	oversized := strings.Repeat("x", 150*1024+1)
+	err := runNotify([]string{"send", "--platform", "wecom", "--to", "chat-1", "--stdin"}, strings.NewReader(oversized), &stdout, &stderr)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "exceeds limit")
+}
+
 func TestRunNotifyHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := runNotify([]string{"--help"}, strings.NewReader(""), &stdout, &stderr)

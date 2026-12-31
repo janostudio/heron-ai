@@ -132,6 +132,42 @@ func TestSendOnceNoResponseTimesOut(t *testing.T) {
 	require.Contains(t, err.Error(), "timed out")
 }
 
+// Some servers answer without echoing req_id in headers; that reply is still
+// the answer to the request in flight, not something to wait past.
+func TestSendOnceAcceptsAckWithoutReqID(t *testing.T) {
+	fs := newFakeServer(t, func(req map[string]any) map[string]any {
+		return map[string]any{"errcode": 0, "errmsg": ""}
+	})
+	ref, err := sendOnce(context.Background(), fs.endpoint(), "b", "s", "wecom:abc", "chat-1", "group", "hi", 2*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "chat-1", ref.ChatID)
+}
+
+func TestSendOnceAckWithoutReqIDStillFailsOnErrcode(t *testing.T) {
+	fs := newFakeServer(t, func(req map[string]any) map[string]any {
+		if req["cmd"] == "aibot_send_msg" {
+			return map[string]any{"errcode": 40001, "errmsg": "bad chat"}
+		}
+		return map[string]any{"errcode": 0}
+	})
+	_, err := sendOnce(context.Background(), fs.endpoint(), "b", "s", "wecom:abc", "chat-1", "group", "hi", 2*time.Second)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "errcode=40001")
+}
+
+// A frame carrying another request's req_id is not this request's answer.
+func TestSendOnceSkipsMismatchedReqID(t *testing.T) {
+	fs := newFakeServer(t, func(req map[string]any) map[string]any {
+		return map[string]any{
+			"headers": map[string]any{"req_id": "some-other-request"},
+			"errcode": 0,
+		}
+	})
+	_, err := sendOnce(context.Background(), fs.endpoint(), "b", "s", "wecom:abc", "chat-1", "group", "hi", 200*time.Millisecond)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "timed out")
+}
+
 func TestSendOnceRejectsEmptyAndTooLong(t *testing.T) {
 	_, err := sendOnce(context.Background(), "ws://127.0.0.1:1", "b", "s", "wecom:abc", "chat-1", "group", "  ", time.Second)
 	require.Error(t, err)

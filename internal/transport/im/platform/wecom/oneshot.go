@@ -96,6 +96,9 @@ func sendOnce(ctx context.Context, endpoint, botID, botSecret, instance, chatID,
 }
 
 // awaitAck 读到与 reqID 匹配的应答为止；回调帧（带 cmd）跳过。
+//
+// 有的服务端应答帧不回带 req_id（headers.req_id 为空）：此时把它当作本次
+// 请求的应答，而不是等到超时。req_id 非空但不匹配的帧仍跳过。
 func awaitAck(conn *websocket.Conn, reqID, step string) error {
 	for {
 		_, data, err := conn.ReadMessage()
@@ -110,7 +113,10 @@ func awaitAck(conn *websocket.Conn, reqID, step string) error {
 		if json.Unmarshal(data, &f) != nil {
 			continue
 		}
-		if f.Cmd != "" || f.Headers.ReqID != reqID {
+		if f.Cmd != "" {
+			continue
+		}
+		if f.Headers.ReqID != "" && f.Headers.ReqID != reqID {
 			continue
 		}
 		if f.ErrCode != nil && *f.ErrCode != 0 {
