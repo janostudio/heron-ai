@@ -359,7 +359,11 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// every caller). Both read the same sources the HTTP endpoints do, so a
 	// report built from them matches what an operator sees.
 	toolRegistry.Register(agent.NewConfigTool(store))
-	toolRegistry.Register(agent.NewRecordTool(eval.NewFileFactSourceWithBudget(files, storage.DefaultMemoryBudget())))
+	// The Record tool reads through the same replay writer the runtime writes
+	// with, so a Record call shares that writer's replay cache and budget
+	// charge instead of charging a second copy of the session's timeline.
+	sessionWriter := storage.NewJSONLSessionWriterWithBudget(files, storage.DefaultMemoryBudget())
+	toolRegistry.Register(agent.NewRecordTool(eval.NewFileFactSourceWithWriter(files, sessionWriter)))
 	// Record covers the event stream; Logs covers what never became an event.
 	// Both read the runtime data directory the file tools are refused.
 	toolRegistry.Register(agent.NewLogsTool(files))
@@ -591,7 +595,6 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 		}
 	}
 	teamRuntime.SetKnowledgePointer(knowledge.NewKnowledgePointer(files, ".agents/knowledge", ".agents", readRootPaths...))
-	sessionWriter := storage.NewJSONLSessionWriterWithBudget(files, storage.DefaultMemoryBudget())
 	checkpointStore := agent.NewFileCheckpointStore(files)
 	// Transcripts are the running conversation of one Agent inside one Flow
 	// session: a later turn appends to it instead of rebuilding history from

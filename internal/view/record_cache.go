@@ -237,6 +237,6 @@ func (h *Handler) sessionFacts(ctx context.Context, sessionID string) (*eval.Ses
 	if err != nil {
 		return nil, err
 	}
-	h.records.put(sessionID, facts, replay.LastSeq, storage.EstimateEventsBytes(replay.Events))
+	h.records.put(sessionID, facts, replay.LastSeq, eval.EstimateFactsBytes(facts))
 	return facts, nil
 }
