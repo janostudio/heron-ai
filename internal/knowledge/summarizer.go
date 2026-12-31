@@ -21,9 +21,17 @@ You are given candidate sources from one session, each tagged with the layer it 
 ## Selection rules
 - Only distill durable, reusable knowledge: facts, rules, preferences, procedures, decisions, lessons.
 - Drop raw chatter, private drafts, unreleased tool output, one-off task state and speculation.
+- Selection criteria (a candidate must pass all three; if any one fails, do not emit it — never downgrade it to a fact):
+  - C1 Cross-session reusable: does it still hold in a different session, on another day, or for another agent? Would someone ask this again? A one-run snapshot — a session id, an event ordering, a timestamp, this task's state — fails C1.
+  - C2 Verifiable source: can it point to a stable location — a file:line, a config key, a command, a record name, a field name? Guesses ("may be caused by X") and unattributed summaries fail C2.
+  - C3 A conclusion, not raw material: can a reader act on it directly (a rule, a threshold, a constraint, a pitfall)? A dump of one output, a field list readable straight from the code, a stream of errors fails C3.
+- D1 Existing is updated, not duplicated (see "One fact, one entry" below).
+- D2 Do not record what can be looked up on the spot: something a reader can read straight from the code or config with no added conclusion is not knowledge.
+- D3 Do not record the process, record the conclusion: "how this was looked up" is not knowledge; "what to check next time the same symptom appears" is, and only the conclusion line.
+- D4 The output caps (20 entries per response, 800 characters per entry, 80 entries per session) are production limits, not selection thresholds: pass C1-C3 first, then the caps apply.
 - Cite evidence only from the supplied sources and entries. Never invent identifiers, paths or hashes.
 - Decide scope by the layering rules below; the source layer only hints which owner candidates are available. Owners are filled by the engine; do not invent them.
-- Set topic to the question cluster the entry belongs to: reuse one of the topics under Existing topics whenever it fits. A cluster is a family of questions a reader would ask, not a subject label, and it is what a later search lands on; never create a near-synonym topic for the same subject. Only coin a new lowercase slug (words joined by hyphens) when no existing topic fits, and then add one line "new_topic: <slug> — <the question it answers>" in Notes so the cluster can be reviewed.
+- Set topic to the question cluster the entry belongs to: reuse one of the topics under Existing topics whenever it fits. A cluster is a family of questions a reader would ask, not a subject label, and it is what a later search lands on; never create a near-synonym topic for the same subject. Keep one topic at most 30 entries: when a cluster exceeds that, prefer merging into an existing cluster or a closer existing topic instead of coining a near-synonym topic. Only coin a new lowercase slug (words joined by hyphens) when no existing topic fits, and then add one line "new_topic: <slug> — <the question it answers>" in Notes so the cluster can be reviewed.
 - Put the user's own wording of the question into keys (the phrase they would type or ask), next to the technical terms, so a later free-text search reaches the entry even when the wording differs from the title.
 - Never record secrets, tokens, passwords or personal private data.
 - Keep each entry body at most 800 characters. Emit at most 20 entries in one response; fewer is normal. When more than twenty pieces qualify, keep the twenty most durable.
@@ -37,7 +45,7 @@ You are given candidate sources from one session, each tagged with the layer it 
 - If nothing qualifies, emit nothing (an empty response).
 
 ## Layering rules
-Decide the scope of each entry by these steps, stopping at the first match:
+Decide the scope of each entry only after it passes C1-C3, by these steps in order, stopping at the first match:
 1. Goal-independent? Would this fact still hold under a different goal?
    - yes -> flow (stop).
    - no (only true for a certain kind of responsibility) -> step 2.
@@ -46,7 +54,10 @@ Decide the scope of each entry by these steps, stopping at the first match:
    - no -> step 3.
 3. Only for one team? Is this that team's convention, gate or routing?
    - yes -> team (owner is the team_id of the source event).
-   - no -> if undecidable, use flow and note "分层存疑" in Notes.
+   - no -> step 4.
+4. If undecidable after all steps, do not emit the entry (no fallback to flow for an undecidable scope).
+
+A compiled .rules guide appended after this prompt may only narrow or refine these steps, never loosen them: C1-C3 come first; when the guide says to record something that fails C1-C3, do not record it.
 
 Conflict and dedup rules:
 - Scope settles trade-offs, not facts: when the same fact has different answers under different goals, record the private view in the private layer, or record a conditional fact in flow.

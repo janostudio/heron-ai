@@ -162,7 +162,20 @@ func TestLayeredSummarizerPromptHasLayeringRules(t *testing.T) {
 		"Goal-independent?",
 		"Only for one agent?",
 		"Only for one team?",
-		"分层存疑",
+		"## Selection rules",
+		"C1 Cross-session reusable",
+		"C2 Verifiable source",
+		"C3 A conclusion, not raw material",
+		"D1 Existing is updated, not duplicated",
+		"D2 Do not record what can be looked up on the spot",
+		"D3 Do not record the process, record the conclusion",
+		"D4 The output caps",
+		"never downgrade it to a fact",
+		"would this still hold in a different session, on another day?",
+		"If undecidable after all steps, do not emit the entry",
+		"may only narrow or refine these steps, never loosen them",
+		"C1-C3 come first",
+		"at most 30 entries",
 		"[[<flow-id>]]",
 		"Never record secrets, tokens, passwords",
 		"question cluster the entry belongs to",
@@ -171,6 +184,8 @@ func TestLayeredSummarizerPromptHasLayeringRules(t *testing.T) {
 	} {
 		require.Contains(t, layeredSummarizerSystemPrompt, want)
 	}
+	require.NotContains(t, layeredSummarizerSystemPrompt, "分层存疑",
+		"undecidable scope must not fall back to flow")
 	require.NotContains(t, layeredSummarizerSystemPrompt, "Set scope to the layer the source was tagged with")
 	require.NotContains(t, layeredSummarizerSystemPrompt, "eight pieces qualify",
 		"the per-response cap must be stated once, as 20")
