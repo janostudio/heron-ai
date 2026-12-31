@@ -630,3 +630,67 @@ func TestReadyDispatchMaxTeamTurnsDrainsInFlight(t *testing.T) {
 		t.Fatal("turn did not finish after draining")
 	}
 }
+
+// C4: route dedupe is scoped to the wave a route was dispatched in, not to the
+// whole epoch while executions are in flight. With A still running, the chain
+// c -> b -> d -> b -> d must not drop the second b->d hop because the first one
+// already used that edge.
+func TestReadyDispatchRepeatedEdgeIsNotDroppedWhileSiblingInFlight(t *testing.T) {
+	defs := parallelTestDefinitions("a", "b", "c", "d")
+	initialC := defs.Flow.Teams["c"]
+	initialC.OnProceed = &types.Route{Action: types.NextProceed, Teams: []string{"b"}}
+	defs.Flow.Teams["c"] = initialC
+	initialB := defs.Flow.Teams["b"]
+	initialB.OnProceed = &types.Route{Action: types.NextProceed, Teams: []string{"d"}}
+	defs.Flow.Teams["b"] = initialB
+	initialD := defs.Flow.Teams["d"]
+	initialD.OnProceed = &types.Route{Action: types.NextProceed, Teams: []string{"b"}}
+	defs.Flow.Teams["d"] = initialD
+
+	teamRuntime := newGatedTeamRuntime("a", "b", "c", "d")
+	teamRuntime.gateEach = true
+	for _, team := range []string{"a", "b", "c", "d"} {
+		teamRuntime.release[team] = make(chan struct{}, 1)
+	}
+	// D's second run returns without a target, which ends the turn.
+	teamRuntime.nextQueue["d"] = []*types.Route{
+		{Action: types.NextProceed, Teams: []string{"b"}},
+		{Action: types.NextReturn},
+	}
+	writer := storage.NewJSONLSessionWriter(storage.NewFileStore(quietTempDir(t)))
+	rt := newTestRuntime(defs, teamRuntime, writer, nil)
+	rt.SetLimits(types.RuntimeLimits{MaxParallel: 2})
+	session := seedMailboxSession(t, rt, "fs-c4-edge", types.SessionIdle)
+
+	turnDone := startTurnAsync(t, rt, defs, session, []activation{{teamID: "a"}, {teamID: "c"}})
+	teamRuntime.waitStarted(t, "a")
+	teamRuntime.waitStarted(t, "c")
+
+	teamRuntime.unblock("c")
+	teamRuntime.waitStarted(t, "b")
+	teamRuntime.unblock("b")
+	teamRuntime.waitStarted(t, "d")
+	teamRuntime.unblock("d")
+	teamRuntime.waitStarted(t, "b")
+	teamRuntime.unblock("b")
+	teamRuntime.waitStarted(t, "d")
+	require.Equal(t, 2, teamRuntime.startedCount("d"),
+		"the second b->d hop must dispatch d again while a is still in flight")
+	require.Equal(t, 2, teamRuntime.startedCount("b"))
+	require.Equal(t, 1, teamRuntime.startedCount("a"))
+
+	teamRuntime.unblock("d")
+	teamRuntime.unblock("a")
+	select {
+	case result := <-turnDone:
+		require.Len(t, result.TeamResults, 6, "a, c, b, d, b, d must all be in the result")
+		got := make([]string, 0, len(result.TeamResults))
+		for _, teamResult := range result.TeamResults {
+			got = append(got, teamResult.Turn.TeamID)
+		}
+		require.Equal(t, []string{"a", "c", "b", "d", "b", "d"}, got)
+		require.Equal(t, types.SessionIdle, result.Session.Status)
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn did not finish")
+	}
+}

@@ -388,6 +388,7 @@ func (r *Runtime) runTurnWithOrigin(
 
 	type executionOutcome struct {
 		seq       int
+		wave      int
 		execution teamExecution
 		err       error
 	}
@@ -420,7 +421,15 @@ func (r *Runtime) runTurnWithOrigin(
 	// nothing is in flight, so the aggregation point still wakes once per wave
 	// and sees every sibling's records.
 	var held []activation
-	batchRoutes := make(map[string]struct{})
+	// heldRoutes deduplicates aggregation-point routes across one wave: it is
+	// reset when held is flushed into the queue.
+	heldRoutes := make(map[string]struct{})
+	// Routes dedupe within the wave they were dispatched in: the siblings of
+	// one dispatch merged into a single activation, while a later hop down the
+	// same edge runs in its own wave and still enqueues.
+	nextWave := 0
+	waveRoutes := make(map[int]map[string]struct{})
+	wavePending := make(map[int]int)
 	stopping := func() bool {
 		return ctxErr != nil || firstErr != nil || routeFailure != nil || limitErr != nil
 	}
@@ -475,7 +484,7 @@ func (r *Runtime) runTurnWithOrigin(
 			enqueue(next)
 		}
 		held = nil
-		batchRoutes = make(map[string]struct{})
+		heldRoutes = make(map[string]struct{})
 	}
 	markDelivered := func(execution teamExecution, target string) {
 		if err := r.markRecordDelivered(ctx, session, turn, execution, target); err != nil {
@@ -487,23 +496,30 @@ func (r *Runtime) runTurnWithOrigin(
 			})
 		}
 	}
-	enqueueBatchRoute := func(next activation) {
+	enqueueBatchRoute := func(next activation, wave int) {
 		key := next.teamID + "\x00" + next.callerTeam
 		_, aggregates := activators[next.teamID]
 		if aggregates {
 			key = next.teamID
-		}
-		if _, exists := batchRoutes[key]; exists {
-			return
-		}
-		batchRoutes[key] = struct{}{}
-		if aggregates {
+			if _, exists := heldRoutes[key]; exists {
+				return
+			}
+			heldRoutes[key] = struct{}{}
 			held = append(held, next)
 			return
 		}
+		routes, ok := waveRoutes[wave]
+		if !ok {
+			routes = make(map[string]struct{})
+			waveRoutes[wave] = routes
+		}
+		if _, exists := routes[key]; exists {
+			return
+		}
+		routes[key] = struct{}{}
 		enqueue(next)
 	}
-	routeExecution := func(execution teamExecution, index int) {
+	routeExecution := func(execution teamExecution, index int, wave int) {
 		setFinalReply := func() {
 			completed[index].hasFinalReply = true
 			completed[index].finalReply = execution.result.Reply
@@ -546,7 +562,7 @@ func (r *Runtime) runTurnWithOrigin(
 			}
 			for _, target := range targets {
 				markDelivered(execution, target)
-				enqueueBatchRoute(routeTo(target, execution.activation.teamID))
+				enqueueBatchRoute(routeTo(target, execution.activation.teamID), wave)
 			}
 		case kind == routeRetiredActivate:
 			// Collaboration is an asynchronous tool now: a Team hands work to another
@@ -567,7 +583,7 @@ func (r *Runtime) runTurnWithOrigin(
 				return
 			}
 			markDelivered(execution, target)
-			enqueueBatchRoute(routeTo(target, execution.activation.teamID))
+			enqueueBatchRoute(routeTo(target, execution.activation.teamID), wave)
 		case kind == routeCoordinate:
 			sourceTeam := execution.activation.teamID
 			if coordinateRetries[sourceTeam] >= limits.MaxCoordinateRetries {
@@ -588,7 +604,7 @@ func (r *Runtime) runTurnWithOrigin(
 				return
 			}
 			markDelivered(execution, execution.activation.activator)
-			enqueueBatchRoute(routeTo(execution.activation.activator, execution.activation.teamID))
+			enqueueBatchRoute(routeTo(execution.activation.activator, execution.activation.teamID), wave)
 		case kind == routeStop:
 			switch next.Action {
 			case types.NextWaitTool:
@@ -607,16 +623,11 @@ func (r *Runtime) runTurnWithOrigin(
 			}
 		}
 	}
-	// absorb merges one finished execution and resolves its route immediately,
-	// so a ready successor can be dispatched without waiting for its siblings.
-	// Everything it touches is owned by this goroutine; workers only send here.
-	absorb := func(outcome executionOutcome) {
-		if outcome.err != nil {
-			if firstErr == nil {
-				firstErr = outcome.err
-			}
-			return
-		}
+	// absorbExecution merges one finished execution and resolves its route
+	// immediately, so a ready successor can be dispatched without waiting for
+	// its siblings. Everything it touches is owned by this goroutine; workers
+	// only send here.
+	absorbExecution := func(outcome executionOutcome) {
 		execution := outcome.execution
 		completed = append(completed, completedExecution{seq: outcome.seq, execution: execution})
 		index := len(completed) - 1
@@ -652,7 +663,21 @@ func (r *Runtime) runTurnWithOrigin(
 			}
 			r.notifyTaskSubscribers(ctx, session, turn, execution, *summary)
 		}
-		routeExecution(execution, index)
+		routeExecution(execution, index, outcome.wave)
+	}
+	absorb := func(outcome executionOutcome) {
+		wavePending[outcome.wave]--
+		if outcome.err != nil {
+			if firstErr == nil {
+				firstErr = outcome.err
+			}
+		} else {
+			absorbExecution(outcome)
+		}
+		if wavePending[outcome.wave] == 0 {
+			delete(waveRoutes, outcome.wave)
+			delete(wavePending, outcome.wave)
+		}
 	}
 
 loop:
@@ -710,16 +735,19 @@ loop:
 				} else {
 					teamTurns += len(ready)
 					records := append([]types.SharedRecord(nil), allRecords...)
+					wave := nextWave
+					nextWave++
+					wavePending[wave] = len(ready)
 					for _, current := range ready {
 						seq := nextSeq
 						nextSeq++
 						inFlight++
-						go func(seq int, current activation, records []types.SharedRecord) {
+						go func(seq, wave int, current activation, records []types.SharedRecord) {
 							// One Team runs one round at a time across every turn of the
 							// session: two parallel turns routed into the same Team must
 							// queue for its execution slot instead of interleaving.
 							if acquireErr := r.acquireTeamSlot(ctx, session.ID, current.teamID, current.sessionSeq); acquireErr != nil {
-								done <- executionOutcome{seq: seq, execution: teamExecution{activation: current}, err: acquireErr}
+								done <- executionOutcome{seq: seq, wave: wave, execution: teamExecution{activation: current}, err: acquireErr}
 								return
 							}
 							defer r.clearTeamBusySeq(session.ID, current.teamID, current.sessionSeq)
@@ -734,8 +762,8 @@ loop:
 								scopeSince,
 								blocks,
 							)
-							done <- executionOutcome{seq: seq, execution: execution, err: executionErr}
-						}(seq, current, records)
+							done <- executionOutcome{seq: seq, wave: wave, execution: execution, err: executionErr}
+						}(seq, wave, current, records)
 					}
 					dispatched = true
 				}
@@ -831,9 +859,8 @@ loop:
 			break loop
 		}
 		if ctxErr != nil {
-			outcome := <-done
 			inFlight--
-			absorb(outcome)
+			absorb(<-done)
 			if inFlight == 0 {
 				flushHeld()
 			}
