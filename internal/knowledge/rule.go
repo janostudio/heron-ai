@@ -19,7 +19,7 @@ import (
 // built-in layering rules change. It is folded into the fingerprint input
 // instead of being stored as its own field: a version bump then looks exactly
 // like any other input change (recompile on next learn).
-const engineRulesVersion = 1
+const engineRulesVersion = 2
 
 // Extraction rule switch values for settings.knowledge.extraction_rules.
 const (
@@ -244,6 +244,9 @@ Return ONLY Markdown, no code fences, no frontmatter, at most 800 characters, wi
 ## 粒度与写法
 
 Fixed constraints (always include them):
+- Selection criteria (all three must pass; if any fails, do not record, never downgrade to fact): C1 cross-session reusable (holds in another session, on another day, for another agent); C2 verifiable source (a file:line, config key, command, record name or field name); C3 a conclusion, not raw material (a reader can act on it — a rule, threshold, constraint or pitfall — not one output dump or a field list readable from the code).
+- Layering, in order until the first match: goal-independent -> flow; only one agent -> agent; only one team -> team; undecidable after all steps -> do not record (no fallback to flow).
+- An extraction rule may only narrow or refine the built-in rules, never loosen them: C1-C3 take precedence.
 - One entry per durable fact; when the fact already exists, update it instead of adding a near-synonym entry.
 - Reuse an existing topic; never create a near-synonym topic for the same subject.
 - Keep each entry body at most 800 characters; at most 20 entries per batch; at most 30 entries per topic.

@@ -268,6 +268,17 @@ func TestRuleCompileInputCarriesNoOldRule(t *testing.T) {
 	require.Contains(t, ruleCompileSystemPrompt, "never create a near-synonym topic")
 	require.Contains(t, ruleCompileSystemPrompt, "at most 30 entries per topic")
 	require.Contains(t, ruleCompileSystemPrompt, "Secret, token, password")
+	require.Contains(t, ruleCompileSystemPrompt, "C1 cross-session reusable")
+	require.Contains(t, ruleCompileSystemPrompt, "C2 verifiable source")
+	require.Contains(t, ruleCompileSystemPrompt, "C3 a conclusion, not raw material")
+	require.Contains(t, ruleCompileSystemPrompt, "never downgrade to fact")
+	require.Contains(t, ruleCompileSystemPrompt, "undecidable after all steps -> do not record")
+	require.Contains(t, ruleCompileSystemPrompt, "never loosen them")
+}
+
+func TestEngineRulesVersionBumpedForLayeringRules(t *testing.T) {
+	require.Equal(t, 2, engineRulesVersion,
+		"changing the layering rules requires a bump so compiled .rules recompile")
 }
 
 // One owner spanning several batches must still report what this pass did with
