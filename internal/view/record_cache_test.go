@@ -2,6 +2,8 @@ package view
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -174,4 +176,40 @@ func TestHandlerCloseReleasesOwnedCaches(t *testing.T) {
 	assert.Equal(t, int64(0), budget.Used())
 	var nilHandler *Handler
 	nilHandler.Close() // must not panic
+}
+
+// The record cache must charge the derived facts it actually keeps, not the
+// event timeline the storage replay cache already owns: charging the timeline
+// here counts one session twice and evicts it under its own weight. The large
+// payload below sits on an event the derivation does not retain, so the facts
+// are small while the timeline is large.
+func TestRecordCacheChargesFactsNotTimeline(t *testing.T) {
+	root := t.TempDir()
+	fileStore := storage.NewFileStore(root)
+	writer := storage.NewJSONLSessionWriter(fileStore)
+	ctx := context.Background()
+	sessionID := "fs_record_charge"
+
+	big := strings.Repeat("x", 1<<20)
+	for i := 0; i < 4; i++ {
+		_, err := writer.Append(ctx, sessionID, storage.LayerAgent, storage.SessionEvent{
+			EventHeader: types.EventHeader{
+				Type: types.EventAgentTurnStarted, FlowSessionID: sessionID,
+				FlowTurnID: "ft_charge", CallTurnID: fmt.Sprintf("tt_charge:call_%d", i),
+			},
+			Payload: map[string]any{"input": big},
+		})
+		require.NoError(t, err)
+	}
+
+	handler := &Handler{sessions: writer, files: fileStore, records: newRecordCache()}
+	facts, err := handler.sessionFacts(ctx, sessionID)
+	require.NoError(t, err)
+
+	timeline := storage.EstimateEventsBytes(facts.Events)
+	charge := eval.EstimateFactsBytes(facts)
+	t.Logf("record cache charge=%d bytes, timeline=%d bytes", charge, timeline)
+	require.Greater(t, timeline, int64(4<<20), "the fixture's timeline must be large")
+	require.Greater(t, charge, int64(0))
+	require.Less(t, charge, timeline/4, "the record cache must charge the derived facts, not the timeline")
 }
