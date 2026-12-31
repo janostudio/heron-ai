@@ -80,6 +80,12 @@ func main() {
 		runConfigCLI(os.Args[2:])
 		return
 	}
+	// cron manages .agents/crons/<id>.yml through the same writer the Define
+	// tool uses; it resolves no runtime or provider.
+	if len(os.Args) > 1 && os.Args[1] == "cron" {
+		runCronCLI(os.Args[2:])
+		return
+	}
 	// eval runs the built-in evaluator and resolves no Flow config.
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		runEvalCLI(os.Args[2:])
@@ -454,6 +460,7 @@ func printUsage(fs *flag.FlagSet) {
 		{"eval", "validate, run and inspect evaluation cases"},
 		{"notify", "send one IM message using settings.json im[]"},
 		{"config", "show the effective configuration snapshot as JSON"},
+		{"cron", "list, add and remove cron definitions"},
 	} {
 		_, _ = fmt.Fprintf(out, "  %s\n        %s\n", c[0], c[1])
 	}
