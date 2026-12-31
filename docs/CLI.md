@@ -85,6 +85,10 @@ heron eval view eval/runs
 heron notify send --platform wecom --to <chat_id> --text "deploy done"
 echo "report body" | heron notify send --platform feishu --to <chat_id> --stdin
 
+# Config: print the effective configuration snapshot as JSON
+heron config show
+heron config show --section agents
+
 # Validate configuration without starting a turn
 heron --check-config --flow .agents/flows/default.yml
 
@@ -751,6 +755,33 @@ heron notify send --platform wecom --instance <instance_id> --to <chat_id> --cha
 - An agent can send through the same implementation with the built-in `Notify`
   tool, once its `tools.builtin` declares it; the allow-list rule is the same
   (see `docs/configuration/agent.md`).
+
+## Config Show
+
+`heron config show` prints the effective configuration snapshot for the
+workspace as JSON, in the same shape the built-in `Config` tool returns. It
+loads the definitions from the definition tree now — no runtime or model
+provider is built — so `settings.json` overrides and engine-added bindings are
+already applied, and it works in a workspace with no API key.
+
+```bash
+heron config show
+heron config show --section flow|teams|agents|models|all
+heron config show --section agents --name <agent>
+heron config show --flow path/to/flow.yml --section teams
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--section` | `flow` | Which section to return: `flow`, `teams`, `agents`, `models`, `all`; any other value is an error |
+| `--name` | — | Optional binding or Agent name; passed to the Config tool (teams/agents) |
+| `--flow` | `.agents/flows/default.yml` | Flow config path, resolved like `--check-config` |
+
+- Output is the Config tool's `content` verbatim (already indented JSON); it is
+  not reformatted and field names are unchanged.
+- Errors (unknown section, missing Flow config, invalid config) go to stderr and
+  exit 1. Running `heron config` with no subcommand or an unknown subcommand
+  prints usage and exits 2.
 
 ## Runtime Data
 

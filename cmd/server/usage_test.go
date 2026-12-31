@@ -46,7 +46,7 @@ func TestPrintUsageListsSubcommands(t *testing.T) {
 
 	out := buf.String()
 	require.Contains(t, out, "Commands:")
-	for _, name := range []string{"knowledge", "teams", "init", "skill", "sessions", "gc", "eval", "notify"} {
+	for _, name := range []string{"knowledge", "teams", "init", "skill", "sessions", "gc", "eval", "notify", "config"} {
 		require.Contains(t, out, "  "+name+"\n")
 	}
 }
