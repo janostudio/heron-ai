@@ -278,7 +278,7 @@ func TestStateTodoBlockEmptyGoalKeepsLegacyOutput(t *testing.T) {
 
 	loop := &TurnLoop{states: states}
 	block := loop.stateTodoBlock(ctx, agent)
-	expected := "[待办清单] 你 State 里尚未完成的 next_steps（共 1 条；已完成的不显示）\n- [pending] " + added.ID + "  B1 staging anchor\n派发对应任务时可在 Team(todo_refs=[...]) 里传本清单条目的编号（B<n> 或条目 id）；完成一项后立即用 State(action=\"update\", id=<条目id>, status=\"completed\") 关闭；需要全文用 State(action=\"list\", field=\"next_steps\")。"
+	expected := "[待办清单] 你 State 里尚未完成的 next_steps（共 1 条；已完成的不显示）\n- [pending] " + added.ID + "  B1 staging anchor\n派发对应任务时可在 Team(todo_refs=[...]) 里传本清单条目的编号（B<n> 或条目 id）；完成一项后立即用 State(action=\"update\", field=\"next_steps\", id=<条目id>, status=\"completed\") 关闭；需要全文用 State(action=\"list\", field=\"next_steps\")。"
 	require.Equal(t, expected, block)
 	require.NotContains(t, block, "[目标]")
 	require.NotContains(t, block, "\n\n")
