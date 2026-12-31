@@ -89,6 +89,11 @@ echo "report body" | heron notify send --platform feishu --to <chat_id> --stdin
 heron config show
 heron config show --section agents
 
+# Cron: list, add and remove cron definitions under .agents/crons/<id>.yml
+heron cron ls
+heron cron add --id daily-report --expr "0 0 9 * * *" --prompt "write the report"
+heron cron rm daily-report
+
 # Validate configuration without starting a turn
 heron --check-config --flow .agents/flows/default.yml
 
@@ -782,6 +787,33 @@ heron config show --flow path/to/flow.yml --section teams
 - Errors (unknown section, missing Flow config, invalid config) go to stderr and
   exit 1. Running `heron config` with no subcommand or an unknown subcommand
   prints usage and exits 2.
+
+## Cron Commands
+
+`heron cron` manages the scheduled-turn definitions in `.agents/crons/<id>.yml`
+without starting a server. `add` and `rm` go through the same
+`definitions.Writer` the Define tool uses: the tree is re-validated after the
+write and the change is rolled back if it does not load, so a refused spec never
+leaves a broken cron on disk.
+
+```bash
+heron cron ls
+heron cron ls --json
+heron cron add --id daily-report --expr "0 0 9 * * *" --prompt "write the report"
+heron cron add --id quiet --expr "0 0 9 * * *" --prompt "hi" --team work --tz Asia/Shanghai --disabled
+heron cron rm daily-report
+```
+
+| Usage | Flags | Notes |
+|-------|-------|-------|
+| `heron cron ls` | `--json`, `--flow <path>` | Reads the loaded definitions plus `.agents/data/cron/state.json`. Rows carry the same fields as `GET /api/crons` (`id`, `expr`, `tz`, `team`, `prompt`, `enabled`, `session_id`, `next_fire_at`, `last_scheduled_for`, `last_fired_at`, `last_status`, `last_error`); there is no `leader` column — scheduler leadership only means something inside the serving process |
+| `heron cron add` | `--id`, `--expr`, `--prompt` (all required), `--team`, `--tz`, `--disabled`, `--flow` | `--expr` is a six-field cron expression (`sec min hour day month dow`); invalid expr, duplicate id, or a reload failure exits 1 with the error on stderr |
+| `heron cron rm <id>` | `--id`, `--flow` | Also accepts `--id <id>` instead of the positional argument; a missing id exits 2, an unknown id exits 1 |
+
+- Cron definitions are files at `.agents/crons/<id>.yml`; last-run state lives
+  in `.agents/data/cron/state.json`.
+- Missing Flow config reports the `heron init` hint and exits 1; an unknown or
+  missing subcommand prints usage and exits 2.
 
 ## Runtime Data
 
