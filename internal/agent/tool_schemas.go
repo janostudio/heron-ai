@@ -332,6 +332,29 @@ func (t *TurnLoop) buildToolSchemasFiltered(ctx context.Context, agent types.Age
 					Description: "How many of the most recent matching lines to return. Default 100, maximum 500."},
 			},
 		},
+		"Notify": {
+			Name: "Notify", Type: "object",
+			Description: "Send one IM message now, using the credentials in .agents/settings.json im[] (the same entries heron --im uses; values support ${ENV}). " +
+				"The target (to) must appear in that im[] entry's allow list, which is the outbound allowlist as well as the inbound one; " +
+				"otherwise the call is refused before any network request. platform is feishu or wecom; chat_type defaults to group; " +
+				"instance is only needed when several im[] entries share the platform. " +
+				"Shares the sending implementation with `heron notify send`; unlike the CLI it runs inside this turn and returns " +
+				"JSON with instance, chat and, when the platform returns one, message_id (wecom proactive sends have none). " +
+				"Sharing a bot with a running `heron --im` process competes for the same long connection (wecom especially).",
+			Properties: map[string]types.JSONProperty{
+				"platform": {Type: "string", Enum: []string{"feishu", "wecom"},
+					Description: "IM platform: feishu or wecom. Credentials come from the matching .agents/settings.json im[] entry."},
+				"to": {Type: "string",
+					Description: "Target chat/group id. Must appear in that im[] entry's allow list (allow is also the outbound allowlist)."},
+				"text": {Type: "string",
+					Description: "Message text to send. Must be non-empty."},
+				"chat_type": {Type: "string", Enum: []string{"group", "single"},
+					Description: "Chat type: group (default) or single. Any other value is a parameter error."},
+				"instance": {Type: "string",
+					Description: "Optional instance id (IMConfig.InstanceID(), e.g. wecom:1a2b3c4d). Required when several im[] entries share the platform."},
+			},
+			Required: []string{"platform", "to", "text"},
+		},
 		"Knowledge": {
 			Name: "Knowledge", Type: "object",
 			Description: "Read, distill and curate the workspace knowledge wiki. " +

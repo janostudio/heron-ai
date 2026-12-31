@@ -363,6 +363,9 @@ func BuildRuntime(ctx context.Context, store *types.DefinitionStore, provider ty
 	// Record covers the event stream; Logs covers what never became an event.
 	// Both read the runtime data directory the file tools are refused.
 	toolRegistry.Register(agent.NewLogsTool(files))
+	// Notify sends one IM message with the settings.json im[] credentials,
+	// through the same internal/transport/im/notify path the CLI uses.
+	toolRegistry.Register(agent.NewNotifyTool(store))
 	// Knowledge: the same digest service the CLI and the HTTP endpoints call.
 	// The summary model is read from the live snapshot because a reload can
 	// change settings.knowledge.summary_model.
