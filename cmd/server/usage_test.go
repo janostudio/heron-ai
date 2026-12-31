@@ -34,3 +34,19 @@ func TestPrintUsageUsesDoubleDash(t *testing.T) {
 	// A boolean flag takes no placeholder.
 	assert.False(t, strings.Contains(out, "--list value"))
 }
+
+// Subcommands are listed at the top of help so they are discoverable without
+// reading docs/CLI.md; the flag output below stays unchanged.
+func TestPrintUsageListsSubcommands(t *testing.T) {
+	fs := flag.NewFlagSet("heron", flag.ContinueOnError)
+	fs.String("prompt", "", "Run one FlowTurn and exit")
+	var buf bytes.Buffer
+	fs.SetOutput(&buf)
+	printUsage(fs)
+
+	out := buf.String()
+	require.Contains(t, out, "Commands:")
+	for _, name := range []string{"knowledge", "teams", "init", "skill", "sessions", "gc", "eval", "notify"} {
+		require.Contains(t, out, "  "+name+"\n")
+	}
+}

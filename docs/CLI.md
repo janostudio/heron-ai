@@ -81,6 +81,10 @@ heron eval run eval/cases --model <id> --arm repl-on --epochs 1
 heron eval results eval/runs --json
 heron eval view eval/runs
 
+# Notify: send one IM message with the credentials from settings.json im[]
+heron notify send --platform wecom --to <chat_id> --text "deploy done"
+echo "report body" | heron notify send --platform feishu --to <chat_id> --stdin
+
 # Validate configuration without starting a turn
 heron --check-config --flow .agents/flows/default.yml
 
@@ -711,6 +715,39 @@ heron knowledge gc
 search（模型用 Read/Grep/Glob 直接读知识文件），没有 injector 能观察到"命中"，
 命中统计（`stats.jsonl`）连同旧检索路径一起删除了。**年龄本身不再触发归档**：
 没有 `ExpiresAt` 的条目会被永久保留，这是刻意取的保守方向。
+
+## Notify Command
+
+`heron notify send` sends one IM message and exits. It resolves no Flow config
+and reads credentials from `.agents/settings.json`'s `im[]` section (the same
+entries `heron --im` uses; values support `${ENV}` expansion).
+
+```bash
+heron notify send --platform wecom --to <chat_id> --text "deploy done"
+echo "report body" | heron notify send --platform feishu --to <chat_id> --stdin
+heron notify send --platform wecom --instance <instance_id> --to <chat_id> --chat-type group --text "hi"
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--platform` | required | `feishu` or `wecom` |
+| `--to` | required | Target chat/group id; must appear in that entry's `allow` list |
+| `--chat-type` | `group` | `group` or `single` |
+| `--instance` | first match | Instance id (`feishu:xxxxxxxx` / `wecom:xxxxxxxx`); required when several entries share the platform |
+| `--text` | — | Message text; mutually exclusive with `--stdin` |
+| `--stdin` | false | Read the message text from stdin |
+
+- `allow` is both the inbound and the outbound allowlist: `--to` must be listed
+  in the matching `im[]` entry's `allow`, otherwise the command fails before any
+  network request.
+- On success it prints `instance=<id> chat=<id>` (plus `message_id=<id>` when
+  the platform returns one; wecom proactive sends do not) and exits 0.
+- Errors go to stderr without echoing credentials, and exit 1. No `im[]` entry,
+  missing flags, both or neither of `--text`/`--stdin`, and a target outside
+  `allow` are all errors.
+- Sharing a bot with a running `heron --im <platform>` process competes for the
+  same long connection (wecom especially); use a different bot or stop `--im`
+  before sending.
 
 ## Runtime Data
 
