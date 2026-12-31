@@ -68,6 +68,12 @@ func main() {
 		runGCCLI(os.Args[2:])
 		return
 	}
+	// notify sends one IM message with the settings.json im[] credentials and
+	// resolves no Flow config.
+	if len(os.Args) > 1 && os.Args[1] == "notify" {
+		runNotifyCLI(os.Args[2:])
+		return
+	}
 	// eval runs the built-in evaluator and resolves no Flow config.
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		runEvalCLI(os.Args[2:])
@@ -431,7 +437,20 @@ func printUsage(fs *flag.FlagSet) {
 	// usage is the last thing printed before the process exits, and a failed
 	// write has nothing to report it to.
 	_, _ = fmt.Fprintf(out, "Usage: %s [options]\n\n", filepath.Base(os.Args[0]))
-	_, _ = fmt.Fprintln(out, "Options:")
+	_, _ = fmt.Fprintln(out, "Commands:")
+	for _, c := range [][2]string{
+		{"knowledge", "learn, browse and curate the knowledge base"},
+		{"teams", "list, install, remove and export team packages"},
+		{"init", "create a starter workspace"},
+		{"skill", "list and run the built-in Skills"},
+		{"sessions", "search, reindex and delete sessions"},
+		{"gc", "clean derived runtime data under .agents/data"},
+		{"eval", "validate, run and inspect evaluation cases"},
+		{"notify", "send one IM message using settings.json im[]"},
+	} {
+		_, _ = fmt.Fprintf(out, "  %s\n        %s\n", c[0], c[1])
+	}
+	_, _ = fmt.Fprintln(out, "\nOptions:")
 	fs.VisitAll(func(f *flag.Flag) {
 		name := "--" + f.Name
 		if label := flagTypeLabel(f); label != "" {
