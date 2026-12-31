@@ -748,6 +748,9 @@ heron notify send --platform wecom --instance <instance_id> --to <chat_id> --cha
 - Sharing a bot with a running `heron --im <platform>` process competes for the
   same long connection (wecom especially); use a different bot or stop `--im`
   before sending.
+- An agent can send through the same implementation with the built-in `Notify`
+  tool, once its `tools.builtin` declares it; the allow-list rule is the same
+  (see `docs/configuration/agent.md`).
 
 ## Runtime Data
 
